@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { AudiobookFeedShelf } from './AudiobookFeedShelf'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { audioCatalogue } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
@@ -37,5 +38,5 @@ export function AudiobooksScreen() {
     </div>
   )
 
-  return <MediaCategoryPage categoryId="audiobooks" customBannerHero={customHero} cardVariant="compact" />
+  return <MediaCategoryPage categoryId="audiobooks" customBannerHero={<>{customHero}<AudiobookFeedShelf /></>} cardVariant="compact" />
 }

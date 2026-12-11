@@ -1,0 +1,139 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { Icon } from '../components/Icon'
+import { inNativeShell } from '../lib/native'
+import {
+  audiobookChapterTrack, continueAudiobookIndex, fetchFeedAudiobook, loadFeedAudiobooks,
+  MAX_FEED_BOOKS, saveFeedAudiobooks, type FeedAudiobook,
+} from '../lib/audiobookFeed'
+import { getEpisodePlaybackProgress } from '../state/podcastSubscriptions'
+import { useStore } from '../state/store'
+import './AudiobookFeedShelf.css'
+
+export function AudiobookFeedShelf() {
+  const { activeProfile, isKidsMode } = useStore()
+  if (isKidsMode) return null
+  return <ProfileAudiobookShelf key={activeProfile.id} profileId={activeProfile.id} />
+}
+
+function ProfileAudiobookShelf({ profileId }: { profileId: string }) {
+  const { mediaLibrary } = useStore()
+  const id = useId()
+  const [books, setBooks] = useState<FeedAudiobook[] | null>(() => {
+    try { return loadFeedAudiobooks(localStorage, profileId) } catch { return null }
+  })
+  const [address, setAddress] = useState('')
+  const [active, setActive] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
+  const [limit, setLimit] = useState(20)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const generation = useRef(0)
+  const chapterHeading = useRef<HTMLHeadingElement | null>(null)
+  const rootSelection = useRef<HTMLSelectElement | null>(null)
+  const book = books?.find((entry) => entry.id === active)
+  useEffect(() => () => { generation.current++ }, [])
+  useEffect(() => { if (active) chapterHeading.current?.focus() }, [active])
+
+  function commit(items: FeedAudiobook[]) {
+    try {
+      saveFeedAudiobooks(localStorage, profileId, items)
+      setBooks(items)
+      return true
+    } catch {
+      setError('Could not save this bookshelf change. Existing books were not changed.')
+      return false
+    }
+  }
+
+  async function importBook(event: React.FormEvent) {
+    event.preventDefault()
+    if (!books || pending || books.length >= MAX_FEED_BOOKS) return
+    const request = ++generation.current
+    setError('')
+    setAnnouncement('')
+    setPending(true)
+    try {
+      const imported = await fetchFeedAudiobook(address)
+      if (request !== generation.current) return
+      const alreadySaved = books.some((entry) => entry.id === imported.id)
+      if (alreadySaved || commit([...books, imported])) {
+        setAddress('')
+        setActive(imported.id)
+        setConfirmRemove(false)
+        setLimit(20)
+        setAnnouncement(alreadySaved ? 'This book is already on your shelf.' : `Saved ${imported.title} to your shelf.`)
+      }
+    } catch (cause) {
+      if (request === generation.current) setError(cause instanceof Error ? cause.message : 'Could not read this audiobook feed.')
+    } finally {
+      if (request === generation.current) setPending(false)
+    }
+  }
+
+  function playFrom(selectedBook: FeedAudiobook, chapterIndex: number) {
+    mediaLibrary.playAudioSequence(selectedBook.chapters.slice(chapterIndex).map((chapter) => audiobookChapterTrack(selectedBook, chapter)))
+  }
+
+  return <section className="audiobook-shelf material-surface" aria-labelledby={`${id}-shelf`}>
+    <header>
+      <h2 id={`${id}-shelf`}>Audiobook shelf</h2>
+      <p className="faint">Add a public RSS or Atom feed for a single audiobook. Kinora lists only the titled audio recordings in that feed. Audio streams from the publisher and is not stored offline.</p>
+    </header>
+    {!inNativeShell() ? <p>Adding audiobook feeds requires the native Kinora app.</p> : !books ? (
+      <p role="alert">Could not read saved audiobooks. The stored bookshelf has not been changed.</p>
+    ) : <>
+      <form className="audiobook-shelf-actions" onSubmit={(event) => void importBook(event)} aria-busy={pending}>
+        <div>
+          <label htmlFor={`${id}-url`}>Public audiobook feed address</label>
+          <input className="input" type="url" id={`${id}-url`} value={address} maxLength={2048} disabled={pending}
+            onChange={(event) => setAddress(event.target.value)} placeholder="https://publisher.example/book.rss" required />
+        </div>
+        <button type="submit" className="btn btn-secondary" disabled={pending || books.length >= MAX_FEED_BOOKS}>
+          {pending ? 'Reading feed…' : 'Add audiobook'}
+        </button>
+      </form>
+      {books.length >= MAX_FEED_BOOKS && <p>Your shelf is full. Remove a book before adding another.</p>}
+      {error && <p role="alert">{error}</p>}
+      {announcement && <p role="status">{announcement}</p>}
+      {books.length === 0 ? <p>No audiobook feeds added to this profile.</p> : <>
+        <label htmlFor={`${id}-books`}>Your audiobooks</label>
+        <select id={`${id}-books`} className="input" value={active ?? ''} ref={rootSelection}
+          onChange={(event) => { setActive(event.target.value || null); setConfirmRemove(false); setLimit(20) }}>
+          <option value="">Choose a book</option>
+          {books.map((entry) => <option key={entry.id} value={entry.id}>{[entry.title, entry.author].filter(Boolean).join(' · ')}</option>)}
+        </select>
+      </>}
+      {book && <div className="audiobook-chapters">
+        <h3 ref={chapterHeading} tabIndex={-1}>{book.title}</h3>
+        {(book.author || book.narrator) && <p className="faint">{[book.author && `Credited: ${book.author}`, book.narrator && `Narrated by ${book.narrator}`].filter(Boolean).join(' · ')}</p>}
+        <p className="faint">{book.chapters.length} {book.chapters.length === 1 ? 'recording' : 'recordings'} · {new URL(book.feedUrl).host}</p>
+        <div className="audiobook-shelf-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => playFrom(book, continueAudiobookIndex(book,
+            (chapter) => getEpisodePlaybackProgress(`audiobook:${chapter.id}`, profileId)))}>
+            <Icon name="play" size={16} /> Continue book
+          </button>
+          <button type="button" className="btn btn-secondary btn-small" onClick={() => setConfirmRemove(!confirmRemove)}>
+            {confirmRemove ? 'Cancel removal' : 'Remove from shelf'}
+          </button>
+          {confirmRemove && <button type="button" className="btn btn-secondary btn-small" onClick={() => {
+            if (commit(books.filter((entry) => entry.id !== book.id))) {
+              setActive(null); setConfirmRemove(false); setAnnouncement('Book removed from the shelf. Playback progress is retained.'); rootSelection.current?.focus()
+            }
+          }}>Confirm remove</button>}
+        </div>
+        <ol className="audiobook-chapter-list">
+          {book.chapters.slice(0, limit).map((chapter, index) => {
+            const playing = mediaLibrary.currentAudio?.id === chapter.id && mediaLibrary.isAudioPlaying
+            return <li key={chapter.id}>
+              <strong>{index + 1}. {chapter.title}</strong>
+              <button type="button" className="btn btn-secondary btn-small" aria-label={`${playing ? 'Pause' : 'Play'} ${chapter.title}`}
+                onClick={() => playing ? mediaLibrary.toggleAudioPlay() : playFrom(book, index)}>{playing ? 'Pause' : 'Play'}</button>
+            </li>
+          })}
+        </ol>
+        {book.chapters.length > limit && <button type="button" className="btn btn-secondary" onClick={() => setLimit((previous) => previous + 20)}>Show more recordings</button>}
+      </div>}
+    </>}
+  </section>
+}
