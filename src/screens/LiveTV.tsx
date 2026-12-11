@@ -1338,8 +1338,8 @@ export function LiveTV() {
   )
 
   const emptyGroupView = group === 'Favourites' ? (
-    <StateBlock icon="heart" title="No favourite channels yet" action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
-      Use the heart next to a channel name to keep it here. Favourites are saved on this device.
+    <StateBlock icon="heart" title="No favourite channels set yet" action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
+      Press the heart button in a channel row to add it here. Favourites are saved on this device.
     </StateBlock>
   ) : group === 'Catch-up' ? (
     <StateBlock icon="rotateCw" title="No catch-up channels found" action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>

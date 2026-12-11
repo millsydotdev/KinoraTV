@@ -260,8 +260,20 @@ try {
     return state.rows === 0 ? state : null
   }, 'the empty Favourites view')
   assert.ok(favourites.chips.some((chip) => chip.label === 'Favourites' && chip.pressed), 'guide: the Favourites chip is pressed')
-  const emptyText = await evaluate(`document.body.innerText.replace(/\\s+/g, ' ').match(/No channels[^.]{0,80}/)?.[0] ?? null`)
-  console.log(`MEASURE guide Favourites: ${favourites.rows} rows, empty text "${emptyText}"`)
+  const emptyState = await evaluate(`(() => {
+    const block = document.querySelector('.page.live .state')
+    if (!block) return null
+    return {
+      title: block.querySelector('h3')?.textContent?.trim() ?? null,
+      body: block.querySelector('p')?.textContent?.trim() ?? null,
+      action: block.querySelector('button')?.textContent?.trim() ?? null,
+    }
+  })()`)
+  assert.ok(emptyState, 'guide: the empty Favourites view shows a state block')
+  assert.match(emptyState.title ?? '', /favourite/i, 'guide: the empty state names favourites')
+  assert.match(emptyState.body ?? '', /heart/i, 'guide: the empty state points to the favourite control')
+  const emptyStateLine = `MEASURE guide Favourites: ${favourites.rows} rows, empty state "${emptyState.title}", body "${emptyState.body}", action "${emptyState.action}"`
+  console.log(emptyStateLine)
   await screenshot('live-guide-favourites-empty-1440x900.png')
   assert.ok(await clickChip('All'), 'guide: an All chip exists')
   const restored = await waitFor(async () => {
@@ -294,7 +306,7 @@ try {
   await screenshot('live-guide-phone-375x812.png')
   await cdp.send('Emulation.clearDeviceMetricsOverride', {}, session)
 
-  console.log('PASS: the guide renders channel rows and programme blocks, day stepping changes the schedule and returns, the search filters the rows, a programme opens its details panel and Back to guide closes it, the Favourites chip empties the guide and All restores it, the category drawer opens and closes, and the guide keeps its rows at phone width.')
+  console.log('PASS: the guide renders channel rows and programme blocks, day stepping changes the schedule and returns, the search filters the rows, a programme opens its details panel and Back to guide closes it, the Favourites chip empties the guide with a named empty state and All restores it, the category drawer opens and closes, and the guide keeps its rows at phone width.')
 } finally {
   try { cdp?.ws.close() } catch { /* ignore */ }
   chrome.kill('SIGTERM')
