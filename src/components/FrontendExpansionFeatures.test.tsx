@@ -76,38 +76,76 @@ describe('Kinora Frontend Expansion Features Suite', () => {
     expect(container.textContent).toContain('Back online')
   })
 
-  it('ArtworkLightboxModal: renders high-res viewer and toggles zoom state', async () => {
+  const image = () => container.querySelector<HTMLImageElement>('.lightbox-art img:not(.art-ambient-blur)')!
+  const button = (text: string) => Array.from(container.querySelectorAll('button')).find((el) => el.textContent === text)!
+  const loadImage = (width: number, height: number) => act(async () => {
+    Object.defineProperties(image(), { naturalWidth: { value: width }, naturalHeight: { value: height } })
+    image().dispatchEvent(new Event('load'))
+  })
+
+  it('reports the real dimensions and source of the selected artwork, with contained and restored keyboard focus', async () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
     const handleClose = vi.fn()
-    await mount(
-      <ArtworkLightboxModal
-        isOpen={true}
+    try {
+      await mount(<ArtworkLightboxModal
         onClose={handleClose}
-        imageUrl="/art/neon-district.jpg"
-        title="Neon District 4K"
-        dimensions="3840 x 2160"
-        format="PNG Master"
-      />
-    )
+        items={[
+          { role: 'Backdrop', url: '/art/neon-district.jpg', source: 'Bundled artwork' },
+          { role: 'Poster', url: 'data:image/png;base64,test', source: 'Your upload' },
+        ]}
+        title="Neon District"
+      />)
+      const close = container.querySelector<HTMLButtonElement>('[aria-label="Close artwork viewer"]')!
+      expect(document.activeElement).toBe(close)
+      expect(container.textContent).toContain('Loading backdrop')
+      expect(image().getAttribute('src')).toBe('/art/neon-district.jpg')
+      await loadImage(768, 432)
+      expect(container.textContent).toContain('Bundled artwork · 768 × 432 px')
+      await act(async () => {
+        close.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }))
+      })
+      expect(container.querySelector('.lightbox-image-wrap.is-zoomed')).not.toBeNull()
+      await act(async () => { button('Poster').focus(); button('Poster').click() })
+      expect(button('Poster').getAttribute('aria-pressed')).toBe('true')
+      expect(document.activeElement).toBe(button('Poster'))
+      expect(container.textContent).not.toContain('768 × 432')
+      expect(container.querySelector('.lightbox-image-wrap.is-zoomed')).toBeNull()
+      expect(image().getAttribute('src')).toBe('data:image/png;base64,test')
+      await loadImage(300, 450)
+      expect(container.textContent).toContain('Your upload · 300 × 450 px')
+      await act(async () => {
+        button('Poster').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+      })
+      const zoom = container.querySelector('[aria-label="Zoom in"]')
+      expect(document.activeElement).toBe(zoom)
+      await act(async () => {
+        zoom?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(handleClose).toHaveBeenCalledOnce()
+      await mount(<div />)
+      expect(document.activeElement).toBe(opener)
+    } finally {
+      opener.remove()
+    }
+  })
 
-    expect(container.textContent).toContain('Neon District 4K')
-    expect(container.textContent).toContain('3840 x 2160')
-
-    const img = container.querySelector('.lightbox-art img') as HTMLImageElement
-    expect(img).not.toBeNull()
-    expect(img.getAttribute('src')).toBe('/art/neon-district.jpg')
-
-    // Press 'z' key to toggle zoom
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z' }))
-    })
-    const zoomedWrap = container.querySelector('.lightbox-image-wrap.is-zoomed')
-    expect(zoomedWrap).not.toBeNull()
-
-    // Press Escape key to close
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    })
-    expect(handleClose).toHaveBeenCalled()
+  it('does not attribute a fallback to the failed candidate and never invents image dimensions', async () => {
+    await mount(<ArtworkLightboxModal
+      onClose={vi.fn()}
+      items={[{ role: 'Poster', url: '/missing.png', candidateUrls: ['/art/fallback.png'], source: 'Your upload' }]}
+      title="Neon District"
+    />)
+    await act(async () => { image().dispatchEvent(new Event('error')) })
+    expect(image().getAttribute('src')).toBe('/art/fallback.png')
+    await loadImage(640, 960)
+    expect(container.textContent).toContain('Bundled artwork · 640 × 960 px')
+    expect(container.textContent).not.toContain('Your upload')
+    await act(async () => { image().dispatchEvent(new Event('error')) })
+    expect(container.textContent).toContain('Poster unavailable')
+    expect(container.textContent).not.toContain('640 × 960')
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.disabled).toBe(true)
   })
 
   it('BookReaderModal: renders digital reader, navigates pages, and switches themes', async () => {

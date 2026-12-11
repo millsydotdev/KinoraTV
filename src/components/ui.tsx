@@ -8,6 +8,10 @@ import { clock } from '../lib/time'
 import type { CustomArtworkType } from '../state/customArtwork'
 import { normalizeProgressPercent } from './design-system/Feedback'
 
+export type RenderedArtwork =
+  | { status: 'loading' | 'unavailable' }
+  | { status: 'loaded'; sourceUrl: string; width: number; height: number }
+
 /** Artwork with explicit loading and failed states, so a missing image never leaves a blank hole. */
 export function Art({
   src,
@@ -23,6 +27,7 @@ export function Art({
   fallbackYear,
   onLoad: onImageLoad,
   onError: onImageError,
+  onArtworkState,
   children,
 }: {
   src: string
@@ -38,6 +43,7 @@ export function Art({
   fallbackYear?: number | null
   onLoad?: (e: React.SyntheticEvent<HTMLImageElement>) => void
   onError?: (e: React.SyntheticEvent<HTMLImageElement>) => void
+  onArtworkState?: (result: RenderedArtwork) => void
   children?: ReactNode
 }) {
   type ImageState = 'loading' | 'loaded' | 'error'
@@ -208,6 +214,19 @@ export function Art({
   }, [resolvedSrc, onImageLoad, fitMode])
 
   const state = !effectiveSrc ? 'error' : imageState
+  useEffect(() => {
+    if (!onArtworkState) return
+    const image = imgRef.current
+    const currentImage = isRemote && native ? lastRequestedSrcRef.current === effectiveSrc : resolvedSrc === effectiveSrc
+    if (state === 'error') {
+      onArtworkState({ status: 'unavailable' })
+    } else if (state === 'loaded' && currentImage && image?.naturalWidth && image.naturalHeight) {
+      onArtworkState({ status: 'loaded', sourceUrl: effectiveSrc, width: image.naturalWidth, height: image.naturalHeight })
+    } else {
+      onArtworkState({ status: 'loading' })
+    }
+  }, [effectiveSrc, resolvedSrc, state, isRemote, native, onArtworkState])
+
   const inlinePos = focus !== undefined && focus !== 50 ? { objectPosition: `${focus}% 50%` } : undefined
 
   const showAmbientBackdrop =

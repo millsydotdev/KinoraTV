@@ -1,12 +1,11 @@
-/* Artwork Lightbox Modal */
 .artwork-lightbox-overlay {
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(0, 0, 0, 0.88);
-  backdrop-filter: blur(var(--glass-blur-scrim-focus));
   display: flex;
   flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
   animation: lightboxFadeIn 180ms var(--ease);
 }
 
@@ -19,76 +18,66 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 24px;
-  background: rgba(0, 0, 0, 0.4);
-  color: #fff;
+  gap: 12px;
+  padding: 16px clamp(12px, 4vw, 32px);
+  border-bottom: 1px solid var(--line);
 }
 
-.lightbox-title-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
+.lightbox-title-wrap { min-width: 0; }
 .lightbox-title {
-  font-size: 1rem;
-  font-weight: 700;
   margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 .lightbox-subtitle {
-  font-size: 0.75rem;
-  color: rgba(255, 255, 255, 0.6);
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 0.875rem;
 }
 
-.lightbox-actions {
+.lightbox-actions,
+.lightbox-roles {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
+.lightbox-actions { flex: none; }
+.lightbox-actions .icon-btn { min-width: 44px; min-height: 44px; }
+.lightbox-actions .icon-btn:disabled { opacity: 0.45; cursor: default; }
+.lightbox-roles {
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 8px 12px 0;
+}
+.lightbox-roles .btn { min-height: 44px; }
+.lightbox-roles [aria-pressed='true'] { background: var(--surface-3); color: var(--text); }
 
 .lightbox-body {
   flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: clamp(8px, 3vw, 24px);
   overflow: hidden;
-  cursor: zoom-out;
 }
-
 .lightbox-image-wrap {
-  position: relative;
-  max-width: 90vw;
-  max-height: 80vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 200ms var(--ease);
-}
-.lightbox-image-wrap.is-zoomed {
-  transform: scale(1.4);
-  cursor: zoom-out;
-}
-
-.lightbox-art {
-  width: min(90vw, 1200px);
-  height: 80vh;
+  width: min(100%, 1200px);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
   border-radius: var(--r-s);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
 }
-
-.lightbox-art img:not(.art-ambient-blur) {
-  max-width: 100%;
-  max-height: 80vh;
-  object-fit: contain;
+.lightbox-image-wrap .lightbox-art {
+  width: 100%;
+  height: 100%;
+  background: rgb(var(--scrim) / 1);
 }
+.lightbox-art .art-ambient-blur { display: none; }
+.lightbox-image-wrap.is-zoomed .lightbox-art img:not(.art-ambient-blur) { transform: scale(1.4); }
 
-.lightbox-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-  background: rgba(0, 0, 0, 0.4);
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 0.75rem;
+@media (prefers-reduced-motion: reduce) {
+  .artwork-lightbox-overlay { animation: none; }
+  .lightbox-art img { transition: none; }
 }

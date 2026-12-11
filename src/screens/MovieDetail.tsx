@@ -17,7 +17,7 @@ import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges, resolutionFromDimensions } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
-import { ArtworkLightboxModal } from '../components/ArtworkLightboxModal'
+import { ArtworkLightboxModal, artworkSourceLabel, type ArtworkLightboxItem } from '../components/ArtworkLightboxModal'
 import { CollectionDialog } from '../components/CollectionDialog'
 import { RatingControls } from '../components/RatingControls'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
@@ -37,7 +37,6 @@ export function MovieDetail() {
   const movie = movieById(id)
   const store = useStore()
   const { catalogue: localCatalogue } = useLocalMedia()
-  const [lightboxOpen, setLightboxOpen] = useState(false)
   const [trailerOpen, setTrailerOpen] = useState(false)
   const [activeDetailTab, setActiveDetailTab] = useState<'overview' | 'cast' | 'trailers' | 'related'>('overview')
 
@@ -156,7 +155,7 @@ export function MovieDetail() {
   const progress = progressOf(store.library, ref)
   const similar = movies.filter((m) => m.id !== movie.id && m.genres.some((g) => movie.genres.includes(g)))
 
-  return <MovieDetailView key={ref} movie={movie} itemRef={ref} watched={watched} progress={progress} similar={similar} lightboxOpen={lightboxOpen} setLightboxOpen={setLightboxOpen} trailerOpen={trailerOpen} setTrailerOpen={setTrailerOpen} activeDetailTab={activeDetailTab} setActiveDetailTab={setActiveDetailTab} />
+  return <MovieDetailView key={ref} movie={movie} itemRef={ref} watched={watched} progress={progress} similar={similar} trailerOpen={trailerOpen} setTrailerOpen={setTrailerOpen} activeDetailTab={activeDetailTab} setActiveDetailTab={setActiveDetailTab} />
 }
 
 function MovieDetailView({
@@ -165,8 +164,6 @@ function MovieDetailView({
   watched,
   progress,
   similar,
-  lightboxOpen,
-  setLightboxOpen,
   trailerOpen,
   setTrailerOpen,
   activeDetailTab,
@@ -177,8 +174,6 @@ function MovieDetailView({
   watched: boolean
   progress: number | null
   similar: ReturnType<typeof movies.filter>
-  lightboxOpen: boolean
-  setLightboxOpen: (v: boolean) => void
   trailerOpen: boolean
   setTrailerOpen: (v: boolean) => void
   activeDetailTab: 'overview' | 'cast' | 'trailers' | 'related'
@@ -187,6 +182,7 @@ function MovieDetailView({
   const store = useStore()
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const toast = useToast()
+  const [lightboxOpen, setLightboxOpen] = useState(false)
   const [richMeta, setRichMeta] = useState<MovieMetadataDetails | null>(() => {
     const cached = artworkEngine.getMetadataDetails(ref)
     return cached && !('seasons' in cached) ? cached : null
@@ -236,6 +232,20 @@ function MovieDetailView({
   const bundledStill = store.demoTitles || isSampleProvider ? bundledEditorialStill(movie.art) : undefined
   const effectiveBackdrop = resolvedBackdrop.src || movie.backdropUrl || bundledStill || ''
   const effectivePoster = resolvedPoster.src || richMeta?.posterUrl || movie.posterUrl || movie.art
+
+  const artworkItems: ArtworkLightboxItem[] = []
+  if (effectiveBackdrop) artworkItems.push({
+    role: 'Backdrop',
+    url: effectiveBackdrop,
+    candidateUrls: resolvedBackdrop.candidateSrcs,
+    source: artworkSourceLabel(effectiveBackdrop, resolvedBackdrop),
+  })
+  if (effectivePoster && effectivePoster !== effectiveBackdrop) artworkItems.push({
+    role: 'Poster',
+    url: effectivePoster,
+    candidateUrls: resolvedPoster.candidateSrcs,
+    source: artworkSourceLabel(effectivePoster, resolvedPoster),
+  })
 
   return (
     <article className="detail detail-editorial-movie">
@@ -309,15 +319,17 @@ function MovieDetailView({
                     <span>Trailer</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
-                  onClick={() => setLightboxOpen(true)}
-                  title="Inspect high resolution artwork"
-                >
-                  <Icon name="fullscreen" size={14} />
-                  <span>Artwork</span>
-                </button>
+                {artworkItems.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    onClick={() => setLightboxOpen(true)}
+                    title="Inspect this film’s artwork"
+                  >
+                    <Icon name="fullscreen" size={14} />
+                    <span>Artwork</span>
+                  </button>
+                )}
               </div>
               {(store.demoTitles || isSampleProvider) && (
                 <DemoNote>Sample title · Specifications are illustrative.</DemoNote>
@@ -517,14 +529,11 @@ function MovieDetailView({
         ) : null
       )}
 
-      {lightboxOpen && (
+      {lightboxOpen && artworkItems.length > 0 && (
         <ArtworkLightboxModal
-          isOpen={lightboxOpen}
           onClose={() => setLightboxOpen(false)}
-          imageUrl={movie.art}
+          items={artworkItems}
           title={movie.title}
-          dimensions="1920 x 1080 Cinema Backdrop"
-          format="Backdrop Artwork"
         />
       )}
 
