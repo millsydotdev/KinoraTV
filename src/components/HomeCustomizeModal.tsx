@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { DEFAULT_HOME_SECTIONS, loadUserPreferences, type HomeSectionSetting } from '../state/userPreferences'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
+import { useReorderFocus } from '../lib/useReorderFocus'
 import './HomeCustomizeModal.css'
 import { SaveIndicator } from './design-system/Feedback'
 
@@ -42,19 +43,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
   const currentDensity = userPrefs?.preferences.cardDensity ?? 'comfortable'
 
   const [sections, setSections] = useState<HomeSectionSetting[]>(currentSections)
-  const railList = useRef<HTMLUListElement>(null)
-  const moveFocus = useRef<{ index: number; direction: 'up' | 'down' } | null>(null)
-
-  useLayoutEffect(() => {
-    const target = moveFocus.current
-    if (!target) return
-    moveFocus.current = null
-    const row = railList.current?.children[target.index]
-    const control = row?.querySelector<HTMLButtonElement>(`[data-move-direction="${target.direction}"]:not(:disabled)`)
-      ?? row?.querySelector<HTMLButtonElement>('[data-move-direction]:not(:disabled)')
-    control?.focus()
-  }, [sections])
-
+  const { list: railList, rememberFocus } = useReorderFocus()
 
   const handleToggle = (id: string) => {
     const next = sections.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
@@ -79,7 +68,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
 
     // Update order property
     const reordered = next.map((s, idx) => ({ ...s, order: idx + 1 }))
-    moveFocus.current = { index: targetIndex, direction }
+    rememberFocus(targetIndex, direction)
     setSections(reordered)
     userPrefs?.setHomeSectionsConfig(reordered)
     try {

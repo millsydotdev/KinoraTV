@@ -12,6 +12,7 @@ import { Art, ChannelMark, StateBlock } from '../components/ui'
 import { isRefKidSafe } from '../lib/kidsMode'
 import { continueWatching } from '../lib/library'
 import { buildCollectionExport } from '../lib/collectionExport'
+import { useReorderFocus } from '../lib/useReorderFocus'
 import { dayLabel, minutesLeft, relative, useNow } from '../lib/time'
 import { useProfiles } from '../state/profiles'
 import { useStore, type Collection } from '../state/store'
@@ -451,8 +452,16 @@ function ItemGrid({
   selectedRefs?: string[]
   onToggleSelect?: (ref: string) => void
 }) {
+  const { list, rememberFocus } = useReorderFocus()
+  const moveItem = (index: number, direction: 'up' | 'down') => {
+    if (!onReorder) return
+    const target = index + (direction === 'up' ? -1 : 1)
+    rememberFocus(target, direction)
+    onReorder(index, target)
+  }
+
   return (
-    <ul className="item-grid">
+    <ul ref={list} className="item-grid">
       {items.map((r, idx) => {
         const isSelected = selectedRefs.includes(r.ref)
         return (
@@ -477,9 +486,11 @@ function ItemGrid({
                 <button
                   type="button"
                   className="icon-btn"
+                  data-move-direction="up"
+                  data-preserve-route-focus
                   disabled={idx === 0}
                   aria-label={`Move ${r.title} up`}
-                  onClick={() => onReorder(idx, idx - 1)}
+                  onClick={() => moveItem(idx, 'up')}
                   style={{ width: 24, height: 24, minWidth: 24, padding: 0 }}
                 >
                   <Icon name="up" size={14} />
@@ -487,9 +498,11 @@ function ItemGrid({
                 <button
                   type="button"
                   className="icon-btn"
+                  data-move-direction="down"
+                  data-preserve-route-focus
                   disabled={idx === items.length - 1}
                   aria-label={`Move ${r.title} down`}
-                  onClick={() => onReorder(idx, idx + 1)}
+                  onClick={() => moveItem(idx, 'down')}
                   style={{ width: 24, height: 24, minWidth: 24, padding: 0 }}
                 >
                   <Icon name="down" size={14} />
