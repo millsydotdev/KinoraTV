@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { resolve } from '../data/refs'
 import { IngestError, type XtreamMovieDetails, type XtreamSeriesDetails } from '../lib/native'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
 import { MovieDetail } from './MovieDetail'
 import { Movies } from './Movies'
 import { Player } from './Player'
 import { SeriesBrowse } from './SeriesBrowse'
 import { SeriesDetail } from './SeriesDetail'
+import { Search } from './Search'
 
 const mockNative = vi.hoisted(() => ({
   openStream: vi.fn(),
@@ -718,6 +719,39 @@ describe('Phase 3: Movies and Series Experience', () => {
     // Does not crash, honest feedback displayed, zero credentials exposed
     expect(host.innerHTML).not.toContain('password')
     expect(host.innerHTML).not.toContain('token')
+  })
+
+  it('finds previously loaded episodes from enabled providers and opens the exact cached episode', async () => {
+    const base = { addedAt: 1, lastSuccess: 1, movies: 0, series: 1, liveChannels: 0, connected: true, server: null, enabled: true }
+    const disabledDetails = { ...sampleSeriesDetails, seasons: [{ number: 2, episodes: [
+      { ...sampleSeriesDetails.seasons[1]!.episodes[0]!, id: 'disabled-match', title: 'Resurfacing Disabled' },
+    ] }] }
+    mockNative.loadXtreamSeries.mockImplementation(async (sourceId: string) => sourceId === 'src-disabled' ? disabledDetails : sampleSeriesDetails)
+    function CachedSearch() {
+      const store = useStore()
+      return <><button type="button" data-load="fixtures" onClick={() => { void Promise.all([store.loadXtreamSeries('src-1', '201'),
+        store.loadXtreamSeries('src-disabled', '301')]) }}>Load episodes</button><Search /></>
+    }
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/search?q=Resurfacing']}>
+        <ToastProvider><StoreProvider initialDemo={false}
+          initialXtreamSources={[{ ...base, id: 'src-1', name: 'Original' }, { ...base, id: 'src-disabled', name: 'Disabled', enabled: false }]}
+          initialXtreamCatalogue={{ ...sampleCatalogue, series: [...sampleCatalogue.series, { ...sampleCatalogue.series[0], id: '301', sourceId: 'src-disabled' }] }}>
+          <Routes>
+            <Route path="/search" element={<CachedSearch />} />
+            <Route path="/series/:id" element={<SeriesDetail />} />
+          </Routes>
+        </StoreProvider></ToastProvider>
+      </MemoryRouter>,
+    ))
+    expect(host.querySelector('[aria-labelledby="group-episodes"] a[data-result]')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('button[data-load]')!.click())
+    const result = host.querySelector<HTMLAnchorElement>('[aria-labelledby="group-episodes"] a[data-result]')
+    expect(result?.textContent).toContain('S02E01')
+    expect(host.textContent).not.toContain('Resurfacing Disabled')
+    expect(result?.search).toBe('?season=2&episode=3')
+    await act(async () => result!.click())
+    expect(host.querySelector('.episode-detail-title')?.textContent).toBe('Resurfacing')
   })
 
   it('switches to the other provider’s exact episode without falling back to the same episode number from a different season', async () => {

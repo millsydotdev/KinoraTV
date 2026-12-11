@@ -457,6 +457,40 @@ export function Search() {
       }
     })
 
+    const xtEpisodeHits: Hit[] = []
+    if (!store.demoTitles && safeXtreamSeries.length && Object.keys(store.xtreamSeriesDetails).length > 0) {
+      const enabledIds = new Set(store.xtreamSources.filter((source) => source.enabled).map((source) => source.id))
+      const seenRefs = new Set<string>()
+      seriesLoop: for (const show of safeXtreamSeries) {
+        if (!enabledIds.has(show.sourceId)) continue
+        const cached = store.xtreamSeriesDetails[`${show.sourceId}:${show.id}`]
+        if (!cached) continue
+        const showRef = `xt:${show.sourceId}:${show.id}`
+        for (const season of cached.seasons) {
+          for (const episode of season.episodes) {
+            const code = episode.number > 0 ? `S${String(season.number).padStart(2, '0')}E${String(episode.number).padStart(2, '0')}` : ''
+            if (!has(episode.title, episode.plot, code) ||
+                (store.isKidsMode && !isExternalItemKidSafe(episode.title, null, episode.plot))) continue
+            const ref = episodeRef(showRef, episode.id)
+            if (seenRefs.has(ref) || (scope === 'library' && !library.watchlist.includes(ref) &&
+                !library.favourites.includes(ref) && !library.watched.includes(ref) && !library.progress[ref])) continue
+            seenRefs.add(ref)
+            const query = new URLSearchParams({ season: String(season.number), episode: episode.id })
+            xtEpisodeHits.push({
+              key: ref, ref,
+              to: `/series/${encodeURIComponent(showRef)}?${query}`,
+              thumb: <XtreamArt artworkKey={episode.artworkKey} fallbackTitle={episode.title} className="result-poster" />,
+              title: episode.title,
+              sub: code ? `${show.name} · ${code}` : show.name,
+              sortYear: show.year ?? 0,
+              badge: <span className="res-provenance-pill provenance-provider-catalogue">Cached Provider Episode</span>,
+            })
+            if (xtEpisodeHits.length >= 100) break seriesLoop
+          }
+        }
+      }
+    }
+
     const safeDiscoveredResources = filterKidSafeResources(DISCOVERED_RESOURCES, store.isKidsMode)
     const discFilms: Hit[] = safeDiscoveredResources
       .filter((r) => r.category === 'films' || r.category === 'movies' || r.subcategory.includes('film') || r.subcategory.includes('cinema'))
@@ -826,7 +860,7 @@ export function Search() {
           })),
         )
       : openEpisodeHits
-    groups.episodes.push(...localEpisodeHits, ...podcastEpisodeHits)
+    groups.episodes.push(...localEpisodeHits, ...podcastEpisodeHits, ...xtEpisodeHits)
     if (scope === 'library') {
       const inLibrary = (h: Hit) => {
         const ref = h.ref ?? h.key
