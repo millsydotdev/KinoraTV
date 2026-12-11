@@ -26,11 +26,12 @@ export function MusicScreen() {
       return
     }
     if (openedTrackId.current === requestedTrackId) return
-    const track = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode, catalogue.music)
-      .find((entry) => entry.routeId === requestedTrackId)?.track
-    if (!track) return
+    const selection = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode, catalogue.music)
+      .find((entry) => entry.routeId === requestedTrackId)
+    if (!selection) return
     openedTrackId.current = requestedTrackId
-    store.mediaLibrary.playAudio(track)
+    if (selection.savedResource || selection.localFile) store.mediaLibrary.playAudio(selection.track)
+    else store.mediaLibrary.promoteQueuedAudio(selection.track)
     const next = new URLSearchParams(searchParams)
     next.delete('play')
     setSearchParams(next, { replace: true })

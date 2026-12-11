@@ -32,16 +32,19 @@ describe('Search queued music', () => {
     localStorage.clear()
   })
 
-  it('finds a queued music track and starts it from Music', async () => {
+  it('finds and promotes only the selected queued occurrence from Search to Music', async () => {
     saveCustomArtwork({
       contentId: 'audio:track-9', title: 'Northern Lights', artworkType: 'album-artwork',
       aspectRatio: '1:1', dataUrl: 'data:image/png;base64,QUJD', fileName: 'album.png',
       fileSize: 3, width: 64, height: 64, mimeType: 'image/png',
     })
-    localStorage.setItem('kinora.audio_queue.v1', JSON.stringify([{
+    const selected = {
       id: 'track-9', name: 'Northern Lights', provider: 'Open Archive',
       streamUrl: 'https://audio.example/track-9.mp3', mediaType: 'music',
-    }]))
+    }
+    const intentionalRepeat = { ...selected }
+    const sameTitleOtherItem = { ...selected, id: 'track-10', streamUrl: 'https://audio.example/track-10.mp3' }
+    localStorage.setItem('kinora.audio_queue.v1', JSON.stringify([intentionalRepeat, sameTitleOtherItem, selected]))
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -62,6 +65,7 @@ describe('Search queued music', () => {
     expect(result?.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,QUJD')
     await act(async () => result?.click())
     expect(document.querySelector('[data-testid="current-audio"]')?.textContent).toBe('Northern Lights|Open Archive')
+    expect(JSON.parse(localStorage.getItem('kinora.audio_queue.v1') ?? '[]')).toEqual([intentionalRepeat, sameTitleOtherItem])
   })
 
   it('excludes queued music from the Live Guide Only scope', async () => {

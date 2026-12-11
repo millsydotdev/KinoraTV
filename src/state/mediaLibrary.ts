@@ -220,6 +220,16 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setAudioError(null)
   }, [])
 
+  // Promote the selected object, not every queued entry with the same ID.
+  const promoteQueuedAudio = useCallback((track: AudioTrackState) => {
+    updateAudioQueue((previous) => {
+      const selected = previous.indexOf(track)
+      if (selected < 0) return previous
+      return previous.filter((_, index) => index !== selected)
+    })
+    playAudio(track)
+  }, [playAudio, updateAudioQueue])
+
   const reportRadioPlayback = useCallback((station: AudioTrackState, playbackStarted: boolean) => {
     if (!activeAudio || activeAudio.id !== station.id || activeAudio.streamUrl !== station.streamUrl ||
       (station.mediaType !== 'radio' && station.mediaType !== undefined)) return
@@ -735,6 +745,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     reportRadioPlayback,
     sleepTimerRemaining,
     playAudio,
+    promoteQueuedAudio,
     playAudioSequence,
     stopAudio,
     toggleAudioPlay,
