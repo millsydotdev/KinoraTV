@@ -263,6 +263,13 @@ try {
   await screenshot('library-watchlist-empty-375x812.png')
   await cdp.send('Emulation.clearDeviceMetricsOverride', {}, session)
 
+  // KQA-005: the Library starter guide must open the saved-sources tab.
+  await navigate(`${origin}/library`)
+  await waitFor(() => evaluate(`[...document.querySelectorAll('a')].some((link) => link.textContent.trim() === 'View Saved Sources')`), 'Library saved-sources shortcut')
+  assert.ok(await clickByText('#lib-panel a', 'View Saved Sources'))
+  await waitFor(() => evaluate(`location.pathname === '/sources' && document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim().startsWith('My Sources')`), 'the saved Sources tab')
+  console.log('MEASURE saved-sources shortcut: Library opens My Sources')
+
   console.log('PASS: a film joins the watchlist and favourites, both Library tabs show it with a count of 1, the lists survive a reload, a hidden item moves into the hidden tab and returns, and removal empties the list and its storage.')
 } finally {
   try { cdp?.ws.close() } catch { /* ignore */ }

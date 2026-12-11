@@ -358,7 +358,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
                   <Icon name="folder" size={16} />
                   Manage Local Folders
                 </button>
-                <Link to="/sources" className="btn btn-ghost">
+                <Link to="/sources?tab=my-sources" className="btn btn-ghost">
                   <Icon name="sources" size={16} />
                   View Saved Sources
                 </Link>
