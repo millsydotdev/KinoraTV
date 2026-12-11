@@ -599,8 +599,24 @@ function AppearanceSection({
   const [newLookName, setNewLookName] = useState('')
   const [editingLook, setEditingLook] = useState<{ id: string; name: string } | null>(null)
   const [studioBackdrop, setStudioBackdrop] = useState<'cinema' | 'warm' | 'detail'>('cinema')
+  const lookNameInput = useRef<HTMLInputElement>(null)
+  const renameLookInput = useRef<HTMLInputElement>(null)
+  const lookRenameButtons = useRef(new Map<string, HTMLButtonElement>())
+  const lookPreviewButtons = useRef(new Map<string, HTMLButtonElement>())
+  const pendingLookFocus = useRef<{ profileId: string; kind: 'input' | 'rename' | 'preview'; lookId: string } | null>(null)
   const importInput = useRef<HTMLInputElement>(null)
   const looks = looksState.profileId === profileId ? looksState.looks : loadAppearanceLooks(localStorage, profileId).looks
+  useLayoutEffect(() => {
+    const request = pendingLookFocus.current
+    pendingLookFocus.current = null
+    if (!request || request.profileId !== profileId) return
+    const target = request.kind === 'input' ? renameLookInput.current
+      : request.kind === 'rename' ? lookRenameButtons.current.get(request.lookId)
+        : lookPreviewButtons.current.get(request.lookId)
+    const fallback = target ?? lookNameInput.current
+    fallback?.focus()
+    if (request.kind === 'input') renameLookInput.current?.select()
+  }, [editingLook?.id, looks, profileId])
   const looksError = looksState.profileId === profileId ? looksState.error : undefined
   const prefs: Prefs = { ...savedPrefs, ...draft }
   const applyDraftValue: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void = (key, value) => {
@@ -623,6 +639,7 @@ function AppearanceSection({
   const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
   useEffect(() => {
     setDraft(appearanceLookSettings(savedPrefs))
+    setEditingLook(null)
   }, [profileId])
   useLayoutEffect(() => {
     const current = { profileId, ...loadAppearanceLooks(localStorage, profileId) }
@@ -689,10 +706,29 @@ function AppearanceSection({
       toast(`Saved ${name} to My Looks`)
     }
   }
+  const startRenameLook = (look: AppearanceLook) => {
+    pendingLookFocus.current = { profileId, kind: 'input', lookId: look.id }
+    setEditingLook({ id: look.id, name: look.name })
+  }
+  const cancelRenameLook = (look: AppearanceLook) => {
+    pendingLookFocus.current = { profileId, kind: 'rename', lookId: look.id }
+    setEditingLook(null)
+  }
+  const deleteLook = (look: AppearanceLook) => {
+    const previous = latestLooks.current.looks
+    const index = previous.findIndex((item) => item.id === look.id)
+    const nextLook = previous[index + 1] ?? previous[index - 1]
+    if (commitLooks((current) => current.filter((item) => item.id !== look.id))) {
+      pendingLookFocus.current = { profileId, kind: 'preview', lookId: nextLook?.id ?? '' }
+      if (editingLook?.id === look.id) setEditingLook(null)
+      toast(`Deleted ${look.name}`)
+    }
+  }
   const renameLook = (look: AppearanceLook) => {
     const name = editingLook?.name.trim() ?? ''
     if (!name || name.length > 48) return
     if (commitLooks((current) => current.map((item) => item.id === look.id ? { ...item, name, updatedAt: Date.now() } : item))) {
+      pendingLookFocus.current = { profileId, kind: 'rename', lookId: look.id }
       setEditingLook(null)
       toast('Look name updated')
     }
@@ -901,7 +937,7 @@ function AppearanceSection({
       <Group title="My Looks">
         <Row title="Save this preview" hint="Looks save appearance settings for this profile. They do not include your library, sources, or other settings.">
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input className="input" aria-label="Name this look" maxLength={48} value={newLookName} onChange={(event) => setNewLookName(event.target.value)} placeholder="Name this look" />
+            <input ref={lookNameInput} className="input" aria-label="Name this look" maxLength={48} value={newLookName} onChange={(event) => setNewLookName(event.target.value)} placeholder="Name this look" />
             <button type="button" className="btn btn-primary btn-small" disabled={!newLookName.trim() || Boolean(looksError)} onClick={saveCurrentLook}>Save look</button>
           </div>
         </Row>
@@ -916,14 +952,27 @@ function AppearanceSection({
         {looks.map((look) => (
           <Row key={look.id} title={look.name} hint={`Saved ${new Date(look.updatedAt).toLocaleDateString()}`}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button type="button" className="btn btn-secondary btn-small" onClick={() => { setDraft(look.settings); toast(`Previewing ${look.name}`) }}>Preview</button>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => duplicateLook(look)}>Duplicate</button>
+              <button type="button" className="btn btn-secondary btn-small" aria-label={`Preview ${look.name}`}
+                ref={(button) => { if (button) lookPreviewButtons.current.set(look.id, button); else lookPreviewButtons.current.delete(look.id) }}
+                onClick={() => { setDraft(look.settings); toast(`Previewing ${look.name}`) }}>Preview</button>
+              <button type="button" className="btn btn-ghost btn-small" aria-label={`Duplicate ${look.name}`} onClick={() => duplicateLook(look)}>Duplicate</button>
               {editingLook?.id === look.id ? <>
-                <input className="input" aria-label={`Rename ${look.name}`} maxLength={48} value={editingLook.name} onChange={(event) => setEditingLook({ ...editingLook, name: event.target.value })} />
-                <button type="button" className="btn btn-secondary btn-small" disabled={!editingLook.name.trim()} onClick={() => renameLook(look)}>Save name</button>
-                <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingLook(null)}>Cancel</button>
-              </> : <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingLook({ id: look.id, name: look.name })}>Rename</button>}
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (commitLooks((current) => current.filter((item) => item.id !== look.id))) toast(`Deleted ${look.name}`) }}>Delete</button>
+                <input ref={renameLookInput} className="input" aria-label={`Rename ${look.name}`} maxLength={48}
+                  value={editingLook.name} onChange={(event) => setEditingLook({ ...editingLook, name: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || !['Enter', 'Escape'].includes(event.key)) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    if (event.key === 'Escape') cancelRenameLook(look)
+                    else renameLook(look)
+                  }}
+                />
+                <button type="button" className="btn btn-secondary btn-small" aria-label={`Save name for ${look.name}`} disabled={!editingLook.name.trim()} onClick={() => renameLook(look)}>Save name</button>
+                <button type="button" className="btn btn-ghost btn-small" aria-label={`Cancel renaming ${look.name}`} onClick={() => cancelRenameLook(look)}>Cancel</button>
+              </> : <button type="button" className="btn btn-ghost btn-small" aria-label={`Rename ${look.name}`}
+                ref={(button) => { if (button) lookRenameButtons.current.set(look.id, button); else lookRenameButtons.current.delete(look.id) }}
+                onClick={() => startRenameLook(look)}>Rename</button>}
+              <button type="button" className="btn btn-ghost btn-small" aria-label={`Delete ${look.name}`} onClick={() => deleteLook(look)}>Delete</button>
             </div>
           </Row>
         ))}

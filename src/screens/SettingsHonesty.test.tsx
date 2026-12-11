@@ -1565,6 +1565,47 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
   }, 20_000)
 
+  it('keeps keyboard focus attached to the exact saved look without applying or deleting another look', async () => {
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
+    const put = async (input: HTMLInputElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    const activate = async (label: string) => {
+      const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+      expect(button).not.toBeNull()
+      button.focus()
+      await act(async () => button.click())
+    }
+    const save = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Save look')!
+    const prefs = localStorage.getItem('kinora.prefs.v2')
+    for (const name of ['Night Cinema', 'Reading Room']) {
+      await put(nameInput, name)
+      await act(async () => save.click())
+    }
+    expect(document.querySelector('button[aria-label="Preview Night Cinema"]')).not.toBeNull()
+    expect(document.querySelector('button[aria-label="Preview Reading Room"]')).not.toBeNull()
+    await activate('Rename Night Cinema')
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Rename Night Cinema"]')!
+    expect(document.activeElement).toBe(field)
+    await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(document.activeElement).toBe(document.querySelector('button[aria-label="Rename Night Cinema"]'))
+    await activate('Rename Night Cinema')
+    const renamed = document.querySelector<HTMLInputElement>('input[aria-label="Rename Night Cinema"]')!
+    await put(renamed, 'Evening Cinema')
+    await act(async () => renamed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(document.activeElement).toBe(document.querySelector('button[aria-label="Rename Evening Cinema"]'))
+    await activate('Delete Evening Cinema')
+    expect(document.activeElement).toBe(document.querySelector('button[aria-label="Preview Reading Room"]'))
+    expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks.map(({ name }: { name: string }) => name)).toEqual(['Reading Room'])
+    await activate('Delete Reading Room')
+    expect(document.activeElement).toBe(nameInput)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(prefs)
+  }, 20_000)
+
   it('keeps a newly saved look when an earlier file import finishes', async () => {
     await renderSettingsLocalMediaFlow('/settings/appearance')
     const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
