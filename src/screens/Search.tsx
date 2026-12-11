@@ -1,3 +1,4 @@
+import { audioCatalogue } from '../lib/audioCatalogue'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
@@ -263,28 +264,27 @@ export function Search() {
   const isSafeSearchBlocked = store.isKidsMode && needle ? !isSearchQueryKidSafe(needle) : false
   const groups: Record<Group, Hit[]> = { channels: [], tv: [], films: [], series: [], episodes: [], audio: [], audiobooks: [], books: [], resources: [] }
   if (needle && !isSafeSearchBlocked) {
-    const musicTracks = [...new Map(store.mediaLibrary.audioQueue
-      .filter((track) => track.mediaType === 'music' && has(track.name, track.provider) && (!store.isKidsMode || isExternalItemKidSafe(track.name, null, track.provider)))
-      .map((track) => [track.id, track])).values()]
-    groups.audio = musicTracks.map((track) => ({
-      key: `music:${track.id}`,
-      to: `/music?play=${encodeURIComponent(track.id)}`,
-      thumb: <Art src={track.artworkUrl || ''} alt={track.name} contentId={`audio:${track.id}`} artworkType="album-artwork" fitMode="cover" fallbackIcon="music" />,
-      title: track.name,
-      sub: track.provider,
-      badge: <span className="res-provenance-pill">Queued Music</span>,
-    }))
-    const audiobookTracks = [...new Map(store.mediaLibrary.audioQueue
-      .filter((track) => track.mediaType === 'audiobook' && has(track.name, track.provider) && (!store.isKidsMode || isExternalItemKidSafe(track.name, null, track.provider)))
-      .map((track) => [track.id, track])).values()]
-    groups.audiobooks = audiobookTracks.map((track) => ({
-      key: `audiobook:${track.id}`,
-      to: `/audiobooks?play=${encodeURIComponent(track.id)}`,
-      thumb: <Art src={track.artworkUrl || ''} alt={track.name} contentId={`audio:${track.id}`} artworkType="audiobook-cover" fitMode="cover" fallbackIcon="book" />,
-      title: track.name,
-      sub: track.provider,
-      badge: <span className="res-provenance-pill">Queued Audiobook</span>,
-    }))
+    const matchedSavedAudioIds = new Set<string>()
+    const findAudio = (kind: 'music' | 'audiobook') => audioCatalogue(
+      store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, kind, store.isKidsMode,
+    ).filter(({ savedResource }) => scope !== 'library' || Boolean(savedResource))
+      .filter(({ savedResource, track }) => has(track.name, track.provider, savedResource?.description, ...(savedResource?.tags ?? [])))
+      .map(({ savedResource, track, routeId }) => {
+        if (savedResource) matchedSavedAudioIds.add(savedResource.id)
+        const page = kind === 'music' ? '/music' : '/audiobooks'
+        return {
+          key: `${kind}:${routeId}`,
+          to: `${page}?play=${encodeURIComponent(routeId)}`,
+          thumb: <Art src={track.artworkUrl || ''} alt={track.name} contentId={`audio:${track.id}`}
+            artworkType={kind === 'music' ? 'album-artwork' : 'audiobook-cover'} fitMode="cover"
+            fallbackIcon={kind === 'music' ? 'music' : 'book'} />,
+          title: track.name,
+          sub: track.provider,
+          badge: <span className="res-provenance-pill">{savedResource ? 'Saved Audio' : kind === 'music' ? 'Queued Music' : 'Queued Audiobook'}</span>,
+        }
+      })
+    groups.audio = findAudio('music')
+    groups.audiobooks = findAudio('audiobook')
 
     const savedBooks = loadBookshelf(profileId).filter((book) =>
       has(book.title, book.author, book.fileName) &&
@@ -303,7 +303,7 @@ export function Search() {
 
     const rawResources = filterKidSafeResources(store.mediaLibrary.allResources, store.isKidsMode)
     groups.resources = rawResources
-      .filter((r) => has(r.name, r.provider, r.category, r.subcategory, r.description, ...(r.tags ?? [])))
+      .filter((r) => !matchedSavedAudioIds.has(r.id) && has(r.name, r.provider, r.category, r.subcategory, r.description, ...(r.tags ?? [])))
       .map((r) => {
         let to = `/sources?tab=my-sources&select=${encodeURIComponent(r.id)}`
         if (r.category === 'radio') to = '/radio'

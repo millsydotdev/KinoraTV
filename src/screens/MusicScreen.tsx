@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
-import { isExternalItemKidSafe } from '../lib/kidsMode'
+import { audioCatalogue } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
 
 export function MusicScreen() {
@@ -15,7 +15,8 @@ export function MusicScreen() {
       return
     }
     if (openedTrackId.current === requestedTrackId) return
-    const track = store.mediaLibrary.audioQueue.find((item) => item.id === requestedTrackId && item.mediaType === 'music' && (!store.isKidsMode || isExternalItemKidSafe(item.name, null, item.provider)))
+    const track = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode)
+      .find((entry) => entry.routeId === requestedTrackId)?.track
     if (!track) return
     openedTrackId.current = requestedTrackId
     store.mediaLibrary.playAudio(track)
