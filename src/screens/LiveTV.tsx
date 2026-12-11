@@ -2552,6 +2552,8 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
   const pendingDvrRef = useRef(new Set<string>())
   const [pendingDvr, setPendingDvr] = useState<ReadonlySet<string>>(() => new Set())
   const [dvrError, setDvrError] = useState<{ identity: string; message: string } | null>(null)
+  const [scheduleReview, setScheduleReview] = useState<string | null>(null)
+  useEffect(() => setScheduleReview(null), [dvrIdentity])
   const dvrBusy = pendingDvr.has(dvrIdentity)
   const dvrActionError = dvrError?.identity === dvrIdentity ? dvrError.message : null
   const onNow = p.start <= now && now < p.stop
@@ -2598,6 +2600,30 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
       pendingDvrRef.current.delete(dvrIdentity)
       setPendingDvr(new Set(pendingDvrRef.current))
     }
+  }
+
+  const scheduleStart = Math.floor(p.start / 1000)
+  const scheduleEnd = Math.floor(p.stop / 1000)
+  const paddingStart = store.dvrConfig?.defaultPaddingStartMins ?? 0
+  const paddingEnd = store.dvrConfig?.defaultPaddingEndMins ?? 0
+  const overlaps = canRecord && !existingRec && !onNow && !ended
+    ? store.recordings.filter(rec =>
+      (rec.status === 'scheduled' || rec.status === 'recording') &&
+      rec.startTime - rec.paddingStartMins * 60 < scheduleEnd + paddingEnd * 60 &&
+      rec.endTime + rec.paddingEndMins * 60 > scheduleStart - paddingStart * 60,
+    )
+    : []
+  const showingScheduleReview = scheduleReview === dvrIdentity && overlaps.length > 0
+  const scheduleButtonRef = useRef<HTMLButtonElement>(null)
+  const scheduleReviewRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (showingScheduleReview) scheduleReviewRef.current?.focus({ preventScroll: true })
+  }, [showingScheduleReview])
+  const scheduleProgramme = () => {
+    if (!channel || !canRecord || existingRec || onNow || ended) return
+    void runDvrAction(() => store.scheduleRecording(channel.id, channel.name, p.title, scheduleStart, scheduleEnd, {
+      channelLogo: channel.logoUrl, programmeId: p.id, description: p.desc, paddingStart, paddingEnd,
+    }), `Scheduled recording for "${p.title}"`)
   }
 
   const rating = useMemo(() => {
@@ -2779,17 +2805,35 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             <Icon name="record" size={16} />Record Now
           </button>
         ) : (
-          <button type="button" className="btn btn-ghost" disabled={dvrBusy}
-            onClick={() => void runDvrAction(() => store.scheduleRecording(
-              channel.id,
-              channel.name,
-              p.title,
-              Math.floor(p.start / 1000),
-              Math.floor(p.stop / 1000),
-              { channelLogo: channel.logoUrl, programmeId: p.id, description: p.desc },
-            ), `Scheduled recording for "${p.title}"`)}>
-            <Icon name="record" size={16} />Schedule Recording
-          </button>
+          showingScheduleReview ? (
+            <section ref={scheduleReviewRef} tabIndex={-1} aria-label="Review recording overlap">
+              <strong>Recording times overlap</strong>
+              <p>Including recording padding, this overlaps with:</p>
+              <ul>
+                {overlaps.map(rec => (
+                  <li key={rec.id}>
+                    {rec.title} on {rec.channelName}{' '}
+                    ({clock((rec.startTime - rec.paddingStartMins * 60) * 1000, prefs.timeFormat)}–{clock((rec.endTime + rec.paddingEndMins * 60) * 1000, prefs.timeFormat)})
+                  </li>
+                ))}
+              </ul>
+              <p>Your provider’s simultaneous recording limit is unknown. Scheduling does not change your existing recordings.</p>
+              <button type="button" className="btn btn-ghost" disabled={dvrBusy} onClick={() => {
+                setScheduleReview(null)
+                requestAnimationFrame(() => scheduleButtonRef.current?.focus({ preventScroll: true }))
+              }}>
+                Back without scheduling
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={dvrBusy} onClick={scheduleProgramme}>
+                Schedule Anyway
+              </button>
+            </section>
+          ) : (
+            <button ref={scheduleButtonRef} type="button" className="btn btn-ghost" disabled={dvrBusy}
+              onClick={() => overlaps.length ? setScheduleReview(dvrIdentity) : scheduleProgramme()}>
+              <Icon name="record" size={16} />Schedule Recording
+            </button>
+          )
         ))}
         {!ended && channel && canRecord && !existingRule && globalRule && (
           <Link to="/recordings" className="btn btn-ghost">
