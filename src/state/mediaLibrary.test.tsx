@@ -44,6 +44,25 @@ let currentProfileId = 'default'
     expect(currentLib.currentAudio).toBeNull()
   })
 
+  it('starts a sequence, queues its remaining songs before other media, and avoids repeats from the existing queue', async () => {
+    const song = (id: string): AudioTrackState => ({
+      id, name: id, provider: 'Local', streamUrl: `kstream://localhost/local/${id}/stream`, mediaType: 'music',
+    })
+    const first = song('la_1')
+    const second = song('la_2')
+    const old = song('la_3')
+    await act(async () => { currentLib.addToQueue(old); currentLib.addToQueue(second) })
+    await act(async () => currentLib.playAudioSequence([first, second]))
+    expect(currentLib.currentAudio).toEqual(first)
+    expect(currentLib.audioQueue).toEqual([second, old])
+    await act(async () => currentLib.playNextInQueue())
+    expect(currentLib.currentAudio).toEqual(second)
+    expect(currentLib.audioQueue).toEqual([old])
+    await act(async () => currentLib.playAudioSequence([]))
+    expect(currentLib.currentAudio).toEqual(second)
+    expect(currentLib.audioQueue).toEqual([old])
+  })
+
   it('adds and removes a resource to/from personal library', async () => {
     const initialCount = currentLib.mySources.length
     const target = currentLib.allResources.find((r) => !currentLib.isInPersonalLibrary(r.id))!

@@ -238,6 +238,15 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   const radioPlaybackConfirmed = Boolean(isAudioPlaying && heardStation?.profileId === profileId &&
     heardStation.station.id === activeAudio?.id && heardStation.station.streamUrl === activeAudio?.streamUrl)
 
+  const playAudioSequence = useCallback((sequence: readonly AudioTrackState[]) => {
+    const [first, ...remaining] = sequence
+    if (!first) return
+    // Put the selected album first without discarding unrelated upcoming media.
+    const sequenceIds = new Set(sequence.map((track) => track.id))
+    updateAudioQueue((queue) => [...remaining, ...queue.filter((track) => !sequenceIds.has(track.id))])
+    playAudio(first)
+  }, [playAudio, updateAudioQueue])
+
   const playNextInQueue = useCallback(() => {
     updateAudioQueue((prev) => {
       if (prev.length === 0) return prev
@@ -726,6 +735,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     reportRadioPlayback,
     sleepTimerRemaining,
     playAudio,
+    playAudioSequence,
     stopAudio,
     toggleAudioPlay,
     toggleResourcePlayback,

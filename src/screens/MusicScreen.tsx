@@ -122,6 +122,10 @@ function LocalMusicBrowser({ tracks }: { tracks: readonly LocalMusicTrack[] }) {
         {album && artist ? 'Back to artist' : `Back to ${modeLabels[mode].toLowerCase()}`}
       </button>
       <h3 ref={resultHeading} tabIndex={-1}>{album?.name ?? artist?.name}</h3>
+      {album && <button type="button" className="btn btn-secondary btn-small"
+        onClick={() => mediaLibrary.playAudioSequence(orderAlbumTracks(album.tracks).map(localMusicTrack))}>
+        <Icon name="play" size={15} /> Play album
+      </button>}
       {artist && !album && artistAlbums.length > 0 && <button type="button" className="btn btn-secondary btn-small"
         onClick={() => { setAllArtistTracks(!allArtistTracks); resetList(); filterInput.current?.focus() }}>
         {allArtistTracks ? 'Show artist albums' : 'Show all artist tracks'}
