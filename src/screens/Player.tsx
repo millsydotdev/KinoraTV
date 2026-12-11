@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSS
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { channelRef, episodeCode, findNextEpisodeFromRef, resolve } from '../data/refs'
+import { channelRef, episodeCode, findNextEpisodeFromRef, resolve, type Resolved } from '../data/refs'
 import { describeSavedVideo } from '../lib/downloadPlayback'
 import { useSavedVideo } from '../state/useSavedVideo'
 import { Icon, type IconName } from '../components/Icon'
@@ -177,6 +177,7 @@ export function Player() {
     : xtreamSources.find((source) => source.id === providerId && source.enabled === false)
 
   if (disabledProvider) return <DisabledProviderPlayback sourceName={disabledProvider.name} itemRef={ref} />
+  if (ref.startsWith('recording:')) return <RecordingPlayer refId={ref} />
   return ref.startsWith('download:') ? <SavedVideoPlayer refId={ref} /> : <PlayerScreen />
 }
 
@@ -228,14 +229,86 @@ function SavedVideoPlayer({ refId }: { refId: string }) {
   )
 }
 
-function PlayerScreen({ savedVideoItem }: { savedVideoItem?: ReturnType<typeof describeSavedVideo> }) {
+type RecordingVideoItem = Extract<Resolved, { kind: 'recording' }>
+
+function RecordingPlayer({ refId }: { refId: string }) {
+  const { recordings, dvrAvailability, refreshDvrState } = useStore()
+  const { activeStream, stopPlayback } = useUniversalPlayback()
+  const refreshInFlight = useRef(false)
+  const recording = recordings.find((entry) => entry.id === refId.slice('recording:'.length))
+  const hasSavedMedia = Boolean(recording?.filePath && Number.isFinite(recording.durationSecs) && recording.durationSecs > 0 &&
+    (recording.status === 'completed' || recording.status === 'recording' || recording.status === 'failed'))
+  const ready = dvrAvailability === 'available' && hasSavedMedia
+  const activeRef = activeStream?.ref
+  const keepCurrentWhileChecking = dvrAvailability === 'checking' && hasSavedMedia && activeRef === refId
+  useEffect(() => {
+    // A stale recording route must not keep a superseded recording playing in its place,
+    // but it has no right to stop an unrelated live/video/audio session.
+    if (!ready && !keepCurrentWhileChecking && activeRef?.startsWith('recording:')) stopPlayback()
+  }, [activeRef, keepCurrentWhileChecking, ready, stopPlayback])
+
+  if (ready && recording) {
+    const media: RecordingVideoItem = {
+      kind: 'recording',
+      ref: refId,
+      title: recording.title,
+      meta: `${recording.channelName} · Recorded broadcast`,
+      art: '',
+      focus: 50,
+      href: '/recordings',
+      play: `/watch/${encodeURIComponent(refId)}`,
+      streamUrl: `kstream://localhost/dvr/${encodeURIComponent(recording.id)}/playlist.m3u8`,
+      item: { id: recording.id, title: recording.title, channelName: recording.channelName, durationSecs: recording.durationSecs },
+    }
+    return <PlayerScreen key={refId} recordingVideoItem={media} />
+  }
+
+  const checking = dvrAvailability === 'checking'
+  const unavailable = dvrAvailability === 'unavailable'
+  const waitingForMedia = recording?.status === 'recording'
+  const refresh = async () => {
+    if (refreshInFlight.current) return
+    refreshInFlight.current = true
+    try {
+      await refreshDvrState()
+    } finally {
+      refreshInFlight.current = false
+    }
+  }
+
+  return (
+    <div className="page">
+      <StateBlock icon={checking ? 'clock' : 'warning'}
+        title={checking ? 'Checking recording…' : unavailable ? 'Could not read your recordings' :
+          !recording ? 'Recording not found' : waitingForMedia ? 'No saved recording media yet' : 'No saved recording media'}
+        action={<>
+          <Link to="/recordings" className="btn btn-secondary">Back to Recordings</Link>
+          {(unavailable || (!checking && waitingForMedia)) && (
+            <button type="button" className="btn btn-primary" onClick={() => void refresh()}>
+              {unavailable ? 'Retry DVR check' : 'Refresh recordings'}
+            </button>
+          )}
+        </>}
+      >
+        {checking ? 'Looking for the saved recording in your DVR.' : unavailable ? 'The DVR could not be read. Retry the check without changing your recordings.' :
+          !recording ? 'This recording is no longer in your DVR library.' : waitingForMedia ? 'Playback becomes available after the first segment is saved.' :
+            'This recording does not have a playable saved portion.'}
+      </StateBlock>
+    </div>
+  )
+}
+
+function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
+  savedVideoItem?: ReturnType<typeof describeSavedVideo>
+  recordingVideoItem?: RecordingVideoItem
+}) {
   const { ref = '' } = useParams()
   const navigate = useNavigate()
   const store = useStore()
   const toast = useToast()
   const now = useNow()
   const { prefs, library } = store
-  const item = savedVideoItem ?? resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
+  const item = savedVideoItem ?? recordingVideoItem ?? resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
   const shell = useRef<HTMLDivElement>(null)
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(80)

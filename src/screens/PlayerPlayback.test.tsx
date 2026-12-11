@@ -746,6 +746,98 @@ describe('direct media playback', () => {
   })
 })
 
+describe('direct DVR recording recovery', () => {
+  const route = `/watch/${encodeURIComponent('recording:seek-test')}`
+  const activeRecording = () => (window as unknown as {
+    __kinoraPlayback?: { activeStream?: { ref: string; title: string; duration: number; streamUrl: string } | null }
+  }).__kinoraPlayback?.activeStream
+  const playlist = 'kstream://localhost/dvr/seek-test/playlist.m3u8'
+
+  it('waits for DVR authority, then uses the exact recording title and measured duration, not a decoy', async () => {
+    let resolveRecordings!: (items: Recording[]) => void
+    native.dvrGetRecordings.mockReturnValue(new Promise<Recording[]>((resolve) => { resolveRecordings = resolve }))
+    await mount(route, [])
+    expect(text()).toContain('Checking recording')
+    expect(activeRecording()).toBeNull()
+    expect(FakeHls.instances).toHaveLength(0)
+    await act(async () => resolveRecordings([
+      { ...recording, id: 'dvr-decoy', title: 'Decoy' },
+      { ...recording, title: 'Verified saved broadcast', durationSecs: 70 },
+    ]))
+    await settle()
+    expect(activeRecording()).toMatchObject({
+      ref: 'recording:seek-test', title: 'Verified saved broadcast', duration: 70, streamUrl: playlist,
+    })
+    expect(latest().source).toBe(playlist)
+  })
+
+  it('blocks a stale ID even when a different viable recording exists', async () => {
+    native.dvrGetRecordings.mockResolvedValue([{ ...recording, id: 'another-id' }])
+    await mount(route, [])
+    expect(text()).toContain('Recording not found')
+    expect(host.querySelector('a[href="/recordings"]')).not.toBeNull()
+    expect(activeRecording()).toBeNull()
+    expect(FakeHls.instances).toHaveLength(0)
+  })
+
+  it('does not treat a scheduled duration or an empty failed capture as saved footage', async () => {
+    native.dvrGetRecordings.mockResolvedValue([
+      { ...recording, status: 'scheduled' },
+      { ...recording, id: 'failed-empty', status: 'failed', filePath: null, durationSecs: 0, fileSizeBytes: 0 },
+    ])
+    await mount(route, [])
+    expect(text()).toContain('No saved recording media')
+    expect(activeRecording()).toBeNull()
+    await act(async () => { go(`/watch/${encodeURIComponent('recording:failed-empty')}`) })
+    await settle()
+    expect(text()).toContain('No saved recording media')
+    expect(activeRecording()).toBeNull()
+    expect(FakeHls.instances).toHaveLength(0)
+  })
+
+  it('does not carry an earlier recording session into a different missing route', async () => {
+    native.dvrGetRecordings.mockResolvedValue([recording])
+    await mount(route, [])
+    expect(activeRecording()?.ref).toBe('recording:seek-test')
+    const opened = FakeHls.instances.length
+    await act(async () => { go(`/watch/${encodeURIComponent('recording:stale-id')}`) })
+    await settle()
+    expect(text()).toContain('Recording not found')
+    expect(activeRecording()).toBeNull()
+    expect(FakeHls.instances).toHaveLength(opened)
+  })
+
+  it('holds a capture until its first saved segment and permits exact active playback after refresh', async () => {
+    native.dvrGetRecordings
+      .mockResolvedValueOnce([{ ...recording, status: 'recording', durationSecs: 0, filePath: null, fileSizeBytes: 0 }])
+      .mockResolvedValue([{ ...recording, status: 'recording', durationSecs: 12 }])
+    await mount(route, [])
+    expect(text()).toContain('No saved recording media yet')
+    expect(activeRecording()).toBeNull()
+    expect(FakeHls.instances).toHaveLength(0)
+    const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Refresh recordings')!
+    await click(refresh)
+    await settle()
+    expect(activeRecording()).toMatchObject({ ref: 'recording:seek-test', duration: 12, streamUrl: playlist })
+    expect(latest().source).toBe(playlist)
+  })
+
+  it('treats a DVR read outage as retryable and plays the exact saved portion after recovery', async () => {
+    native.dvrGetRecordings.mockRejectedValueOnce(new Error('Fixture temporary DVR outage'))
+      .mockResolvedValue([{ ...recording, title: 'Saved portion', status: 'failed', durationSecs: 25 }])
+    await mount(route, [])
+    expect(text()).toContain('Could not read your recordings')
+    expect(text()).not.toContain('Recording not found')
+    expect(activeRecording()).toBeNull()
+    expect(FakeHls.instances).toHaveLength(0)
+    const retry = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Retry DVR check')!
+    await click(retry)
+    await settle()
+    expect(activeRecording()).toMatchObject({ ref: 'recording:seek-test', title: 'Saved portion', duration: 25, streamUrl: playlist })
+    expect(latest().source).toBe(playlist)
+  })
+})
+
 describe('VOD seekability', () => {
   it('previews elapsed time using only the slider rail without seeking or faking a frame', async () => {
     native.dvrGetRecordings.mockResolvedValue([recording])
