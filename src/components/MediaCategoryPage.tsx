@@ -1,3 +1,4 @@
+import { RadioStationSchedule } from './RadioStationSchedule'
 import { useId, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageHeader } from './PageHeader'
@@ -375,6 +376,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
         <ResourceDetailModal
           key={visibleDetail.id}
           resource={visibleDetail}
+          radioSchedule={visibleDetail.category === 'radio' ? <RadioStationSchedule resourceId={visibleDetail.id} /> : undefined}
           inLibrary={store.mediaLibrary.isInPersonalLibrary(visibleDetail.id)}
           isFavourite={store.mediaLibrary.isResourceFavourite(visibleDetail.id)}
           userNotes={store.mediaLibrary.getResourceNotes(visibleDetail.id)}

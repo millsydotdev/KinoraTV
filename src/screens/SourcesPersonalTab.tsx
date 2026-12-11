@@ -1,3 +1,4 @@
+import { RadioStationSchedule } from '../components/RadioStationSchedule'
 import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '../components/Icon'
@@ -263,6 +264,7 @@ export function SourcesPersonalTab({
       {detailResource && (
         <ResourceDetailModal
           resource={detailResource}
+          radioSchedule={detailResource.category === 'radio' ? <RadioStationSchedule resourceId={detailResource.id} editable /> : undefined}
           inLibrary={true}
           isFavourite={store.mediaLibrary.isResourceFavourite(detailResource.id)}
           userNotes={store.mediaLibrary.getResourceNotes(detailResource.id)}

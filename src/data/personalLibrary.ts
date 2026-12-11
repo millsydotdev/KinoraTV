@@ -68,6 +68,7 @@ export interface PersonalResourceItem {
   tags?: string[]
   customResource?: MediaResource
   enabled?: boolean
+  radioScheduleUrl?: string // Opt-in public schedule for this exact saved direct Radio source.
   lastChecked?: number
   checkStatus?: 'online' | 'offline' | 'degraded' | 'unchecked'
 }

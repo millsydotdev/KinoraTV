@@ -11,6 +11,7 @@ import {
 
 import { localMusicFavouriteIds, localMusicFavouriteRef, localMusicFavouriteTrackId } from '../lib/localMusicFavourites'
 import { isSportsPublisherFeed, publisherFeedUrl } from '../lib/publisherFeeds'
+import { canBindRadioSchedule, radioScheduleEndpoint } from '../lib/radioSchedule'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
 
@@ -635,6 +636,36 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     return item ? item.enabled !== false : true
   }, [libraryState.items])
 
+  const setRadioScheduleBinding = useCallback((resourceId: string, address: string | null): 'saved' | 'duplicate' | 'failed' => {
+    if (committedLibrary.current.profileId !== profileId) return 'failed'
+    const current = committedLibrary.current.value
+    const item = current.items[resourceId]
+    const resource = current.customResources[resourceId] ?? item?.customResource
+    if (!item?.customResource || item.enabled === false || resource?.id !== resourceId || !canBindRadioSchedule(resource)) return 'failed'
+    const endpoint = address === null ? undefined : radioScheduleEndpoint(address)
+    if (endpoint === null) return 'failed'
+    if (endpoint && Object.values(current.items).some(other => other.resourceId !== resourceId &&
+      radioScheduleEndpoint(other.radioScheduleUrl) === endpoint)) return 'duplicate'
+    if (endpoint === item.radioScheduleUrl) return 'saved'
+    const now = Date.now()
+    const merge = (state: PersonalMediaLibraryState): PersonalMediaLibraryState => {
+      const target = state.items[resourceId]
+      const source = state.customResources[resourceId] ?? target?.customResource
+      if (!target?.customResource || target.enabled === false || source?.playbackUrl !== resource.playbackUrl ||
+          source?.url !== resource.url || !canBindRadioSchedule(source)) return state
+      return { ...state, items: { ...state.items, [resourceId]: { ...target, radioScheduleUrl: endpoint } }, lastUpdated: now }
+    }
+    const next = merge(current)
+    try {
+      localStorage.setItem(getPersonalLibraryStorageKey(profileId), JSON.stringify(next))
+    } catch {
+      return 'failed'
+    }
+    committedLibrary.current = { profileId, value: next }
+    setLibraryState(merge)
+    return 'saved'
+  }, [profileId, setLibraryState])
+
   const updateSourceConfig = useCallback((resourceId: string, updates: Partial<MediaResource>, notes?: string) => {
     if (committedLibrary.current.profileId !== profileId) return false
     const current = committedLibrary.current.value
@@ -685,10 +716,16 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       const item = prev.items[resourceId]
       const nextItems = { ...prev.items }
       if (item) {
+        const edited = custom ? nextCustom[resourceId] : item.customResource
+        const previous = custom ?? item.customResource
+        const invalidatesSchedule = item.radioScheduleUrl !== undefined && (
+          !canBindRadioSchedule(edited) || edited?.playbackUrl !== previous?.playbackUrl || edited?.url !== previous?.url
+        )
         nextItems[resourceId] = {
           ...item,
           notes: notes !== undefined ? notes : item.notes,
-          customResource: custom ? { ...custom, ...updates } : item.customResource,
+          customResource: edited,
+          ...(invalidatesSchedule ? { radioScheduleUrl: undefined } : {}),
         }
       }
 
@@ -872,6 +909,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     toggleSourceEnabled,
     isSourceEnabled,
     updateSourceConfig,
+    setRadioScheduleBinding,
     addCustomResource,
     saveSportsPublisherFeed,
     verifyResourceNow,

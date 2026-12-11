@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
@@ -14,6 +14,7 @@ import './ResourceDetailModal.css'
 
 interface ResourceDetailModalProps {
   resource: MediaResource | null
+  radioSchedule?: ReactNode
   inLibrary: boolean
   isFavourite: boolean
   userNotes: string
@@ -39,6 +40,7 @@ interface ResourceDetailModalProps {
 
 export function ResourceDetailModal({
   resource,
+  radioSchedule,
   inLibrary,
   isFavourite,
   userNotes,
@@ -367,6 +369,8 @@ export function ResourceDetailModal({
             </>
           )}
         </div>
+
+        {radioSchedule}
 
         {/* Personal Notes */}
         <div className="res-detail-section">
