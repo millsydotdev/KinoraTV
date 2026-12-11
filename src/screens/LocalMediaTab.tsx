@@ -68,6 +68,10 @@ export function LocalMediaTab() {
   const [adding, setAdding] = useState(false)
   const [pickerPending, setPickerPending] = useState(false)
   const [pickerNotice, setPickerNotice] = useState('')
+  const musicCounts = new Map<string, number>()
+  for (const song of catalogue.music ?? []) {
+    musicCounts.set(song.libraryId, (musicCounts.get(song.libraryId) ?? 0) + 1)
+  }
   const [activeMediaFilter, setActiveMediaFilter] = useState<'all' | 'movies' | 'tv'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedSeriesId, setExpandedSeriesId] = useState<string | null>(null)
@@ -348,11 +352,18 @@ export function LocalMediaTab() {
                   <code className="lib-path" title={lib.folders.join(', ')}>
                     {lib.folders[0] || 'No path configured'}
                   </code>
-                  {lib.mediaType === 'music' && <p className="muted">WAV tracks open in Music. Rescan after adding new files.</p>}
+                  {lib.mediaType === 'music' && (
+                    <p className="muted">{musicCounts.get(lib.id) ?? 0} WAV tracks indexed. Rescan after adding new files.</p>
+                  )}
                   {lib.mediaType === 'music' && lastScanResult?.libraryId === lib.id && lastScanResult.errors.length > 0 &&
                     <p role="alert">Music scan incomplete. Previously indexed tracks were kept.</p>}
 
                   <div className="lib-card-actions">
+                    {lib.mediaType === 'music' && !store.isKidsMode && (musicCounts.get(lib.id) ?? 0) > 0 && (
+                      <Link className="btn btn-secondary btn-sm" to={`/music?folder=${encodeURIComponent(lib.id)}`}>
+                        <Icon name="music" size={14} /> Open Music
+                      </Link>
+                    )}
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
@@ -390,7 +401,7 @@ export function LocalMediaTab() {
                 className={`chip ${activeMediaFilter === 'all' ? 'is-active' : ''}`}
                 onClick={() => setActiveMediaFilter('all')}
               >
-                All Media ({catalogue.movies.length + catalogue.series.length})
+                All Video Titles ({catalogue.movies.length + catalogue.series.length})
               </button>
               <button
                 type="button"

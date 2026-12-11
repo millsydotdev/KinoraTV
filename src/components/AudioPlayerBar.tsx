@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { isKstreamUrl, isTauri, openStream, closeStream } from '../lib/native'
+import { isTauri, kstreamOrigin, openStream, closeStream } from '../lib/native'
 import { attachHlsMedia } from '../lib/playback'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useOptionalUIState } from '../state/uiState'
@@ -477,7 +477,9 @@ export function AudioPlayerBar({
         let src = currentTrack.streamUrl
         let isHls = /\.m3u8(\?|$)/i.test(src)
 
-        if (isTauri() && !isKstreamUrl(src) && !src.startsWith('blob:')) {
+        const localTrack = currentTrack.mediaType === 'music' && /^la_[A-Za-z0-9]{1,32}$/.test(currentTrack.id)
+          && src === `${kstreamOrigin()}/local/${currentTrack.id}/stream`
+        if (isTauri() && !localTrack && !src.startsWith('kstream://') && !src.startsWith('blob:')) {
           const opened = await openStream(src)
           if (!active) {
             if (opened && opened.session > 0) closeStream(opened.session).catch(() => {})

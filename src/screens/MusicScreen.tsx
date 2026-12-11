@@ -10,14 +10,16 @@ import './LocalMusic.css'
 
 export function MusicScreen() {
   const store = useStore()
-  const { catalogue } = useLocalMedia()
+  const { catalogue, libraries } = useLocalMedia()
   const [localFilter, setLocalFilter] = useState('')
   const [localLimit, setLocalLimit] = useState(50)
   const filterId = useId()
-  const tracks = store.isKidsMode ? [] : catalogue.music ?? []
+  const [searchParams, setSearchParams] = useSearchParams()
+  const folderId = searchParams.get('folder')
+  const folder = folderId ? libraries.find((entry) => entry.id === folderId && entry.mediaType === 'music') : null
+  const tracks = store.isKidsMode ? [] : (catalogue.music ?? []).filter((track) => !folderId || track.libraryId === folderId)
   const needle = localFilter.trim().toLowerCase()
   const filteredLocal = tracks.filter((track) => [track.title, track.artist, track.album].some((value) => value?.toLowerCase().includes(needle)))
-  const [searchParams, setSearchParams] = useSearchParams()
   const openedTrackId = useRef<string | null>(null)
   const requestedTrackId = searchParams.get('play')
   useEffect(() => {
@@ -60,6 +62,7 @@ export function MusicScreen() {
             <Icon name="folder" size={16} /> Connect Music Folder
           </Link>
         </div>
+        {folderId && <p>{folder ? `From ${folder.name}` : 'This music folder is not connected.'} <Link to="/music">Show all local music</Link></p>}
         {tracks.length > 0 ? (
           <>
             <label htmlFor={filterId}>Filter local tracks</label>
@@ -90,7 +93,7 @@ export function MusicScreen() {
               Show more tracks ({filteredLocal.length - localLimit} remaining)
             </button>}
           </>
-        ) : <p>No local WAV tracks indexed yet. Connect a music folder to get started.</p>}
+        ) : <p>{folderId ? 'No local WAV tracks indexed in this folder.' : 'No local WAV tracks indexed yet. Connect a music folder to get started.'}</p>}
       </section>
     )}
     </>
