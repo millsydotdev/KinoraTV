@@ -450,6 +450,16 @@
 }
 
 @media (max-width: 760px) {
+  /* Use the full-width bar as the queue's containing block, not the small trigger. */
+  .audio-player-bar:has(.audio-queue-drawer) {
+    contain: layout;
+  }
+  .audio-queue-drawer {
+    position: fixed;
+    right: calc(12px + var(--safe-right, 0px));
+    max-width: calc(100% - 24px - var(--safe-left, 0px) - var(--safe-right, 0px));
+    max-height: min(380px, calc(100dvh - var(--audio-bar-height, 0px) - var(--safe-top, 0px) - 24px));
+  }
   .audio-player-container {
     padding: 8px 14px;
     gap: 8px;
