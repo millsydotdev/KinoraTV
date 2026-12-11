@@ -222,6 +222,64 @@ describe('Player DVR actions', () => {
   })
 })
 
+describe('OS Media Session video transport', () => {
+  it('makes Play and Pause explicit and idempotent against the current media element', async () => {
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const original = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    Object.defineProperty(navigator, 'mediaSession', {
+      configurable: true,
+      value: {
+        setActionHandler: (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+          if (handler) handlers.set(action, handler)
+          else handlers.delete(action)
+        },
+      },
+    })
+    try {
+      await mount(watch(one.id))
+      await act(async () => { latest().emit('hlsManifestParsed') })
+      await media('playing')
+
+      let paused = false
+      const el = video()
+      Object.defineProperty(el, 'paused', { configurable: true, get: () => paused })
+      const play = vi.mocked(el.play)
+      const pause = vi.mocked(el.pause)
+      play.mockClear()
+      pause.mockClear()
+      play.mockImplementation(() => {
+        paused = false
+        return Promise.resolve()
+      })
+      pause.mockImplementation(() => { paused = true })
+      const run = (action: 'play' | 'pause') => act(async () => {
+        const handler = handlers.get(action)
+        expect(handler).toBeDefined()
+        handler?.({ action })
+      })
+
+      await run('play')
+      expect(pause).not.toHaveBeenCalled()
+      expect(play).not.toHaveBeenCalled()
+
+      await run('pause')
+      expect(paused).toBe(true)
+      await run('pause')
+      expect(pause).toHaveBeenCalledTimes(1)
+      expect(play).not.toHaveBeenCalled()
+
+      await run('play')
+      expect(paused).toBe(false)
+      await run('play')
+      expect(play).toHaveBeenCalledTimes(1)
+      expect(pause).toHaveBeenCalledTimes(1)
+    } finally {
+      if (original) Object.defineProperty(navigator, 'mediaSession', original)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+})
+
 describe('starting playback', () => {
   it('hands the channel’s address to Rust and only the opaque address to hls.js, with workers off', async () => {
     await mount(watch(one.id))

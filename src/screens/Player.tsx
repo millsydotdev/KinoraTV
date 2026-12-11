@@ -1243,10 +1243,12 @@ export function Player() {
   useEffect(() => {
     const unbind = registerMediaSessionHandlers({
       onPlay: () => {
-        if (playback.ready) playback.togglePlay()
+        // Hardware Play and Pause are separate intents, not toggle commands. Read the
+        // element at dispatch time so repeated actions cannot invert the intended state.
+        if (playback.ready && videoRef.current?.paused === true) playback.togglePlay()
       },
       onPause: () => {
-        if (playback.ready) playback.togglePlay()
+        if (playback.ready && videoRef.current?.paused === false) playback.togglePlay()
       },
       onSeekForward: (delta) => {
         seek(pos + delta)
