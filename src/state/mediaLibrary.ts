@@ -36,6 +36,12 @@ export interface AudioTrackState {
   lyrics?: string
 }
 
+export interface QueuedMusicReplay {
+  profileId: string
+  trackId: string
+  streamUrl: string
+}
+
 function getQueueStorageKey(profileId: string): string {
   return profileId === 'default' ? 'kinora.audio_queue.v1' : `kinora.audio_queue.v1.${profileId}`
 }
@@ -119,6 +125,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [profileId])
   const [audioShuffle, setAudioShuffle] = useState(false)
   const [audioRepeatMode, setAudioRepeatMode] = useState<'off' | 'all' | 'one'>('off')
+  const [queuedMusicReplay, setQueuedMusicReplay] = useState<QueuedMusicReplay | null>(null)
   const [recentlyPlayedState, setRecentlyPlayedState] = useState(() => ({ profileId, tracks: loadRecentStations(profileId) }))
   const recentlyPlayedStations = recentlyPlayedState.profileId === profileId ? recentlyPlayedState.tracks : loadRecentStations(profileId)
   const updateRecentlyPlayedStations = useCallback((update: (tracks: AudioTrackState[]) => AudioTrackState[]) => {
@@ -138,6 +145,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   useEffect(() => {
     setAudioQueueState({ profileId, tracks: loadAudioQueue(profileId) })
+    setQueuedMusicReplay(null)
     setRecentlyPlayedState({ profileId, tracks: loadRecentStations(profileId) })
     setCurrentAudio(null)
     setHeardStation(null)
@@ -164,6 +172,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [recentlyPlayedState, profileId])
 
   const stopAudio = useCallback(() => {
+    setQueuedMusicReplay(null)
     setIsAudioPlaying(false)
     setHeardStation(null)
     setCurrentAudio(null)
@@ -208,7 +217,8 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setCurrentAudio((prev) => (prev ? { ...prev, lyrics } : null))
   }, [])
 
-  const playAudio = useCallback((track: AudioTrackState) => {
+  const selectAudio = useCallback((track: AudioTrackState, queuedReplay = false) => {
+    setQueuedMusicReplay(queuedReplay ? { profileId, trackId: track.id, streamUrl: track.streamUrl } : null)
     setCurrentAudio((prev) => {
       if (prev && prev.id !== track.id) {
         setAudioHistory((hist) => [prev, ...hist.filter((h) => h.id !== prev.id)].slice(0, 25))
@@ -218,7 +228,9 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setHeardStation((previous) => previous?.station.id === track.id && previous.station.streamUrl === track.streamUrl ? previous : null)
     setIsAudioPlaying(true)
     setAudioError(null)
-  }, [])
+  }, [profileId])
+
+  const playAudio = useCallback((track: AudioTrackState) => selectAudio(track), [selectAudio])
 
   // Promote the selected object, not every queued entry with the same ID.
   const promoteQueuedAudio = useCallback((track: AudioTrackState) => {
@@ -268,17 +280,21 @@ export function usePersonalMediaLibrary(profileId = 'default') {
         if (audioRepeatMode === 'all' && activeAudio) {
           rest.push(activeAudio)
         }
-        playAudio(nextTrack)
+        // Identical source identity is not the same as this selected queue occurrence.
+        const sameMusicSource = activeAudio?.mediaType === 'music' && nextTrack.mediaType === 'music' &&
+          activeAudio.id === nextTrack.id && activeAudio.streamUrl === nextTrack.streamUrl
+        selectAudio(nextTrack, sameMusicSource)
       }
       return rest
     })
-  }, [audioShuffle, audioRepeatMode, activeAudio, playAudio, updateAudioQueue])
+  }, [audioShuffle, audioRepeatMode, activeAudio, selectAudio, updateAudioQueue])
 
   const playPreviousTrack = useCallback(() => {
     setAudioHistory((hist) => {
       if (hist.length === 0) return hist
       const [prevTrack, ...rest] = hist
       if (prevTrack) {
+        setQueuedMusicReplay(null)
         setCurrentAudio((cur) => {
           if (cur && cur.id !== prevTrack.id) {
             updateAudioQueue((q) => [cur, ...q.filter((item) => item.id !== cur.id)])
@@ -741,6 +757,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     audioHistory,
     audioShuffle,
     audioRepeatMode,
+    queuedMusicReplay: queuedMusicReplay?.profileId === profileId ? queuedMusicReplay : null,
     recentlyPlayedStations,
     radioPlaybackConfirmed,
     radioAnalyser: radioPlaybackConfirmed ? heardStation?.analyser ?? null : null,

@@ -63,6 +63,29 @@ let currentProfileId = 'default'
     expect(currentLib.audioQueue).toEqual([old])
   })
 
+  it('signals only an actual same-source Music queue selection and leaves repeat policy intact', async () => {
+    const first: AudioTrackState = {
+      id: 'track-one', name: 'First', provider: 'Local', streamUrl: 'https://music.example/one.ogg', mediaType: 'music',
+    }
+    const duplicate = { ...first, name: 'Same source, separate queued occurrence' }
+    const other = { ...first, streamUrl: 'https://music.example/two.ogg' }
+    await act(async () => {
+      currentLib.playAudio(first)
+      currentLib.addToQueue(duplicate)
+      currentLib.addToQueue(other)
+      currentLib.cycleAudioRepeatMode()
+    })
+    expect(currentLib.audioRepeatMode).toBe('all')
+    await act(async () => { currentLib.playNextInQueue() })
+    expect(currentLib.currentAudio).toBe(duplicate)
+    expect(currentLib.queuedMusicReplay).toEqual({ profileId: 'default', trackId: first.id, streamUrl: first.streamUrl })
+    expect(currentLib.audioQueue).toEqual([other, first])
+    await act(async () => { currentLib.playNextInQueue() })
+    expect(currentLib.currentAudio).toBe(other)
+    expect(currentLib.queuedMusicReplay).toBeNull()
+    expect(currentLib.audioQueue).toEqual([first, duplicate])
+  })
+
   it('adds and removes a resource to/from personal library', async () => {
     const initialCount = currentLib.mySources.length
     const target = currentLib.allResources.find((r) => !currentLib.isInPersonalLibrary(r.id))!

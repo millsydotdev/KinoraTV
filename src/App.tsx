@@ -979,6 +979,7 @@ function Shell() {
           canPlayPrevious={mediaLibrary.audioHistory.length > 0}
           onPlayPrevious={mediaLibrary.playPreviousTrack}
           onPlayNext={mediaLibrary.playNextInQueue}
+          queuedMusicReplay={mediaLibrary.queuedMusicReplay}
           shuffle={mediaLibrary.audioShuffle}
           onToggleShuffle={mediaLibrary.toggleAudioShuffle}
           repeatMode={mediaLibrary.audioRepeatMode}

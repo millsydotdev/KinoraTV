@@ -7,7 +7,7 @@ import * as playback from '../lib/playback'
 import * as dashAudio from '../lib/dashAudio'
 import { StoreProvider } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
-import type { AudioTrackState } from '../state/mediaLibrary'
+import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { deleteCustomArtwork, saveCustomArtwork } from '../state/customArtwork'
 
 const native = vi.hoisted(() => ({
@@ -224,6 +224,42 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(transport()?.getAttribute('aria-label')).toBe('Play')
     await emit('error')
     expect(status()?.textContent).toBe('Unavailable')
+  })
+
+  it('restarts an explicitly selected duplicate Music occurrence using only its attached decoder', async () => {
+    const track: AudioTrackState = { ...sampleTrack, id: 'repeated-music', mediaType: 'music' }
+    const replay: QueuedMusicReplay = { profileId: 'default', trackId: track.id, streamUrl: track.streamUrl }
+    const render = (request: QueuedMusicReplay | null, active: AudioTrackState = track, profileId = 'default') => act(async () => root.render(
+      <AudioPlayerBar track={active} isPlaying profileId={profileId} queuedMusicReplay={request}
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await render(null)
+    await settle()
+    const audio = host.querySelector('audio')!
+    const play = vi.mocked(audio.play)
+    play.mockClear()
+    audio.currentTime = 21
+    await render({ ...replay, profileId: 'other-profile' })
+    await render({ ...replay, streamUrl: 'https://music.example/irrelevant.ogg' })
+    expect(audio.currentTime).toBe(21)
+    expect(play).not.toHaveBeenCalled()
+
+    await render(replay)
+    expect(audio.currentTime).toBe(0)
+    expect(play).toHaveBeenCalledTimes(1)
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    audio.currentTime = 5
+    await render(replay, { ...track, lyrics: 'New lyrics must not restart this occurrence.' })
+    expect(audio.currentTime).toBe(5)
+    expect(play).toHaveBeenCalledTimes(1)
+
+    // Manual Next while the current occurrence is still playing seeks the same decoder without a second play call.
+    Object.defineProperty(audio, 'paused', { value: false, configurable: true })
+    await render({ ...replay })
+    expect(audio.currentTime).toBe(0)
+    expect(play).toHaveBeenCalledTimes(1)
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
   })
 
   it('reports the same radio analyzer only while its existing audio context is running', async () => {

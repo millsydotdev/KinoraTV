@@ -8,7 +8,7 @@ import { useOptionalUIState } from '../state/uiState'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
-import type { AudioTrackState } from '../state/mediaLibrary'
+import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
@@ -86,6 +86,7 @@ interface AudioPlayerBarProps {
   canPlayPrevious?: boolean
   onPlayPrevious?: () => void
   onPlayNext?: () => void
+  queuedMusicReplay?: QueuedMusicReplay | null
   shuffle?: boolean
   onToggleShuffle?: () => void
   repeatMode?: 'off' | 'all' | 'one'
@@ -110,6 +111,7 @@ export function AudioPlayerBar({
   canPlayPrevious = false,
   onPlayPrevious,
   onPlayNext,
+  queuedMusicReplay = null,
   shuffle = false,
   onToggleShuffle,
   repeatMode = 'off',
@@ -148,6 +150,7 @@ export function AudioPlayerBar({
   const playbackRate = savedPlaybackRate.profileId === profileId ? savedPlaybackRate.value : readAudioSpeed(profileId)
   const lastProgressSaveRef = useRef<number>(0)
   const resumedTrackIdRef = useRef<string | null>(null)
+  const acknowledgedQueueReplay = useRef(queuedMusicReplay)
   const playIntentRef = useRef(isPlaying)
   playIntentRef.current = isPlaying
   const volumeRef = useRef(volume)
@@ -688,6 +691,30 @@ export function AudioPlayerBar({
       releaseActiveSession()
     }
   }, [profileId, track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearFailedPlayIntent, retryAttempt])
+
+  useEffect(() => {
+    if (acknowledgedQueueReplay.current === queuedMusicReplay) return
+    acknowledgedQueueReplay.current = queuedMusicReplay
+    const ready = sourceReadyRef.current
+    const el = audioRef.current
+    if (!queuedMusicReplay || !isPlaying || !el || !ready || track?.mediaType !== 'music' ||
+        queuedMusicReplay.profileId !== profileId || queuedMusicReplay.trackId !== track.id ||
+        queuedMusicReplay.streamUrl !== track.streamUrl || ready.element !== el ||
+        ready.profileId !== profileId || ready.id !== track.id || ready.streamUrl !== track.streamUrl) return
+    // The queue selected another occurrence of the current source. Reuse its decoder.
+    let active = true
+    const failCurrentReplay = () => {
+      if (active && sourceReadyRef.current === ready && playIntentRef.current) handlePlayFailure()
+    }
+    try {
+      el.currentTime = 0
+      setCurrentTime(0)
+      if (el.paused) void el.play().catch(failCurrentReplay)
+    } catch {
+      failCurrentReplay()
+    }
+    return () => { active = false }
+  }, [queuedMusicReplay, isPlaying, profileId, track?.mediaType, track?.id, track?.streamUrl, handlePlayFailure])
 
   // Synchronise play and pause without reloading stream session
   useEffect(() => {
