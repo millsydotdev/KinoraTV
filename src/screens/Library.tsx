@@ -194,6 +194,12 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   const channels = favs.filter((r) => r.kind === 'channel')
   const films = favs.filter((r) => r.kind === 'movie')
   const shows = favs.filter((r) => r.kind === 'series')
+  const favouriteBreakdown = [
+    { label: 'Films', singular: 'Film', count: films.length, color: '#f59e0b' },
+    { label: 'Series', singular: 'Series', count: shows.length, color: 'var(--accent)' },
+    { label: 'Channels', singular: 'Channel', count: channels.length, color: '#3b82f6' },
+  ]
+  const favouriteCount = favouriteBreakdown.reduce((sum, category) => sum + category.count, 0)
   const historyRefs = isKidsMode ? library.history.map((h) => h.ref).filter(safeRef) : library.history.map((h) => h.ref)
   const recent = resolveAll(historyRefs, now, findChannel, programmeAt, demoTitles, findMovie, findSeries).slice(0, 8)
   const seeAll = (t: TabId) => <button type="button" className="view-all" onClick={() => go(t)}>View All<Icon name="right" size={16} /></button>
@@ -266,16 +272,19 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
         </div>
         <div className="lib-analytics-distribution">
           <div className="lib-dist-header">
-            <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Library Distribution</span>
+            <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Favourites by type</span>
             <span className="faint" style={{ fontSize: '0.75rem' }}>
-              {films.length} Films · {shows.length} Series · {channels.length} Channels · {mediaLibrary.mySources.length} Sources
+              {favouriteCount === 0 ? 'No favourite films, series or channels yet.' : favouriteBreakdown
+                .map(({ count, label, singular }) => `${count} ${count === 1 ? singular : label}`).join(' · ')}
             </span>
           </div>
-          <div className="lib-dist-bar" aria-hidden="true">
-            <div style={{ width: `${Math.max(8, (films.length / Math.max(1, favs.length + 1)) * 100)}%`, background: '#f59e0b' }} title="Films" />
-            <div style={{ width: `${Math.max(8, (shows.length / Math.max(1, favs.length + 1)) * 100)}%`, background: 'var(--accent)' }} title="Series" />
-            <div style={{ width: `${Math.max(8, (channels.length / Math.max(1, favs.length + 1)) * 100)}%`, background: '#3b82f6' }} title="Channels" />
-          </div>
+          {favouriteCount > 0 && (
+            <div className="lib-dist-bar" aria-hidden="true">
+              {favouriteBreakdown.filter(({ count }) => count > 0).map(({ count, label, color }) => (
+                <div key={label} style={{ width: `${count / favouriteCount * 100}%`, background: color }} title={label} />
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
