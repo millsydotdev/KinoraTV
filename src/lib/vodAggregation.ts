@@ -2,6 +2,7 @@
 // De-duplicates titles across multiple sources and generates server stream variants.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
+import type { XtreamSeriesDetails } from './native'
 import type { StreamVariant, XtreamTitle } from '../data/types'
 import { cleanChannelTitle } from '../state/playlists'
 
@@ -208,6 +209,23 @@ export interface UniversalMediaInput {
   mediaKind: 'movie' | 'series' | 'episode' | 'video'
   plot?: string
   rating?: string
+  /** Cross-source series key from a known catalogue match, not a display name guess. */
+  seriesIdentity?: string
+  seasonNumber?: number
+  episodeNumber?: number
+}
+
+function numberedEpisode(season: number | undefined, episode: number | undefined): boolean {
+  return Number.isSafeInteger(season) && season! >= 0 && Number.isSafeInteger(episode) && episode! > 0
+}
+
+/** Return an exact provider-owned episode, or no match when the numbering is absent or ambiguous. */
+export function findEpisodeInSeries(details: XtreamSeriesDetails, season: number, episode: number) {
+  if (!numberedEpisode(season, episode)) return null
+  const matches = details.seasons
+    .filter((item) => item.number === season)
+    .flatMap((item) => item.episodes.filter((entry) => entry.number === episode && String(entry.id).trim() !== ''))
+  return matches.length === 1 ? matches[0] : null
 }
 
 export interface AggregatedUniversalMedia {
@@ -231,11 +249,15 @@ export interface AggregatedUniversalMedia {
  * Normalizes title, detects release year, coalesces matching titles, and collects multi-source stream variants.
  */
 export function aggregateUniversalMedia(items: UniversalMediaInput[]): AggregatedUniversalMedia[] {
-  const groups = new Map<string, { primary: UniversalMediaInput; variants: AggregatedVodVariant[] }>()
+  const groups = new Map<string, { primary: UniversalMediaInput; quality: AggregatedVodVariant['quality']; variants: AggregatedVodVariant[] }>()
 
   for (const item of items) {
     const { cleanTitle, year, quality } = normalizeVodTitle(item.title, item.year)
-    const key = `${item.mediaKind}:${canonicalVodKey(cleanTitle, year)}`
+    const key = item.mediaKind !== 'episode'
+      ? `${item.mediaKind}-${canonicalVodKey(cleanTitle, year)}`
+      : item.seriesIdentity?.trim() && numberedEpisode(item.seasonNumber, item.episodeNumber)
+        ? `episode-${encodeURIComponent(item.seriesIdentity.trim())}-s${item.seasonNumber}e${item.episodeNumber}`
+        : `episode-source-${encodeURIComponent(JSON.stringify([item.sourceKind, item.sourceId, item.id]))}`
     const ext = item.extension || 'mp4'
 
     const variant: AggregatedVodVariant = {
@@ -258,24 +280,32 @@ export function aggregateUniversalMedia(items: UniversalMediaInput[]): Aggregate
           title: cleanTitle,
           year: year ?? item.year,
         },
+        quality,
         variants: [variant],
       })
     } else {
-      // Prioritize media-server, local-media, or 4K/1080p metadata
-      const isPrioritySource = item.sourceKind === 'media-server' || item.sourceKind === 'local-media'
-      if ((isPrioritySource || quality === '4K' || quality === '1080p') && item.posterUrl) {
+      if (qualityRank(quality) > qualityRank(existing.quality)) {
+        const previous = existing.primary
         existing.primary = {
           ...item,
           title: cleanTitle,
           year: year ?? item.year,
+          posterUrl: item.posterUrl || previous.posterUrl,
+          backdropUrl: item.backdropUrl || previous.backdropUrl,
+          plot: item.plot || previous.plot,
         }
+        existing.quality = quality
+      } else {
+        existing.primary.posterUrl ||= item.posterUrl
+        existing.primary.backdropUrl ||= item.backdropUrl
+        existing.primary.plot ||= item.plot
       }
       if (!existing.variants.some((entry) => entry.id === variant.id)) existing.variants.push(variant)
     }
   }
 
-  return Array.from(groups.values()).map(({ primary, variants }) => ({
-    canonicalId: `media-${primary.mediaKind}-${canonicalVodKey(primary.title, primary.year || null)}`,
+  return Array.from(groups, ([key, { primary, variants }]) => ({
+    canonicalId: `media-${key}`,
     title: primary.title,
     year: primary.year ?? null,
     mediaKind: primary.mediaKind,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { series, seriesById } from '../data/catalog'
 import { episodeRef, localEpisodeRef, localSeriesRef, mediaServerEpisodeRef, mediaServerSeriesRef, registerMediaServerEpisodes } from '../data/refs'
 import { mediaServerManager, type MediaServerEpisode, type MediaServerItem, type MediaServerSeason } from '../lib/mediaServer'
@@ -27,7 +27,7 @@ import type { MediaResource } from '../data/personalLibrary'
 import { VERIFICATION_STATUS_META } from '../data/personalLibrary'
 import { classifyMediaResource } from '../data/provenance'
 import { OPEN_SERIES } from '../data/openCatalogue'
-import { findAlternateVodVariants } from '../lib/vodAggregation'
+import { findAlternateVodVariants, findEpisodeInSeries } from '../lib/vodAggregation'
 import { useArtwork } from '../lib/useArtwork'
 import { resolveRichSeriesDetails, type SeriesMetadataDetails } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
@@ -496,6 +496,10 @@ function CatalogSeriesDetailView({
 function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; initialEpisodeId?: string | null }) {
   const store = useStore()
   const toast = useToast()
+  const navigate = useNavigate()
+  const sourceAttempt = useRef(0)
+  const [sourcePending, setSourcePending] = useState(false)
+  const [sourceNotice, setSourceNotice] = useState('')
   const [params, setParams] = useSearchParams()
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
   const [details, setDetails] = useState<ProviderSeriesDetails | null>(store.xtreamSeriesDetails[`${show.sourceId}:${show.id}`] ?? null)
@@ -521,6 +525,12 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const initialSeasonNo = seasons[0]?.number ?? 1
   const paramSeason = Number(params.get('season'))
   useEffect(() => setSelectedEpisodeId(routeEpisodeId), [routeEpisodeId])
+
+  useEffect(() => {
+    setSourcePending(false)
+    setSourceNotice('')
+    return () => { sourceAttempt.current++ }
+  }, [selectedEpisodeId, show.id, show.sourceId])
   const selectedEpisodeSeason = seasons.find((s) => s.episodes.some((episode) => String(episode.id) === String(selectedEpisodeId)))
   const activeSeason = selectedEpisodeSeason ?? seasons.find((s) => s.number === paramSeason) ?? seasons[0]
   const seasonNo = activeSeason?.number ?? initialSeasonNo
@@ -578,8 +588,38 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   }, [store.xtreamSources])
 
   const variants = useMemo(() => {
-    return findAlternateVodVariants(show.name, show.year, store.xtreamCatalogue.series, sourceNames)
-  }, [show.name, show.year, store.xtreamCatalogue.series, sourceNames])
+    const enabledIds = new Set(store.xtreamSources.filter((entry) => entry.enabled).map((entry) => entry.id))
+    return findAlternateVodVariants(show.name, show.year, store.xtreamCatalogue.series.filter((item) => enabledIds.has(item.sourceId)), sourceNames)
+  }, [show.name, show.year, store.xtreamCatalogue.series, store.xtreamSources, sourceNames])
+
+  const selectedEpisode = episodes.find((episode) => String(episode.id) === selectedEpisodeId)
+  const episodeAlternates = selectedEpisode && details
+    && findEpisodeInSeries(details, seasonNo, selectedEpisode.number)?.id === selectedEpisode.id
+    ? variants.filter((variant) => variant.sourceId !== show.sourceId && variant.sourceId && variant.providerChannelId
+      && variants.filter((candidate) => candidate.sourceId === variant.sourceId).length === 1)
+    : []
+
+  const switchEpisodeSource = async (sourceId: string, seriesId: string) => {
+    if (!selectedEpisode || sourcePending) return
+    const attempt = ++sourceAttempt.current
+    setSourcePending(true)
+    setSourceNotice('')
+    try {
+      const target = await store.loadXtreamSeries(sourceId, seriesId)
+      if (attempt !== sourceAttempt.current) return
+      const match = target && findEpisodeInSeries(target, seasonNo, selectedEpisode.number)
+      if (!match) {
+        setSourceNotice('This source does not list a unique match for this episode.')
+        return
+      }
+      const next = new URLSearchParams({ season: String(seasonNo), episode: String(match.id) })
+      navigate(`/series/${encodeURIComponent(`xt:${sourceId}:${seriesId}`)}?${next}`)
+    } catch {
+      if (attempt === sourceAttempt.current) setSourceNotice('Could not load episodes from that source. Try again.')
+    } finally {
+      if (attempt === sourceAttempt.current) setSourcePending(false)
+    }
+  }
 
   return (
     <article className="detail">
@@ -869,6 +909,20 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
         }))}
         currentEpisodeId={selectedEpisodeId || ''}
         playable
+        sourceSwitch={episodeAlternates.length > 0 ? (
+          <section className="episode-detail-synopsis-section" aria-label="Other episode sources">
+            <h3 className="episode-section-heading">Other episode sources</h3>
+            <div className="episode-detail-actions">
+              {episodeAlternates.map((entry) => (
+                <button key={entry.id} type="button" className="btn btn-secondary" disabled={sourcePending}
+                  onClick={() => { void switchEpisodeSource(entry.sourceId!, entry.providerChannelId!) }}>
+                  Check {entry.sourceName}
+                </button>
+              ))}
+            </div>
+            {(sourcePending || sourceNotice) && <p role="status">{sourcePending ? 'Checking for this episode…' : sourceNotice}</p>}
+          </section>
+        ) : undefined}
         onSelectEpisode={(id) => setSelectedEpisodeId(id)}
         onSelectSeason={pickSeason}
       />

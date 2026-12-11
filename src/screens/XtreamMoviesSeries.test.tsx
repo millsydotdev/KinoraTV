@@ -720,6 +720,39 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(host.innerHTML).not.toContain('token')
   })
 
+  it('switches to the other provider’s exact episode without falling back to the same episode number from a different season', async () => {
+    const season2 = sampleSeriesDetails.seasons[1]!
+    const target = { ...season2.episodes[0]!, id: 'provider-b-episode-7', title: 'Resurfacing Mirror' }
+    const sameNumberDifferentSeason = { ...target, id: 'wrong-season', title: 'Not the selected episode' }
+    const base = { addedAt: 1, lastSuccess: 1, movies: 0, series: 1, liveChannels: 0, connected: true, server: null, enabled: true }
+    mockNative.loadXtreamSeries.mockImplementation(async (sourceId: string) => sourceId === 'src-2'
+      ? { ...sampleSeriesDetails, seasons: [{ number: 1, episodes: [sameNumberDifferentSeason] }, { number: 2, episodes: [target] }] }
+      : sourceId === 'src-3' ? { ...sampleSeriesDetails, seasons: [{ number: 1, episodes: [sameNumberDifferentSeason] }] } : sampleSeriesDetails)
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201?episode=3']}>
+        <ToastProvider>
+          <StoreProvider
+            initialXtreamSources={[{ ...base, id: 'src-1', name: 'Original' }, { ...base, id: 'src-2', name: 'Mirror' }, { ...base, id: 'src-3', name: 'Incomplete' }]}
+            initialXtreamCatalogue={{ ...sampleCatalogue, series: [
+              ...sampleCatalogue.series, { ...sampleCatalogue.series[0], id: '301', sourceId: 'src-2' },
+              { ...sampleCatalogue.series[0], id: '401', sourceId: 'src-3' },
+            ] }}
+          >
+            <Routes><Route path="/series/:id" element={<SeriesDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+    const check = (label: string) => Array.from(host.querySelectorAll('button')).find((item) => item.textContent?.trim() === `Check ${label}`)!
+    await act(async () => check('Incomplete').click())
+    expect(host.querySelector('[aria-label="Other episode sources"] [role="status"]')?.textContent).toContain('does not list a unique match')
+    expect(host.querySelector('.episode-detail-title')?.textContent).toBe('Resurfacing')
+    await act(async () => check('Mirror').click())
+    expect(mockNative.loadXtreamSeries).toHaveBeenCalledWith('src-2', '301')
+    expect(host.querySelector('.episode-detail-title')?.textContent).toBe('Resurfacing Mirror')
+    expect(Array.from(host.querySelectorAll('a')).map((a) => decodeURIComponent(a.pathname))).toContain('/watch/episode:xt:src-2:301/provider-b-episode-7')
+  })
+
   it('renders multi-source stream variants in MovieDetail when title exists across providers', async () => {
     const multiCat: any = {
       ...sampleCatalogue,

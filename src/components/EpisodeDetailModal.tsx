@@ -38,6 +38,7 @@ export interface EpisodeDetailModalProps {
   onSelectEpisode: (episodeId: string) => void
   onSelectSeason?: (seasonNumber: number) => void
   playable?: boolean
+  sourceSwitch?: React.ReactNode
 }
 
 export function EpisodeDetailModal({
@@ -56,6 +57,7 @@ export function EpisodeDetailModal({
   onSelectEpisode,
   onSelectSeason,
   playable = false,
+  sourceSwitch,
 }: EpisodeDetailModalProps) {
   const store = useStore()
   const toast = useToast()
@@ -291,6 +293,8 @@ export function EpisodeDetailModal({
               <span>{inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}</span>
             </button>
           </div>
+
+          {sourceSwitch}
 
           {/* SYNOPSIS */}
           <div className="episode-detail-synopsis-section">

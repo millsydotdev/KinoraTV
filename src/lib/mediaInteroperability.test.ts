@@ -90,6 +90,29 @@ describe('mediaInteroperability', () => {
     expect(dune?.variants[0]?.sourceKind).toBe('stalker')
   })
 
+  it('keeps generic episode names separate unless the series, season and episode all match', () => {
+    const base = { ...sampleItems[0]!, mediaKind: 'episode' as const, title: 'Pilot', seriesIdentity: 'series:exact', seasonNumber: 1, episodeNumber: 1 }
+    const alternate = { ...base, ...{ id: 'alt', sourceId: 'alternate', title: 'A different provider label' } }
+    const result = aggregateUniversalMedia([
+      base, alternate,
+      { ...base, id: 'season2', seasonNumber: 2 },
+      { ...base, id: 'series2', seriesIdentity: 'series:other' },
+      { ...base, id: 'unresolved1', seriesIdentity: undefined },
+      { ...alternate, id: 'unresolved2', seriesIdentity: undefined },
+    ])
+    expect(result.map((item) => item.variants.length)).toEqual([2, 1, 1, 1, 1])
+    expect(new Set(result.map((item) => item.canonicalId)).size).toBe(5)
+  })
+
+  it('keeps the 4K representative metadata regardless of provider order', () => {
+    const high = sampleItems[1]!
+    const lower = { ...sampleItems[0]!, sourceKind: 'local-media' as const, backdropUrl: 'https://example.test/low.webp' }
+    for (const ordered of [[high, lower], [lower, high]]) {
+      const [group] = aggregateUniversalMedia(ordered)
+      expect(group).toMatchObject({ posterUrl: high.posterUrl, backdropUrl: high.backdropUrl, plot: high.plot })
+    }
+  })
+
   it('safely removes a source variant without deleting the canonical title if other sources exist', () => {
     const aggregated = aggregateUniversalMedia(sampleItems)
 
