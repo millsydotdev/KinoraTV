@@ -1810,7 +1810,8 @@ function useStoreValue(
         dvrGetRecordings(),
         dvrGetRules(),
         dvrGetConfig(),
-        dvrGetStorageInfo(),
+        // A disk-telemetry failure is not a failed recording or rule read.
+        dvrGetStorageInfo().catch(() => null),
       ])
       setRecordings(recs)
       setSeriesRules(rules)

@@ -96,6 +96,19 @@ describe('Recordings action recovery', () => {
     expect(store.refreshDvrState).toHaveBeenCalledOnce()
   })
 
+  it('shows readable recordings when only native disk telemetry is unavailable', () => {
+    isTauri.mockReturnValue(true)
+    const store = { ...storeWith([recording]), dvrAvailability: 'available' }
+    const { host, unmount } = mount(store)
+    expect(host.textContent).toContain('DVR disk capacity is unavailable.')
+    expect(host.textContent).not.toContain('Reading local recording and storage details.')
+    expect(host.querySelector('[data-testid="recording-card-rec-fixture"]')?.textContent).toContain('Fixture Programme')
+    const cancel = [...host.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Cancel')
+    expect(cancel).toBeTruthy()
+    expect(cancel?.disabled).toBe(false)
+    unmount()
+  })
+
   it('labels a reached recording quota separately from low free disk space', () => {
     const store = storeWith([{ ...recording, status: 'completed', fileSizeBytes: 1024 }])
     Object.assign(store, {

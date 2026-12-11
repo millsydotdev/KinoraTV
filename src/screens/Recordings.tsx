@@ -325,12 +325,14 @@ export function Recordings() {
         ) : (
           <div className="dvr-storage-metrics" role="status">
             <strong>{nativeDvr
-              ? isCheckingDvr ? 'Checking DVR status…' : 'Could not refresh DVR status or storage.'
+              ? isCheckingDvr ? 'Checking DVR status…' : cannotReadDvr ? 'Could not refresh DVR status or storage.' : 'DVR disk capacity is unavailable.'
               : 'Actual disk capacity is unavailable in this browser preview.'}</strong>
             <span>{nativeDvr
               ? cannotReadDvr
                 ? 'Any entries shown are from the last successful check. Refresh before changing recordings.'
-                : 'Reading local recording and storage details.'
+                : isCheckingDvr
+                  ? 'Reading local recording and storage details.'
+                  : 'Recordings and rules are available. Refresh to check disk capacity again.'
               : store.prefs.demoMode
                 ? 'Recording entries are sample data. Open Kinora desktop to inspect local DVR storage.'
                 : 'Open Kinora desktop to inspect local DVR storage.'}</span>

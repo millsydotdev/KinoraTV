@@ -445,6 +445,16 @@ describe('Live TV with a guide', () => {
     expect(text()).not.toContain('Scheduled recording for "Next Show"')
   })
 
+  it('keeps Guide recording actions available when only disk telemetry fails to load', async () => {
+    native.dvrGetStorageInfo.mockRejectedValueOnce(new Error('synthetic disk telemetry failure'))
+    await mount('/live')
+    await click([...row('Channel One').querySelectorAll('.prog')].find((cell) => cell.textContent?.includes('Next Show'))!)
+    expect(activeStore.dvrAvailability).toBe('available')
+    expect(activeStore.dvrStorageInfo).toBeNull()
+    expect(button('Schedule Recording')).toBeTruthy()
+    expect(text()).not.toContain('DVR status unavailable.')
+  })
+
   it('keeps a pending recording request and its failure scoped to the originating programme', async () => {
     await mount('/live')
     const select = (title: string) => click([...row('Channel One').querySelectorAll('.prog')]
