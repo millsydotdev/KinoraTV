@@ -2,7 +2,7 @@
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { Icon } from './Icon'
+import { Icon, type IconName } from './Icon'
 import { Art } from './ui'
 import { Dialog } from './Dialog'
 import {
@@ -25,6 +25,7 @@ import {
   statusTone,
 } from '../lib/downloader'
 import { getTopOverlay } from '../lib/overlayFocus'
+import { normalizeSearchString } from '../lib/globalSearchMatrix'
 import './DownloadsModal.css'
 
 export interface DownloadsModalProps {
@@ -41,6 +42,17 @@ const completedCancelMessage = 'This download already finished. Use Delete to re
 type CapacityView = DownloadStorageCapacity | { status: 'checking' }
 const LOW_DOWNLOAD_SPACE_BYTES = 512 * 1024 * 1024
 
+function downloadFallbackIcon(kind: DownloadItem['kind']): IconName {
+  switch (kind) {
+    case 'book': return 'book'
+    case 'audio': return 'audio'
+    case 'episode': return 'tv'
+    case 'movie':
+    case 'video': return 'film'
+    default: return 'download'
+  }
+}
+
 function canCancelDownload(item: DownloadItem): boolean {
   return item.status === 'downloading' || item.status === 'paused' || item.status === 'queued'
 }
@@ -52,6 +64,9 @@ function isInDownloadQueue(item: DownloadItem): boolean {
 export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: DownloadsModalProps) {
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
+  const [titleQuery, setTitleQuery] = useState('')
+  const titleSearchRef = useRef<HTMLInputElement>(null)
+  const titleSearchId = useId()
   const [loading, setLoading] = useState(open)
   const [loadError, setLoadError] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -140,6 +155,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     if (open) {
       setPendingActions(new Map())
       setConfirmation(null)
+      setTitleQuery('')
       void refreshDownloads(true)
       void refreshCapacity()
       return () => { refreshSequence.current++ }
@@ -270,6 +286,17 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     setFilter(next)
   }
 
+  const changeTitleQuery = (next: string) => {
+    confirmationOpener.current = null
+    setConfirmation(null)
+    setTitleQuery(next)
+  }
+
+  const clearTitleQuery = () => {
+    changeTitleQuery('')
+    titleSearchRef.current?.focus()
+  }
+
   const confirmDownloadAction = (intent: DownloadConfirmation) => {
     // The confirmed row may disappear. Keep keyboard focus on a stable tab
     // without choosing another download's destructive control.
@@ -315,7 +342,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     })
   }
 
-  const filteredItems = items.filter((item) => {
+  const tabItems = items.filter((item) => {
     if (filter === 'queue') {
       return isInDownloadQueue(item)
     }
@@ -325,6 +352,14 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     return true
   })
 
+  const titleTerms = normalizeSearchString(titleQuery).split(/[\s\p{P}]+/u).filter(Boolean)
+  const filteredItems = titleTerms.length
+    ? tabItems.filter((item) => {
+        const searchableTitle = normalizeSearchString(item.title)
+        return titleTerms.every((term) => searchableTitle.includes(term))
+      })
+    : tabItems
+  const hasNoTitleMatch = titleTerms.length > 0 && tabItems.length > 0 && filteredItems.length === 0
   const queueCount = items.filter(isInDownloadQueue).length
   const completedCount = items.filter((i) => i.status === 'completed').length
 
@@ -398,6 +433,36 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
           </button>
         </div>
 
+        <div className="downloads-title-search">
+          <label htmlFor={titleSearchId} className="sr-only">Search downloads by title</label>
+          <Icon name="search" size={16} />
+          <input
+            ref={titleSearchRef}
+            id={titleSearchId}
+            type="search"
+            className="input"
+            placeholder="Search downloads by title"
+            value={titleQuery}
+            onChange={(event) => changeTitleQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !titleQuery) return
+              event.preventDefault()
+              event.stopPropagation()
+              clearTitleQuery()
+            }}
+          />
+          {titleQuery && (
+            <button type="button" className="btn btn-ghost btn-icon" aria-label="Clear download search" onClick={clearTitleQuery}>
+              <Icon name="close" size={16} />
+            </button>
+          )}
+          {titleTerms.length > 0 && tabItems.length > 0 && !loadError && (
+            <span className="sr-only" role="status">
+              {filteredItems.length} matching {filteredItems.length === 1 ? 'download' : 'downloads'} in {filter === 'all' ? 'All' : filter === 'queue' ? 'Queue' : 'Completed'}
+            </span>
+          )}
+        </div>
+
         <div className="downloads-modal-body">
           {actionError && (
             <div className="downloads-load-error" role="alert">
@@ -421,16 +486,20 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
             <p role="status">Loading downloads...</p>
           ) : filteredItems.length === 0 ? loadError ? null : (
             <div className="downloads-empty-state">
-              <Icon name="download" size={32} />
+              <Icon name={hasNoTitleMatch ? 'search' : 'download'} size={32} />
               <p className="downloads-empty-title">
-                {filter === 'queue'
+                {hasNoTitleMatch
+                  ? 'No downloads match that title'
+                  : filter === 'queue'
                   ? 'No downloads waiting or needing a retry'
                   : filter === 'completed'
                   ? 'No completed downloads yet'
                   : 'No downloads saved on this device'}
               </p>
               <p className="downloads-empty-hint">
-                Downloaded books open in Reader; movies, episodes, and audio are ready for offline playback.
+                {hasNoTitleMatch
+                  ? 'Try another title or clear your search.'
+                  : 'Downloaded books open in Reader; movies, episodes, and audio are ready for offline playback.'}
               </p>
             </div>
           ) : (
@@ -445,6 +514,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                 const isPaused = item.status === 'paused'
                 const isFailed = item.status === 'failed'
                 const isCompleted = item.status === 'completed'
+                const fallbackIcon = downloadFallbackIcon(item.kind)
+                const titleId = `${descriptionId}-title-${item.id}`
                 const intent = confirmation?.id === item.id ? confirmation : null
                 const showsTransferProgress = isDownloading || isPaused || item.status === 'queued'
 
@@ -452,11 +523,11 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                   <div key={item.id} className="download-row">
                     <div className="download-row-media">
                       {item.artworkUrl ? (
-                        <Art src={item.artworkUrl} alt="" contentId={`download:${item.id}`} className="download-artwork" fallbackIcon={item.kind === 'audio' ? 'audio' : 'film'} />
+                        <Art src={item.artworkUrl} alt="" contentId={`download:${item.id}`} className="download-artwork" fallbackIcon={fallbackIcon} />
                       ) : (
                         <div className="download-icon-fallback">
                           <Icon
-                            name={item.kind === 'audio' ? 'audio' : 'film'}
+                            name={fallbackIcon}
                             size={20}
                           />
                         </div>
@@ -465,7 +536,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
 
                     <div className="download-row-content">
                       <div className="download-header-line">
-                        <span className="download-title" title={item.title}>
+                        <span id={titleId} className="download-title" title={item.title}>
                           {item.title}
                         </span>
                         <span className={`download-status-badge ${tone}`} aria-live="polite">
@@ -562,6 +633,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                           className="btn btn-primary btn-small"
                           onClick={() => openOfflineItem(item, () => onOpenBookItem(item))}
                           aria-disabled={Boolean(pendingAction)}
+                          aria-describedby={titleId}
                           title="Open book in Kinora Reader"
                         >
                           <Icon name="book" size={14} />
@@ -575,6 +647,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                           className="btn btn-primary btn-small"
                           onClick={() => openOfflineItem(item, (url) => onPlayItem(item, url))}
                           aria-disabled={Boolean(pendingAction)}
+                          aria-describedby={titleId}
                           title="Play offline stream"
                         >
                           <Icon name="play" size={14} />

@@ -124,6 +124,69 @@ describe('DownloadsModal', () => {
     expect(host.textContent).toContain('Dune: Part Two')
   })
 
+  it('finds the exact downloaded title by accent-folded search in the chosen state tab', async () => {
+    const movie = { ...mockItems[1]!, id: 'exact-movie', title: 'Café Atlas' }
+    const score = { ...mockItems[0]!, id: 'similar-audio', title: 'Café Atlas Score', kind: 'audio', status: 'queued' as const }
+    const other = Array.from({ length: 238 }, (_, index) => ({
+      ...mockItems[index % mockItems.length]!,
+      id: `fixture-${index}`,
+      title: `Local title ${index}`,
+      artworkUrl: null,
+    }))
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue([...other, movie, score])
+    const onPlay = vi.fn()
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} onPlayItem={onPlay} />))
+    const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
+    const write = async (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await write(' cafe atlas ')
+    expect([...host.querySelectorAll('.download-title')].map((node) => node.textContent?.trim())).toEqual(['Café Atlas', 'Café Atlas Score'])
+    expect(host.querySelector('[role="tab"]')?.textContent).toContain('All (240)')
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    await act(async () => tabs.find((tab) => tab.textContent?.includes('Queue'))?.click())
+    expect(host.querySelector('.download-title')?.textContent?.trim()).toBe('Café Atlas Score')
+    await act(async () => tabs.find((tab) => tab.textContent?.includes('Completed'))?.click())
+    const movieRow = host.querySelector('.download-row')!
+    expect(movieRow.querySelector('.download-title')?.textContent?.trim()).toBe('Café Atlas')
+    const play = movieRow.querySelector<HTMLButtonElement>('button[title="Play offline stream"]')!
+    expect(play.getAttribute('aria-describedby')).toBe(movieRow.querySelector('.download-title')?.id)
+    await act(async () => play.click())
+    expect(onPlay).toHaveBeenCalledExactlyOnceWith(movie, 'kstream://localhost/downloads/exact-movie/video.mp4')
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+
+    await write('nothing matches')
+    expect(host.textContent).toContain('No downloads match that title')
+    expect(host.textContent).not.toContain('No completed downloads yet')
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Clear download search"]')?.click())
+    expect(input.value).toBe('')
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('preserves per-media fallback and distinguishes a genuinely empty state tab from no search match', async () => {
+    const variants = ['movie', 'episode', 'audio', 'book'].map((kind) => ({
+      ...mockItems[1]!, id: `saved-${kind}`, title: `Saved ${kind}`, kind, artworkUrl: null,
+    }))
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue(variants)
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    const iconNames = [...host.querySelectorAll('.download-row-media svg')].map((icon) => icon.getAttribute('class'))
+    for (const [index, name] of ['movie', 'device-tv', 'headphones', 'book'].entries()) {
+      expect(iconNames[index]).toContain(`tabler-icon-${name}`)
+    }
+
+    const query = host.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(query, 'does not exist')
+      query.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const queue = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent?.includes('Queue'))!
+    await act(async () => queue.click())
+    expect(host.textContent).toContain('No downloads waiting or needing a retry')
+    expect(host.textContent).not.toContain('No downloads match that title')
+  })
+
   it('does not render when open is false', () => {
     act(() => {
       root.render(<DownloadsModal open={false} onClose={vi.fn()} />)

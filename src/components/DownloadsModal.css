@@ -111,6 +111,27 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   border-bottom-color: var(--accent);
 }
 
+.downloads-title-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 24px 0;
+  color: var(--text-2);
+}
+
+.downloads-title-search > svg {
+  flex: none;
+}
+
+.downloads-title-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.downloads-title-search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
 .downloads-modal-body {
   flex: 1;
   min-height: 0;
@@ -368,6 +389,7 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
 
 @media (max-width: 520px) {
   .downloads-modal-subtitle,
+  .downloads-title-search,
   .downloads-capacity,
   .downloads-filter-tabs,
   .downloads-modal-body {
