@@ -75,12 +75,17 @@ export function Recordings() {
     searchRef.current?.focus({ preventScroll: true })
   }
   const [ruleModalOpen, setRuleModalOpen] = useState(false)
+  const [editingRule, setEditingRule] = useState<SeriesRule | null>(null)
+  const [ruleSubmitting, setRuleSubmitting] = useState(false)
+  const ruleSubmitLock = useRef(false)
+  const [ruleSaveError, setRuleSaveError] = useState(false)
+  const ruleFormTitle = editingRule ? 'Edit Series Recording Rule' : 'New Series Recording Rule'
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
   const [diagnosticTarget, setDiagnosticTarget] = useState<Recording | null>(null)
   const [deletingRecordingId, setDeletingRecordingId] = useState<string | null>(null)
   const [cancellingRecordingId, setCancellingRecordingId] = useState<string | null>(null)
 
-  // New series rule form state
+  // Shared create/edit form state
   const [ruleTitle, setRuleTitle] = useState('')
   const [ruleChannelId, setRuleChannelId] = useState<string>('all')
   const [ruleRecordType, setRuleRecordType] = useState<'all_episodes' | 'new_only'>('all_episodes')
@@ -128,7 +133,7 @@ export function Recordings() {
       e.stopPropagation()
       if (diagnosticTarget) setDiagnosticTarget(null)
       else if (deleteTarget) setDeleteTarget(null)
-      else if (ruleModalOpen) setRuleModalOpen(false)
+      else if (ruleModalOpen && !ruleSubmitLock.current) setRuleModalOpen(false)
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
@@ -228,12 +233,30 @@ export function Recordings() {
     setDeleteTarget(rec)
   }
 
+  const openRuleForm = (rule: SeriesRule | null = null) => {
+    setEditingRule(rule)
+    setRuleTitle(rule?.title ?? '')
+    setRuleChannelId(rule?.channelId ?? 'all')
+    setRuleRecordType(rule?.recordType === 'new_only' ? 'new_only' : 'all_episodes')
+    setRulePadStart(rule?.paddingStartMins ?? store.dvrConfig?.defaultPaddingStartMins ?? 2)
+    setRulePadEnd(rule?.paddingEndMins ?? store.dvrConfig?.defaultPaddingEndMins ?? 5)
+    setRuleRetention(rule ? rule.retentionDays ?? 0 : store.dvrConfig?.retentionDays ?? 30)
+    setRuleKeepMax(rule?.keepMaxEpisodes ?? 0)
+    setRuleChannelSearch('')
+    setRuleSaveError(false)
+    setRuleModalOpen(true)
+  }
+
+  const closeRuleForm = () => {
+    if (!ruleSubmitLock.current) setRuleModalOpen(false)
+  }
+
   const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!ruleTitle.trim()) return
+    if (!ruleTitle.trim() || ruleSubmitLock.current || cannotReadDvr) return
     const now = Math.floor(Date.now() / 1000)
-    const newRule: SeriesRule = {
-      id: `rule_${now}_${Math.random().toString(16).slice(2, 7)}`,
+    const updated: SeriesRule = {
+      id: editingRule?.id ?? `rule_${now}_${Math.random().toString(16).slice(2, 7)}`,
       title: ruleTitle.trim(),
       channelId: ruleChannelId === 'all' ? null : ruleChannelId,
       recordType: ruleRecordType,
@@ -241,19 +264,30 @@ export function Recordings() {
       paddingEndMins: rulePadEnd,
       retentionDays: ruleRetention > 0 ? ruleRetention : null,
       keepMaxEpisodes: ruleKeepMax > 0 ? ruleKeepMax : null,
-      isActive: true,
-      createdAt: now,
+      isActive: editingRule?.isActive ?? true,
+      createdAt: editingRule?.createdAt ?? now,
     }
+    ruleSubmitLock.current = true
+    setRuleSubmitting(true)
+    setRuleSaveError(false)
     try {
-      await store.saveSeriesRule(newRule)
-      toast(`Created series rule for "${newRule.title}"`)
-      setRuleTitle('')
+      await store.saveSeriesRule(updated)
+      toast(`${editingRule ? 'Updated' : 'Created'} series rule for "${updated.title}"`)
       setRuleModalOpen(false)
       setTab('rules')
     } catch {
-      toast('Could not save series rule')
+      setRuleSaveError(true)
+    } finally {
+      ruleSubmitLock.current = false
+      setRuleSubmitting(false)
     }
   }
+
+  const ruleChannelQuery = ruleChannelSearch.trim().toLowerCase()
+  const ruleChannels = ruleModalOpen ? store.channels
+    .filter(c => c.id !== ruleChannelId && (!ruleChannelQuery || c.name.toLowerCase().includes(ruleChannelQuery)))
+    .slice(0, 200) : []
+  const selectedRuleChannel = ruleModalOpen && ruleChannelId !== 'all' ? store.findChannel(ruleChannelId) : undefined
 
   const handleToggleRule = async (rule: SeriesRule) => {
     try {
@@ -290,7 +324,7 @@ export function Recordings() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setRuleModalOpen(true)}
+              onClick={() => openRuleForm()}
               disabled={cannotReadDvr}
             >
               <Icon name="plus" size={16} /> New Series Rule
@@ -420,7 +454,7 @@ export function Recordings() {
             title="No series rules configured"
             body="Create a series rule to automatically record future episodes of a programme when they appear in the TV guide."
             action={
-              <button type="button" className="btn btn-primary" onClick={() => setRuleModalOpen(true)}>
+              <button type="button" className="btn btn-primary" onClick={() => openRuleForm()}>
                 <Icon name="plus" size={16} /> Create Series Rule
               </button>
             }
@@ -444,7 +478,7 @@ export function Recordings() {
                     </div>
                     <h3 className="recording-title" style={{ marginTop: '10px' }}>{rule.title}</h3>
                     <div className="recording-channel" style={{ marginTop: '4px' }}>
-                      Channel: {ch ? ch.name : 'All Channels'}
+                      Channel: {rule.channelId ? ch?.name ?? 'Saved channel unavailable' : 'All Channels'}
                     </div>
                     <div className="recording-meta" style={{ marginTop: '10px' }}>
                       <span>Padding: -{rule.paddingStartMins}m / +{rule.paddingEndMins}m</span>
@@ -452,6 +486,14 @@ export function Recordings() {
                     </div>
                   </div>
                   <div className="recording-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-small"
+                      disabled={cannotReadDvr}
+                      onClick={() => openRuleForm(rule)}
+                    >
+                      Edit Rule
+                    </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
@@ -614,18 +656,19 @@ export function Recordings() {
           className="series-rule-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="New Series Recording Rule"
+          aria-label={ruleFormTitle}
           onClick={(e) => {
-            if (e.target === e.currentTarget) setRuleModalOpen(false)
+            if (e.target === e.currentTarget) closeRuleForm()
           }}
         >
           <form className="series-rule-modal" onSubmit={handleSaveRule}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ margin: 0, fontSize: '1.2rem' }}>New Series Recording Rule</h2>
+              <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{ruleFormTitle}</h2>
               <button
                 type="button"
                 className="btn btn-ghost btn-small"
-                onClick={() => setRuleModalOpen(false)}
+                onClick={closeRuleForm}
+                disabled={ruleSubmitting}
                 aria-label="Close series rule modal"
               >
                 <Icon name="close" size={16} />
@@ -661,12 +704,10 @@ export function Recordings() {
                 onChange={(e) => setRuleChannelId(e.target.value)}
               >
                 <option value="all">All Channels</option>
-                {store.channels
-                  .filter((c) => !ruleChannelSearch.trim() || c.name.toLowerCase().includes(ruleChannelSearch.trim().toLowerCase()))
-                  .slice(0, 200)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
+                {ruleChannelId !== 'all' && (
+                  <option value={ruleChannelId}>{selectedRuleChannel?.name ?? 'Saved channel unavailable'}</option>
+                )}
+                {ruleChannels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
 
@@ -682,7 +723,7 @@ export function Recordings() {
               />
             </div>
 
-            {ruleChannelId !== 'all' && rules.some((r) => r.isActive && r.channelId === ruleChannelId) && (
+            {ruleChannelId !== 'all' && rules.some((r) => r.id !== editingRule?.id && r.isActive && r.channelId === ruleChannelId) && (
               <div className="series-rule-overlap-notice">
                 <span style={{ fontWeight: 600 }}>Existing rule:</span> Another active series rule targets this channel. Kinora coalesces duplicate programme IDs, but IPTV tuner capacity is not reported.
               </div>
@@ -737,12 +778,14 @@ export function Recordings() {
               />
             </div>
 
+            {editingRule && <p>Changes apply to future matches. Existing scheduled and saved recordings stay as they are.</p>}
+            {ruleSaveError && <p role="alert">Could not save the series rule. Your changes are still here. Try saving again.</p>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
-              <button type="button" className="btn btn-ghost" onClick={() => setRuleModalOpen(false)}>
+              <button type="button" className="btn btn-ghost" disabled={ruleSubmitting} onClick={closeRuleForm}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary">
-                Save Series Rule
+              <button type="submit" className="btn btn-primary" disabled={ruleSubmitting || cannotReadDvr}>
+                {ruleSubmitting ? 'Saving…' : editingRule ? 'Save Changes' : 'Save Series Rule'}
               </button>
             </div>
           </form>
