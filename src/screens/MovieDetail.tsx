@@ -26,6 +26,7 @@ import { VERIFICATION_STATUS_META } from '../data/personalLibrary'
 import { classifyMediaResource } from '../data/provenance'
 import { OPEN_MOVIES } from '../data/openCatalogue'
 import { findAlternateVodVariants } from '../lib/vodAggregation'
+import { bundledEditorialStill } from '../lib/bundledEditorialStill'
 import { useArtwork } from '../lib/useArtwork'
 import { resolveRichMovieDetails, type MovieMetadataDetails } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
@@ -232,15 +233,15 @@ function MovieDetailView({
 
   const effectiveGenres = richMeta?.genres?.length ? richMeta.genres : movie.genres
   const effectiveSynopsis = richMeta?.overview || movie.synopsis
-  const effectiveBackdrop = resolvedBackdrop.src || movie.backdropUrl || ''
+  const bundledStill = store.demoTitles || isSampleProvider ? bundledEditorialStill(movie.art) : undefined
+  const effectiveBackdrop = resolvedBackdrop.src || movie.backdropUrl || bundledStill || ''
   const effectivePoster = resolvedPoster.src || richMeta?.posterUrl || movie.posterUrl || movie.art
 
   return (
-    <article className="detail">
+    <article className="detail detail-editorial-movie">
       <header className="detail-hero">
         <Art
           src={effectiveBackdrop}
-          alt={movie.title}
           contentId={ref}
           artworkType="movie-backdrop"
           candidateSrcs={resolvedBackdrop.candidateSrcs}
@@ -254,7 +255,7 @@ function MovieDetailView({
         <PageHeader overlay />
         <div className="detail-hero-content">
           <div className="detail-hero-layout">
-            {effectivePoster && (
+            {effectivePoster && effectivePoster !== effectiveBackdrop && (
               <div className="detail-hero-poster-wrap">
                 <Art
                   src={effectivePoster}
@@ -271,9 +272,9 @@ function MovieDetailView({
             )}
             <div className="detail-hero-meta-col">
               <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'Movies', to: '/movies' }, { label: movie.title }]} />
-              <p className="kicker"><Icon name="film" size={16} />Movie · {effectiveGenres.join(' / ')}</p>
+              <p className="kicker"><Icon name="film" size={16} />Film{effectiveGenres.length > 0 && ` · ${effectiveGenres.join(' · ')}`}</p>
               <h1 className="title-xl">{movie.title}</h1>
-              <p className="detail-tagline">{movie.tagline}</p>
+              {movie.tagline && <p className="detail-tagline">{movie.tagline}</p>}
               <div className="meta">
                 <span>{movie.year}</span>
                 <span>{runtimeLabel(richMeta?.runtime || movie.runtime)}</span>
@@ -288,6 +289,15 @@ function MovieDetailView({
                 ))}
                 {movie.certificate && <AgeRatingBadge rating={movie.certificate} />}
                 {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
+              </div>
+              {progress !== null && (
+                <div className="detail-progress">
+                  <ProgressBar value={progress} label="Watched so far" />
+                  <span className="faint tnum">{Math.round(progress * 100)}% watched</span>
+                </div>
+              )}
+              <TitleActions title={movie} />
+              <div className="detail-editorial-tools" aria-label="Title media">
                 {(movie as unknown as { trailerUrl?: string }).trailerUrl && (
                   <button
                     type="button"
@@ -309,15 +319,8 @@ function MovieDetailView({
                   <span>Artwork</span>
                 </button>
               </div>
-              {progress !== null && (
-                <div className="detail-progress">
-                  <ProgressBar value={progress} label="Watched so far" />
-                  <span className="faint tnum">{Math.round(progress * 100)}% watched</span>
-                </div>
-              )}
-              <TitleActions title={movie} />
               {(store.demoTitles || isSampleProvider) && (
-                <DemoNote>Demo mode: some titles and media specifications are illustrative.</DemoNote>
+                <DemoNote>Sample title · Specifications are illustrative.</DemoNote>
               )}
             </div>
           </div>

@@ -583,3 +583,75 @@
   animation: none !important;
   transform: none !important;
 }
+
+/* A poster, when genuinely distinct, sits beside one hierarchy of title and
+   actions. The backdrop is decorative, never a second title or image label. */
+.detail-editorial-movie .detail-hero {
+  color: var(--cinema-text);
+  --text: var(--cinema-text);
+  --text-2: var(--cinema-text-2);
+  --text-3: var(--cinema-text-3);
+  --text-muted: var(--cinema-text-2);
+  --text-faint: var(--cinema-text-3);
+  --surface-1: var(--cinema-surface);
+  --surface: var(--cinema-surface);
+  --surface-2: var(--cinema-surface-2);
+  --surface-3: var(--cinema-surface-3);
+  --line: var(--cinema-line);
+  --line-strong: color-mix(in srgb, var(--cinema-line) 75%, var(--cinema-text));
+  --glass-interactive: color-mix(in srgb, var(--cinema-surface-2) 88%, transparent);
+  --ok: var(--cinema-ok);
+  --warn: var(--cinema-warn);
+  min-height: clamp(410px, 52vh, 550px);
+  border: 0;
+  box-shadow: none;
+  background: radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--accent) 14%, #111923), #0a1019 67%);
+}
+.detail-editorial-movie .detail-backdrop { background: transparent; }
+.detail-editorial-movie .detail-hero .search-pill-form {
+  --material-local-tint: var(--cinema-surface-2);
+}
+.detail-editorial-movie .detail-hero .faint { color: var(--cinema-text-2); }
+.detail-editorial-movie .detail-backdrop .art-fallback { display: none; }
+.detail-editorial-movie .detail-backdrop::after {
+  background:
+    linear-gradient(90deg, #080c13fa 0%, #080c13e5 26%, #080c13a8 55%, #080c1325 100%),
+    linear-gradient(0deg, #080c13eb, transparent 45%);
+}
+.detail-editorial-movie .detail-hero-meta-col { gap: 8px; }
+.detail-editorial-movie .detail-hero-meta-col .detail-tagline {
+  max-width: 40ch;
+  font-size: clamp(1rem, 1.45vw, 1.25rem);
+  font-weight: 500;
+}
+.detail-editorial-movie .detail-editorial-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-editorial-movie .detail-editorial-tools .btn { min-height: 40px; }
+.detail-editorial-movie .title-actions-feedback,
+.detail-editorial-movie .title-actions-library {
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+}
+.detail-editorial-movie .title-actions-feedback .icon-btn,
+.detail-editorial-movie .title-actions-library .icon-btn { width: 44px; height: 44px; }
+.detail-editorial-movie .detail-hero-content .title-actions { margin-top: 4px; }
+.detail-editorial-movie .detail-hero .demo-note {
+  font-size: .8rem;
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+}
+@media (max-width: 640px) {
+  .detail-editorial-movie .detail-hero { margin-inline: 12px; padding-bottom: 16px; min-height: 0; }
+  .detail-editorial-movie .detail-hero-content { margin-top: 0; padding-inline: 12px; }
+  .detail-editorial-movie .detail-backdrop::after {
+    background: linear-gradient(0deg, #080c13 20%, #080c13eb 48%, #080c1370 82%);
+  }
+  .detail-editorial-movie .detail-hero > .page-header.is-overlay { padding-inline: 12px; }
+  .detail-editorial-movie .detail-tabs-bar { padding-inline: 12px; }
+}
+@media (forced-colors: active) {
+  .detail-editorial-movie .detail-backdrop { display: none; }
+  .detail-editorial-movie .detail-hero { border: 1px solid CanvasText; }
+}

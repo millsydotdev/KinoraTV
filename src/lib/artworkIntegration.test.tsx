@@ -521,11 +521,11 @@ describe('Artwork Screen Integration Across Application Routes', () => {
       '/movies/low-orbit',
     )
     expect(movieDetailHtml).toContain('detail-backdrop')
-    expect(movieDetailHtml).toContain('detail-hero-poster-wrap')
     expect(movieDetailHtml).toContain('/art/low-orbit.jpg')
     const movieDetailDoc = document.createElement('div')
     movieDetailDoc.innerHTML = movieDetailHtml
-    expect(movieDetailDoc.querySelector('.detail-backdrop img')).toBeNull()
+    expect(movieDetailDoc.querySelector('.detail-backdrop img')?.getAttribute('src')).toBe('/art/low-orbit.jpg')
+    expect(movieDetailDoc.querySelector('.detail-hero-poster-wrap')).toBeNull()
 
     const seriesDetailHtml = wrap(
       <Routes>

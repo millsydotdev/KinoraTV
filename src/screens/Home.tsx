@@ -33,6 +33,7 @@ import {
   type FeaturedSlide,
   type HomeFeedData,
 } from '../lib/homeFeed'
+import { bundledEditorialStill } from '../lib/bundledEditorialStill'
 import { useArtwork } from '../lib/useArtwork'
 import { isGenericOrPromoGraphic } from '../data/artworkEngine'
 import './Home.css'
@@ -80,7 +81,8 @@ function HomeHero({
   const liveBroadcasterStill = (currentSlide?.kind === 'live' && currentSlide?.backdropUrl && !isGenericOrPromoGraphic(currentSlide.backdropUrl, currentSlide.title))
     ? currentSlide.backdropUrl
     : null
-  const candidateHeroArt = liveBroadcasterStill || resolvedHero.src || currentSlide?.backdropUrl
+  const sampleStill = sampleMode && currentSlide ? bundledEditorialStill(currentSlide.art) : undefined
+  const candidateHeroArt = liveBroadcasterStill || resolvedHero.src || currentSlide?.backdropUrl || sampleStill
   const isInvalidBackdrop = Boolean(
     candidateHeroArt && (
       /\/logos?\/|title[-_]logo|wordmark|clearart|ncisverse/i.test(candidateHeroArt) ||
@@ -108,11 +110,11 @@ function HomeHero({
   ) : false
 
   return (
-    <section className="hero home-hero-cinematic" aria-labelledby="hero-title" data-tour="home-featured" tabIndex={-1}>
+    <section className={`hero home-hero-cinematic${effectiveHeroArt || currentSlide?.artworkKey ? ' has-editorial-art' : ' is-art-free'}`} aria-labelledby="hero-title" data-tour="home-featured" tabIndex={-1}>
       {currentSlide && (
-        <div className="home-hero-art-layer">
+        <div className="home-hero-art-layer" aria-hidden="true">
           {effectiveHeroArt ? (
-            <Art src={effectiveHeroArt} alt={currentSlide.title} contentId={currentSlide.ref} eager className="home-hero-art" />
+            <Art src={effectiveHeroArt} fitMode="backdrop" focus={currentSlide.focus} contentId={currentSlide.ref} eager className="home-hero-art" />
           ) : currentSlide.artworkKey ? (
             <XtreamArt
               artworkKey={currentSlide.artworkKey}
@@ -122,26 +124,7 @@ function HomeHero({
               fallbackIcon={currentSlide.kind === 'series' ? 'series' : 'film'}
               eager
             />
-          ) : (
-            <div className="home-hero-cinematic-stage" aria-hidden="true">
-              <div className="home-hero-stage-glow" />
-              <div className="home-hero-stage-grid" />
-              <div className="home-hero-stage-watermark">
-                {currentSlide.channel?.name ? currentSlide.channel.name.toUpperCase() : 'KINORA BROADCAST'}
-              </div>
-              <div className="home-hero-stage-medallion">
-                <div className="home-hero-stage-radar" />
-                {currentSlide.channel && <ChannelMark channel={currentSlide.channel} size={96} />}
-                <div className="home-hero-stage-status">
-                  {currentSlide.kind === 'live' && <span className="home-hero-stage-live-dot" />}
-                  <span>{currentSlide.kind === 'live' ? 'SCHEDULED PROGRAMME' : 'FEATURED TITLE'}</span>
-                </div>
-                <span className="home-hero-stage-caption">
-                  {currentSlide.channel?.name || currentSlide.title || 'Kinora'}
-                </span>
-              </div>
-            </div>
-          )}
+          ) : null}
         </div>
       )}
 
@@ -823,7 +806,7 @@ export function Home() {
               to={demoTitles ? r.href : r.play}
               title={r.title}
               sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${r.remainingFormatted}`}
-              art={r.art}
+              backdropUrl={demoTitles ? bundledEditorialStill(r.art) : undefined}
               focus={r.focus}
               progress={r.progress}
               flag={demoTitles ? 'Sample' : undefined}

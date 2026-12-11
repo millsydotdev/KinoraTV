@@ -1579,124 +1579,6 @@ without remapping the action role tokens. */
 }
 
 /* Cinematic Fallback Backdrop Stage: Zero purple gradient, deep cinematic broadcast environment */
-.home-hero-cinematic-stage {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  background: radial-gradient(ellipse at 78% 42%, color-mix(in oklab, var(--accent) 8%, transparent) 0%, rgba(18, 22, 30, 0.85) 50%, #05070a 100%);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-right: 12%;
-  overflow: hidden;
-}
-
-.home-hero-stage-glow {
-  position: absolute;
-  top: 15%;
-  right: 12%;
-  width: min(480px, 100%);
-  height: min(480px, 100%);
-  background: radial-gradient(circle, color-mix(in oklab, var(--accent) 12%, transparent) 0%, rgba(18, 22, 30, 0.04) 55%, transparent 75%);
-  pointer-events: none;
-  filter: blur(40px);
-}
-
-.home-hero-stage-grid {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
-  background-size: 40px 40px;
-  pointer-events: none;
-  opacity: 0.7;
-}
-
-.home-hero-stage-watermark {
-  position: absolute;
-  right: 4%;
-  bottom: 8%;
-  font-size: clamp(3rem, 6vw, 5.5rem);
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.03);
-  text-transform: uppercase;
-  pointer-events: none;
-  white-space: nowrap;
-  user-select: none;
-}
-
-/* Forced colors paints the faint hero layers as solid CanvasText, so the
-decorative wordmark and grid would cover the title and actions. */
-@media (forced-colors: active) {
-  .home-hero-stage-watermark,
-  .home-hero-stage-grid { display: none; }
-}
-
-.home-hero-stage-medallion {
-  position: absolute;
-  right: 10%;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 24px 32px;
-  border-radius: 20px;
-  background: rgba(14, 18, 24, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.8), 0 0 0 1px color-mix(in oklab, var(--accent) 15%, transparent);
-  backdrop-filter: blur(var(--glass-blur-floating));
-}
-
-.home-hero-stage-radar {
-  position: absolute;
-  inset: -12px;
-  border-radius: 28px;
-  border: 1px dashed color-mix(in oklab, var(--accent) 25%, transparent);
-  pointer-events: none;
-}
-
-.home-hero-stage-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 20px;
-  background: color-mix(in oklab, var(--accent) 18%, transparent);
-  border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
-  color: #ffffff;
-  font-size: 0.6875rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.home-hero-stage-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 8px var(--accent-glow, color-mix(in oklab, var(--accent) 60%, transparent));
-}
-
-.home-hero-stage-caption {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #9ca3af;
-  letter-spacing: 0.04em;
-}
-
-/* The fallback graphic repeats the foreground title and status. On compact Home, keep
-   its backdrop but remove the medallion so it cannot sit under the title and metadata. */
-@media (max-width: 760px) {
-  .home-hero-stage-medallion { display: none; }
-}
-
 /* Authentic Mini Live Broadcast Monitor Stage */
 .home-mini-live-stage {
   position: relative;
@@ -2241,4 +2123,47 @@ decorative wordmark and grid would cover the title and actions. */
   .home-hero-nav-arrow { bottom: 10px; }
   .home-hero-nav-arrow.prev { right: 52px; }
   .home-hero-nav-arrow.next { right: 10px; }
+}
+
+/* Editorial canvas: approved stills carry the picture; a quiet color field
+   carries titles without artwork. Never draw a second title behind the first. */
+.home-hero-cinematic {
+  background: radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--accent) 14%, #111923), #0a1019 67%);
+  padding-bottom: 46px;
+}
+.home-hero-cinematic.is-art-free { min-height: 360px; }
+.home-hero-art-layer .art-fallback { display: none; }
+.home-hero-art-layer .is-portrait-art img {
+  width: 46%;
+  margin-inline-start: auto;
+  object-fit: contain;
+  object-position: right center !important;
+}
+.home-hero-art-layer .art,
+.home-hero-art-layer .xtream-art { background: transparent; }
+.home-hero-art-layer::after {
+  background:
+    linear-gradient(90deg, #080c13f5 0%, #080c13e6 30%, #080c1390 51%, #080c131a 78%),
+    linear-gradient(0deg, #080c13 0%, #080c136b 29%, transparent 63%);
+}
+.home-hero-inner { max-width: min(55%, 565px); }
+.home-hero-cinematic.is-art-free .home-hero-inner { max-width: min(100%, 610px); }
+.home-hero-inner .home-hero-tag { letter-spacing: 0.12em; }
+.home-hero-genre-chip { border-color: transparent; padding-inline: 0; background: transparent; }
+.home-hero-genre-chip + .home-hero-genre-chip::before { content: '·'; margin-inline-end: 9px; }
+.home-hero-nav-arrow { min-width: 44px; min-height: 44px; }
+@media (max-width: 760px) {
+  .home-hero-cinematic { min-height: 365px; padding-top: 112px; }
+  .home-hero-cinematic.is-art-free { min-height: 0; padding-top: 28px; }
+  .home-hero-inner { max-width: 100%; }
+  .home-hero-art-layer img { object-position: 64% top; }
+  .home-hero-art-layer::after {
+    background: linear-gradient(0deg, #080c13 8%, #080c13f7 38%, #080c139e 63%, #080c131a 100%);
+  }
+  .home-hero-nav-arrow.prev { right: 60px; }
+  .home-hero-dots { right: 110px; }
+}
+@media (forced-colors: active) {
+  .home-hero-art-layer { display: none; }
+  .home-hero-cinematic { border: 1px solid CanvasText; }
 }
