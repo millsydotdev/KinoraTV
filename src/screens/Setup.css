@@ -466,6 +466,32 @@
   .setup-welcome-actions { margin-top: 8px; }
   .setup-welcome-actions .btn { min-height: 48px; }
 }
+/* Bring the active task into view on short landscape screens without
+   removing the full checklist or shrinking touch and keyboard targets. */
+@media (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  .setup--flow .setup-head {
+    gap: 8px 12px;
+    padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+  }
+  .setup--flow .setup-head > .btn { min-height: 44px; }
+  .setup--flow .setup-checklist--header { padding-top: 6px; }
+  .setup--flow .setup-checklist--header .setup-checklist-heading { margin-bottom: 4px; }
+  .setup--flow .setup-checklist--header .setup-checklist-items {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: clamp(170px, 30vw, 216px);
+    overflow-x: auto;
+    padding: 3px;
+    scroll-padding-inline: 3px;
+    scrollbar-width: thin;
+  }
+  .setup--flow .setup-body {
+    padding: 10px max(var(--gutter), env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+  }
+  .setup--flow .setup-card { gap: 10px; }
+  .setup--flow .setup-card > p { margin-block: 0; }
+  .setup--flow .setup-actions > .btn { min-height: 44px; }
+}
 /* At Full HD and shorter 10-foot viewports, keep setup choices above the
    fold without reducing text size or changing the approved artwork. */
 @media (min-width: 901px) and (max-height: 1200px) {

@@ -367,6 +367,46 @@ try {
   await screenshot('setup-channels-375x812.png')
   console.log(`MEASURE phone: welcome ${phoneWelcome.pageWidth}/${phoneWelcome.viewportWidth}px, channels ${phoneChannels.pageWidth}/${phoneChannels.viewportWidth}px`)
 
+  // Short landscape keeps the active step visible without removing progress choices.
+  await setViewport(667, 375, 1)
+  await reset()
+  await navigate(`${origin}/setup`)
+  await waitH1('Welcome to Kinora')
+  for (let index = 0; index < 5; index += 1) {
+    await evaluate(`document.querySelectorAll('.setup-interest')[${index}].click()`)
+  }
+  await clickText('Easy Setup')
+  await waitH1('Add your channel source')
+  const landscape = await evaluate(`(() => {
+    const strip = document.querySelector('.setup-checklist--header ol')
+    const heading = document.querySelector('#setup-title').getBoundingClientRect()
+    return {
+      width: innerWidth, pageWidth: document.documentElement.scrollWidth,
+      viewportHeight: innerHeight, headingBottom: heading.bottom,
+      mastheadHeight: document.querySelector('.setup-head').getBoundingClientRect().height,
+      stripOverflow: strip.scrollWidth > strip.clientWidth,
+      visibleSteps: strip.querySelectorAll('button').length,
+    }
+  })()`)
+  assert.equal(landscape.pageWidth, landscape.width, 'landscape flow: only the checklist scrolls horizontally')
+  assert.ok(landscape.headingBottom <= landscape.viewportHeight && landscape.mastheadHeight <= 180, 'landscape flow: the masthead leaves room for the active step')
+  assert.ok(landscape.stripOverflow && landscape.visibleSteps === 11, 'landscape flow: all selected steps are retained in the bounded strip')
+  await screenshot('setup-channels-landscape-667x375.png')
+  const landscapeTab = async () => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, session)
+  }
+  await evaluate(`[...document.querySelectorAll('.setup-head button')].find((button) => button.textContent.trim() === 'Save and leave').focus()`)
+  await landscapeTab()
+  assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Cancel setup', 'landscape flow: keyboard visits both utilities before the checklist')
+  for (let index = 0; index < landscape.visibleSteps; index += 1) {
+    await landscapeTab()
+    assert.ok(await evaluate(`document.activeElement === document.querySelectorAll('.setup-checklist--header ol button')[${index}]`), 'landscape flow: the keyboard reaches each checklist step in order')
+  }
+  assert.ok(await evaluate("document.querySelector('.setup-checklist--header ol').scrollLeft > 0"), 'landscape flow: focus brings off-screen steps into view')
+  assert.equal((await setupState())?.step, 'channels', 'landscape flow: inspecting progress does not change the saved checkpoint')
+  console.log(`MEASURE landscape flow: masthead ${Math.round(landscape.mastheadHeight)}px, heading in ${landscape.viewportHeight}px viewport, ${landscape.visibleSteps} keyboard-reachable steps`)
+
   // 9. The Welcome keeps readable text over its artwork in the light theme.
   await setViewport(1440, 900, 1)
   await reset({ theme: 'light' })
