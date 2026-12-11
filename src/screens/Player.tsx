@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -47,10 +47,10 @@ import { SyncPlayModal } from '../components/SyncPlayModal'
 import { calculateClockDrift, syncPlayManager } from '../lib/syncPlay'
 import { chapterMarkers, chapterAt, type ChapterInfo } from '../lib/chapters'
 import { ChapterTicks } from '../components/ChapterTicks'
+import { StoryboardFrame } from '../components/StoryboardFrame'
 import {
   parseStoryboardVtt,
   getStoryboardThumbnailAt,
-  getSpriteStyle,
   type StoryboardCue,
 } from '../lib/trickplay'
 import {
@@ -182,7 +182,7 @@ export function Player() {
   const [inAppPip] = useState(false)
   const [rippleFeedback, setRippleFeedback] = useState<{ side: 'left' | 'right'; text: string } | null>(null)
   const rippleTimer = useRef<number>(0)
-  const [scrubHover, setScrubHover] = useState<{ time: number; percent: number } | null>(null)
+  const [scrubHover, setScrubHover] = useState<{ time: number; percent: number; mediaRef: string } | null>(null)
   const previewArt = (item?.kind === 'movie' || item?.kind === 'episode') ? item.art : null
   const [shutterFlash, setShutterFlash] = useState(false)
 
@@ -469,7 +469,11 @@ export function Player() {
   }, [channelItem?.id])
 
   const fromPlaylist = channelItem !== null && channelItem.sourceId !== null
-  const itemStreamUrl = item && 'streamUrl' in item ? item.streamUrl : null
+  const declaredStreamUrl = (item?.kind === 'movie' || item?.kind === 'episode') &&
+    'streamUrl' in item.item && typeof item.item.streamUrl === 'string'
+    ? item.item.streamUrl
+    : null
+  const itemStreamUrl = (item && 'streamUrl' in item ? item.streamUrl : null) ?? declaredStreamUrl
   const hasRealStream = fromPlaylist || Boolean(itemStreamUrl)
 
   const { currentTime: contextCurrentTime, duration: contextDuration } = usePlaybackTime()
@@ -535,31 +539,42 @@ export function Player() {
     return []
   }, [item])
 
+  const scrubTarget = scrubHover?.mediaRef === item?.ref ? scrubHover : null
+
   const computedChapterMarkers = useMemo(() => {
     return chapterMarkers(mediaChapters, durationSec)
   }, [mediaChapters, durationSec])
 
   const hoverChapter = useMemo(() => {
-    if (!scrubHover || mediaChapters.length === 0) return null
-    return chapterAt(scrubHover.time, mediaChapters)
-  }, [scrubHover, mediaChapters])
+    if (!scrubTarget || mediaChapters.length === 0) return null
+    return chapterAt(scrubTarget.time, mediaChapters)
+  }, [scrubTarget, mediaChapters])
 
   const storyboardCues = useMemo<StoryboardCue[]>(() => {
-    if (!item) return []
-    const rawItem = item as unknown as Record<string, unknown>
-    if (Array.isArray(rawItem.storyboardCues)) {
-      return rawItem.storyboardCues as StoryboardCue[]
-    }
-    if (typeof rawItem.storyboardVtt === 'string') {
-      return parseStoryboardVtt(rawItem.storyboardVtt)
-    }
-    return []
+    if (item?.kind !== 'movie' && item?.kind !== 'episode') return []
+    const media = item.item
+    return 'storyboardVtt' in media && typeof media.storyboardVtt === 'string'
+      ? parseStoryboardVtt(media.storyboardVtt)
+      : []
   }, [item])
 
   const hoverStoryboardCue = useMemo(() => {
-    if (!scrubHover || storyboardCues.length === 0) return null
-    return getStoryboardThumbnailAt(storyboardCues, scrubHover.time)
-  }, [scrubHover, storyboardCues])
+    if (!scrubTarget || storyboardCues.length === 0) return null
+    const cue = getStoryboardThumbnailAt(storyboardCues, scrubTarget.time)
+    // The reusable lookup tolerates boundary rounding. The displayed frame must actually cover the time.
+    if (!cue || scrubTarget.time < cue.startSec || scrubTarget.time >= cue.endSec) return null
+    return cue
+  }, [scrubTarget, storyboardCues])
+
+  const hoverStoryboardUrl = useMemo(() => {
+    if (!hoverStoryboardCue?.url) return null
+    try {
+      const url = new URL(hoverStoryboardCue.url, window.location.href)
+      return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password
+        ? url.href
+        : null
+    } catch { return null }
+  }, [hoverStoryboardCue])
 
   const skipIntervals = useMemo(() => {
     return extractSkipIntervals(mediaChapters, item?.kind === 'episode', durationSec)
@@ -2403,31 +2418,29 @@ export function Player() {
 
           {/* VOD / Recording Dual-Layer Timeline (Buffered + A-B Repeat Loop + Chapters + Preview) */}
           {canSeek && (
-            <div
-              className="scrub"
-              data-testid="vod-dual-timeline"
-              onMouseMove={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect()
-                const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-                setScrubHover({ time: Math.round(pct * durationSec), percent: pct * 100 })
-              }}
-              onMouseLeave={() => setScrubHover(null)}
-            >
-              {scrubHover && (
-                <div className="scrub-hover-preview material-surface" data-material-surface="playbackControls" style={{ left: `${scrubHover.percent}%` }}>
-                  {hoverStoryboardCue ? (
-                    <div className="scrub-hover-thumb scrub-hover-sprite" style={getSpriteStyle(hoverStoryboardCue)} />
-                  ) : previewArt ? (
-                    <div className="scrub-hover-thumb">
-                      <Art src={previewArt} alt="" contentId={`player-preview:${item?.ref ?? 'current'}`} fitMode="contain" />
-                    </div>
-                  ) : null}
-                  <span className="scrub-hover-tip tnum">
-                    {hoverChapter?.title ? `${hoverChapter.title} · ` : ''}{timecode(scrubHover.time)}
-                  </span>
-                </div>
-              )}
-              <div className="scrub-track-wrapper" style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'center' }}>
+            <div className="scrub" data-testid="vod-dual-timeline">
+              <div className="scrub-track-wrapper" style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'center' }}
+                onPointerMove={(event) => {
+                  if (event.pointerType === 'touch' || !item) return
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  if (rect.width <= 0) return
+                  const pct = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+                  setScrubHover({ time: pct * durationSec, percent: pct * 100, mediaRef: item.ref })
+                }}
+                onPointerLeave={() => setScrubHover(null)}
+                onPointerCancel={() => setScrubHover(null)}
+              >
+                {scrubTarget && (
+                  <div className="scrub-hover-preview material-surface" data-material-surface="playbackControls"
+                    aria-hidden="true" style={{ '--scrub-at': `${scrubTarget.percent}%` } as CSSProperties}>
+                    {hoverStoryboardCue && hoverStoryboardUrl && (
+                      <StoryboardFrame key={hoverStoryboardUrl} cue={hoverStoryboardCue} src={hoverStoryboardUrl} />
+                    )}
+                    <span className="scrub-hover-tip tnum">
+                      {hoverChapter?.title ? `${hoverChapter.title} · ` : ''}{timecode(scrubTarget.time)}
+                    </span>
+                  </div>
+                )}
                 {bufferedPct > 0 && (
                   <div
                     className="scrub-buffered-bar"

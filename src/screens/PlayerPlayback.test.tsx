@@ -641,6 +641,29 @@ describe('direct media playback', () => {
 })
 
 describe('VOD seekability', () => {
+  it('previews elapsed time using only the slider rail without seeking or faking a frame', async () => {
+    native.dvrGetRecordings.mockResolvedValue([recording])
+    await mount(`/watch/${encodeURIComponent('recording:seek-test')}`, [])
+    await media('loadedmetadata')
+    const el = video()
+    Object.defineProperty(el, 'seekable', {
+      configurable: true,
+      value: { length: 1, start: () => 0, end: () => 3600 },
+    })
+    await media('progress')
+    const rail = document.querySelector('.scrub-track-wrapper')!
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 300, 20))
+    const before = el.currentTime
+    await act(async () => { rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 175 })) })
+    expect(rail.querySelector('.scrub-hover-tip')?.textContent).toBe('15:00')
+    expect(rail.querySelector('img')).toBeNull()
+    expect(el.currentTime).toBe(before)
+    await act(async () => { rail.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: document.body })) })
+    expect(rail.querySelector('.scrub-hover-tip')).toBeNull()
+    await act(async () => { rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch', clientX: 175 })) })
+    expect(rail.querySelector('.scrub-hover-tip')).toBeNull()
+  })
+
   it('hides VOD seek controls until the media exposes a seekable range', async () => {
     native.dvrGetRecordings.mockResolvedValue([recording])
     await mount(`/watch/${encodeURIComponent('recording:seek-test')}`, [])
