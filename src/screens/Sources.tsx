@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
 import { Dialog } from '../components/Dialog'
@@ -19,6 +19,9 @@ import {
 import { useStore, type XtreamSource } from '../state/store'
 import { loadNewsFeed, newsUrl } from '../lib/newsFeeds'
 import { useFeatureFlag } from '../lib/featureFlags'
+import { focusAndReveal } from '../lib/remoteNav'
+import { getTopOverlay } from '../lib/overlayFocus'
+import type { InputAction, InputSourceKind } from '../lib/inputManager'
 import { XtreamServerModal } from '../components/XtreamServerModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { StalkerServerModal } from '../components/StalkerServerModal'
@@ -67,9 +70,9 @@ export function Sources() {
   const store = useStore()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
+  const tabsRef = useRef<HTMLDivElement>(null)
   const tabParam = params.get('tab')
   const highlightId = params.get('highlight')
-  const tab = tabParam === 'discovery' ? 'discovery' : tabParam === 'my-sources' ? 'my-sources' : tabParam === 'technical' ? 'technical' : 'active'
   const [detailId, setDetailId] = useState<string | null>(null)
   const [removeId, setRemoveId] = useState<string | null>(null)
   const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
@@ -81,6 +84,7 @@ export function Sources() {
   const isMediaServersEnabled = useFeatureFlag('mediaServers')
   const isDeadStreamTrackerEnabled = useFeatureFlag('deadStreamTracker')
   const isSourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
+  const tab = isSourceDiscoveryEnabled && tabParam === 'discovery' ? 'discovery' : tabParam === 'my-sources' ? 'my-sources' : tabParam === 'technical' ? 'technical' : 'active'
 
   const detail = store.sources.find((s) => s.id === detailId)
   const playlistDetail = store.playlists.find((s) => s.id === detailId)
@@ -111,18 +115,71 @@ export function Sources() {
   }
 
   const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + store.sources.length + mediaServers.length
+  const sourceTabs = [
+    { id: 'active', label: totalActive > 0 ? `Active Sources (${totalActive})` : 'Active Sources' },
+    { id: 'my-sources', label: `My Sources (${store.mediaLibrary.mySources.length})` },
+    ...(isSourceDiscoveryEnabled ? [{ id: 'discovery', label: 'Discovery' }] : []),
+    { id: 'technical', label: 'Technical & EPG' },
+  ]
+  const selectTab = useCallback((id: string) => setParams(id === 'active' ? {} : { tab: id }, { replace: true }), [setParams])
+  const moveTab = useCallback((command: 'previous' | 'next' | 'first' | 'last', source?: 'remote' | 'gamepad') => {
+    const buttons = [...(tabsRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])]
+    const currentIndex = buttons.findIndex((button) => button === document.activeElement)
+    if (currentIndex < 0) return false
+    const nextIndex = command === 'first' ? 0
+      : command === 'last' ? buttons.length - 1
+      : (currentIndex + buttons.length + (command === 'next' ? 1 : -1)) % buttons.length
+    const target = buttons[nextIndex]
+    if (!target) return false
+    if (nextIndex === currentIndex) return true
+    if (source) focusAndReveal(target, true, source)
+    else target.focus()
+    selectTab(target.value)
+    return true
+  }, [selectTab])
+
+  useEffect(() => {
+    const onInputAction = (event: Event) => {
+      if (event.defaultPrevented || getTopOverlay()) return
+      const { action, source } = (event as CustomEvent<{ action: InputAction; source: InputSourceKind }>).detail
+      if ((source === 'remote' || source === 'gamepad') && (action === 'left' || action === 'right')
+        && moveTab(action === 'left' ? 'previous' : 'next', source)) {
+        event.preventDefault()
+      }
+    }
+    // Spatial navigation excludes tabindex=-1, so a focused tab owns horizontal D-pad movement.
+    window.addEventListener('kinora:input-action', onInputAction)
+    return () => window.removeEventListener('kinora:input-action', onInputAction)
+  }, [moveTab])
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const command = event.key === 'ArrowLeft' ? 'previous'
+      : event.key === 'ArrowRight' ? 'next'
+      : event.key === 'Home' ? 'first'
+      : event.key === 'End' ? 'last' : null
+    if (command && moveTab(command)) event.preventDefault()
+  }
   const tabs = (
-    <div className="tabs sources-tabs" role="tablist" aria-label="Sources">
-      <button type="button" role="tab" className="tab" aria-selected={tab === 'active'} onClick={() => setParams({}, { replace: true })}>
-        Active Sources {totalActive > 0 ? `(${totalActive})` : ''}
-      </button>
-      <button type="button" role="tab" className="tab" aria-selected={tab === 'my-sources'} onClick={() => setParams({ tab: 'my-sources' }, { replace: true })}>
-        My Sources ({store.mediaLibrary.mySources.length})
-      </button>
-      {isSourceDiscoveryEnabled && (
-        <button type="button" role="tab" className="tab" aria-selected={tab === 'discovery'} onClick={() => setParams({ tab: 'discovery' }, { replace: true })}>Discovery</button>
-      )}
-      <button type="button" role="tab" className="tab" aria-selected={tab === 'technical'} onClick={() => setParams({ tab: 'technical' }, { replace: true })}>Technical & EPG</button>
+    <div ref={tabsRef} className="tabs sources-tabs" role="tablist" aria-label="Sources">
+      {sourceTabs.map(({ id, label }) => (
+        <button
+          key={id}
+          id={`sources-tab-${id}`}
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={tab === id}
+          aria-controls="sources-panel"
+          tabIndex={tab === id ? 0 : -1}
+          value={id}
+          data-preserve-route-focus
+          onClick={() => selectTab(id)}
+          onKeyDown={onTabKeyDown}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   )
 
@@ -139,7 +196,7 @@ export function Sources() {
           </Link>
         }
       />
-      <div className="page sources">
+      <div className="page sources" id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`}>
         {(isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
           <div className="sources-tools-bar" role="toolbar" aria-label="Source tools and connectors">
             {isDeadStreamTrackerEnabled && store.channels.length > 0 && (

@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { STORAGE_KEY as FEATURE_FLAGS_KEY } from '../lib/featureFlags'
 import { IngestError, type PlaylistChannel, type PlaylistReport } from '../lib/native'
 import { addressLabel, createSource, type PlaylistSource } from '../state/playlists'
 import * as playlistState from '../state/playlists'
@@ -95,6 +96,53 @@ afterEach(async () => {
   vi.restoreAllMocks()
   host.remove()
   document.body.replaceChildren()
+})
+
+describe('Sources tab navigation', () => {
+  it('uses one tab stop with keyboard selection, focus, and named panels, skipping disabled Discovery', async () => {
+    const previous = localStorage.getItem(FEATURE_FLAGS_KEY)
+    localStorage.setItem(FEATURE_FLAGS_KEY, JSON.stringify({ sourceDiscovery: false }))
+    try {
+      await mount('/sources')
+      const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Sources"] [role="tab"]')]
+      const [active, mine, technical] = tabs
+      expect(tabs).toHaveLength(3)
+      if (!active || !mine || !technical) throw new Error('Expected three Sources tab controls')
+      active.focus()
+
+      const key = async (tab: HTMLButtonElement, value: string) => act(async () => {
+        tab.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }))
+      })
+      const expectSelected = (button: HTMLButtonElement) => {
+        expect(document.activeElement).toBe(button)
+        expect(tabs.filter((tab) => tab.tabIndex === 0)).toEqual([button])
+        expect(tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true')).toEqual([button])
+        const panel = document.querySelector('[role="tabpanel"]')
+        expect(panel?.id).toBe(button.getAttribute('aria-controls'))
+        expect(panel?.getAttribute('aria-labelledby')).toBe(button.id)
+      }
+
+      await key(active, 'ArrowRight')
+      expectSelected(mine)
+      await key(mine, 'End')
+      expectSelected(technical)
+      await key(technical, 'ArrowRight')
+      expectSelected(active)
+      await key(active, 'ArrowLeft')
+      expectSelected(technical)
+      await key(technical, 'Home')
+      expectSelected(active)
+
+      const dpad = new CustomEvent('kinora:input-action', { cancelable: true, detail: { action: 'right', source: 'gamepad' } })
+      await act(async () => { window.dispatchEvent(dpad) })
+      expect(dpad.defaultPrevented).toBe(true)
+      expectSelected(mine)
+      expect(mine.getAttribute('data-tv-focused')).toBe('true')
+    } finally {
+      if (previous === null) localStorage.removeItem(FEATURE_FLAGS_KEY)
+      else localStorage.setItem(FEATURE_FLAGS_KEY, previous)
+    }
+  })
 })
 
 describe('adding a playlist by address', () => {
