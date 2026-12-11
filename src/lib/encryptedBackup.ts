@@ -543,6 +543,13 @@ export interface TransactionalRestoreAdapters<TPrefs, TLibrary, TPersonalMedia, 
   dvrDeleteRule: (ruleId: string) => Promise<unknown>
 }
 
+export class BackupRestoreError extends Error {
+  constructor(cause: unknown, readonly rollbackComplete: boolean) {
+    super(cause instanceof Error ? cause.message : 'Restore failed.', { cause })
+    this.name = 'BackupRestoreError'
+  }
+}
+
 /**
  * Executes a transactional restore across React store state, profile-scoped localStorage,
  * and native Rust stores (saved sources, local media libraries, DVR config & rules).
@@ -624,16 +631,20 @@ export async function executeTransactionalRestore<
   const mutatedLocalLibIds = new Set<string>()
   let dvrConfigMutated = false
   const mutatedDvrRuleIds = new Set<string>()
+  let prefsMutated = false
+  let libraryMutated = false
   let personalMediaMutated = false
   let podcastVaultMutated = false
 
   try {
     if (options.restorePrefs && payload.prefs && typeof payload.prefs === 'object') {
       if (adapters.importPrefs(payload.prefs as unknown as TPrefs) === false) throw new Error('Could not persist restored preferences')
+      prefsMutated = true
     }
 
     if (options.restoreLibrary && payload.library && typeof payload.library === 'object') {
       if (adapters.importLibrary(payload.library as unknown as TLibrary) === false) throw new Error('Could not persist restored library')
+      libraryMutated = true
     }
 
     if (options.restorePrefs && payload.userPreferences && storage) {
@@ -759,62 +770,67 @@ export async function executeTransactionalRestore<
       }
     }
   } catch (err: unknown) {
-    // Transactional rollback across React state, localStorage, AND native Rust stores
-    try {
-      if (mutatedDvrRuleIds.size > 0) {
-        const prevRuleMap = new Map(prevDvrRules.map((r) => [r.id, r]))
-        for (const id of mutatedDvrRuleIds) {
-          if (!prevRuleMap.has(id)) {
-            await adapters.dvrDeleteRule(id).catch(() => {})
-          }
-        }
-        for (const rule of prevDvrRules) {
-          await adapters.dvrSaveRule(rule).catch(() => {})
-        }
+    let rollbackComplete = true
+    const recover = async (restore: () => unknown) => {
+      try {
+        if (await restore() === false) rollbackComplete = false
+      } catch {
+        rollbackComplete = false
       }
+    }
 
-      if (dvrConfigMutated && prevDvrConfig) {
-        await adapters.dvrSaveConfig(prevDvrConfig).catch(() => {})
+    // A failed recovery write must not stop the other stores from recovering.
+    if (mutatedDvrRuleIds.size > 0) {
+      const previousRules = new Map(prevDvrRules.map((rule) => [rule.id, rule]))
+      for (const id of mutatedDvrRuleIds) {
+        const previous = previousRules.get(id)
+        await recover(() => previous ? adapters.dvrSaveRule(previous) : adapters.dvrDeleteRule(id))
       }
+    }
 
-      if (mutatedLocalLibIds.size > 0) {
-        const prevLibMap = new Map(prevLocalLibraries.map((l) => [l.id, l]))
-        for (const id of mutatedLocalLibIds) {
-          if (!prevLibMap.has(id)) {
-            await adapters.deleteLocalLibrary(id).catch(() => {})
-          }
-        }
-        for (const lib of prevLocalLibraries) {
-          await adapters.saveLocalLibrary(lib).catch(() => {})
-        }
+    if (dvrConfigMutated) {
+      await recover(() => prevDvrConfig ? adapters.dvrSaveConfig(prevDvrConfig) : false)
+    }
+
+    if (mutatedLocalLibIds.size > 0) {
+      const previousLibraries = new Map(prevLocalLibraries.map((lib) => [lib.id, lib]))
+      for (const id of mutatedLocalLibIds) {
+        const previous = previousLibraries.get(id)
+        await recover(() => previous ? adapters.saveLocalLibrary(previous) : adapters.deleteLocalLibrary(id))
       }
+    }
 
-      if (sourcesMutated && prevNativeSources) {
-        await adapters.saveSources(prevNativeSources).catch(() => {})
+    if (sourcesMutated) {
+      await recover(() => prevNativeSources ? adapters.saveSources(prevNativeSources) : false)
+    }
+
+    if (podcastVaultMutated) {
+      await recover(() => prevNativePodcastData === null
+        ? clearPodcastProfileVault(profileId)
+        : savePodcastProfileVault(profileId, prevNativePodcastData))
+      await recover(() => reloadPodcastProfile(profileId))
+    }
+
+    if (personalMediaMutated) {
+      // This importer only merges. It cannot prove newly added entries were removed.
+      rollbackComplete = false
+      if (prevPersonalMedia !== undefined && adapters.importPersonalMedia) {
+        await recover(() => adapters.importPersonalMedia?.(prevPersonalMedia))
       }
+    }
 
-      if (podcastVaultMutated) {
-        if (prevNativePodcastData === null) await clearPodcastProfileVault(profileId)
-        else await savePodcastProfileVault(profileId, prevNativePodcastData)
-        await reloadPodcastProfile(profileId)
-      }
+    if (prefsMutated) await recover(() => adapters.importPrefs(prevPrefs))
+    if (libraryMutated) await recover(() => adapters.importLibrary(prevLibrary))
 
-      if (personalMediaMutated && prevPersonalMedia !== undefined && adapters.importPersonalMedia) {
-        adapters.importPersonalMedia(prevPersonalMedia)
-      }
-
-      adapters.importPrefs(prevPrefs)
-      adapters.importLibrary(prevLibrary)
-
-      if (storage) {
-        for (const [k, v] of prevStorage.entries()) {
+    if (storage) {
+      for (const [k, v] of prevStorage.entries()) {
+        await recover(() => {
+          if (storage.getItem(k) === v) return
           if (v === null) storage.removeItem(k)
           else storage.setItem(k, v)
-        }
+        })
       }
-    } catch {
-      // Best effort rollback
     }
-    throw err
+    throw new BackupRestoreError(err, rollbackComplete)
   }
 }

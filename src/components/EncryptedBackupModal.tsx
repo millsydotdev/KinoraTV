@@ -8,6 +8,7 @@ import { useFocusTrap } from '../lib/useFocusTrap'
 import { ToastContext } from './Toast'
 import { StoreContext, type Library, type Prefs } from '../state/store'
 import {
+  BackupRestoreError,
   decryptBackupPayload,
   encryptBackupPayload,
   executeTransactionalRestore,
@@ -417,7 +418,14 @@ export function EncryptedBackupModal({
       onClose()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Restore failed.'
-      setErrorMsg(`Restore failed and all previous settings and native stores were rolled back safely: ${msg}`)
+      if (err instanceof BackupRestoreError) {
+        const recovery = err.rollbackComplete
+          ? 'The changes made by this attempt were reverted.'
+          : 'Some changes could not be reverted. Review your current settings and data before retrying.'
+        setErrorMsg(`Restore failed. ${recovery} ${msg}`)
+      } else {
+        setErrorMsg(`Restore failed: ${msg}`)
+      }
     } finally {
       setBusy(false)
     }

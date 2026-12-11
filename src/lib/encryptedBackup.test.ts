@@ -430,9 +430,66 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     await executeTransactionalRestore(incoming, { ...commonOptions, restoreLocalMusicPlaylists: false, restoreOpds: false }, adapters)
     expect(playlistWasWritten).toBe(false)
     expect(kv.get(playlistKey)).toBe(original)
-    await expect(executeTransactionalRestore(incoming, commonOptions, adapters)).rejects.toThrow('Simulated storage failure')
+    await expect(executeTransactionalRestore(incoming, commonOptions, adapters)).rejects.toMatchObject({
+      message: 'Simulated storage failure', rollbackComplete: true,
+    })
     expect(playlistWasWritten).toBe(true)
     expect(kv.get(playlistKey)).toBe(original)
+  })
+
+  it('reports an incomplete rollback while restoring other independent stores', async () => {
+    const activeBouquets = 'kinora.bouquet_config.v1.profile-a'
+    const siblingBouquets = 'kinora.bouquet_config.v1.profile-b'
+    const kv = new Map([[activeBouquets, '{ "bouquets" : [] }'], [siblingBouquets, 'sibling bytes']])
+    let prefs = { theme: 'dark' }
+    let library = { watchlist: ['movie:original'] }
+    let sources = { sources: [{ id: 'existing' }] }
+    const attempts: string[] = []
+
+    const restore = executeTransactionalRestore(
+      { ...samplePayload, prefs: { theme: 'light' }, nativeSourcesState: { sources: [{ id: 'incoming' }] }, whatsNewSeen: ['fixture'] },
+      { restorePrefs: true, restoreLibrary: true, restoreSources: true, restoreBouquets: true, restoreSmartCollections: false, restorePersonalMedia: false },
+      {
+        profileId: 'profile-a', progressStorageKey: 'progress', aiVoiceStorageKey: 'voice',
+        storage: {
+          getItem: (key) => kv.get(key) ?? null,
+          setItem: (key, value) => {
+            if (key === 'kinora.whats_new_seen.v1') throw new Error('Final storage write was refused')
+            kv.set(key, value)
+          },
+          removeItem: (key) => { kv.delete(key) },
+        },
+        getPrefs: () => prefs,
+        importPrefs: (next) => {
+          if (next.theme === 'dark' && prefs.theme !== 'dark') {
+            attempts.push('prefs')
+            return false
+          }
+          prefs = next
+          return true
+        },
+        getLibrary: () => library,
+        importLibrary: (next) => { library = next },
+        loadSources: async () => sources,
+        saveSources: async (next) => {
+          if (next.sources[0]?.id === 'existing') {
+            attempts.push('sources')
+            throw new Error('Source rollback was refused')
+          }
+          sources = next
+        },
+        getLocalLibraries: async () => [], saveLocalLibrary: async () => {}, deleteLocalLibrary: async () => {},
+        checkLocalPathsExist: async () => [], dvrGetConfig: async () => null, dvrSaveConfig: async () => {},
+        dvrGetRules: async () => [], dvrSaveRule: async () => {}, dvrDeleteRule: async () => {},
+      },
+    )
+
+    await expect(restore).rejects.toMatchObject({ message: 'Final storage write was refused', rollbackComplete: false })
+    expect(attempts).toEqual(['sources', 'prefs'])
+    expect(prefs.theme).toBe('light')
+    expect(library).toEqual({ watchlist: ['movie:original'] })
+    expect(kv.get(activeBouquets)).toBe('{ "bouquets" : [] }')
+    expect(kv.get(siblingBouquets)).toBe('sibling bytes')
   })
 
   it('flags and refuses incompatible future backup schema versions before mutating state', async () => {
