@@ -32,7 +32,11 @@ export interface DownloadsModalProps {
   onOpenBookItem?: (item: DownloadItem) => void
 }
 
-type FilterTab = 'all' | 'active' | 'completed'
+type FilterTab = 'all' | 'queue' | 'completed'
+
+function isInDownloadQueue(item: DownloadItem): boolean {
+  return item.status !== 'completed' && item.status !== 'cancelled'
+}
 
 export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: DownloadsModalProps) {
   const [items, setItems] = useState<DownloadItem[]>([])
@@ -157,8 +161,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
   const handleDelete = (id: string) => runAction(id, 'Deleting', () => deleteDownload(id))
 
   const filteredItems = items.filter((item) => {
-    if (filter === 'active') {
-      return item.status === 'downloading' || item.status === 'queued' || item.status === 'paused'
+    if (filter === 'queue') {
+      return isInDownloadQueue(item)
     }
     if (filter === 'completed') {
       return item.status === 'completed'
@@ -166,9 +170,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     return true
   })
 
-  const activeCount = items.filter(
-    (i) => i.status === 'downloading' || i.status === 'queued' || i.status === 'paused'
-  ).length
+  const queueCount = items.filter(isInDownloadQueue).length
   const completedCount = items.filter((i) => i.status === 'completed').length
 
   return (
@@ -202,11 +204,11 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
           <button
             type="button"
             role="tab"
-            aria-selected={filter === 'active'}
-            className={`downloads-tab ${filter === 'active' ? 'active' : ''}`}
-            onClick={() => setFilter('active')}
+            aria-selected={filter === 'queue'}
+            className={`downloads-tab ${filter === 'queue' ? 'active' : ''}`}
+            onClick={() => setFilter('queue')}
           >
-            In Progress ({activeCount})
+            Queue ({queueCount})
           </button>
           <button
             type="button"
@@ -244,8 +246,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
             <div className="downloads-empty-state">
               <Icon name="download" size={32} />
               <p className="downloads-empty-title">
-                {filter === 'active'
-                  ? 'No active downloads in progress'
+                {filter === 'queue'
+                  ? 'No downloads waiting or needing a retry'
                   : filter === 'completed'
                   ? 'No completed downloads yet'
                   : 'No downloads saved on this device'}

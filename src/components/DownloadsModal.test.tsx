@@ -185,7 +185,7 @@ describe('DownloadsModal', () => {
     const tabs = host.querySelectorAll('.downloads-tab') as NodeListOf<HTMLButtonElement>
     expect(tabs).toHaveLength(3)
 
-    // Click "In Progress" tab
+    // Click "Queue" tab
     await act(async () => {
       tabs[1]?.click()
     })
@@ -202,6 +202,41 @@ describe('DownloadsModal', () => {
     expect(host.textContent).toContain('Dune: Part Two')
     expect(host.textContent).not.toContain('Interstellar')
     expect(host.textContent).not.toContain('Severance S01E01')
+  })
+
+  it('keeps a failed transfer in Queue with its error and Retry action', async () => {
+    vi.useFakeTimers()
+    const failed = { ...mockItems[0]!, status: 'failed' as const, errorMessage: 'Connection interrupted' }
+    const cancelled = { ...mockItems[2]!, status: 'cancelled' as const }
+    const resumed = { ...mockItems[0]!, status: 'downloading' as const }
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([mockItems[0]!, mockItems[1]!, cancelled])
+      .mockResolvedValueOnce([failed, mockItems[1]!, cancelled])
+      .mockResolvedValueOnce([resumed, mockItems[1]!, cancelled])
+    vi.mocked(nativeModule.resumeDownload).mockResolvedValueOnce(resumed)
+
+    await act(async () => root.render(<DownloadsModal open={true} onClose={vi.fn()} />))
+    const queue = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent?.includes('Queue'))!
+    await act(async () => queue.click())
+    expect(queue.textContent).toContain('Queue (1)')
+    expect(host.textContent).toContain('Interstellar')
+    expect(host.textContent).not.toContain('Severance S01E01')
+    expect(host.textContent).not.toContain('Dune: Part Two')
+
+    const controls = host.querySelector<HTMLButtonElement>('button[aria-label="Pause Interstellar"]')!
+    controls.focus()
+    await act(async () => vi.advanceTimersByTimeAsync(1500))
+    expect(queue.textContent).toContain('Queue (1)')
+    expect(host.textContent).toContain('Connection interrupted')
+    expect(host.textContent).toContain('476.84 MB saved on this device')
+    expect(document.activeElement).toBe(controls)
+    expect(controls.getAttribute('aria-label')).toBe('Retry download Interstellar')
+
+    await act(async () => controls.click())
+    expect(nativeModule.resumeDownload).toHaveBeenCalledWith('dl-1')
+    expect(queue.getAttribute('aria-selected')).toBe('true')
+    expect(host.textContent).not.toContain('Connection interrupted')
+    expect(controls.getAttribute('aria-label')).toBe('Pause Interstellar')
   })
 
   it('triggers pause and resume operations', async () => {
