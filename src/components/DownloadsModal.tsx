@@ -42,6 +42,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
   const [actionError, setActionError] = useState(false)
   const descriptionId = useId()
   const refreshSequence = useRef(0)
+  const actionsInFlight = useRef(new Map<string, string>())
+  const [pendingActions, setPendingActions] = useState<ReadonlyMap<string, string>>(() => new Map())
 
   const refreshDownloads = async (showLoading = false) => {
     const sequence = ++refreshSequence.current
@@ -58,7 +60,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
       if (sequence !== refreshSequence.current) return
       setLoadError(true)
     } finally {
-      if (sequence === refreshSequence.current && showLoading) setLoading(false)
+      if (sequence === refreshSequence.current) setLoading(false)
     }
   }
 
@@ -78,8 +80,11 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     )
     if (!hasActive) return
 
+    let polling = false
     const timer = setInterval(() => {
-      void refreshDownloads()
+      if (polling) return
+      polling = true
+      void refreshDownloads().finally(() => { polling = false })
     }, 1500)
 
     return () => clearInterval(timer)
@@ -128,7 +133,10 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
 
   if (!open) return null
 
-  const runAction = async (action: () => Promise<unknown>, requiresItem = false) => {
+  const runAction = async (id: string, label: string, action: () => Promise<unknown>, requiresItem = false) => {
+    if (actionsInFlight.current.has(id)) return
+    actionsInFlight.current.set(id, label)
+    setPendingActions(new Map(actionsInFlight.current))
     setActionError(false)
     try {
       const result = await action()
@@ -137,13 +145,16 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     } catch {
       setActionError(true)
       await refreshDownloads()
+    } finally {
+      actionsInFlight.current.delete(id)
+      setPendingActions(new Map(actionsInFlight.current))
     }
   }
 
-  const handlePause = (id: string) => runAction(() => pauseDownload(id), true)
-  const handleResume = (id: string) => runAction(() => resumeDownload(id), true)
-  const handleCancel = (id: string) => runAction(() => cancelDownload(id))
-  const handleDelete = (id: string) => runAction(() => deleteDownload(id))
+  const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), true)
+  const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), true)
+  const handleCancel = (id: string) => runAction(id, 'Cancelling', () => cancelDownload(id))
+  const handleDelete = (id: string) => runAction(id, 'Deleting', () => deleteDownload(id))
 
   const filteredItems = items.filter((item) => {
     if (filter === 'active') {
@@ -247,7 +258,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
             <div className="downloads-list">
               {filteredItems.map((item) => {
                 const progress = calculateProgress(item.downloadedBytes, item.totalBytes)
-                const tone = statusTone(item.status)
+                const pendingAction = pendingActions.get(item.id)
+                const tone = pendingAction ? 'faint' : statusTone(item.status)
                 const isDownloading = item.status === 'downloading'
                 const isPaused = item.status === 'paused'
                 const isFailed = item.status === 'failed'
@@ -273,8 +285,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         <span className="download-title" title={item.title}>
                           {item.title}
                         </span>
-                        <span className={`download-status-badge ${tone}`}>
-                          {statusLabel(item.status)}
+                        <span className={`download-status-badge ${tone}`} aria-live="polite">
+                          {pendingAction || statusLabel(item.status)}
                         </span>
                       </div>
 
@@ -321,7 +333,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         <button
                           type="button"
                           className="btn btn-primary btn-small"
-                          onClick={() => onOpenBookItem(item)}
+                          onClick={() => { if (!actionsInFlight.current.has(item.id)) onOpenBookItem(item) }}
+                          aria-disabled={Boolean(pendingAction)}
                           title="Open book in Kinora Reader"
                         >
                           <Icon name="book" size={14} />
@@ -333,7 +346,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         <button
                           type="button"
                           className="btn btn-primary btn-small"
-                          onClick={() => onPlayItem(item, getOfflinePlaybackUrl(item))}
+                          onClick={() => { if (!actionsInFlight.current.has(item.id)) onPlayItem(item, getOfflinePlaybackUrl(item)) }}
+                          aria-disabled={Boolean(pendingAction)}
                           title="Play offline stream"
                         >
                           <Icon name="play" size={14} />
@@ -341,27 +355,16 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         </button>
                       )}
 
-                      {isDownloading && (
+                      {(isDownloading || isPaused || isFailed) && (
                         <button
                           type="button"
                           className="btn btn-secondary btn-icon"
-                          onClick={() => handlePause(item.id)}
-                          aria-label={`Pause ${item.title}`}
-                          title="Pause download"
+                          onClick={() => isDownloading ? handlePause(item.id) : handleResume(item.id, isFailed)}
+                          aria-disabled={Boolean(pendingAction)}
+                          aria-label={isDownloading ? `Pause ${item.title}` : `${isFailed ? 'Retry' : 'Resume'} download ${item.title}`}
+                          title={isDownloading ? 'Pause download' : `${isFailed ? 'Retry' : 'Resume'} download`}
                         >
-                          <Icon name="pause" size={14} />
-                        </button>
-                      )}
-
-                      {(isPaused || isFailed) && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-icon"
-                          onClick={() => handleResume(item.id)}
-                          aria-label={`${isFailed ? 'Retry' : 'Resume'} download ${item.title}`}
-                          title={`${isFailed ? 'Retry' : 'Resume'} download`}
-                        >
-                          <Icon name="play" size={14} />
+                          <Icon name={isDownloading ? 'pause' : 'play'} size={14} />
                         </button>
                       )}
 
@@ -370,6 +373,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                           type="button"
                           className="btn btn-ghost btn-icon"
                           onClick={() => handleCancel(item.id)}
+                          aria-disabled={Boolean(pendingAction)}
                           aria-label={`Cancel ${item.title}`}
                           title="Cancel download"
                         >
@@ -381,6 +385,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         type="button"
                         className="btn btn-ghost btn-icon download-delete-btn"
                         onClick={() => handleDelete(item.id)}
+                        aria-disabled={Boolean(pendingAction)}
                         aria-label={`Delete download ${item.title}`}
                         title="Delete download and file"
                       >

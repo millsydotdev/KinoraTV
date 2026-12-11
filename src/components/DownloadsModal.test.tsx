@@ -89,7 +89,7 @@ describe('DownloadsModal', () => {
       root.unmount()
     })
     host.remove()
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     vi.useRealTimers()
   })
 
@@ -228,6 +228,60 @@ describe('DownloadsModal', () => {
     })
 
     expect(nativeModule.resumeDownload).toHaveBeenCalledWith('dl-3')
+  })
+
+  it('keeps one action per download pending without blocking other rows', async () => {
+    let resolvePause!: (item: nativeModule.DownloadItem) => void
+    const paused = { ...mockItems[0]!, status: 'paused' as const }
+    vi.mocked(nativeModule.pauseDownload).mockImplementationOnce(() =>
+      new Promise((resolve) => { resolvePause = resolve }),
+    )
+    await act(async () => {
+      root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
+    })
+    const pause = host.querySelector<HTMLButtonElement>('button[aria-label="Pause Interstellar"]')!
+    const cancel = host.querySelector<HTMLButtonElement>('button[aria-label="Cancel Interstellar"]')!
+    const other = host.querySelector<HTMLButtonElement>('button[aria-label="Delete download Dune: Part Two"]')!
+    await act(async () => {
+      pause.focus()
+      pause.click()
+      pause.click()
+      cancel.click()
+    })
+    expect(nativeModule.pauseDownload).toHaveBeenCalledTimes(1)
+    expect(nativeModule.cancelDownload).not.toHaveBeenCalled()
+    expect(pause.getAttribute('aria-disabled')).toBe('true')
+    expect(cancel.getAttribute('aria-disabled')).toBe('true')
+    expect(other.getAttribute('aria-disabled')).toBe('false')
+    expect(document.activeElement).toBe(pause)
+    expect(host.textContent).toContain('Pausing')
+
+    await act(async () => other.click())
+    expect(nativeModule.deleteDownload).toHaveBeenCalledWith('dl-2')
+    vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([paused, ...mockItems.slice(1)])
+    await act(async () => resolvePause(paused))
+    expect(host.textContent).not.toContain('Pausing')
+    const resume = host.querySelector('button[aria-label="Resume download Interstellar"]')
+    expect(resume?.getAttribute('aria-disabled')).toBe('false')
+    expect(document.activeElement).toBe(resume)
+  })
+
+  it('lets a successful background refresh clear a superseded initial loading state', async () => {
+    vi.useFakeTimers()
+    let resolveOlder!: (items: nativeModule.DownloadItem[]) => void
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce(mockItems)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOlder = resolve }))
+      .mockResolvedValueOnce([])
+    const onClose = vi.fn()
+    await act(async () => root.render(<DownloadsModal open={true} onClose={onClose} />))
+    await act(async () => root.render(<DownloadsModal open={false} onClose={onClose} />))
+    await act(async () => root.render(<DownloadsModal open={true} onClose={onClose} />))
+    await act(async () => vi.advanceTimersByTimeAsync(1500))
+    expect(host.textContent).not.toContain('Loading downloads')
+    expect(host.textContent).toContain('No downloads saved on this device')
+    await act(async () => resolveOlder(mockItems))
+    expect(host.textContent).toContain('No downloads saved on this device')
   })
 
   it('offers Retry for failed downloads and refreshes after resume', async () => {

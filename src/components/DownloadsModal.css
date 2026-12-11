@@ -273,7 +273,13 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   flex-shrink: 0;
 }
 
-.download-delete-btn:hover {
+/* Keep focus on the pending control while the native operation settles. */
+.download-row-actions .btn[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: wait;
+}
+
+.download-delete-btn:not([aria-disabled="true"]):hover {
   color: var(--bad);
   background: var(--bad-bg);
 }
