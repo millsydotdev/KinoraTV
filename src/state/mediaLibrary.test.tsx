@@ -86,6 +86,41 @@ let currentProfileId = 'default'
     expect(currentLib.audioQueue).toEqual([first, duplicate])
   })
 
+  it('moves an exact queue occurrence without restarting playback or changing repeat/shuffle', async () => {
+    const playing: AudioTrackState = {
+      id: 'playing', name: 'Playing track', provider: 'Local', streamUrl: 'https://music.example/now.mp3', mediaType: 'music',
+    }
+    const one = { ...playing, id: 'twice', name: 'Duplicate', streamUrl: 'https://music.example/twice.mp3' }
+    const other = { ...playing, id: 'other', name: 'Other' }
+    const repeated = { ...one }
+    await act(async () => {
+      currentLib.playAudio(playing)
+      currentLib.addToQueue(one)
+      currentLib.addToQueue(other)
+      currentLib.addToQueue(repeated)
+      currentLib.toggleAudioShuffle()
+      currentLib.cycleAudioRepeatMode()
+    })
+    const rendered = currentLib.audioQueue
+    await act(async () => currentLib.moveInQueue(rendered, 2, -1))
+    expect(currentLib.audioQueue).toEqual([one, repeated, other])
+    expect(currentLib.audioQueue[1]).toBe(repeated)
+    expect(currentLib.currentAudio).toBe(playing)
+    expect(currentLib.isAudioPlaying).toBe(true)
+    expect(currentLib.audioShuffle).toBe(true)
+    expect(currentLib.audioRepeatMode).toBe('all')
+    expect(currentLib.queuedMusicReplay).toBeNull()
+    await act(async () => currentLib.moveInQueue(rendered, 0, 1))
+    expect(currentLib.audioQueue[0]).toBe(one)
+
+    currentProfileId = 'different-queue-profile'
+    localStorage.setItem('kinora.audio_queue.v1.different-queue-profile', JSON.stringify([other, playing]))
+    await act(async () => root.render(<TestHookComponent />))
+    await act(async () => currentLib.moveInQueue(rendered, 0, 1))
+    expect(currentLib.audioQueue).toEqual([other, playing])
+    expect(currentLib.currentAudio).toBeNull()
+  })
+
   it('adds and removes a resource to/from personal library', async () => {
     const initialCount = currentLib.mySources.length
     const target = currentLib.allResources.find((r) => !currentLib.isInPersonalLibrary(r.id))!

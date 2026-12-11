@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IngestError, isTauri, isKstreamUrl, kstreamOrigin, openStream, closeStream } from '../lib/native'
 import { attachHlsMedia } from '../lib/playback'
@@ -10,6 +10,7 @@ import { Icon } from './Icon'
 import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
 import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
+import { moveAudioQueueOccurrence, type QueueMove } from '../lib/audioQueueOrder'
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
@@ -103,6 +104,7 @@ interface AudioPlayerBarProps {
   repeatMode?: 'off' | 'all' | 'one'
   onCycleRepeatMode?: () => void
   onRemoveFromQueue?: (index: number) => void
+  onMoveInQueue?: (snapshot: readonly AudioTrackState[], index: number, direction: QueueMove) => void
   onClearQueue?: () => void
   sleepTimerRemaining?: number | null
   onSetSleepTimer?: (mins: number | null) => void
@@ -128,6 +130,7 @@ export function AudioPlayerBar({
   repeatMode = 'off',
   onCycleRepeatMode,
   onRemoveFromQueue,
+  onMoveInQueue,
   onClearQueue,
   sleepTimerRemaining = null,
   onSetSleepTimer,
@@ -153,6 +156,11 @@ export function AudioPlayerBar({
   const [retryAttempt, setRetryAttempt] = useState(0)
   const [playbackPhase, setPlaybackPhase] = useState<'connecting' | 'buffering' | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
+  const queueDrawerId = useId()
+  const queueDrawerRef = useRef<HTMLDivElement>(null)
+  const queueTriggerRef = useRef<HTMLButtonElement>(null)
+  const queueMoveFocus = useRef<{ before: AudioTrackState[]; expected: AudioTrackState[]; index: number; direction: QueueMove } | null>(null)
+  const [queueAnnouncement, setQueueAnnouncement] = useState('')
   const [timerOpen, setTimerOpen] = useState(false)
   const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -526,11 +534,45 @@ export function AudioPlayerBar({
     }
   }, [releaseActiveSession])
 
+  const moveQueueRow = (index: number, direction: QueueMove) => {
+    const expected = moveAudioQueueOccurrence(queue, index, direction)
+    if (!onMoveInQueue || expected === queue) return
+    queueMoveFocus.current = { before: queue, expected, index: index + direction, direction }
+    onMoveInQueue(queue, index, direction)
+  }
+
+  useLayoutEffect(() => {
+    const move = queueMoveFocus.current
+    if (!queueOpen) {
+      queueMoveFocus.current = null
+      setQueueAnnouncement('')
+      return
+    }
+    if (!move || move.before === queue) return
+    queueMoveFocus.current = null
+    if (queue.length !== move.expected.length || !queue.every((item, index) => item === move.expected[index])) return
+    const row = queueDrawerRef.current?.querySelector(`[data-queue-position="${move.index}"]`)
+    const same = row?.querySelector<HTMLButtonElement>(`[data-queue-move="${move.direction}"]:not(:disabled)`)
+    const fallback = row?.querySelector<HTMLButtonElement>('[data-queue-move]:not(:disabled)')
+    ;(same ?? fallback)?.focus()
+    setQueueAnnouncement(`Moved ${queue[move.index]?.name} to position ${move.index + 1} of ${queue.length}.`)
+  }, [queue, queueOpen])
+
+  const handleQueueEscape = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!queueOpen || event.key !== 'Escape') return
+    // Own Escape only inside Up Next (including its trigger), before window Back can leave the route.
+    event.preventDefault()
+    event.stopPropagation()
+    setQueueOpen(false)
+    queueTriggerRef.current?.focus()
+  }
+
   // Close open popovers on Escape
   useEffect(() => {
     if (!queueOpen && !timerOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (queueOpen && queueDrawerRef.current?.contains(document.activeElement)) queueTriggerRef.current?.focus()
         setQueueOpen(false)
         setTimerOpen(false)
       }
@@ -1195,10 +1237,13 @@ export function AudioPlayerBar({
             </div>
 
             {/* Queue Drawer Button */}
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: 'relative' }} onKeyDown={handleQueueEscape}>
               <button
                 type="button"
                 className={`audio-player-btn audio-player-btn-secondary ${queueOpen ? 'is-active' : ''}`}
+                ref={queueTriggerRef}
+                aria-expanded={queueOpen}
+                aria-controls={queueOpen ? queueDrawerId : undefined}
                 onClick={() => {
                   setQueueOpen(!queueOpen)
                   setTimerOpen(false)
@@ -1210,7 +1255,8 @@ export function AudioPlayerBar({
                 {queue.length > 0 && <span className="audio-badge-counter">{queue.length}</span>}
               </button>
               {queueOpen && (
-                <div className="audio-queue-drawer" role="dialog" aria-label="Audio Queue">
+                <div id={queueDrawerId} ref={queueDrawerRef} className="audio-queue-drawer" role="dialog" aria-label="Audio Queue">
+                  <span className="sr-only" role="status">{queueAnnouncement}</span>
                   <div className="audio-queue-header">
                     <span className="audio-queue-title">Up Next ({queue.length})</span>
                     {queue.length > 0 && onClearQueue && (
@@ -1230,21 +1276,28 @@ export function AudioPlayerBar({
                   ) : (
                     <ul className="audio-queue-list">
                       {queue.map((item, idx) => (
-                        <li key={`${item.id}-${idx}`} className="audio-queue-item">
+                        <li key={`${item.id}-${idx}`} className="audio-queue-item" data-queue-position={idx}>
                           <div className="audio-queue-item-info">
                             <span className="audio-queue-item-title">{item.name}</span>
                             <span className="audio-queue-item-provider">{item.provider}</span>
                           </div>
-                          {onRemoveFromQueue && (
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              onClick={() => onRemoveFromQueue(idx)}
-                              aria-label={`Remove ${item.name} from queue`}
-                            >
-                              <Icon name="close" size={14} />
-                            </button>
-                          )}
+                          <div className="audio-queue-item-actions">
+                            {onMoveInQueue && queue.length > 1 && ([-1, 1] as const).map((direction) => (
+                              <button key={direction} type="button" className="icon-btn" data-queue-move={direction}
+                                disabled={idx + direction < 0 || idx + direction >= queue.length}
+                                title={direction < 0 ? 'Move earlier' : 'Move later'}
+                                aria-label={`Move ${item.name} ${direction < 0 ? 'earlier' : 'later'} (queue item ${idx + 1})`}
+                                onClick={() => moveQueueRow(idx, direction)}>
+                                <Icon name={direction < 0 ? 'up' : 'down'} size={16} />
+                              </button>
+                            ))}
+                            {onRemoveFromQueue && (
+                              <button type="button" className="icon-btn" onClick={() => onRemoveFromQueue(idx)}
+                                aria-label={`Remove ${item.name} from queue`}>
+                                <Icon name="close" size={14} />
+                              </button>
+                            )}
+                          </div>
                         </li>
                       ))}
                     </ul>

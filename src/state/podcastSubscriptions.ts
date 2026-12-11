@@ -15,6 +15,7 @@ import {
 import type { PodcastEpisode, PodcastFeed, PodcastSubscription } from '../lib/podcast/types'
 import { clearPodcastProfileVault, inNativeShell, loadPodcastProfileVault, savePodcastProfileVault } from '../lib/native'
 import type { AudioTrackState } from './mediaLibrary'
+import { isAudioQueueRevision } from '../lib/audioQueueOrder'
 
 export { PODCAST_EPISODES_STORAGE_KEY, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY, podcastStorageKey }
 
@@ -44,6 +45,7 @@ interface PodcastProfileData {
   subscriptions: PodcastSubscription[]
   episodes: Record<string, PodcastEpisode[]>
   queue: AudioTrackState[]
+  queueRevision?: string
 }
 
 const nativeProfiles = new Map<string, PodcastProfileData>()
@@ -65,7 +67,8 @@ function parseProfileData(raw: string | null): PodcastProfileData | null {
       typeof item.id !== 'string' || !validUrl(item.audioUrl)))) return null
     const queue = Array.isArray(value.queue) ? value.queue : []
     if (queue.some((track) => !track || typeof track.id !== 'string' || track.mediaType !== 'podcast' || !validUrl(track.streamUrl))) return null
-    return { subscriptions: value.subscriptions, episodes: value.episodes, queue }
+    return { subscriptions: value.subscriptions, episodes: value.episodes, queue,
+      queueRevision: isAudioQueueRevision(value.queueRevision) ? value.queueRevision : undefined }
   } catch { return null }
 }
 
@@ -158,9 +161,17 @@ export function getPodcastQueue(profileId = 'default'): AudioTrackState[] {
   return nativeProfiles.get(profileId)?.queue ?? legacyData(profileId)?.queue ?? []
 }
 
-export async function savePodcastQueue(queue: AudioTrackState[], profileId = 'default'): Promise<void> {
+export function getPodcastQueueRevision(profileId = 'default'): string | null {
+  return nativeProfiles.get(profileId)?.queueRevision ?? null
+}
+
+export async function savePodcastQueue(queue: AudioTrackState[], profileId = 'default', revision?: string): Promise<void> {
   if (!isNativePodcastStore()) return
-  await updateNativeProfile(profileId, (data) => ({ ...data, queue: queue.filter((track) => track.mediaType === 'podcast') }))
+  await updateNativeProfile(profileId, (data) => ({
+    ...data,
+    queue: queue.filter((track) => track.mediaType === 'podcast'),
+    queueRevision: isAudioQueueRevision(revision) ? revision : undefined,
+  }))
 }
 
 export async function clearPodcastProfile(profileId: string): Promise<boolean> {

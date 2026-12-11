@@ -340,6 +340,33 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
   })
 
+  it('handles Escape inside Up Next before route Back and restores the exact queue opener', async () => {
+    const stop = vi.fn()
+    const onGlobalKey = vi.fn()
+    window.addEventListener('keydown', onGlobalKey)
+    try {
+      await act(async () => root.render(<AudioPlayerBar track={sampleTrack} isPlaying
+        queue={[{ ...sampleTrack, id: 'queued-item', name: 'Other station' }]} onRemoveFromQueue={() => {}}
+        volume={0.8} onTogglePlay={() => {}} onStop={stop} onVolumeChange={() => {}} />))
+      await settle()
+      const opener = host.querySelector<HTMLButtonElement>('[aria-label="Audio queue"]')!
+      await act(async () => { opener.click() })
+      const queued = host.querySelector<HTMLButtonElement>('[aria-label="Remove Other station from queue"]')!
+      queued.focus()
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await act(async () => { queued.dispatchEvent(escape) })
+      expect(escape.defaultPrevented).toBe(true)
+      expect(onGlobalKey).not.toHaveBeenCalled()
+      expect(host.querySelector('.audio-queue-drawer')).toBeNull()
+      expect(document.activeElement).toBe(opener)
+      expect(stop).not.toHaveBeenCalled()
+      await act(async () => { opener.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(onGlobalKey).toHaveBeenCalledOnce()
+    } finally {
+      window.removeEventListener('keydown', onGlobalKey)
+    }
+  })
+
   it('reports the same radio analyzer only while its existing audio context is running', async () => {
     const report = vi.fn()
     const context = Object.assign(new EventTarget(), { state: 'suspended' })

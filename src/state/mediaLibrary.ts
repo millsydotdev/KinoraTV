@@ -3,7 +3,11 @@ import { isTauri, testSourceConnection } from '../lib/native'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource, PersonalMediaLibraryState, PersonalResourceItem, VerificationStatus } from '../data/personalLibrary'
 import { initialPersonalLibraryState } from '../data/personalLibrary'
-import { getPodcastQueue, savePodcastQueue } from './podcastSubscriptions'
+import { getPodcastQueue, getPodcastQueueRevision, savePodcastQueue } from './podcastSubscriptions'
+import {
+  moveAudioQueueOccurrence, newAudioQueueRevision, parseAudioQueueOrder, prepareAudioQueueOrder,
+  publishAudioQueueOrder, restoreAudioQueueOrder, type QueueMove, type StoredAudioQueueTrack,
+} from '../lib/audioQueueOrder'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
 
@@ -46,6 +50,10 @@ function getQueueStorageKey(profileId: string): string {
   return profileId === 'default' ? 'kinora.audio_queue.v1' : `kinora.audio_queue.v1.${profileId}`
 }
 
+function getQueueOrderStorageKey(profileId: string): string {
+  return `kinora.audio_queue_order.v1.${profileId}`
+}
+
 function getRecentStationsStorageKey(profileId: string): string {
   return profileId === 'default' ? 'kinora.recently_played_stations.v1' : `kinora.recently_played_stations.v1.${profileId}`
 }
@@ -54,8 +62,10 @@ function loadAudioQueue(profileId: string): AudioTrackState[] {
   try {
     const raw = localStorage.getItem(getQueueStorageKey(profileId))
     if (raw) {
-      const parsed = JSON.parse(raw) as AudioTrackState[]
-      return [...parsed.filter((track) => track.mediaType !== 'podcast'), ...getPodcastQueue(profileId)]
+      const parsed = JSON.parse(raw) as StoredAudioQueueTrack[]
+      const ordinary = parsed.filter((track) => track.mediaType !== 'podcast')
+      const layout = parseAudioQueueOrder(localStorage.getItem(getQueueOrderStorageKey(profileId)))
+      return restoreAudioQueueOrder(ordinary, getPodcastQueue(profileId), getPodcastQueueRevision(profileId), layout)
     }
   } catch {}
   return getPodcastQueue(profileId)
@@ -159,8 +169,16 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   useEffect(() => {
     try {
       if (audioQueueState.profileId !== profileId) return
-      localStorage.setItem(getQueueStorageKey(profileId), JSON.stringify(audioQueueState.tracks.filter((track) => track.mediaType !== 'podcast')))
-      void savePodcastQueue(audioQueueState.tracks, profileId)
+      const ordinaryKey = getQueueStorageKey(profileId)
+      const orderKey = getQueueOrderStorageKey(profileId)
+      const { tracks } = audioQueueState
+      const mixed = tracks.some((track) => track.mediaType === 'podcast') && tracks.some((track) => track.mediaType !== 'podcast')
+      const snapshot = prepareAudioQueueOrder(tracks, mixed && isTauri() ? newAudioQueueRevision() : undefined)
+      localStorage.setItem(ordinaryKey, JSON.stringify(snapshot.ordinary))
+      if (!snapshot.layout) localStorage.removeItem(orderKey)
+      void savePodcastQueue(tracks, profileId, snapshot.layout?.revision).then(() => {
+        if (snapshot.layout) publishAudioQueueOrder(localStorage, ordinaryKey, orderKey, snapshot.layout, getPodcastQueueRevision(profileId))
+      }).catch(() => { /* A partial save must not publish a mixed order. */ })
     } catch {}
   }, [audioQueueState, profileId])
 
@@ -207,6 +225,11 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   const removeFromQueue = useCallback((index: number) => {
     updateAudioQueue((prev) => prev.filter((_, i) => i !== index))
+  }, [updateAudioQueue])
+
+  const moveInQueue = useCallback((snapshot: readonly AudioTrackState[], index: number, direction: QueueMove) => {
+    // A stale row cannot move another occurrence or entry in a newer profile view.
+    updateAudioQueue((current) => current === snapshot ? moveAudioQueueOccurrence(current, index, direction) : current)
   }, [updateAudioQueue])
 
   const clearQueue = useCallback(() => {
@@ -774,6 +797,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setAudioError,
     addToQueue,
     removeFromQueue,
+    moveInQueue,
     clearQueue,
     playNextInQueue,
     playPreviousTrack,

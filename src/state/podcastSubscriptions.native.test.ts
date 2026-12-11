@@ -17,6 +17,7 @@ vi.mock('../lib/native', async (load) => ({
 import {
   getPodcastEpisodes,
   getPodcastQueue,
+  getPodcastQueueRevision,
   getPodcastSubscriptions,
   initializePodcastStorage,
   reloadPodcastProfile,
@@ -72,6 +73,26 @@ describe('native podcast storage migration', () => {
     await savePodcastQueue([track], 'recovered-profile')
 
     expect(JSON.parse(vault.value ?? '{}').queue).toEqual([track])
+  })
+
+  it('round-trips an optional opaque queue revision without changing private feed values', async () => {
+    const profile = 'revision-profile'
+    const revision = 'c'.repeat(32)
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: profile }]))
+    await initializePodcastStorage()
+    await savePodcastSubscription({ id: 'show', feedUrl: feed.feedUrl, title: feed.title, description: '', categories: [], episodesCount: 1 }, [episode], profile)
+    await savePodcastQueue([track], profile, revision)
+    expect(JSON.parse(vault.value ?? '{}')).toMatchObject({ queueRevision: revision, queue: [track] })
+    expect(vault.value).toContain(feed.feedUrl)
+    expect(localStorage.getItem('kinora.audio_queue.v1.' + profile)).not.toContain('token')
+    expect(await reloadPodcastProfile(profile)).toBe(true)
+    expect(getPodcastQueueRevision(profile)).toBe(revision)
+
+    // A failed newer vault write cannot be used to validate new queue order.
+    vault.failWrites = true
+    await savePodcastQueue([], profile, 'd'.repeat(32))
+    expect(getPodcastQueueRevision(profile)).toBe(revision)
+    expect(getPodcastQueue(profile)).toEqual([track])
   })
 
   it('persists queue updates through encrypted profile storage', async () => {
