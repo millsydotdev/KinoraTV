@@ -203,6 +203,17 @@ try {
   assert.ok(reloaded.counts.some((label) => /^All\s*1$/.test(label)), 'library: the count is 1 after a reload')
   console.log(`MEASURE reload: watchlist still holds ${JSON.stringify(reloaded.items)}`)
 
+  // KQA-002: bulk actions must not affect titles hidden by the current filter.
+  assert.ok(await clickByText('#lib-panel button', 'Select'), 'watchlist: enter selection')
+  await evaluate(`document.querySelector('#lib-panel input[aria-label="Select Low Orbit"]').click()`)
+  assert.ok(await clickByText('#lib-panel [aria-label="Type"] .chip', 'TV Shows'), 'watchlist: switch filter')
+  assert.equal(await evaluate(`document.querySelector('#lib-panel .batch-action-bar span').textContent.trim()`), '0 selected')
+  assert.ok(await evaluate(`[...document.querySelectorAll('#lib-panel .batch-action-bar button')].find((b) => b.textContent.trim() === 'Remove').disabled`))
+  assert.deepEqual((await storedLibrary()).watchlist, ['movie:low-orbit'], 'watchlist: hidden film remains saved')
+  assert.ok(await clickByText('#lib-panel [aria-label="Type"] .chip', 'Movies'), 'watchlist: show the film again')
+  assert.equal(await evaluate(`document.querySelector('#lib-panel input[aria-label="Select Low Orbit"]').checked`), false)
+  console.log('MEASURE bulk selection: filter change clears selection and disables removal without losing the hidden film')
+
   // 5. The Library favourites tab shows the same film.
   await navigate(`${origin}/library?tab=favourites`)
   const favTab = await waitFor(async () => {

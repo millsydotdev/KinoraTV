@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { DropdownSelect } from '../components/design-system'
 import { resolve, type Resolved } from '../data/refs'
@@ -35,7 +35,6 @@ import {
   evaluateSmartCollection,
   getSmartItemRoute,
   loadSmartCollections,
-  type SmartCollection,
 } from '../lib/smartCollections'
 import './LocalMediaTab.css'
 import './Library.css'
@@ -674,10 +673,24 @@ function Collections() {
   const [error, setError] = useState('')
   const [smartModalOpen, setSmartModalOpen] = useState(false)
   const [smartRev, setSmartRev] = useState(0)
-  const [openSmart, setOpenSmart] = useState<SmartCollection | null>(null)
+  const [openSmartKey, setOpenSmartKey] = useState<{ profileId: string; id: string } | null>(null)
   const profileId = activeProfile?.id ?? 'default'
-  const smartCollections = isSmartCollectionsEnabled ? loadSmartCollections(profileId) : []
-  void smartRev
+  const smartCollections = useMemo(
+    () => isSmartCollectionsEnabled ? loadSmartCollections(profileId) : [],
+    [isSmartCollectionsEnabled, profileId, smartRev],
+  )
+  // Keep identity, not a stale rules snapshot, when the editor changes storage.
+  const openSmart = openSmartKey?.profileId === profileId
+    ? smartCollections.find((collection) => collection.id === openSmartKey.id)
+    : undefined
+  const selectSmart = (id: string) => setOpenSmartKey({ profileId, id })
+  const closeSmartEditor = () => {
+    setSmartModalOpen(false)
+    setSmartRev((n) => n + 1)
+    const latest = loadSmartCollections(profileId)
+    setOpenSmartKey((current) => current?.profileId === profileId && latest.some((collection) => collection.id === current.id)
+      ? current : null)
+  }
   const unifiedCatalog = buildUnifiedMediaCatalog(
     store.demoTitles ? movies : [],
     store.demoTitles ? series : [],
@@ -803,7 +816,7 @@ function Collections() {
     return (
       <>
         <div className="collection-head">
-          <button type="button" className="text-link" onClick={() => setOpenSmart(null)}><Icon name="back" size={16} />All collections</button>
+          <button type="button" className="text-link" onClick={() => setOpenSmartKey(null)}><Icon name="back" size={16} />All collections</button>
           <h2 className="title-l">{openSmart.name}</h2>
           <p className="faint tnum">{matched.length} matching {matched.length === 1 ? 'item' : 'items'} · {openSmart.rules.length} {openSmart.rules.length === 1 ? 'rule' : 'rules'} ({openSmart.matchMode.toUpperCase()})</p>
           <div className="title-actions">
@@ -837,9 +850,9 @@ function Collections() {
         )}
         <SmartCollectionModal
           open={smartModalOpen}
-          onClose={() => { setSmartModalOpen(false); setSmartRev((n) => n + 1) }}
+          onClose={closeSmartEditor}
           allMediaItems={unifiedCatalog}
-          onSelectCollection={(col) => setOpenSmart(col)}
+          onSelectCollection={(col) => selectSmart(col.id)}
         />
       </>
     )
@@ -868,7 +881,7 @@ function Collections() {
               const count = evaluateSmartCollection(sc, unifiedCatalog).length
               return (
                 <li key={sc.id}>
-                  <button type="button" className="card collection-card" onClick={() => setOpenSmart(sc)}>
+                  <button type="button" className="card collection-card" onClick={() => selectSmart(sc.id)}>
                     <div style={{ display: 'grid', placeItems: 'center', aspectRatio: '16 / 9', background: 'var(--surface-2)', borderRadius: 'var(--r-s)', marginBottom: 8 }}>
                       <Icon name={(sc.icon || 'sparkles') as IconName} size={28} />
                     </div>
@@ -891,9 +904,9 @@ function Collections() {
       {nameDialog}
       <SmartCollectionModal
         open={smartModalOpen}
-        onClose={() => { setSmartModalOpen(false); setSmartRev((n) => n + 1) }}
+        onClose={closeSmartEditor}
         allMediaItems={unifiedCatalog}
-        onSelectCollection={(col) => setOpenSmart(col)}
+        onSelectCollection={(col) => selectSmart(col.id)}
       />
     </>
   )
