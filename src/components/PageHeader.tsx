@@ -299,7 +299,8 @@ function HeaderProfileMenu() {
       {open && typeof document !== 'undefined' && createPortal(
         <div
           ref={dropdownRef}
-          className="ds-context-menu header-profile-dropdown"
+          className="ds-context-menu header-profile-dropdown material-surface"
+          data-material-surface="contextMenu"
           style={{
             position: 'fixed',
             top: `${menuPos.top}px`,

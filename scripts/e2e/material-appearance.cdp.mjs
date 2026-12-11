@@ -270,6 +270,30 @@ try {
     const value = await measure()
     results[state.label] = value
     await screenshot(`material-${state.label}-1440x900.png`)
+    // The portalled profile menu must use the same optical and accessibility
+    // policy as other context menus, not a second set of legacy glass tokens.
+    if (['spatial-full', 'reduced-transparency', 'forced-colors'].includes(state.label)) {
+      await evaluate('document.querySelector(".header-profile-pill").click()')
+      await waitFor(() => evaluate('!!document.querySelector(".header-profile-dropdown")'), 'profile switcher')
+      const menu = await evaluate(`(() => {
+        const node = document.querySelector('.header-profile-dropdown')
+        const style = getComputedStyle(node)
+        return { surface: node.dataset.materialSurface, filter: style.backdropFilter,
+          backgroundImage: style.backgroundImage, fill: style.backgroundColor }
+      })()`)
+      assert.equal(menu.surface, 'contextMenu', `${state.label}: profile switcher owns the context menu material`)
+      if (state.label === 'spatial-full') {
+        assert.ok(menu.filter.includes('blur('), 'The profile menu samples the optical backdrop')
+      } else {
+        assert.equal(menu.filter, 'none', `${state.label}: profile menu opts out of backdrop sampling`)
+        assert.equal(menu.backgroundImage, 'none', `${state.label}: profile menu omits optical decoration`)
+        assert.match(menu.fill, /^rgb\(\d+, \d+, \d+\)$/, `${state.label}: profile menu has a solid fill`)
+      }
+      await screenshot(`material-profile-menu-${state.label}-1440x900.png`)
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, session)
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, session)
+      assert.equal(await evaluate('document.activeElement.matches(".header-profile-pill")'), true, 'Escape restores the profile button')
+    }
     console.log(`MEASURE ${state.label}: theme ${value.theme}, style ${value.style}, tier ${value.tier}, capability ${value.capability}, fallback ${value.accessibilityFallback}, transparency ${value.transparency}, opacity ${value.opacityToken}, blur ${value.blurToken}, filter ${value.filterToken || 'none'}, hero watermark ${value.watermarkDisplay ?? 'absent'}, sample flag overlap ${value.flagOverlap}, hero tag contrast ${value.heroTagContrast}:1, hero action contrast ${value.heroButtonContrast}:1, surfaces ${value.translucentSurfaces} translucent / ${value.opaqueSurfaces} opaque / ${value.unfilledSurfaces} unfilled, page ${value.pageWidth}/${value.viewportWidth}px`)
     assert.ok(value.pageWidth <= value.viewportWidth, `${state.label}: no horizontal overflow`)
     assert.ok(value.surfaceCount >= 3, `${state.label}: material surfaces are present`)
