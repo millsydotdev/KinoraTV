@@ -82,6 +82,30 @@ describe('CommandPalette component', () => {
     expect(container.textContent).toContain('Settings: Playback')
   })
 
+  it('exposes the arrow-highlighted command from the focused combobox', async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <StoreProvider initialPlaylists={[]}>
+            <CommandPalette open onClose={() => {}} />
+          </StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+
+    const input = container.querySelector<HTMLInputElement>('[role="combobox"]')!
+    const list = container.querySelector('[role="listbox"]')!
+    expect(input.getAttribute('aria-controls')).toBe(list.id)
+    const previous = input.getAttribute('aria-activedescendant')
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+
+    expect(input.getAttribute('aria-activedescendant')).not.toBe(previous)
+    expect(input.getAttribute('aria-activedescendant'))
+      .toBe(list.querySelector('[role="option"][aria-selected="true"]')?.id)
+  })
+
   it('closes when Escape key is pressed', async () => {
     const onClose = vi.fn()
 

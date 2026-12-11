@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon, type IconName } from '../Icon'
 import { useProfiles } from '../../state/profiles'
@@ -44,6 +44,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const [recentIds, setRecentIds] = useState<string[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
+  const listId = useId()
 
   useEffect(() => {
     if (open) {
@@ -330,7 +331,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             type="text"
             className="ds-command-input"
             placeholder="Type a command or search screens, channels, settings..."
+            role="combobox"
             aria-label="Search commands"
+            aria-autocomplete="list"
+            aria-expanded={filtered.length > 0}
+            aria-controls={filtered.length > 0 ? listId : undefined}
+            aria-activedescendant={filtered[selectedIndex] ? `${listId}-option-${selectedIndex}` : undefined}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
@@ -344,10 +350,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           {filtered.length === 0 ? (
             <p className="ds-command-empty">No matching commands or destinations.</p>
           ) : (
-            <ul ref={listRef} className="ds-command-list" role="listbox">
+            <ul id={listId} ref={listRef} className="ds-command-list" role="listbox" aria-label="Commands">
               {filtered.map((item, idx) => (
                 <li
                   key={`${item.category}-${item.id}-${idx}`}
+                  id={`${listId}-option-${idx}`}
                   role="option"
                   aria-selected={idx === selectedIndex}
                   className={`ds-command-item ${idx === selectedIndex ? 'is-selected' : ''}`}
