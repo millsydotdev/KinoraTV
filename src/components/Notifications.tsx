@@ -436,6 +436,7 @@ function NotificationCenterDrawer({
 }) {
   const [filter, setFilter] = useState<NotificationCategory | 'all'>('all')
   const drawerRef = useRef<HTMLElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -471,6 +472,19 @@ function NotificationCenterDrawer({
   if (!open) return null
 
   const filtered = filter === 'all' ? notifications : notifications.filter((n) => n.category === filter)
+
+  function dismissNotification(id: string, button: HTMLButtonElement) {
+    // Move focus before removing the current control. Only rendered rows belong
+    // to the active category, so the target cannot come from a hidden filter.
+    if (document.activeElement === button) {
+      const row = button.closest('li')
+      const next = row?.nextElementSibling?.querySelector<HTMLButtonElement>('.ds-notif-item-dismiss')
+      const previous = row?.previousElementSibling?.querySelector<HTMLButtonElement>('.ds-notif-item-dismiss')
+      const target = next ?? previous ?? closeRef.current
+      target?.focus()
+    }
+    onClear(id)
+  }
 
   const levelIcon: Record<NotificationLevel, IconName> = {
     info: 'info',
@@ -510,12 +524,16 @@ function NotificationCenterDrawer({
                 <button type="button" className="ds-notif-text-btn" onClick={onMarkAllRead}>
                   Mark all read
                 </button>
-                <button type="button" className="ds-notif-text-btn" onClick={onClearAll}>
+                <button type="button" className="ds-notif-text-btn" onClick={(event) => {
+                  if (document.activeElement === event.currentTarget) closeRef.current?.focus()
+                  onClearAll()
+                }}>
                   Clear all
                 </button>
               </>
             )}
             <button
+              ref={closeRef}
               type="button"
               className="icon-btn ds-notif-close-btn"
               aria-label="Close notification center"
@@ -590,7 +608,7 @@ function NotificationCenterDrawer({
                     aria-label="Dismiss notification"
                     onClick={(e) => {
                       e.stopPropagation()
-                      onClear(n.id)
+                      dismissNotification(n.id, e.currentTarget)
                     }}
                   >
                     <Icon name="close" size={14} />

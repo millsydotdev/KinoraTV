@@ -130,6 +130,46 @@ describe('unified toast and notification provider', () => {
     expect(host.querySelector('.ds-notif-list')?.textContent).not.toContain('Update available')
   })
 
+  it('keeps focus on adjacent visible rows, then on Close when notification controls disappear', async () => {
+    localStorage.setItem('kinora.notifications.v1', JSON.stringify([
+      { id: 'first', category: 'library', level: 'info', title: 'First', message: 'One', timestamp: 400, read: false },
+      { id: 'hidden', category: 'system', level: 'info', title: 'Hidden', message: 'Two', timestamp: 300, read: false },
+      { id: 'middle', category: 'library', level: 'info', title: 'Middle', message: 'Three', timestamp: 200, read: false },
+      { id: 'last', category: 'library', level: 'info', title: 'Last', message: 'Four', timestamp: 100, read: true },
+    ]))
+    await renderProviders()
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    opener.focus()
+    await act(async () => opener.click())
+    const drawer = host.querySelector<HTMLElement>('[role="dialog"]')!
+    const filter = [...drawer.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Library')!
+    await act(async () => filter.click())
+    const dismiss = (title: string) => [...drawer.querySelectorAll('li')]
+      .find((row) => row.querySelector('.ds-notif-item-title')?.textContent === title)!
+      .querySelector<HTMLButtonElement>('[aria-label="Dismiss notification"]')!
+    const close = drawer.querySelector<HTMLButtonElement>('[aria-label="Close notification center"]')!
+    const clickFocused = async (button: HTMLButtonElement) => {
+      button.focus()
+      await act(async () => button.click())
+    }
+
+    await clickFocused(dismiss('Middle'))
+    expect(document.activeElement).toBe(dismiss('Last'))
+    await clickFocused(dismiss('Last'))
+    expect(document.activeElement).toBe(dismiss('First'))
+    await clickFocused(dismiss('First'))
+    expect(document.activeElement).toBe(close)
+    expect(drawer.textContent).toContain('All caught up')
+    expect(drawer.textContent).not.toContain('Hidden')
+
+    const clearAll = [...drawer.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Clear all')!
+    await clickFocused(clearAll)
+    expect(document.activeElement).toBe(close)
+    expect(drawer.textContent).not.toContain('Clear all')
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('announces error toasts with assertive role=alert while keeping a single polite live stack', async () => {
     function ErrorHarness() {
       const notifications = useNotifications()
