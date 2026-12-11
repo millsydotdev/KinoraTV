@@ -2761,7 +2761,7 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
             )}
           </span>
         )}
-        {dvrActionError && <span role="alert">{dvrActionError}</span>}
+        {dvrActionError && !showingScheduleReview && <span role="alert">{dvrActionError}</span>}
         {ended && (
           catchupAvailability !== 'unavailable' && catchupWatchRef ? (
             <Link
@@ -2806,27 +2806,32 @@ function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, is
           </button>
         ) : (
           showingScheduleReview ? (
-            <section ref={scheduleReviewRef} tabIndex={-1} aria-label="Review recording overlap">
-              <strong>Recording times overlap</strong>
+            <section className="guide-overlap-review" ref={scheduleReviewRef} tabIndex={-1} aria-label="Review recording overlap">
+              <h3>Recording times overlap</h3>
               <p>Including recording padding, this overlaps with:</p>
-              <ul>
+              <ul className="guide-overlap-list" tabIndex={overlaps.length > 2 ? 0 : undefined} aria-label="Overlapping recordings">
                 {overlaps.map(rec => (
                   <li key={rec.id}>
-                    {rec.title} on {rec.channelName}{' '}
-                    ({clock((rec.startTime - rec.paddingStartMins * 60) * 1000, prefs.timeFormat)}–{clock((rec.endTime + rec.paddingEndMins * 60) * 1000, prefs.timeFormat)})
+                    <span className="guide-overlap-identity"><strong>{rec.title}</strong><span>{rec.channelName}</span></span>
+                    <span className="guide-overlap-time">
+                      {clock((rec.startTime - rec.paddingStartMins * 60) * 1000, prefs.timeFormat)}–{clock((rec.endTime + rec.paddingEndMins * 60) * 1000, prefs.timeFormat)}
+                    </span>
                   </li>
                 ))}
               </ul>
               <p>Your provider’s simultaneous recording limit is unknown. Scheduling does not change your existing recordings.</p>
-              <button type="button" className="btn btn-ghost" disabled={dvrBusy} onClick={() => {
-                setScheduleReview(null)
-                requestAnimationFrame(() => scheduleButtonRef.current?.focus({ preventScroll: true }))
-              }}>
-                Back without scheduling
-              </button>
-              <button type="button" className="btn btn-secondary" disabled={dvrBusy} onClick={scheduleProgramme}>
-                Schedule Anyway
-              </button>
+              {dvrActionError && <p className="guide-overlap-error" role="alert">{dvrActionError}</p>}
+              <div className="guide-overlap-actions">
+                <button type="button" className="btn btn-ghost" disabled={dvrBusy} onClick={() => {
+                  setScheduleReview(null)
+                  requestAnimationFrame(() => scheduleButtonRef.current?.focus({ preventScroll: true }))
+                }}>
+                  Back without scheduling
+                </button>
+                <button type="button" className="btn btn-secondary" disabled={dvrBusy} onClick={scheduleProgramme}>
+                  Schedule Anyway
+                </button>
+              </div>
             </section>
           ) : (
             <button ref={scheduleButtonRef} type="button" className="btn btn-ghost" disabled={dvrBusy}
