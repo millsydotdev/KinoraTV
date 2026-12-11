@@ -1,8 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { useCasting } from '../lib/casting/manager'
 import type { CastMedia } from '../lib/casting/types'
 import { receiverSource } from '../lib/playback'
+import { inNativeShell } from '../lib/native'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import './CastModal.css'
 
@@ -13,6 +15,11 @@ interface CastModalProps {
 }
 
 export function CastModal({ open, onClose, media }: CastModalProps) {
+  const headingId = useId()
+  const panelRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const [discoverySettled, setDiscoverySettled] = useState(false)
+  const discoveryAvailable = inNativeShell()
   const { activeStream, playbackState, videoRef, pause: pauseLocal } = useUniversalPlayback()
   const { duration, currentTime } = usePlaybackTime()
   const {
@@ -46,19 +53,50 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
       : undefined)
 
   useEffect(() => {
-    if (open) {
-      clearError()
-      void startDiscovery()
+    if (!open) return
+    let live = true
+    clearError()
+    setDiscoverySettled(false)
+    if (discoveryAvailable) {
+      void startDiscovery().then(() => {
+        if (live) setDiscoverySettled(true)
+      })
+    }
+    return () => { live = false }
+  }, [open, discoveryAvailable])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const panel = panelRef.current
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (opener?.isConnected && (panel?.contains(document.activeElement) || document.activeElement === document.body)) {
+        opener.focus({ preventScroll: true })
+      }
     }
   }, [open])
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
+      const panel = panelRef.current
+      if (!panel || getTopOverlay() !== panel) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
         onClose()
+      } else if (e.key === 'Tab') {
+        const items = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+          .filter((el) => !el.closest('[hidden], [inert]'))
+        const first = items[0]
+        const last = items.at(-1)
+        if (!first || !last) return
+        const active = document.activeElement
+        if (!panel.contains(active) || (e.shiftKey ? active === first : active === last)) {
+          e.preventDefault()
+          ;(e.shiftKey ? last : first).focus()
+        }
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -66,19 +104,22 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
   }, [open, onClose])
 
   if (!open) return null
+  const searching = discoveryAvailable && (isScanning || !discoverySettled)
   const availableSource = activeMedia && (playbackState.status === 'playing' || playbackState.status === 'paused')
     ? receiverSource(videoRef.current)
     : undefined
 
   return (
-    <div className="cast-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="cast-modal-heading">
-      <div className="cast-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="cast-modal-backdrop" onClick={onClose}>
+      <div ref={panelRef} className="cast-modal material-surface" data-material-surface="dialog" data-preserve-route-focus
+        role="dialog" aria-modal="true" aria-labelledby={headingId} onClick={(e) => e.stopPropagation()}
+      >
         <div className="cast-modal-header">
-          <div className="cast-modal-title" id="cast-modal-heading">
+          <h2 className="cast-modal-title" id={headingId}>
             <Icon name="cast" size={20} />
             <span>Cast to Device</span>
-          </div>
-          <button type="button" className="cast-close-btn" onClick={onClose} aria-label="Close casting menu">
+          </h2>
+          <button ref={closeRef} type="button" className="cast-close-btn" onClick={onClose} aria-label="Close casting menu">
             <Icon name="close" size={16} />
           </button>
         </div>
@@ -159,29 +200,26 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
             </div>
           )}
 
-          <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Available Receivers
-          </div>
+          {discoveryAvailable && <h3 className="cast-section-title">Available receivers</h3>}
 
           <div className="cast-device-list">
-            {devices.length === 0 ? (
-              <div
-                style={{
-                  padding: '24px 16px',
-                  textAlign: 'center',
-                  background: 'rgba(255, 255, 255, 0.02)',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(255, 255, 255, 0.05)',
-                }}
-              >
-                <Icon name="cast" size={28} style={{ opacity: 0.4, marginBottom: '8px' }} />
-                <p style={{ margin: '0 0 6px 0', fontSize: '0.875rem', fontWeight: 600, color: 'var(--text, #fff)' }}>
-                  No cast receivers found
-                </p>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-3, rgba(255,255,255,0.6))', lineHeight: 1.4 }}>
-                  Ensure your smart TV or DLNA MediaRenderer is powered on and connected to the same local network.
-                </p>
+            {!discoveryAvailable && devices.length === 0 ? (
+              <div className="cast-discovery-state">
+                <h3>Casting is unavailable in this browser</h3>
+                <p>Open the Kinora desktop app to look for receivers on your local network.</p>
               </div>
+            ) : searching && devices.length === 0 ? (
+              <div className="cast-discovery-state" role="status">
+                <h3>Looking for receivers</h3>
+                <p>Kinora is checking for devices on this local network.</p>
+              </div>
+            ) : devices.length === 0 ? (
+              error ? null : (
+                <div className="cast-discovery-state" role="status">
+                  <h3>No cast receivers found</h3>
+                  <p>Make sure your receiver is powered on and connected to the same local network, then scan again.</p>
+                </div>
+              )
             ) : (
               devices.map((device) => {
                 const active = session?.device.id === device.id
@@ -232,20 +270,15 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
           </div>
         </div>
 
-        <div className="cast-modal-footer">
-          <button
-            type="button"
-            className="cast-scan-btn"
-            onClick={startDiscovery}
-            disabled={isScanning}
-          >
-            <Icon name="refresh" size={14} className={isScanning ? 'is-spinning' : ''} />
-            <span>{isScanning ? 'Scanning network...' : 'Scan for Devices'}</span>
-          </button>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
-            Google Cast · DLNA / UPnP · Kinora TV
-          </span>
-        </div>
+        {discoveryAvailable && (
+          <div className="cast-modal-footer">
+            <button type="button" className="cast-scan-btn" onClick={startDiscovery} disabled={searching}>
+              <Icon name="refresh" size={14} className={searching ? 'is-spinning' : ''} />
+              <span>{searching ? 'Scanning…' : 'Scan for Devices'}</span>
+            </button>
+            <span className="cast-supported-receivers">Google Cast · DLNA / UPnP · Kinora TV</span>
+          </div>
+        )}
       </div>
     </div>
   )

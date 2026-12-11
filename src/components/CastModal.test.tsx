@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CastModal } from './CastModal'
 import { castingManager } from '../lib/casting/manager'
+import * as native from '../lib/native'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -24,6 +25,7 @@ describe('CastModal component', () => {
       root.unmount()
     })
     castingManager.disconnect()
+    vi.restoreAllMocks()
     host.remove()
   })
 
@@ -40,7 +42,7 @@ describe('CastModal component', () => {
     expect(host.innerHTML).toBe('')
   })
 
-  it('renders honest empty state when no receivers are detected', async () => {
+  it('explains browser-unavailable discovery without offering an inert scan', async () => {
     await act(async () => {
       root.render(
         <CastModal
@@ -54,8 +56,24 @@ describe('CastModal component', () => {
     expect(title?.textContent).toContain('Cast to Device')
 
     const emptyText = host.textContent
-    expect(emptyText).toContain('No cast receivers found')
-    expect(emptyText).toContain('Ensure your smart TV or DLNA MediaRenderer is powered on')
+    expect(emptyText).toContain('Casting is unavailable in this browser')
+    expect(emptyText).not.toContain('No cast receivers found')
+    expect(host.querySelector('.cast-scan-btn')).toBeNull()
+  })
+
+  it('keeps a native scan pending until it actually completes with no receivers', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    let finish!: () => void
+    vi.spyOn(castingManager, 'startDiscovery').mockImplementation(
+      () => new Promise<void>((resolve) => { finish = resolve }),
+    )
+    await act(async () => root.render(<CastModal open onClose={() => {}} />))
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Looking for receivers')
+    expect(host.textContent).not.toContain('No cast receivers found')
+    expect(host.querySelector<HTMLButtonElement>('.cast-scan-btn')?.disabled).toBe(true)
+    await act(async () => finish())
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('No cast receivers found')
+    expect(host.querySelector<HTMLButtonElement>('.cast-scan-btn')?.disabled).toBe(false)
   })
 
   it('renders device items when genuine devices are registered', async () => {
@@ -84,7 +102,6 @@ describe('CastModal component', () => {
     expect(deviceName?.textContent).toBe('Living Room Bravia OLED')
     const protoBadge = host.querySelector('.cast-proto-badge')
     expect(protoBadge?.textContent).toBe('dlna')
-    expect(host.textContent).toContain('DLNA / UPnP')
     expect(host.textContent).not.toContain('Chromecast')
   })
 
