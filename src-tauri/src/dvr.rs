@@ -118,6 +118,20 @@ pub struct SeriesRule {
     pub created_at: i64,
 }
 
+/// The app stores an opaque guide channel ID for Xtream, never an address.
+pub fn xtream_live_recording_ref<'a>(raw: &'a str, channel_id: &str) -> Option<(&'a str, &'a str)> {
+    let (source, tail) = raw.strip_prefix("xtream://")?.split_once("/live/")?;
+    let valid_id = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 128
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    (valid_id(source) && valid_id(tail) && channel_id.split_once('~') == Some((source, tail)))
+        .then_some((source, tail))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledSourceBinding {
@@ -3001,6 +3015,23 @@ mod tests {
             assert_eq!(range_reply.status, 206);
             assert_eq!(range_reply.body.len(), 100);
         });
+    }
+
+    #[test]
+    fn xtream_dvr_ref_must_name_the_exact_live_channel() {
+        assert_eq!(
+            xtream_live_recording_ref("xtream://xt-1/live/706", "xt-1~706"),
+            Some(("xt-1", "706"))
+        );
+        for raw in [
+            "xtream://xt-2/live/706",
+            "xtream://xt-1/live/707",
+            "xtream://xt-1/movie/706",
+            "xtream://xt-1/live/706?ext=ts",
+            "xtream://xt-1/live/706/extra",
+        ] {
+            assert_eq!(xtream_live_recording_ref(raw, "xt-1~706"), None);
+        }
     }
 
     #[test]

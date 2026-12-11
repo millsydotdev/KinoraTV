@@ -9,7 +9,7 @@ export function scheduledSourceBindings(
   return recordings.flatMap(({ id, channelId, status }) => {
     if (status !== 'scheduled') return []
     const streamUrl = activeChannels.get(channelId)?.streamUrl
-    if (!streamUrl || !/^https?:\/\//i.test(streamUrl)) return []
+    if (!streamUrl || !/^(?:https?|xtream):\/\//i.test(streamUrl)) return []
     return [{ recordingId: id, channelId, streamUrl }]
   })
 }

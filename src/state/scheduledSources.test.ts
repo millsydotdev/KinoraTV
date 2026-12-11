@@ -11,6 +11,13 @@ describe('scheduledSourceBindings', () => {
     expect(scheduledSourceBindings([scheduled], new Map([['source-b', { streamUrl: 'https://example.com/b.m3u8' }]]))).toEqual([])
   })
 
+  it('sends an opaque Xtream reference for native resolution, not a playback address', () => {
+    const active = new Map([['xt-1~706', { streamUrl: 'xtream://xt-1/live/706' }]])
+    expect(scheduledSourceBindings([{ id: 'series', channelId: 'xt-1~706', status: 'scheduled' }], active)).toEqual([
+      { recordingId: 'series', channelId: 'xt-1~706', streamUrl: 'xtream://xt-1/live/706' },
+    ])
+  })
+
   it('ignores finished, sample and unsupported source channels', () => {
     const active = new Map([
       ['supported', { streamUrl: 'https://example.com/channel.m3u8' }],

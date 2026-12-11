@@ -965,6 +965,26 @@ mod desktop {
         dvr.stop_recording(&recording_id)
     }
 
+    fn dvr_resolve_scheduled_stream(
+        raw_url: String,
+        channel_id: &str,
+        providers: &xtream::Providers,
+    ) -> Result<String, ingest::IngestError> {
+        if raw_url.starts_with("xtream://") {
+            let (source, stream) = dvr::xtream_live_recording_ref(&raw_url, channel_id)
+                .ok_or_else(|| {
+                    ingest::IngestError::new(
+                        ingest::ErrorCode::UnsupportedStream,
+                        "Recording requires the matching live channel from your provider.",
+                    )
+                })?;
+            return providers
+                .get_stream_url(source, "live", stream, Some("m3u8"))
+                .map(|url| url.to_string());
+        }
+        Ok(raw_url)
+    }
+
     #[tauri::command]
     #[allow(clippy::too_many_arguments)]
     fn dvr_schedule_recording(
@@ -981,7 +1001,11 @@ mod desktop {
         series_rule_id: Option<String>,
         stream_url: Option<String>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
+        providers: tauri::State<'_, xtream::Providers>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
+        let stream_url = stream_url
+            .map(|raw| dvr_resolve_scheduled_stream(raw, &channel_id, &providers))
+            .transpose()?;
         let rec = dvr.schedule_recording(
             channel_id,
             channel_name,
@@ -1005,8 +1029,22 @@ mod desktop {
     fn dvr_bind_scheduled_sources(
         bindings: Vec<dvr::ScheduledSourceBinding>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
+        providers: tauri::State<'_, xtream::Providers>,
     ) {
-        dvr.bind_scheduled_sources(bindings);
+        dvr.bind_scheduled_sources(
+            bindings
+                .into_iter()
+                .filter_map(|mut binding| {
+                    binding.stream_url = dvr_resolve_scheduled_stream(
+                        binding.stream_url,
+                        &binding.channel_id,
+                        &providers,
+                    )
+                    .ok()?;
+                    Some(binding)
+                })
+                .collect(),
+        );
     }
 
     #[tauri::command]
