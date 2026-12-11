@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type Ref, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
@@ -15,7 +15,7 @@ import { useToast } from '../components/Toast'
 import { ChannelMark, Art } from '../components/ui'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from '../components/TechnicalBadges'
-import { deriveChannelBadges, deriveMediaBadges } from '../lib/qualityBadges'
+import { deriveMediaBadges } from '../lib/qualityBadges'
 import { useNow, clock } from '../lib/time'
 import { NOT_TESTED } from '../state/playlists'
 import { useProfiles } from '../state/profiles'
@@ -371,19 +371,26 @@ function HomeSideHub({
   const playbackCtx = useUniversalPlayback()
   const [channelsTab, setChannelsTab] = useState<'now' | 'next'>('now')
 
+  const scheduleId = useId()
+  const scheduleTabRefs = useRef<Record<'now' | 'next', HTMLButtonElement | null>>({ now: null, next: null })
   const previewProg = previewChannel ? store.programmeAt(previewChannel, now) : undefined
-  const isThisActive = playbackCtx.activeStream?.channel?.id === previewChannel?.id
+  const isThisActive = Boolean(previewChannel && playbackCtx.activeStream?.channel?.id === previewChannel.id)
   const isPlaying = isThisActive && playbackCtx.playbackState.status === 'playing'
   const canTune = Boolean(previewChannel?.streamUrl) && !store.demoTitles
   const isConnecting = isThisActive && ['loading', 'buffering'].includes(playbackCtx.playbackState.status)
-  const liveStatus = isPlaying ? 'Playing' : isConnecting ? 'Connecting' : previewProg ? 'On schedule' : 'No schedule'
-
-  const progProgress = previewProg && previewProg.stop > previewProg.start
+  const liveStatus = isPlaying ? 'Playing' : isConnecting ? 'Connecting' : previewProg ? 'On schedule' : 'Schedule unavailable'
+  const scheduleProgress = previewProg && previewProg.stop > previewProg.start
     ? Math.min(1, Math.max(0, (now - previewProg.start) / (previewProg.stop - previewProg.start)))
-    : 0.5
-  const minsLeft = previewProg && previewProg.stop > now
-    ? Math.max(1, Math.round((previewProg.stop - now) / 60000))
-    : 0
+    : null
+
+  const moveScheduleTab = (event: ReactKeyboardEvent<HTMLButtonElement>, current: 'now' | 'next') => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || event.altKey || event.metaKey || event.ctrlKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    const target = event.key === 'Home' ? 'now' : event.key === 'End' ? 'next' : current === 'now' ? 'next' : 'now'
+    setChannelsTab(target)
+    scheduleTabRefs.current[target]?.focus()
+  }
 
   return (
     <aside
@@ -393,202 +400,135 @@ function HomeSideHub({
       aria-modal={!collapsed}
       tabIndex={-1}
       data-preserve-route-focus
-      className={`home-side-hub${collapsed ? ' is-collapsed' : ''}`}
+      data-material-surface="drawer"
+      className={`home-side-hub material-surface${collapsed ? ' is-collapsed' : ''}`}
       aria-hidden={collapsed}
       aria-label="Live TV and Library"
     >
       <div className="home-side-hub-header">
-        <div className="home-side-hub-title-wrap">
-          <span className="home-side-hub-live-dot" aria-hidden="true" />
-          <span className="home-side-hub-title">Live &amp; Library</span>
-        </div>
+        <h2 className="home-side-hub-title">Live &amp; Library</h2>
         {onToggleCollapse && (
-          <button
-            type="button"
-            className="home-side-hub-collapse-btn"
-            onClick={onToggleCollapse}
-            aria-label="Close panel"
-            title="Close (Esc)"
-          >
+          <button type="button" className="home-side-hub-collapse-btn" onClick={onToggleCollapse} aria-label="Close panel" title="Close (Esc)">
             <Icon name="close" size={16} />
           </button>
         )}
       </div>
 
-      <div className="home-mini-live-card">
-        <div className="home-mini-live-preview">
-          {isPlaying && <span className="home-mini-live-badge">PLAYING</span>}
-          {previewProg?.art ? (
+      <section className="home-mini-live-card" aria-label="Live television preview">
+        {previewProg?.art && (
+          <div className="home-mini-live-preview">
             <Art src={previewProg.art} alt={previewProg.title} className="home-mini-live-video" />
-          ) : previewChannel ? (
-            <div className="home-mini-live-stage">
-              <div className="home-mini-live-stage-crt" />
-              {(() => {
-                const miniBadges = deriveChannelBadges(previewChannel, previewProg).filter((b) => b !== 'Live')
-                return miniBadges.length > 0 ? (
-                  <span className="home-mini-live-corner-tag">
-                    <TechnicalBadge format={miniBadges[0]!} compact />
-                  </span>
-                ) : null
-              })()}
-              <div className="home-mini-live-center">
-                <ChannelMark channel={previewChannel} size={54} />
-                <div className="home-mini-live-status-pill">
-                  <span className="home-mini-live-dot" />
-                  <span>{liveStatus}</span>
-                </div>
-                <div className="home-mini-signal-bars" aria-hidden="true">
-                  <span className="bar b1" /><span className="bar b2" /><span className="bar b3" /><span className="bar b4" />
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="home-mini-live-stage is-empty">
-              <div className="home-mini-live-center">
-                <Icon name="live" size={40} />
-                <div className="home-mini-live-status-pill">
-                  <span>NO LIVE FEED</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="home-mini-live-overlay">
-            {previewChannel && (canTune || isPlaying) ? (
-              <button
-                type="button"
-                className="home-mini-play-btn"
-                onClick={() => {
-                    if (isPlaying) {
-                    playbackCtx.pause()
-                  } else {
-                    navigate(`/live?channel=${encodeURIComponent(previewChannel.id)}`)
-                  }
-                }}
-                aria-label={isPlaying ? 'Pause live playback' : `Play ${previewChannel.name}`}
-              >
-                <Icon name={isPlaying ? 'pause' : 'play'} size={24} />
-              </button>
-            ) : <button type="button" className="home-mini-play-btn" onClick={() => navigate('/live')} aria-label="View TV Guide"><Icon name="calendar" size={22} /></button>}
           </div>
-        </div>
-
+        )}
         <div className="home-mini-live-details">
           <div className="home-mini-live-header">
+            {previewChannel && <ChannelMark channel={previewChannel} size={28} />}
             <span className="home-mini-ch-name">{previewChannel?.name ?? 'Live Television'}</span>
-            <span className={`badge ${isPlaying ? 'badge-accent' : ''}`}>{liveStatus}</span>
+            {previewChannel && <span className={`home-mini-schedule-status${isPlaying ? ' is-playing' : ''}`}>{liveStatus}</span>}
           </div>
           <p className="home-mini-prog-title">
-            {previewProg?.title ?? (previewChannel ? idleLabel(previewChannel) : 'Connect source to stream live TV')}
+            {previewProg?.title ?? (previewChannel ? idleLabel(previewChannel) : 'Connect a source to watch live TV.')}
           </p>
-          <p className="home-mini-prog-time">
-            <span>{previewProg ? `${clock(previewProg.start, store.prefs.timeFormat)} - ${clock(previewProg.stop, store.prefs.timeFormat)} · Scheduled` : previewChannel ? 'Schedule unavailable' : 'Connect source'}</span>
-          </p>
-          {previewProg && (
-            <div className="home-mini-live-progress" title={`${minsLeft} min left`}>
-              <div className="home-mini-live-progress-fill" style={{ width: `${Math.round(progProgress * 100)}%` }} />
+          {previewProg && <p className="home-mini-prog-time"><span>{clock(previewProg.start, store.prefs.timeFormat)} – {clock(previewProg.stop, store.prefs.timeFormat)}</span></p>}
+          {scheduleProgress !== null && (
+            <div className="home-mini-live-progress" aria-hidden="true">
+              <div className="home-mini-live-progress-fill" style={{ width: `${Math.round(scheduleProgress * 100)}%` }} />
             </div>
           )}
+          {previewChannel && (canTune || isPlaying) ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small home-hub-preview-action"
+              onClick={() => {
+                if (isPlaying) playbackCtx.pause()
+                else navigate(`/live?channel=${encodeURIComponent(previewChannel.id)}`)
+              }}
+              aria-label={isPlaying ? 'Pause live playback' : `Play ${previewChannel.name}`}
+            >
+              <Icon name={isPlaying ? 'pause' : 'play'} size={15} />
+              <span>{isPlaying ? 'Pause playback' : 'Watch channel'}</span>
+            </button>
+          ) : previewChannel ? (
+            <Link to="/live" className="btn btn-secondary btn-small home-hub-preview-action" aria-label="View TV Guide">
+              <Icon name="calendar" size={15} /> <span>View TV Guide</span>
+            </Link>
+          ) : (
+            <Link to="/sources" className="btn btn-secondary btn-small home-hub-preview-action">
+              <Icon name="sources" size={15} /> <span>Open Sources</span>
+            </Link>
+          )}
         </div>
-      </div>
+      </section>
 
-      <div className="home-channels-box">
-        <div className="home-channels-subtabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            className={`home-channels-tab-btn ${channelsTab === 'now' ? 'is-active' : ''}`}
-            onClick={() => setChannelsTab('now')}
-            aria-selected={channelsTab === 'now'}
-          >
-            On Now
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={`home-channels-tab-btn ${channelsTab === 'next' ? 'is-active' : ''}`}
-            onClick={() => setChannelsTab('next')}
-            aria-selected={channelsTab === 'next'}
-          >
-            Next
-          </button>
-        </div>
-        <div className="home-channels-list">
-          {channels.length > 0 ? (
-            channels.slice(0, 4).map((c) => {
+      {channels.length > 0 && (
+        <section className="home-channels-box" aria-label="Channel schedules">
+          <div className="home-channels-subtabs" role="tablist" aria-label="Programme timing">
+            {(['now', 'next'] as const).map(key => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                id={`${scheduleId}-${key}`}
+                aria-controls={`${scheduleId}-panel`}
+                tabIndex={channelsTab === key ? 0 : -1}
+                ref={el => { scheduleTabRefs.current[key] = el }}
+                className={`home-channels-tab-btn${channelsTab === key ? ' is-active' : ''}`}
+                onClick={() => setChannelsTab(key)}
+                onKeyDown={event => moveScheduleTab(event, key)}
+                aria-selected={channelsTab === key}
+              >
+                {key === 'now' ? 'On Now' : 'Next'}
+              </button>
+            ))}
+          </div>
+          <div className="home-channels-list" id={`${scheduleId}-panel`} role="tabpanel" aria-labelledby={`${scheduleId}-${channelsTab}`}>
+            {channels.slice(0, 4).map((c) => {
               const prog = channelsTab === 'now' ? store.programmeAt(c, now) : store.nextProgramme(c, now)
               return (
-                <Link
-                  key={c.id}
-                  to={`/live?channel=${encodeURIComponent(c.id)}`}
-                  className="home-quick-channel-row"
-                >
-                  <span className="home-quick-ch-badge">{c.name.slice(0, 8)}</span>
+                <Link key={c.id} to={`/live?channel=${encodeURIComponent(c.id)}`} className="home-quick-channel-row">
+                  <ChannelMark channel={c} size={30} />
                   <div className="home-quick-ch-info">
                     <span className="home-quick-ch-title">{prog?.title ?? c.name}</span>
-                    <span className="home-quick-ch-time">
-                      {prog ? `${clock(prog.start, store.prefs.timeFormat)} - ${clock(prog.stop, store.prefs.timeFormat)} · Scheduled` : 'Schedule unavailable'}
-                    </span>
+                    <span className="home-quick-ch-time">{prog ? `${c.name} · ${clock(prog.start, store.prefs.timeFormat)} – ${clock(prog.stop, store.prefs.timeFormat)}` : 'Schedule unavailable'}</span>
                   </div>
-                  {channelsTab === 'now' && <span className="home-quick-live-tag">SCHEDULE</span>}
+                  <Icon name="chevronRight" size={14} className="home-quick-channel-chevron" />
                 </Link>
               )
-            })
-          ) : (
-            <div style={{ padding: '24px 12px', textAlign: 'center', color: '#8c93a3', fontSize: '0.8125rem' }}>
-              No channels available yet.
-            </div>
-          )}
-        </div>
-      </div>
+            })}
+          </div>
+        </section>
+      )}
 
       <div className="home-quick-actions-bar" role="group" aria-label="Quick Navigation">
-        <Link to="/live" className="home-quick-act-btn">
-          <Icon name="calendar" size={18} />
-          <span>TV Guide</span>
-        </Link>
-        <Link to="/recordings" className="home-quick-act-btn">
-          <Icon name="record" size={18} />
-          <span>Recordings</span>
-        </Link>
-        <Link to="/live?tab=reminders" className="home-quick-act-btn">
-          <Icon name="bell" size={18} />
-          <span>Reminders</span>
-        </Link>
-        <Link to="/library?tab=favourites" className="home-quick-act-btn">
-          <Icon name="star" size={18} />
-          <span>Favourites</span>
-        </Link>
+        <Link to="/live" className="home-quick-act-btn"><Icon name="calendar" size={17} /> <span>TV Guide</span></Link>
+        <Link to="/recordings" className="home-quick-act-btn"><Icon name="record" size={17} /> <span>Recordings</span></Link>
+        <Link to="/live?tab=reminders" className="home-quick-act-btn"><Icon name="bell" size={17} /> <span>Reminders</span></Link>
+        <Link to="/library?tab=favourites" className="home-quick-act-btn"><Icon name="star" size={17} /> <span>Favourites</span></Link>
       </div>
 
-      <div className="home-library-hud">
+      <section className="home-library-hud" aria-label="Library summary">
         <Link to="/library" className="home-library-hud-header">
-          <span>Your Library at a Glance</span>
-          <Icon name="chevronRight" size={16} />
+          <span>Your Library at a Glance</span><Icon name="chevronRight" size={16} />
         </Link>
         <div className="home-library-hud-grid">
-          <div className="home-library-hud-item">
-            <Icon name="film" size={20} className="home-library-hud-icon" />
-            <span className="home-library-hud-num">{totalMovies.toLocaleString()}</span>
-            <span className="home-library-hud-label">Movies</span>
-          </div>
-          <div className="home-library-hud-item">
-            <Icon name="tv" size={20} className="home-library-hud-icon" />
-            <span className="home-library-hud-num">{totalSeries.toLocaleString()}</span>
-            <span className="home-library-hud-label">TV Series</span>
-          </div>
-          <div className="home-library-hud-item">
-            <Icon name="live" size={20} className="home-library-hud-icon" />
-            <span className="home-library-hud-num">{totalChannels.toLocaleString()}</span>
-            <span className="home-library-hud-label">Channels</span>
-          </div>
-          <div className="home-library-hud-item">
-            <Icon name="database" size={20} className="home-library-hud-icon" />
-            <span className="home-library-hud-num">{storageText}</span>
-            <span className="home-library-hud-label">Local Media</span>
-          </div>
+          {([
+            ['film', 'Movies', totalMovies],
+            ['tv', 'TV Series', totalSeries],
+            ['live', 'Channels', totalChannels],
+          ] as const).map(([icon, label, count]) => (
+            <div key={label} className="home-library-hud-item">
+              <Icon name={icon} size={19} className="home-library-hud-icon" />
+              <span className="home-library-hud-num">{count.toLocaleString()}</span>
+              <span className="home-library-hud-label">{label}</span>
+            </div>
+          ))}
         </div>
-      </div>
+        <div className="home-library-hud-item home-library-storage">
+          <Icon name="database" size={16} className="home-library-hud-icon" />
+          <span className="home-library-hud-label">Local storage</span>
+          <span className="home-library-hud-num">{storageText}</span>
+        </div>
+      </section>
     </aside>
   )
 }
@@ -1308,7 +1248,7 @@ export function Home() {
 
       const controls = Array.from(hub.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      )).filter((element) => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden')
+      )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden')
       const first = controls[0]
       const last = controls.at(-1)
       const active = document.activeElement

@@ -100,7 +100,7 @@ describe('Home TV Launcher & Screen Hierarchy (Phase 3)', () => {
 
   it('preserves Desktop Mode companion sidebar and custom section order', () => {
     // Set localStorage preference to desktop mode
-    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'desktop' }))
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'desktop', demoMode: true }))
 
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>

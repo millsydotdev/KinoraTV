@@ -47,17 +47,20 @@ describe('Home Redesign Layout and Visual Composition', () => {
 
     // Verify companion dashboard elements are present
     expect(html).toContain('home-mini-live-card')
-    expect(html).toContain('home-channels-box')
+    expect(html).toContain('Capacity unavailable')
+    expect(html).not.toContain('No live feed')
     expect(html).toContain('home-quick-actions-bar')
     expect(html).toContain('home-library-hud')
 
     // Verify PageHeader has the hub toggle button
     expect(html).toContain('header-hub-toggle-btn')
-    expect(html).toContain('home-side-hub is-collapsed')
+    expect(html).toContain('home-side-hub material-surface is-collapsed')
     expect(html).not.toContain('home-side-hub-backdrop')
   })
 
-  it('opens the Live & Library drawer as an overlay and closes it with Escape', async () => {
+  it('opens the Live & Library drawer, changes the actual schedule by arrow key and restores the opener', async () => {
+    const previousPrefs = localStorage.getItem('kinora.prefs.v2')
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ demoMode: true }))
     const { createRoot } = await import('react-dom/client')
     const { act } = await import('react')
     const host = document.createElement('div')
@@ -82,6 +85,20 @@ describe('Home Redesign Layout and Visual Composition', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(host.querySelector('.home-side-hub-backdrop')).not.toBeNull()
     expect(host.querySelector('.home-side-hub-edge-tab')).toBeNull()
+    const [nowTab, nextTab] = hub().querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    if (!nowTab || !nextTab) throw new Error("Expected both schedule tabs")
+    const panel = hub().querySelector('[role="tabpanel"]')!
+    expect(nowTab.getAttribute('aria-selected')).toBe('true')
+    const current = panel.textContent
+    await act(async () => {
+      nowTab.focus()
+      nowTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    expect(nextTab.getAttribute('aria-selected')).toBe('true')
+    expect(nowTab.tabIndex).toBe(-1)
+    expect(document.activeElement).toBe(nextTab)
+    expect(panel.textContent).not.toBe(current)
+    expect(panel.getAttribute('aria-labelledby')).toBe(nextTab.id)
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
     expect(hub().classList.contains('is-collapsed')).toBe(true)
     expect(host.querySelector('.home-side-hub-backdrop')).toBeNull()
@@ -90,6 +107,8 @@ describe('Home Redesign Layout and Visual Composition', () => {
     expect(hub().classList.contains('is-collapsed')).toBe(true)
     act(() => root.unmount())
     host.remove()
+    if (previousPrefs === null) localStorage.removeItem('kinora.prefs.v2')
+    else localStorage.setItem('kinora.prefs.v2', previousPrefs)
   })
 
   it('renders quick action buttons for navigation without dead links', () => {

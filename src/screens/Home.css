@@ -1483,6 +1483,94 @@ without remapping the action role tokens. */
   text-overflow: ellipsis;
 }
 
+/* The companion reads as one drawer, with artwork and actions independently in reach. */
+.home-side-hub {
+  gap: 14px;
+  padding: 16px 18px 21px;
+}
+
+.home-side-hub > * { flex: 0 0 auto; }
+
+.home-side-hub-header {
+  gap: 8px;
+  padding: 0 0 9px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+
+.home-side-hub-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.06rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.home-side-hub .home-mini-live-preview {
+  flex: 0 0 auto;
+  aspect-ratio: 2.25;
+  min-height: 112px;
+}
+
+.home-side-hub .home-mini-live-details { padding: 11px 12px 13px; }
+.home-side-hub .home-mini-live-header { display: flex; align-items: center; justify-content: flex-start; gap: 7px; }
+.home-side-hub .home-mini-ch-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.home-mini-schedule-status {
+  color: var(--text-2);
+  font-size: .68rem;
+  font-weight: 680;
+  flex: 0 0 auto;
+}
+.home-mini-schedule-status.is-playing { color: var(--accent-text); }
+.home-hub-preview-action {
+  width: fit-content;
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.home-side-hub .home-channels-box { padding: 0; background: none; border: 0; }
+.home-side-hub .home-channels-subtabs { margin: 0; }
+.home-side-hub .home-channels-tab-btn { min-height: 39px; }
+.home-side-hub .home-quick-channel-row {
+  min-height: 50px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 2px;
+}
+.home-side-hub .home-quick-ch-title { white-space: normal; overflow-wrap: anywhere; }
+.home-side-hub .home-quick-ch-time { color: var(--text-2); line-height: 1.35; }
+.home-quick-channel-chevron { flex: none; color: var(--text-3); }
+.home-side-hub .home-quick-actions-bar { padding: 0; background: none; border: 0; }
+.home-side-hub .home-quick-act-btn { min-height: 44px; flex-direction: row; gap: 6px; }
+
+.home-side-hub .home-library-hud { gap: 9px; }
+.home-side-hub .home-library-hud-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-side-hub .home-library-hud-num,
+.home-side-hub .home-library-hud-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+}
+.home-side-hub .home-library-hud-label { color: var(--text-2); }
+.home-library-hud-item.home-library-storage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.25fr);
+  align-items: center;
+  column-gap: 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  padding: 8px 0 0;
+  min-width: 0;
+  text-align: left;
+}
+.home-library-storage :is(.home-library-hud-icon, .home-library-hud-label) { margin: 0; }
+.home-library-storage .home-library-hud-num { text-align: right; font-size: .75rem; font-weight: 650; }
+
 /* Continue Watching & Rail Empty Card */
 .home-rail-empty-card {
   display: flex;
