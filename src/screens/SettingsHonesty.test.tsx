@@ -803,7 +803,31 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(localStorage.getItem(key)).toBe(previous)
   })
 
+  it('offers standalone browser Settings while explaining why remote modes are unavailable', async () => {
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+    const byMode = (mode: string) => [...document.querySelectorAll<HTMLButtonElement>('.set-row button')]
+      .find((button) => button.textContent?.trim() === mode)
+    expect(byMode('standalone')?.disabled).toBe(false)
+    expect(byMode('server')?.disabled).toBe(true)
+    expect(byMode('client')?.disabled).toBe(true)
+    expect(document.body.textContent).toContain('Server and client modes require the Kinora desktop app.')
+    expect(native.setPlatformMode).not.toHaveBeenCalled()
+    expect(native.startRemoteServer).not.toHaveBeenCalled()
+  })
+
   it('does not select a platform mode when the native update fails', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
     vi.mocked(native.setPlatformMode).mockResolvedValueOnce(null)
 
     await act(async () => {
@@ -834,6 +858,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   })
 
   it('keeps the previous mode and reports server startup failure', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
     vi.mocked(native.startRemoteServer).mockResolvedValueOnce(null)
 
     await act(async () => {

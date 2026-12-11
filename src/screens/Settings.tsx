@@ -3333,6 +3333,7 @@ function DataSection() {
   const restoreTriggerRef = useRef<HTMLButtonElement>(null)
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
   const [traktModalOpen, setTraktModalOpen] = useState(false)
+  const supportsRemoteModes = inNativeShell()
   const [platformMode, setPlatformModeState] = useState<PlatformMode>('standalone')
   const clientSync = useClientSync()
   const [serverTargetUrl, setServerTargetUrl] = useState(clientSync.serverUrl || '')
@@ -3600,14 +3601,18 @@ function DataSection() {
       </Group>
 
       <Group title="Server, Companion & Sync Architecture">
-        <Row title="Platform Operating Mode" hint="Configure whether Kinora operates independently, acts as a home server, or connects to an existing server.">
+        <Row title="Platform Operating Mode" hint={supportsRemoteModes
+            ? 'Configure whether Kinora operates independently, acts as a home server, or connects to an existing server.'
+            : 'Kinora works independently in this browser. Server and client modes require the Kinora desktop app.'}>
           <div style={{ display: 'flex', gap: '8px' }}>
             {(['standalone', 'server', 'client'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 className={`btn ${platformMode === m ? 'btn-primary' : 'btn-ghost'} btn-small`}
+                disabled={!supportsRemoteModes && m !== 'standalone'}
                 onClick={async () => {
+                  if (!supportsRemoteModes && m !== 'standalone') return
                   const previousMode = platformMode
                   const updated = await setPlatformMode(m, m === 'client' ? (serverTargetUrl.trim() || undefined) : undefined)
                   if (!updated || updated.mode !== m) {

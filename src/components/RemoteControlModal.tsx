@@ -8,6 +8,7 @@ import { Icon } from './Icon'
 import { writeClipboardText } from '../lib/clipboard'
 import {
   getRemoteServerStatus,
+  inNativeShell,
   startRemoteServer,
   stopRemoteServer,
   getTrustedDevices,
@@ -29,6 +30,7 @@ export interface RemoteControlModalProps {
 export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
+  const nativeAvailable = inNativeShell()
   useFocusTrap(dialogRef, open)
   const [status, setStatus] = useState<RemoteServerStatus | null>(null)
   const [devices, setDevices] = useState<TrustedDevice[]>([])
@@ -43,7 +45,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
 
   // Load status and data on open
   useEffect(() => {
-    if (!open) return
+    if (!open || !nativeAvailable) return
     let active = true
 
     async function load() {
@@ -64,7 +66,7 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
     return () => {
       active = false
     }
-  }, [open])
+  }, [open, nativeAvailable])
 
   // Generate QR code SVG
   const qrSvgData = useMemo(() => {
@@ -199,6 +201,13 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
           </button>
         </div>
 
+        {!nativeAvailable ? (
+          <div className="remote-modal-body">
+            <div className="remote-status-banner" role="status">Desktop app required</div>
+            <p>Open the Kinora desktop app to start a remote server or manage paired devices. This browser can still play and browse media.</p>
+          </div>
+        ) : (
+          <>
         <nav className="remote-tab-bar">
           <button
             type="button"
@@ -451,6 +460,8 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
             {isRunning ? 'Stop Server' : 'Start Server'}
           </button>
         </div>
+          </>
+        )}
       </div>
     </div>
   )

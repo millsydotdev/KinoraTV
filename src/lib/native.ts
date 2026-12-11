@@ -3408,19 +3408,7 @@ export interface RemoteCommandEvent {
 }
 
 export async function startRemoteServer(port?: number, pin?: string): Promise<RemoteServerStatus | null> {
-  if (!isTauri()) {
-    return {
-      running: true,
-      port: port || 5198,
-      localIp: '127.0.0.1',
-      pairingPin: pin || '7492',
-      serverUrl: `https://127.0.0.1:${port || 5198}`,
-      tlsFingerprint: '',
-      connectedClients: 0,
-      mode: 'server',
-      trustedDevicesCount: 0,
-    }
-  }
+  if (!isTauri()) return null
   try {
     return await invoke<RemoteServerStatus>('start_remote_server', { port, pin })
   } catch (err) {
@@ -3430,7 +3418,7 @@ export async function startRemoteServer(port?: number, pin?: string): Promise<Re
 }
 
 export async function stopRemoteServer(): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     await invoke('stop_remote_server')
     return true
@@ -3518,15 +3506,7 @@ export async function getPlatformMode(strict = false): Promise<PlatformModeInfo 
 }
 
 export async function setPlatformMode(mode: PlatformMode, serverUrl?: string | null): Promise<PlatformModeInfo | null> {
-  if (!isTauri()) {
-    return {
-      mode,
-      serverUrl: serverUrl || null,
-      isServerActive: mode === 'server',
-      trustedDevicesCount: 0,
-      activeConnections: 0,
-    }
-  }
+  if (!isTauri()) return mode === 'standalone' ? getPlatformMode() : null
   try {
     return await invoke<PlatformModeInfo>('set_platform_mode', { mode, serverUrl })
   } catch {

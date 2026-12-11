@@ -12,6 +12,7 @@ vi.mock('../lib/native', async (importOriginal) => {
   return {
     ...actual,
     getRemoteServerStatus: vi.fn(),
+    inNativeShell: vi.fn(),
     startRemoteServer: vi.fn(),
     stopRemoteServer: vi.fn(),
   }
@@ -33,6 +34,7 @@ describe('RemoteControlModal', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(nativeModule.inNativeShell).mockReturnValue(true)
     vi.mocked(nativeModule.getRemoteServerStatus).mockResolvedValue(mockStatus)
     vi.mocked(nativeModule.startRemoteServer).mockResolvedValue(mockStatus)
     vi.mocked(nativeModule.stopRemoteServer).mockResolvedValue(true)
@@ -83,6 +85,18 @@ describe('RemoteControlModal', () => {
     await act(async () => close.click())
     expect(document.activeElement).toBe(opener)
     expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
+  })
+
+  it('explains the browser limit without reading or offering remote server state', async () => {
+    vi.mocked(nativeModule.inNativeShell).mockReturnValue(false)
+    await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Desktop app required')
+    expect(host.textContent).toContain('Open the Kinora desktop app')
+    expect(host.textContent).not.toMatch(/Start Server|Server Stopped|Server Online/)
+    expect(host.querySelector('.remote-qr-container')).toBeNull()
+    expect(nativeModule.getRemoteServerStatus).not.toHaveBeenCalled()
+    expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
+    expect(nativeModule.stopRemoteServer).not.toHaveBeenCalled()
   })
 
   it('renders pairing PIN, server URL and QR code when open and running', async () => {

@@ -754,6 +754,17 @@ describe('platform and device management boundary', () => {
     }
   })
 
+  it('does not simulate server mutations without a native bridge', async () => {
+    const { startRemoteServer, stopRemoteServer, setPlatformMode } = await import('./native')
+    shell.inside = false
+    await expect(startRemoteServer()).resolves.toBeNull()
+    await expect(stopRemoteServer()).resolves.toBe(false)
+    await expect(setPlatformMode('server')).resolves.toBeNull()
+    await expect(setPlatformMode('client')).resolves.toBeNull()
+    await expect(setPlatformMode('standalone')).resolves.toMatchObject({ mode: 'standalone', isServerActive: false })
+    expect(shell.invoke).not.toHaveBeenCalled()
+  })
+
   it('handles platform mode queries and updates', async () => {
     const { getPlatformMode, setPlatformMode } = await import('./native')
 
