@@ -9,7 +9,7 @@ export interface BookshelfEntry {
   id: string
   title: string
   author: string
-  format: 'epub' | 'pdf' | 'txt' | 'html' | 'md'
+  format: 'epub' | 'pdf' | 'txt' | 'html' | 'md' | 'cbz'
   addedAt: string
   lastOpenedAt: string
   fileName?: string
@@ -25,7 +25,7 @@ function isBookshelfEntry(value: unknown): value is BookshelfEntry {
   return typeof entry.id === 'string'
     && typeof entry.title === 'string'
     && typeof entry.author === 'string'
-    && ['epub', 'pdf', 'txt', 'html', 'md'].includes(entry.format as string)
+    && ['epub', 'pdf', 'txt', 'html', 'md', 'cbz'].includes(entry.format as string)
     && typeof entry.addedAt === 'string'
     && typeof entry.lastOpenedAt === 'string'
     && (entry.fileName === undefined || typeof entry.fileName === 'string')

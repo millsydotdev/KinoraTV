@@ -297,3 +297,29 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
     await expect(parseLocalBookFile(unsupportedFile)).rejects.toThrow('Kinora Reader does not support this file format.')
   })
 })
+
+describe('local comic archives', () => {
+  const page = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5lUAAAAASUVORK5CYII='), (char) => char.charCodeAt(0))
+  const open = (entries: Parameters<typeof buildZip>[0]) =>
+    parseLocalBookFile(new File([buildZip(entries)], 'North Coast.cbz'))
+
+  it('opens bounded PNG pages with ordinal navigation, ignoring ZIP folder metadata', async () => {
+    const book = await open([
+      { name: 'pages/2.png', content: page },
+      { name: '__MACOSX/.thumb.gif', content: page },
+      { name: 'pages/1.png', content: page, compression: 8 },
+    ])
+    expect(book.id).toMatch(/^cbz:v2:[0-9a-f]{64}$/)
+    expect(book.chapters.map((chapter) => [chapter.title, chapter.illustrations?.[0]?.alt])).toEqual([
+      ['Page 1', 'Comic page 1 of 2'], ['Page 2', 'Comic page 2 of 2'],
+    ])
+  })
+
+  it('refuses incomplete, unsupported or unsafe raster collections', async () => {
+    const huge = page.slice()
+    new DataView(huge.buffer).setUint32(16, 40000)
+    await expect(open([{ name: '01.png', content: huge }])).rejects.toThrow('oversized raster page')
+    await expect(open([{ name: '01.png', content: page }, { name: '02.webp', content: page }])).rejects.toThrow('unsupported page images')
+    await expect(open([{ name: 'notes.txt', content: 'No comic pages' }])).rejects.toThrow('No readable PNG or JPEG pages')
+  })
+})

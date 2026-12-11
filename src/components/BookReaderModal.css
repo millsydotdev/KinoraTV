@@ -373,3 +373,17 @@
     animation: none;
   }
 }
+
+.book-reader-comic-page {
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  margin: 0 auto;
+}
+
+.book-reader-comic-page img {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 64dvh;
+  object-fit: contain;
+}

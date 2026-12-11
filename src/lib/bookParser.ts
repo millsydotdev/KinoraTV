@@ -1,7 +1,7 @@
 /**
  * Real Book Parser and Reading Progress Persistence for Kinora.
  * Parses local and fetched EPUB (.epub), Plain Text (.txt), Markdown (.md),
- * HTML/XHTML (.html/.xhtml), and PDF (.pdf) documents with zero runtime dependencies.
+ * HTML/XHTML, PDF, and supported CBZ page archives with zero runtime parser dependencies.
  * Strictly adheres to project typography standards: zero em-dashes.
  */
 
@@ -16,7 +16,7 @@ export interface ParsedBook {
   id: string
   title: string
   author: string
-  format: 'epub' | 'pdf' | 'txt' | 'html' | 'md'
+  format: 'epub' | 'pdf' | 'txt' | 'html' | 'md' | 'cbz'
   chapters: BookChapter[]
   /** Former title-derived key; only use after comparing a cached edition byte-for-byte. */
   legacyLocalId?: string
@@ -47,6 +47,7 @@ export interface BookReadingProgress {
   updatedAt: string
 }
 
+import { isSafeComicRaster } from './comicRaster'
 import { htmlToText } from './htmlText'
 import { MAX_BOOK_FILE_BYTES } from './bookLimits'
 
@@ -245,8 +246,9 @@ async function inflateRawBytes(compressed: Uint8Array, maxBytes: number, limitMe
   return output
 }
 
-/** Lightweight pure-TypeScript ZIP extractor for standard EPUB archives. */
-export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Array>> {
+/** Bounded ZIP extraction for EPUB documents and supported comic page archives. */
+export async function extractZipEntries(buffer: ArrayBuffer, purpose: 'epub' | 'comic' = 'epub'): Promise<Map<string, Uint8Array>> {
+  const strictComic = purpose === 'comic'
   const bytes = new Uint8Array(buffer)
   const decoder = new TextDecoder('utf-8')
 
@@ -290,6 +292,10 @@ export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string
     cursor += 46 + nameLen + extraLen + commentLen
   }
 
+  if (strictComic && (entries.length !== cdEntries || cursor > eocdOffset)) {
+    throw new Error('Invalid CBZ archive: incomplete ZIP directory.')
+  }
+
   const files = new Map<string, Uint8Array>()
   let declaredTextBytes = 0
   let expandedTextBytes = 0
@@ -297,16 +303,26 @@ export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string
   let imageCount = 0
   for (const entry of entries) {
     if (entry.name.endsWith('/')) continue
-    const isText = /\.(xml|opf|xhtml|html?|htm)$/i.test(entry.name)
-    const isImage = /\.(png|jpe?g|gif|webp)$/i.test(entry.name)
+    if (strictComic && entry.name.split(/[/\\]/).some((part) => part === '__MACOSX' || part.startsWith('.'))) continue
+    if (strictComic && /\.(gif|webp|avif|bmp|tiff?|svg)$/i.test(entry.name)) {
+      throw new Error('This CBZ has unsupported page images. Kinora supports PNG and JPEG comics.')
+    }
+    const isText = !strictComic && /\.(xml|opf|xhtml|html?|htm)$/i.test(entry.name)
+    const isImage = (strictComic ? /\.(png|jpe?g)$/i : /\.(png|jpe?g|gif|webp)$/i).test(entry.name)
     if (!isText && !isImage) continue
     if (isText && (entry.uncompressedSize > MAX_EPUB_TEXT_ENTRY_BYTES || declaredTextBytes + entry.uncompressedSize > MAX_EPUB_TEXT_BYTES)) {
       throw new Error('EPUB text content exceeds the supported size limit.')
     }
-    if (isImage && (imageCount >= 64 || entry.uncompressedSize > MAX_EPUB_IMAGE_BYTES || expandedImageBytes + entry.uncompressedSize > MAX_EPUB_IMAGE_TOTAL_BYTES)) continue
+    if (isImage && (imageCount >= 64 || entry.uncompressedSize > MAX_EPUB_IMAGE_BYTES || expandedImageBytes + entry.uncompressedSize > MAX_EPUB_IMAGE_TOTAL_BYTES)) {
+      if (strictComic) throw new Error('Comic pages exceed the supported archive limits (64 pages, 2 MiB per page, 8 MiB total).')
+      continue
+    }
     if (isText) declaredTextBytes += entry.uncompressedSize
     const lh = entry.localHeaderOffset
-    if (lh + 30 > bytes.length || readU32LE(bytes, lh) !== 0x04034b50) continue
+    if (lh + 30 > bytes.length || readU32LE(bytes, lh) !== 0x04034b50) {
+      if (strictComic) throw new Error('The CBZ contains an unreadable page entry.')
+      continue
+    }
     const lhNameLen = readU16LE(bytes, lh + 26)
     const lhExtraLen = readU16LE(bytes, lh + 28)
     const dataStart = lh + 30 + lhNameLen + lhExtraLen
@@ -324,7 +340,13 @@ export async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string
         : Math.min(MAX_EPUB_IMAGE_BYTES, MAX_EPUB_IMAGE_TOTAL_BYTES - expandedImageBytes),
       isText ? undefined : 'EPUB illustration exceeds the supported size limit.')
     }
-    if (!content) continue
+    if (!content) {
+      if (strictComic) throw new Error('The CBZ uses unsupported ZIP compression for a page.')
+      continue
+    }
+    if (strictComic && (files.has(entry.name) || !isSafeComicRaster(content, entry.name))) {
+      throw new Error('The CBZ contains a duplicate, invalid, or oversized raster page.')
+    }
     if (content.byteLength !== entry.uncompressedSize) throw new Error('Invalid EPUB archive: entry size does not match its ZIP directory.')
     if (isText && expandedTextBytes + content.byteLength > MAX_EPUB_TEXT_BYTES) {
       throw new Error('EPUB text content exceeds the supported size limit.')
@@ -488,7 +510,7 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
 
 function localBookFormat(name: string): ParsedBook['format'] | null {
   const extension = name.toLowerCase().match(/\.([a-z]+)$/)?.[1]
-  if (extension === 'epub' || extension === 'pdf' || extension === 'txt' || extension === 'md') return extension
+  if (extension === 'epub' || extension === 'pdf' || extension === 'txt' || extension === 'md' || extension === 'cbz') return extension
   return extension === 'html' || extension === 'xhtml' || extension === 'htm' ? 'html' : null
 }
 
@@ -502,7 +524,21 @@ export async function cachedFileMatchesEdition(file: File, book: Pick<ParsedBook
   return await localBookEditionId(await file.arrayBuffer(), book.format) === book.id
 }
 
-/** Loads a user-selected File (.epub, .pdf, .txt, .md, .html, .xhtml) into a ParsedBook. */
+async function parseCbzBuffer(buffer: ArrayBuffer, title: string): Promise<ParsedBook> {
+  const files = [...await extractZipEntries(buffer, 'comic')]
+  if (files.length === 0) throw new Error('No readable PNG or JPEG pages were found in this CBZ.')
+  const byPageNumber = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+  files.sort(([left], [right]) => byPageNumber.compare(left, right) || left.localeCompare(right))
+  const chapters: BookChapter[] = files.map(([_, bytes], index) => {
+    const src = epubRasterDataUrl(bytes)
+    if (!src) throw new Error('A comic page could not be decoded.')
+    const label = `Page ${index + 1}`
+    return { title: label, content: [], illustrations: [{ src, alt: `Comic page ${index + 1} of ${files.length}`, afterParagraph: 0 }] }
+  })
+  return { id: await localBookEditionId(buffer, 'cbz'), title, author: 'Local Comic Archive', format: 'cbz', chapters }
+}
+
+/** Loads a user-selected File (.cbz, .epub, .pdf, .txt, .md, .html, .xhtml) into a ParsedBook. */
 export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
   const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || file.name
   const format = localBookFormat(file.name)
@@ -516,6 +552,11 @@ export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
   // A local path or a publisher title is not an edition identity. Use the
   // bytes already needed for parsing so same-named files cannot replace each other.
   const buffer = await file.arrayBuffer()
+  if (format === 'cbz') {
+    try { return await parseCbzBuffer(buffer, cleanTitle) } catch (error) {
+      throw new Error(`Could not open this comic: ${error instanceof Error ? error.message.replaceAll('EPUB', 'CBZ') : 'unreadable archive'}`)
+    }
+  }
   if (format === 'epub') {
     const book = await parseEpubBuffer(buffer, cleanTitle)
     return { ...book, id: await localBookEditionId(buffer, 'epub'), legacyLocalId: book.id }

@@ -149,7 +149,7 @@ export function BooksScreen() {
       const parsed = await parseLocalBookFile(file)
       if (activeProfileIdRef.current !== requestProfileId) return
       const recoveryEntry = recovery?.profileId === requestProfileId ? recovery.entry : null
-      const isContentKey = /^(?:epub|pdf|txt|html|md):v2:[0-9a-f]{64}$/.test(recoveryEntry?.id ?? '')
+      const isContentKey = /^(?:epub|pdf|txt|html|md|cbz):v2:[0-9a-f]{64}$/.test(recoveryEntry?.id ?? '')
       if (recoveryEntry && (isContentKey ? recoveryEntry.id !== parsed.id : !sameBookTitle(recoveryEntry.title, parsed.title))) {
         toast(`That file does not match "${recoveryEntry.title}". Choose the matching book to restore its saved progress.`)
         return
@@ -458,7 +458,7 @@ export function BooksScreen() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".epub,.pdf,.txt,.md,.html,.xhtml,.htm"
+        accept=".epub,.pdf,.txt,.md,.html,.xhtml,.htm,.cbz"
         style={{ display: 'none' }}
         onChange={handleOpenLocalBook}
       />
@@ -467,7 +467,7 @@ export function BooksScreen() {
         <span className="media-hero-kicker">DIGITAL LIBRARIES &amp; LITERATURE</span>
         <h2 className="media-hero-title">Books, Ebooks &amp; Reading</h2>
         <p className="media-hero-subtitle">
-          Read local EPUB, PDF, text, and HTML books with saved progress and bookmarks, or browse open OPDS catalogues through Kinora's guarded feed fetcher.
+          Read local EPUB, PDF, text, HTML, and CBZ books with saved progress and bookmarks, or browse open OPDS catalogues through Kinora's guarded feed fetcher.
         </p>
         {!inNativeShell() && <p className="muted" role="note">Browser preview cannot fetch OPDS catalogue addresses. Catalogue browsing is available in the Kinora desktop app.</p>}
 

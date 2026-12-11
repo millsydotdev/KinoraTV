@@ -37,6 +37,17 @@ const SAMPLE_TYPOGRAPHY_CHAPTERS: BookChapter[] = [
 type ReaderTheme = 'dark' | 'sepia' | 'black' | 'light'
 type ReaderFont = 'serif' | 'sans' | 'mono'
 
+function ComicPage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <figure className="book-reader-comic-page">
+      {failed
+        ? <p role="alert">{alt} could not be decoded on this device.</p>
+        : <img src={src} alt={alt} onError={() => setFailed(true)} />}
+    </figure>
+  )
+}
+
 export function BookReaderModal({
   isOpen,
   onClose,
@@ -154,11 +165,13 @@ export function BookReaderModal({
       : []
   })
   const isPdfMode = loadedBook?.format === 'pdf' && Boolean(loadedBook.pdfBytes || loadedBook.pdfBlobUrl)
+  const isComicMode = loadedBook?.format === 'cbz'
+  const pageOnly = isPdfMode || isComicMode
   const progressPageCount = isPdfMode ? pdfPageCount : effectiveChapters.length
   const totalParagraphs = Math.max(1, effectiveChapters.reduce((sum, chapter) => sum + Math.max(1, chapter.content.length), 0))
   const paragraphOffset = effectiveChapters.slice(0, currentPage).reduce((sum, chapter) => sum + Math.max(1, chapter.content.length), 0)
   const chapterParagraphCount = Math.max(1, activeChapter?.content.length ?? 0)
-  const readingPercent = isPdfMode
+  const readingPercent = pageOnly
     ? Math.round(((currentPage + 1) / Math.max(1, progressPageCount)) * 100)
     : Math.round((paragraphOffset + Math.min(paragraphIndex, chapterParagraphCount - 1) + 1) / totalParagraphs * 100)
 
@@ -171,29 +184,29 @@ export function BookReaderModal({
       const pageCount = isPdfMode ? saved.totalChapters : effectiveChapters.length
       const clamped = Math.max(0, Math.min(saved.chapterIndex, Math.max(0, pageCount - 1)))
       const savedParagraph = Math.max(0, Math.min(saved.paragraphIndex ?? 0, Math.max(0, (effectiveChapters[clamped]?.content.length ?? 1) - 1)))
-      restorePositionRef.current = isPdfMode ? null : { chapterIndex: clamped, paragraphIndex: savedParagraph }
+      restorePositionRef.current = pageOnly ? null : { chapterIndex: clamped, paragraphIndex: savedParagraph }
       setCurrentPage(clamped)
       setParagraphIndex(savedParagraph)
       setBookmarks(Array.isArray(saved.bookmarks) ? saved.bookmarks : [])
     } else {
-      restorePositionRef.current = isPdfMode ? null : { chapterIndex: 0, paragraphIndex: 0 }
+      restorePositionRef.current = pageOnly ? null : { chapterIndex: 0, paragraphIndex: 0 }
       setCurrentPage(0)
       setParagraphIndex(0)
       setBookmarks([])
     }
     setRestoredBookKey(bookKey)
-  }, [isOpen, bookKey, profileId, effectiveChapters.length, isPdfMode, readingMode])
+  }, [isOpen, bookKey, profileId, effectiveChapters.length, isPdfMode, pageOnly, readingMode])
 
   useEffect(() => {
     const position = restorePositionRef.current
-    if (!isOpen || isPdfMode || !position || currentPage !== position.chapterIndex) return
+    if (!isOpen || pageOnly || !position || currentPage !== position.chapterIndex) return
     const target = chapterRefs.current[position.chapterIndex]?.querySelector<HTMLElement>(`[data-reader-paragraph-index="${position.paragraphIndex}"]`)
     if (target) {
       if (readingMode !== 'continuous' && contentRef.current) contentRef.current.scrollTop = 0
       target.scrollIntoView?.({ block: 'start' })
     }
     restorePositionRef.current = null
-  }, [isOpen, isPdfMode, currentPage, readingMode, effectiveChapters.length])
+  }, [isOpen, pageOnly, currentPage, readingMode, effectiveChapters.length])
 
   // Persist reading progress automatically whenever chapter changes
   useEffect(() => {
@@ -205,7 +218,7 @@ export function BookReaderModal({
         author: effectiveAuthor,
         format: loadedBook?.format ?? 'text',
         chapterIndex: currentPage,
-        ...(isPdfMode ? {} : { paragraphIndex }),
+        ...(pageOnly ? {} : { paragraphIndex }),
         totalChapters: progressPageCount,
         percent: readingPercent,
         bookmarks,
@@ -213,12 +226,12 @@ export function BookReaderModal({
       },
       profileId,
     )
-  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, paragraphIndex, progressPageCount, readingPercent, bookmarks, profileId, useSamplePreview, isPdfMode, restoredBookKey])
+  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, paragraphIndex, progressPageCount, readingPercent, bookmarks, profileId, useSamplePreview, pageOnly, restoredBookKey])
 
   // Text zoom belongs to the reading surface, not the toolbar or PDF viewer.
   useEffect(() => {
     const content = contentRef.current
-    if (!isOpen || isPdfMode || !activeChapter || !content) return
+    if (!isOpen || pageOnly || !activeChapter || !content) return
     const handleWheel = (e: WheelEvent) => {
       if (e.ctrlKey) {
         e.preventDefault()
@@ -228,7 +241,7 @@ export function BookReaderModal({
     }
     content.addEventListener('wheel', handleWheel, { passive: false })
     return () => content.removeEventListener('wheel', handleWheel)
-  }, [isOpen, isPdfMode, activeChapter])
+  }, [isOpen, pageOnly, activeChapter])
 
   const handleReaderKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.defaultPrevented) return
@@ -269,7 +282,7 @@ export function BookReaderModal({
 
   const addBookmark = () => {
     if (!activeChapter && !isPdfMode) return
-    const existing = bookmarks.find((b) => b.chapterIndex === currentPage && (isPdfMode || (b.paragraphIndex ?? 0) === paragraphIndex))
+    const existing = bookmarks.find((b) => b.chapterIndex === currentPage && (pageOnly || (b.paragraphIndex ?? 0) === paragraphIndex))
     if (existing) {
       setReaderStatus(`Already bookmarked: ${existing.label}`)
       return
@@ -277,13 +290,13 @@ export function BookReaderModal({
     const next: BookBookmark = {
       id: `bm-${Date.now()}`,
       chapterIndex: currentPage,
-      ...(!isPdfMode ? { paragraphIndex } : {}),
-      label: isPdfMode ? `Page ${currentPage + 1}` : `Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}: ${activeChapter!.title.slice(0, 40)}`,
+      ...(!pageOnly ? { paragraphIndex } : {}),
+      label: pageOnly ? `Page ${currentPage + 1}` : `Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}: ${activeChapter!.title.slice(0, 40)}`,
       createdAt: new Date().toISOString(),
     }
     const updated = [...bookmarks, next]
     setBookmarks(updated)
-    setReaderStatus(isPdfMode ? `Bookmarked Page ${currentPage + 1}` : `Bookmarked Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}`)
+    setReaderStatus(pageOnly ? `Bookmarked Page ${currentPage + 1}` : `Bookmarked Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}`)
   }
 
   const removeBookmark = (id: string) => {
@@ -293,7 +306,7 @@ export function BookReaderModal({
   const goToSection = (index: number) => {
     setCurrentPage(index)
     setParagraphIndex(0)
-    if (readingMode === 'continuous' && !isPdfMode) chapterRefs.current[index]?.scrollIntoView?.({ block: 'start' })
+    if (readingMode === 'continuous' && !pageOnly) chapterRefs.current[index]?.scrollIntoView?.({ block: 'start' })
     else if (!isPdfMode && contentRef.current) contentRef.current.scrollTop = 0
   }
 
@@ -312,7 +325,7 @@ export function BookReaderModal({
 
   const handleReaderScroll = () => {
     const content = contentRef.current
-    if (!content || isPdfMode) return
+    if (!content || pageOnly) return
     const threshold = content.getBoundingClientRect().top + 24
     const index = readingMode === 'continuous'
       ? chapterRefs.current.findIndex((chapter) => chapter && chapter.getBoundingClientRect().bottom > threshold)
@@ -390,7 +403,7 @@ export function BookReaderModal({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".epub,.pdf,.txt,.md,.html,.xhtml,.htm"
+        accept=".cbz,.epub,.pdf,.txt,.md,.html,.xhtml,.htm"
         style={{ display: 'none' }}
         onChange={handleOpenLocalFile}
       />
@@ -412,7 +425,7 @@ export function BookReaderModal({
             className="book-reader-tool-btn"
             onClick={() => fileInputRef.current?.click()}
             disabled={loadingFile}
-            title="Open a local EPUB, PDF, TXT, Markdown, or HTML file"
+            title="Open a local CBZ, EPUB, PDF, TXT, Markdown, or HTML file"
           >
             <Icon name="folder" size={15} />
             <span>{loadingFile ? 'Opening...' : 'Open Local Book'}</span>
@@ -425,13 +438,13 @@ export function BookReaderModal({
                 className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`}
                 onClick={() => setShowToc((v) => !v)}
                 aria-expanded={showToc}
-                title="Table of contents and bookmarks"
+                title={isComicMode ? 'Comic pages and bookmarks' : 'Table of contents and bookmarks'}
               >
                 <Icon name="library" size={15} />
-                <span>Contents ({effectiveChapters.length})</span>
+                <span>{isComicMode ? 'Pages' : 'Contents'} ({effectiveChapters.length})</span>
               </button>
 
-              <button
+              {!isComicMode && <button
                 type="button"
                 className={`book-reader-tool-btn ${showSettings ? 'is-active' : ''}`}
                 onClick={() => setShowSettings(!showSettings)}
@@ -440,7 +453,7 @@ export function BookReaderModal({
               >
                 <Icon name="settings" size={15} />
                 <span>Appearance</span>
-              </button>
+              </button>}
             </>
           )}
           {isPdfMode && (
@@ -469,7 +482,7 @@ export function BookReaderModal({
               type="button"
               className="book-reader-tool-btn"
               onClick={addBookmark}
-              title={isPdfMode ? 'Save bookmark for this page' : 'Save bookmark for this paragraph'}
+              title={pageOnly ? 'Save bookmark for this page' : 'Save bookmark for this paragraph'}
             >
               <Icon name="bookmark" size={15} />
               <span>Bookmark</span>
@@ -490,7 +503,7 @@ export function BookReaderModal({
 
       <div className="book-reader-status" role="status">{readerStatus}</div>
 
-      {showSettings && !isPdfMode && (
+      {showSettings && !pageOnly && (
         <section className="book-reader-settings-bar" aria-label="Reader appearance settings">
           <div className="book-setting-group">
             <span className="book-setting-label">Theme:</span>
@@ -583,25 +596,29 @@ export function BookReaderModal({
       {showToc && (isPdfMode || effectiveChapters.length > 0) && (
         <section
           className="book-reader-settings-bar"
-          aria-label={isPdfMode ? 'PDF bookmarks' : 'Table of contents and bookmarks'}
+          aria-label={isPdfMode ? 'PDF bookmarks' : isComicMode ? 'Comic pages and bookmarks' : 'Table of contents and bookmarks'}
           style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px', maxHeight: '220px', overflowY: 'auto' }}
         >
-          {!isPdfMode && <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {!pageOnly && <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span>Find in book</span>
             <input type="search" aria-label="Search this book" value={bookSearch} onChange={(event) => setBookSearch(event.target.value)} />
           </label>}
-          {!isPdfMode && searchTerm && visibleChapters.length === 0 && <p role="status">No matching sections in this book.</p>}
+          {!pageOnly && searchTerm && visibleChapters.length === 0 && <p role="status">No matching sections in this book.</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {!isPdfMode && visibleChapters.map(({ chapter, index, paragraphIndex }) => (
+            {!isPdfMode && (isComicMode ? effectiveChapters.map((chapter, index) => ({ chapter, index, paragraphIndex: 0 })) : visibleChapters).map(({ chapter, index, paragraphIndex }) => (
               <button
                 key={index}
                 type="button"
                 className={`book-reader-tool-btn ${index === currentPage ? 'is-active' : ''}`}
                 onClick={() => {
-                  goToSearchResult(index, paragraphIndex)
+                  if (isComicMode) {
+                    goToSection(index)
+                    setShowToc(false)
+                    contentRef.current?.focus({ preventScroll: true })
+                  } else goToSearchResult(index, paragraphIndex)
                 }}
               >
-                {index + 1}. {chapter.title}
+                {isComicMode ? chapter.title : `${index + 1}. ${chapter.title}`}
               </button>
             ))}
           </div>
@@ -614,7 +631,7 @@ export function BookReaderModal({
                     type="button"
                     className="book-reader-tool-btn"
                     onClick={() => {
-                      if (isPdfMode) goToSection(bm.chapterIndex)
+                      if (pageOnly) goToSection(bm.chapterIndex)
                       else goToSearchResult(bm.chapterIndex, bm.paragraphIndex ?? 0)
                       setShowToc(false)
                     }}
@@ -639,7 +656,7 @@ export function BookReaderModal({
 
       <div
         ref={contentRef}
-        className={`book-reader-content-wrap margins-${margins}${readingMode === 'continuous' && !isPdfMode ? ' is-continuous' : ''}`}
+        className={`book-reader-content-wrap margins-${margins}${readingMode === 'continuous' && !pageOnly ? ' is-continuous' : ''}`}
         role="region"
         aria-label="Reading content"
         tabIndex={0}
@@ -662,6 +679,8 @@ export function BookReaderModal({
               setPdfPageCount(pdfTotal)
             }}
           />
+        ) : isComicMode && activeChapter?.illustrations?.[0] ? (
+          <ComicPage key={`${bookKey}:${currentPage}`} {...activeChapter.illustrations[0]} />
         ) : activeChapter ? readingMode === 'continuous' ? (
           effectiveChapters.map(renderChapter)
         ) : (
@@ -671,12 +690,12 @@ export function BookReaderModal({
             <Icon name="book" size={40} />
             <h2 style={{ margin: 0 }}>No Book File Loaded</h2>
             <p style={{ margin: 0, opacity: 0.8, lineHeight: 1.6 }}>
-              This catalogue entry is a directory portal rather than an inline text file. Open a downloaded EPUB, PDF, plain text, Markdown, or HTML file from your device to read it inside Kinora with saved progress and bookmarks.
+              This catalogue entry is a directory portal rather than an inline text file. Open a downloaded CBZ, EPUB, PDF, plain text, Markdown, or HTML file from your device to read it inside Kinora with saved progress and bookmarks.
             </p>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '6px' }}>
               <button type="button" className="btn btn-primary" onClick={() => fileInputRef.current?.click()}>
                 <Icon name="folder" size={16} />
-                <span>Open Local Book (.epub, .pdf, .txt)</span>
+                <span>Open Local Book (.cbz, .epub, .pdf, .txt)</span>
               </button>
               <button type="button" className="btn btn-secondary" onClick={() => setUseSamplePreview(true)}>
                 <span>Preview Reader Typography</span>
@@ -701,7 +720,7 @@ export function BookReaderModal({
 
           <div className="book-reader-page-info">
             <span>
-              Section {currentPage + 1} of {totalPages} ({readingPercent}%)
+              {isComicMode ? 'Page' : 'Section'} {currentPage + 1} of {totalPages} ({readingPercent}%)
             </span>
             <div className="book-reader-progress-bar" role="progressbar" aria-label="Reading progress" aria-valuenow={readingPercent} aria-valuemin={0} aria-valuemax={100}>
               <div className="book-reader-progress-fill" style={{ width: `${readingPercent}%` }} />
