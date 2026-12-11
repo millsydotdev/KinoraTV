@@ -9,7 +9,7 @@
   inset: 0;
   z-index: 105;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   color: var(--anp-ink);
   background: linear-gradient(145deg, color-mix(in oklab, hsl(var(--track-hue, 220) 38% 18%) 36%, #111318), #111318 64%);
   overflow: hidden;
@@ -175,4 +175,42 @@
     max-width: calc(100vw - 28px - var(--safe-left, 0px) - var(--safe-right, 0px));
   }
   :root:has(.ds-toast-stack .toast) .audio-now-playing-overlay .anp-header { padding-block-end: 66px; }
+}
+
+.anp-workspace { display: grid; min-block-size: 0; grid-template-rows: minmax(0, 1fr) auto; }
+
+/* Radio does not need the two-column album and listening-tool layout. Keep
+   its station, analysis and transport in a single coherent listening rail. */
+@media (min-width: 721px) and (min-height: 521px) {
+  [data-audio-kind='radio'] .anp-workspace {
+    grid-template-rows: minmax(0, auto) auto;
+    align-self: center;
+    max-block-size: 100%;
+    inline-size: min(calc(100% - 2 * var(--anp-side)), 760px);
+    margin-inline: auto;
+    padding-block: 16px;
+  }
+  [data-audio-kind='radio'] .anp-body {
+    display: block;
+    padding: 0 12px 18px;
+  }
+  [data-audio-kind='radio'] .anp-meta { padding: 18px 20px; margin-block-end: 16px; }
+  [data-audio-kind='radio'] .anp-listening { gap: 12px; }
+  [data-audio-kind='radio'] .anp-sound-panel {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 14px;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+  }
+  [data-audio-kind='radio'] .anp-sound-panel .anp-panel-heading { margin: 0; }
+  [data-audio-kind='radio'] .anp-sound-panel h3 { color: var(--anp-secondary); font-size: .8rem; }
+  [data-audio-kind='radio'] .anp-eq-container { display: flex; flex-wrap: wrap; gap: 2px; }
+  [data-audio-kind='radio'] .anp-eq-btn:not(.is-active) { background: transparent; border-color: transparent; }
+  [data-audio-kind='radio'] .anp-eq-btn:hover { background: rgb(235 243 255 / .12); }
+  [data-audio-kind='radio'] .anp-transport { padding: 10px 12px 4px; background: transparent; }
+  [data-audio-kind='radio'] .anp-transport-row { justify-content: flex-start; gap: 22px; }
+  [data-audio-kind='radio'] .anp-volume-wrap { inline-size: clamp(145px, 27%, 220px); }
 }
