@@ -738,17 +738,23 @@ impl DvrEngine {
         bytes: &[u8],
         duration: f64,
         source_target: Option<f64>,
+        discontinuity: bool,
     ) -> bool {
-        let reason =
-            match self.append_segment_with_target(recording_id, bytes, duration, source_target) {
-                Ok(_) => return true,
-                Err(error) if error.code == ErrorCode::UnsupportedStream => {
-                    "Recording stopped: the source exceeded the saved playlist's segment duration."
-                }
-                Err(_) => {
-                    "Could not save the next recording segment. Check DVR storage and free space."
-                }
-            };
+        let reason = match self.append_segment_with_target(
+            recording_id,
+            bytes,
+            duration,
+            source_target,
+            discontinuity,
+        ) {
+            Ok(_) => return true,
+            Err(error) if error.code == ErrorCode::UnsupportedStream => {
+                "Recording stopped: the source exceeded the saved playlist's segment duration."
+            }
+            Err(_) => {
+                "Could not save the next recording segment. Check DVR storage and free space."
+            }
+        };
         self.mark_recording_failed(recording_id, reason);
         false
     }
@@ -832,6 +838,7 @@ impl DvrEngine {
         let mut media_url = initial_url;
         let mut seen: VecDeque<CaptureSegmentKey> = VecDeque::new();
         let mut pending_segment = None;
+        let mut last_discontinuity = None;
         let mut consecutive_errors: u32 = 0;
         let mut total_bytes: u64 = 0;
 
@@ -958,12 +965,14 @@ impl DvrEngine {
                             &seg.body,
                             segment.duration,
                             Some(capture_target),
+                            segment.discontinuous_after(last_discontinuity),
                         ) {
                             stop_flag.cancel();
                             break;
                         }
                         total_bytes = total_bytes.saturating_add(seg_len);
                         appended_any = true;
+                        last_discontinuity = Some(segment.discontinuity_sequence);
                         pending_segment = None;
                         consecutive_errors = 0;
                         if seen.len() >= MAX_SEEN_SEGMENTS {
@@ -1179,7 +1188,7 @@ impl DvrEngine {
         segment_bytes: &[u8],
         duration_secs: f64,
     ) -> Result<u64, IngestError> {
-        self.append_segment_with_target(recording_id, segment_bytes, duration_secs, None)
+        self.append_segment_with_target(recording_id, segment_bytes, duration_secs, None, false)
     }
 
     fn append_segment_with_target(
@@ -1188,6 +1197,7 @@ impl DvrEngine {
         segment_bytes: &[u8],
         duration_secs: f64,
         source_target: Option<f64>,
+        discontinuity: bool,
     ) -> Result<u64, IngestError> {
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let rec = recs
@@ -1279,6 +1289,9 @@ impl DvrEngine {
                     updated.push_str(line);
                 }
                 updated.push('\n');
+            }
+            if discontinuity && rec.duration_secs > 0 {
+                updated.push_str("#EXT-X-DISCONTINUITY\n");
             }
             updated.push_str(&format!("#EXTINF:{duration_text},\n{name}\n"));
             updated
@@ -2330,9 +2343,14 @@ struct CaptureSegment {
     url: Url,
     duration: f64,
     sequence: Option<u64>,
+    discontinuity_sequence: u64,
 }
 
 impl CaptureSegment {
+    fn discontinuous_after(&self, previous: Option<u64>) -> bool {
+        previous.is_some_and(|sequence| self.discontinuity_sequence > sequence)
+    }
+
     fn capture_key(&self) -> CaptureSegmentKey {
         self.sequence
             .map(CaptureSegmentKey::Sequence)
@@ -2371,10 +2389,21 @@ fn parse_hls_media_segments(
     let mut segments = Vec::new();
     let mut is_endlist = false;
     let mut sequence = None;
+    let mut discontinuity_sequence = 0_u64;
 
     for raw_line in manifest.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("#EXT-X-DISCONTINUITY-SEQUENCE:") {
+            if let Ok(sequence) = value.trim().parse::<u64>() {
+                discontinuity_sequence = sequence;
+            }
+            continue;
+        }
+        if line == "#EXT-X-DISCONTINUITY" {
+            discontinuity_sequence = discontinuity_sequence.saturating_add(1);
             continue;
         }
         if let Some(val) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
@@ -2414,6 +2443,7 @@ fn parse_hls_media_segments(
                     url,
                     duration,
                     sequence: segment_sequence,
+                    discontinuity_sequence,
                 });
             }
         }
@@ -2856,20 +2886,20 @@ mod tests {
             .unwrap();
         let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
         engine
-            .append_segment_with_target(&rec.id, b"first", 4.0, Some(10.0))
+            .append_segment_with_target(&rec.id, b"first", 4.0, Some(10.0), false)
             .unwrap();
         assert!(fs::read_to_string(&playlist)
             .unwrap()
             .contains("#EXT-X-TARGETDURATION:10"));
         engine
-            .append_segment_with_target(&rec.id, b"second", 10.0, Some(10.0))
+            .append_segment_with_target(&rec.id, b"second", 10.0, Some(10.0), false)
             .unwrap();
         engine
-            .append_segment_with_target(&rec.id, b"fractional valid", 10.49, Some(10.0))
+            .append_segment_with_target(&rec.id, b"fractional valid", 10.49, Some(10.0), false)
             .unwrap();
         let saved = fs::read(&playlist).unwrap();
         assert!(String::from_utf8_lossy(&saved).contains("#EXTINF:10.490,"));
-        assert!(!engine.store_capture_segment(&rec.id, b"exceeds", 10.51, Some(11.0)));
+        assert!(!engine.store_capture_segment(&rec.id, b"exceeds", 10.51, Some(11.0), false));
         assert_eq!(fs::read(&playlist).unwrap(), saved);
         assert!(!playlist.parent().unwrap().join("segment_3.ts").exists());
         assert_eq!(engine.get_recordings()[0].duration_secs, 24);
@@ -3004,7 +3034,7 @@ mod tests {
         let manifest = fs::read(&playlist).unwrap();
         fs::create_dir(media_dir.join("playlist.m3u8.tmp")).unwrap();
 
-        assert!(!engine.store_capture_segment(&rec.id, b"later segment", 6.0, None));
+        assert!(!engine.store_capture_segment(&rec.id, b"later segment", 6.0, None, false));
         let failed = engine.get_recordings().remove(0);
         assert_eq!(failed.status, RecordingStatus::Failed);
         assert!(failed
@@ -3255,7 +3285,7 @@ mod tests {
         };
         let padded = create("already-recording", now - 600, now - 180);
         engine.tick(now - 240).unwrap();
-        assert!(engine.store_capture_segment(&padded.id, b"recorded programme", 6.0, None));
+        assert!(engine.store_capture_segment(&padded.id, b"recorded programme", 6.0, None, false));
         let missed = create("missed", now - 600, now - 180);
         let still_on = create("still-on", now - 60, now + 600);
         engine.tick(now).unwrap();
@@ -3364,7 +3394,7 @@ mod tests {
                 .await
                 .flatten();
                 if let Some(segment) = response {
-                    let _ = engine.store_capture_segment(&rec.id, segment, 4.0, None);
+                    let _ = engine.store_capture_segment(&rec.id, segment, 4.0, None, false);
                 }
                 response
             };
@@ -4172,6 +4202,67 @@ mod tests {
         assert_eq!(recovered.status, RecordingStatus::Completed);
         assert!(recovered.duration_secs > 0);
         assert!(recovered.file_path.is_some());
+    }
+
+    #[test]
+    fn saved_hls_preserves_real_discontinuity_across_rolling_source_windows() {
+        let temp = TempDir::new("capture-source-discontinuity");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_live_hls_recording(
+                "source".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+                Some("https://example.com/channel.m3u8".into()),
+            )
+            .unwrap();
+        let base = Url::parse("https://example.com/live/playlist.m3u8").unwrap();
+        let (_, legacy, _) = parse_hls_media_segments(
+            "#EXTM3U\n#EXTINF:4,Ordinary title\na.ts\n#EXTINF:4,DISCONTINUITY is just a title here\nb.ts\n",
+            &base,
+        );
+        assert!(legacy
+            .iter()
+            .all(|segment| segment.discontinuity_sequence == 0));
+        assert!(!legacy[0].discontinuous_after(None));
+        assert!(!legacy[1].discontinuous_after(Some(legacy[0].discontinuity_sequence)));
+
+        let (_, start, _) = parse_hls_media_segments(
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:40\n#EXT-X-DISCONTINUITY-SEQUENCE:2\n#EXTINF:4,\nstart.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4,\nafter.ts\n",
+            &base,
+        );
+        let (_, next, _) = parse_hls_media_segments(
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:41\n#EXT-X-DISCONTINUITY-SEQUENCE:3\n#EXTINF:4,\nafter.ts?renewed\n#EXTINF:4,\nnext.ts\n",
+            &base,
+        );
+        assert!(start[1].discontinuous_after(Some(start[0].discontinuity_sequence)));
+        assert_eq!(start[1].capture_key(), next[0].capture_key());
+        assert!(next[0].discontinuous_after(Some(start[0].discontinuity_sequence)));
+        assert!(!next[1].discontinuous_after(Some(next[0].discontinuity_sequence)));
+
+        let mut last = None;
+        for segment in [&start[0], &next[0], &next[1]] {
+            engine
+                .append_segment_with_target(
+                    &rec.id,
+                    b"fixture bytes",
+                    segment.duration,
+                    Some(6.0),
+                    segment.discontinuous_after(last),
+                )
+                .unwrap();
+            last = Some(segment.discontinuity_sequence);
+        }
+        let saved = fs::read_to_string(rec.file_path.unwrap()).unwrap();
+        assert_eq!(saved.matches("#EXT-X-DISCONTINUITY\n").count(), 1);
+        assert!(
+            saved.contains("segment_0.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.000,\nsegment_1.ts\n")
+        );
+        assert!(saved.ends_with("segment_1.ts\n#EXTINF:4.000,\nsegment_2.ts\n"));
     }
 
     #[test]
