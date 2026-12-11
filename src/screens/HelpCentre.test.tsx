@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/store'
 import { HelpCentre } from './HelpCentre'
@@ -10,13 +10,18 @@ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 let root: Root
 function Path() { return <output>{useLocation().pathname}</output> }
+function Back() {
+  const navigate = useNavigate()
+  return <button type="button" onClick={() => navigate(-1)}>Back in history</button>
+}
+let mountCount = 0
 async function mount() {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => root.render(
-    <MemoryRouter initialEntries={['/help']}>
-      <StoreProvider><Routes>
+    <MemoryRouter initialEntries={[{ pathname: '/help', key: `help-fixture-${++mountCount}` }]}>
+      <StoreProvider><Back /><Routes>
         <Route path="/help" element={<><HelpCentre /><Path /></>} />
         <Route path="*" element={<Path />} />
       </Routes></StoreProvider>
@@ -43,6 +48,34 @@ describe('Help and Learning Centre actions', () => {
     await mount()
     await click('Sources and providers')
     expect(document.querySelector('output')?.textContent).toBe('/sources')
+  })
+
+  it('opens controller settings rather than sending a controller search to casting', async () => {
+    await mount()
+    const input = document.querySelector<HTMLInputElement>('#help-centre-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'gamepad')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const route = document.querySelector<HTMLAnchorElement>('.help-guide-list a')
+    expect(route?.getAttribute('href')).toBe('/settings/shortcuts')
+  })
+
+  it('restores a Help search and its chosen topic when returning to the same history entry', async () => {
+    await mount()
+    await click('Personalisation')
+    const input = document.querySelector<HTMLInputElement>('#help-centre-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'playlist')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('Sources and providers')
+    expect(document.querySelector('output')?.textContent).toBe('/sources')
+    await click('Back in history')
+    expect(document.querySelector<HTMLInputElement>('#help-centre-search')?.value).toBe('playlist')
+    await click('Clear search')
+    expect(document.querySelector('.help-topic-list [aria-pressed="true"]')?.textContent).toBe('Personalisation')
+    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].some((key) => key.includes('help-view'))).toBe(false)
   })
 
   it('shows keyboard guidance when searching Help', async () => {

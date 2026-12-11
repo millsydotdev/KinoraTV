@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { Link, useLocation, useNavigationType } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { HELP_ARTICLES, searchHelpArticles, type HelpArticle } from '../lib/onboardingLearning'
@@ -8,6 +8,19 @@ import './HelpCentre.css'
 
 const TOPICS = ['Basics', 'Media', 'Personalisation', 'Data and privacy', 'Discover'] as const
 type Topic = typeof TOPICS[number] | 'All topics'
+type HelpViewState = { query: string; topic: Topic; returnGuideId?: string }
+const recentHelpViews = new Map<string, HelpViewState>()
+const maxRememberedHelpViews = 12
+
+function rememberHelpView(entryKey: string, view: HelpViewState) {
+  recentHelpViews.delete(entryKey)
+  if (!view.query && view.topic === 'All topics' && !view.returnGuideId) return
+  recentHelpViews.set(entryKey, view)
+  if (recentHelpViews.size > maxRememberedHelpViews) {
+    const oldestEntry = recentHelpViews.keys().next().value
+    if (oldestEntry !== undefined) recentHelpViews.delete(oldestEntry)
+  }
+}
 
 const QUICK_HELP = [
   { label: 'Open setup', route: '/setup', icon: 'settings' },
@@ -15,7 +28,7 @@ const QUICK_HELP = [
   { label: 'Diagnostics', route: '/settings/data', icon: 'activity' },
 ] as const
 
-function GuideRow({ article, setupDone, profileId }: { article: HelpArticle; setupDone: boolean; profileId: string }) {
+function GuideRow({ article, setupDone, profileId, onLeaveViaGuide }: { article: HelpArticle; setupDone: boolean; profileId: string; onLeaveViaGuide: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   const titleId = `help-guide-${article.id}`
   const descriptionId = `${titleId}-summary`
   const canStart = article.action !== 'tour' || setupDone
@@ -27,7 +40,7 @@ function GuideRow({ article, setupDone, profileId }: { article: HelpArticle; set
   )
 
   if (article.route) {
-    return <Link className="help-guide-row" to={article.route} aria-labelledby={titleId} aria-describedby={descriptionId}>
+    return <Link id={`help-entry-${article.id}`} className="help-guide-row" to={article.route} aria-labelledby={titleId} aria-describedby={descriptionId} data-preserve-route-focus onClick={onLeaveViaGuide}>
       {copy}<Icon name="right" size={18} className="help-guide-icon" aria-hidden="true" />
     </Link>
   }
@@ -45,9 +58,28 @@ function GuideRow({ article, setupDone, profileId }: { article: HelpArticle; set
 }
 
 export function HelpCentre() {
-  const store = useStore()
-  const [query, setQuery] = useState('')
-  const [topic, setTopic] = useState<Topic>('All topics')
+  const { activeProfile, setupDone } = useStore()
+  const { key } = useLocation()
+  const entryKey = `${activeProfile.id}:${key}`
+  return <HelpCentreEntry key={entryKey} entryKey={entryKey} profileId={activeProfile.id} setupDone={setupDone} />
+}
+
+function HelpCentreEntry({ entryKey, profileId, setupDone }: { entryKey: string; profileId: string; setupDone: boolean }) {
+  // This is bounded, in-memory history state only. Queries never enter a URL or storage.
+  const [query, setQuery] = useState(() => recentHelpViews.get(entryKey)?.query ?? '')
+  const [topic, setTopic] = useState<Topic>(() => recentHelpViews.get(entryKey)?.topic ?? 'All topics')
+  useEffect(() => rememberHelpView(entryKey, { query, topic }), [entryKey, query, topic])
+  const returnGuideId = useRef(recentHelpViews.get(entryKey)?.returnGuideId)
+  const navigationType = useNavigationType()
+  useLayoutEffect(() => {
+    if (navigationType !== 'POP' || !returnGuideId.current) return
+    document.getElementById(returnGuideId.current)?.focus({ preventScroll: true })
+    returnGuideId.current = undefined
+  }, [navigationType])
+  const onLeaveViaGuide = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    rememberHelpView(entryKey, { query, topic, returnGuideId: event.detail === 0 ? event.currentTarget.id : undefined })
+  }
   const searchInput = useRef<HTMLInputElement>(null)
   const searching = query.trim().length > 0
   const articles = useMemo(() => {
@@ -118,7 +150,7 @@ export function HelpCentre() {
                 <h3 id={groupId} className={!searching && topic === group ? 'sr-only' : undefined}>{group}</h3>
                 <ul className="help-guide-list">
                   {articles.filter((article) => article.section === group).map((article) => <li key={article.id}>
-                    <GuideRow article={article} setupDone={store.setupDone} profileId={store.activeProfile.id} />
+                    <GuideRow article={article} setupDone={setupDone} profileId={profileId} onLeaveViaGuide={onLeaveViaGuide} />
                   </li>)}
                 </ul>
               </section>
