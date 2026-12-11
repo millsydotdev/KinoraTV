@@ -14,7 +14,8 @@ import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
-import { defaultPrefs, useStore, type Library, type Prefs } from '../state/store'
+import { defaultPrefs, useStore, type Prefs } from '../state/store'
+import { mergeLibraryBackup } from '../lib/backupLibraryRestore'
 import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
 import { defaultTypography, resolveTypography } from '../lib/typography'
 import { defaultMotion, resolveMotion } from '../lib/motion'
@@ -3450,12 +3451,27 @@ function DataSection() {
 
       const backup = parsed as Record<string, unknown>
       const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
-      if (backup.userPreferences && (!isRecord(backup.userPreferences) || backup.userPreferences.version !== 1)) {
+      if (backup.userPreferences != null && (!isRecord(backup.userPreferences) || backup.userPreferences.version !== 1)) {
         toast('Invalid backup file: user preferences section')
         return
       }
       if ((backup.prefs != null && !isRecord(backup.prefs)) || (backup.library != null && !isRecord(backup.library)) || (backup.personalMedia != null && typeof backup.personalMedia !== 'string')) {
         toast('Invalid backup file: data section')
+        return
+      }
+
+      const libraryResult = isRecord(backup.library) ? mergeLibraryBackup(backup.library, store.library) : { ok: true, library: null } as const
+      if (!libraryResult.ok) {
+        toast('Invalid backup file: library section')
+        return
+      }
+      const prefs = isRecord(backup.prefs)
+        ? Object.fromEntries(Object.entries(backup.prefs).filter(([key]) => Object.hasOwn(defaultPrefs, key)))
+        : {}
+      const hasPrefs = Object.keys(prefs).length > 0
+      const hasUserPreferences = isRecord(backup.userPreferences) && Object.keys(backup.userPreferences).some((key) => key !== 'version')
+      if (!hasUserPreferences && !hasPrefs && !libraryResult.library && !backup.personalMedia) {
+        toast('Invalid backup file: no supported data to restore')
         return
       }
 
@@ -3467,16 +3483,16 @@ function DataSection() {
       const restored: ('userPreferences' | 'prefs' | 'library')[] = []
       let failure = ''
       try {
-        if (backup.userPreferences) {
+        if (hasUserPreferences) {
           if (!store.userPreferences.restorePreferences(backup.userPreferences)) throw new Error('Could not restore user preferences to this profile. Check storage and try again.')
           restored.push('userPreferences')
         }
-        if (backup.prefs && isRecord(backup.prefs)) {
-          if (!store.importPrefs(backup.prefs)) throw new Error('Could not restore settings to this profile. Check storage and try again.')
+        if (hasPrefs) {
+          if (!store.importPrefs(prefs)) throw new Error('Could not restore settings to this profile. Check storage and try again.')
           restored.push('prefs')
         }
-        if (backup.library && isRecord(backup.library)) {
-          if (!store.importLibrary(backup.library as unknown as Library)) throw new Error('Could not restore the library to this profile. Check storage and try again.')
+        if (libraryResult.library) {
+          if (!store.importLibrary(libraryResult.library)) throw new Error('Could not restore the library to this profile. Check storage and try again.')
           restored.push('library')
         }
         if (backup.personalMedia) {

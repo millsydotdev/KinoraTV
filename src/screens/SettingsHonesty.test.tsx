@@ -422,6 +422,48 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(currentUserRatings()?.['movie:fixture-title']).toBe('love')
   })
 
+  it.each([
+    [{ library: { watchlist: ['movie:from-backup'] } }, 'Backup restored successfully.', ['movie:from-backup']],
+    [{ library: { watchlist: [] } }, 'Backup restored successfully.', []],
+    [{ library: { watchlist: [42] }, prefs: { reduceTransparency: true } }, 'Invalid backup file: library section', ['movie:existing-watchlist']],
+    [{}, 'Invalid backup file: no supported data to restore', ['movie:existing-watchlist']],
+  ] as const)('keeps unmentioned viewing data when restoring partial JSON backup %o', async (payload, message, watchlist) => {
+    const previous = {
+      watchlist: ['movie:existing-watchlist'],
+      favourites: ['movie:existing-favourite'],
+      history: [{ ref: 'movie:previously-opened', at: 101 }],
+      progress: { 'movie:resume-first': { pos: 100, dur: 1000, at: 100 } },
+      watched: ['movie:previous'],
+      collections: [],
+      reminders: [],
+      recentSearches: [],
+    }
+    const other = JSON.stringify({ watchlist: ['movie:other-profile'] })
+    localStorage.setItem('kinora.library.v2', JSON.stringify(previous))
+    localStorage.setItem('kinora.library.v2.sibling-fixture', other)
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, reduceTransparency: false }))
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/data']}>
+          <ToastProvider><StoreProvider initialDemo={false}>
+            <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+          </StoreProvider></ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    await settle()
+
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+    const backup = new File([JSON.stringify(payload)], 'fixture-backup.json', { type: 'application/json' })
+    Object.defineProperty(input, 'files', { configurable: true, value: [backup] })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await vi.waitFor(() => expect(document.body.textContent).toContain(message))
+
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2')!)).toEqual({ ...previous, watchlist })
+    expect(localStorage.getItem('kinora.library.v2.sibling-fixture')).toBe(other)
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).reduceTransparency).toBe(false)
+  })
+
   it('reports when profile-scoped backup preferences cannot be saved', async () => {
     localStorage.setItem('kinora.profiles.v1', JSON.stringify([
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
