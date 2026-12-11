@@ -798,12 +798,16 @@ function Collections() {
       ? open.items.filter((r) => isRefKidSafe(r, isKidsMode, store.findChannel, findCatalogTitle))
       : open.items
     const items = resolveAll(targetItems, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries)
+    const unavailable = targetItems.length - items.length
     return (
       <>
         <div className="collection-head">
           <button type="button" className="text-link" onClick={() => setOpen(null, true)}><Icon name="back" size={16} />All collections</button>
           <h2 ref={collectionHeading} tabIndex={-1} data-preserve-route-focus className="title-l">{open.name}</h2>
-          <p className="faint">{items.length} {items.length === 1 ? 'title' : 'titles'} · created {relative(open.createdAt, now)}</p>
+          <p className="faint">
+            {items.length} {items.length === 1 ? 'title' : 'titles'}{unavailable > 0 ? ` available · ${unavailable} unavailable` : ''}
+            {' · '}created {relative(open.createdAt, now)}
+          </p>
           <div className="title-actions">
             <button type="button" className="btn btn-ghost btn-small" onClick={() => startDialog('rename')}><Icon name="edit" size={16} />Rename</button>
             <button
@@ -830,9 +834,15 @@ function Collections() {
           </p>
         </div>
         {items.length === 0 ? (
-          <StateBlock icon="folder" title="This collection is empty" action={<Link to="/movies" className="btn btn-ghost">Browse films</Link>}>
-            Open any film or series and use the folder button to add it here.
-          </StateBlock>
+          unavailable > 0 ? (
+            <StateBlock icon="folder" title="Saved titles are unavailable" action={<Link to="/sources" className="btn btn-ghost">Manage sources</Link>}>
+              {unavailable} saved {unavailable === 1 ? 'title is' : 'titles are'} unavailable. They are still in this collection. Check that their sources are connected.
+            </StateBlock>
+          ) : (
+            <StateBlock icon="folder" title="This collection is empty" action={<Link to="/movies" className="btn btn-ghost">Browse films</Link>}>
+              Open any film or series and use the folder button to add it here.
+            </StateBlock>
+          )
         ) : (
           <ItemGrid
             items={items}
