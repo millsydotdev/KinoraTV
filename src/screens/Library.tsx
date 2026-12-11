@@ -11,6 +11,7 @@ import { useToast } from '../components/Toast'
 import { Art, ChannelMark, StateBlock } from '../components/ui'
 import { isRefKidSafe } from '../lib/kidsMode'
 import { continueWatching } from '../lib/library'
+import { buildCollectionExport } from '../lib/collectionExport'
 import { dayLabel, minutesLeft, relative, useNow } from '../lib/time'
 import { useProfiles } from '../state/profiles'
 import { useStore, type Collection } from '../state/store'
@@ -790,26 +791,25 @@ function Collections() {
             <button
               type="button"
               className="btn btn-ghost btn-small"
+              aria-describedby="collection-export-help"
               onClick={() => {
-                const lines = ['#EXTM3U', `#PLAYLIST:${open.name}`]
-                for (const item of items) {
-                  lines.push(`#EXTINF:-1,${item.title}`)
-                  lines.push(`# Kinora reference: ${item.ref}`)
-                }
-                const blob = new Blob([lines.join('\n')], { type: 'audio/x-mpegurl;charset=utf-8' })
-                const url = URL.createObjectURL(blob)
+                const { filename, body } = buildCollectionExport(open.name, items, targetItems.length)
+                const url = URL.createObjectURL(new Blob([body], { type: 'application/json;charset=utf-8' }))
                 const a = document.createElement('a')
                 a.href = url
-                a.download = `${open.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}.m3u8`
+                a.download = filename
                 a.click()
-                URL.revokeObjectURL(url)
-                toast(`Exported collection “${open.name}” to M3U`)
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+                toast('Collection list download started')
               }}
             >
-              <Icon name="download" size={16} />Export M3U
+              <Icon name="download" size={16} />Export collection
             </button>
             <button type="button" className="btn btn-ghost btn-small" onClick={() => startDialog('delete')}><Icon name="trash" size={16} />Delete</button>
           </div>
+          <p id="collection-export-help" className="faint">
+            Exports title names and types in a JSON list, not a playable playlist.
+          </p>
         </div>
         {items.length === 0 ? (
           <StateBlock icon="folder" title="This collection is empty" action={<Link to="/movies" className="btn btn-ghost">Browse films</Link>}>
