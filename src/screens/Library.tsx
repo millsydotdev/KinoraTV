@@ -510,6 +510,15 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const channels = items.filter((r) => r.kind === 'channel')
   const others = items.filter((r) => r.kind !== 'channel')
 
+  const visibleRefs = new Set(others.map((item) => item.ref))
+  const visibleSelection = selectedRefs.filter((ref) => visibleRefs.has(ref))
+  const changeKind = (next: Kind) => {
+    if (next === kind) return
+    // A bulk action must never apply to titles hidden by a different filter.
+    setSelectedRefs([])
+    setKind(next)
+  }
+
   const toggleSelect = (ref: string) => {
     setSelectedRefs((prev) => prev.includes(ref) ? prev.filter((x) => x !== ref) : [...prev, ref])
   }
@@ -519,7 +528,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
       <div className="lib-toolbar">
         <div className="chips" role="group" aria-label="Type">
           {kinds.map((k) => (
-            <button key={k} type="button" className="chip" aria-pressed={kind === k} onClick={() => setKind(k)}>
+            <button key={k} type="button" className="chip" aria-pressed={kind === k} onClick={() => changeKind(k)}>
               {kindLabel[k]} <span className="count tnum">{k === 'all' ? all.length : all.filter((r) => r.kind === k).length}</span>
             </button>
           ))}
@@ -549,11 +558,12 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
       {selectMode && (
         <div className="batch-action-bar" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', padding: '10px 16px', background: 'var(--surface-2)', borderRadius: 'var(--r-m)', margin: '10px 0 16px' }}>
           <span style={{ fontWeight: 600, fontSize: '0.875rem' }}>
-            {selectedRefs.length} selected
+            {visibleSelection.length} selected
           </span>
           <button
             type="button"
             className="btn btn-ghost btn-small"
+            disabled={others.length === 0}
             onClick={() => setSelectedRefs(others.map((r) => r.ref))}
           >
             Select All
@@ -561,6 +571,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           <button
             type="button"
             className="btn btn-ghost btn-small"
+            disabled={visibleSelection.length === 0}
             onClick={() => setSelectedRefs([])}
           >
             Deselect All
@@ -568,10 +579,10 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           <button
             type="button"
             className="btn btn-secondary btn-small"
-            disabled={selectedRefs.length === 0}
+            disabled={visibleSelection.length === 0}
             onClick={() => {
-              store.setWatched(selectedRefs, true)
-              toast(`Marked ${selectedRefs.length} item${selectedRefs.length === 1 ? '' : 's'} as watched`)
+              store.setWatched(visibleSelection, true)
+              toast(`Marked ${visibleSelection.length} item${visibleSelection.length === 1 ? '' : 's'} as watched`)
               setSelectedRefs([])
             }}
           >
@@ -580,10 +591,10 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           <button
             type="button"
             className="btn btn-ghost btn-small"
-            disabled={selectedRefs.length === 0}
+            disabled={visibleSelection.length === 0}
             onClick={() => {
-              const count = selectedRefs.length
-              const savedList = [...selectedRefs]
+              const count = visibleSelection.length
+              const savedList = visibleSelection
               savedList.forEach((r) => {
                 const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
                 toggle(r)
@@ -610,7 +621,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
         <StateBlock
           icon={list === 'watchlist' ? 'bookmark' : 'heart'}
           title={all.length === 0 ? (list === 'watchlist' ? 'Your watchlist is empty' : 'No favourites yet') : `No ${kindLabel[kind].toLowerCase()} here`}
-          action={all.length === 0 ? <Link to="/movies" className="btn btn-ghost">Browse films</Link> : <button type="button" className="btn btn-ghost" onClick={() => setKind('all')}>Show everything</button>}
+          action={all.length === 0 ? <Link to="/movies" className="btn btn-ghost">Browse films</Link> : <button type="button" className="btn btn-ghost" onClick={() => changeKind('all')}>Show everything</button>}
         >
           {list === 'watchlist' ? 'Use Watchlist on any film or series to save it for later.' : 'Use the heart on films, series and channels to keep them here.'}
         </StateBlock>
@@ -622,7 +633,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
               items={others}
               onRemove={remove}
               selectMode={selectMode}
-              selectedRefs={selectedRefs}
+              selectedRefs={visibleSelection}
               onToggleSelect={toggleSelect}
             />
           )}
