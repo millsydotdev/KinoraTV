@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { genresOf, series } from '../data/catalog'
 import { episodeCode, episodeRef, seriesRef } from '../data/refs'
 import type { Series } from '../data/types'
@@ -29,6 +29,8 @@ import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
 import { aggregateVodTitles } from '../lib/vodAggregation'
+import { getLastInputSource } from '../lib/inputManager'
+import { focusAndReveal } from '../lib/remoteNav'
 import './Browse.css'
 import './MediaStreaming.css'
 
@@ -58,9 +60,40 @@ const sorts = {
 } as const
 type SortKey = keyof typeof sorts
 
+type SeriesBrowseReturn = {
+  profileId: string
+  href: string
+  rail: string | null
+  occurrence: number
+  top: number
+  horizontal: number
+  focus: boolean
+  activeTab: string
+  heroIndex: number
+  subgenre: string | null
+  query: string
+  limit: number
+}
+
+// Each Back entry remembers its own card occurrence, including repeated titles on different rails.
+const seriesBrowseReturns = new Map<string, SeriesBrowseReturn>()
+
+function matchingSeriesLinks(root: HTMLElement, href: string, rail: string | null) {
+  return [...root.querySelectorAll<HTMLAnchorElement>('a[href]')].filter((link) => (
+    link.getAttribute('href') === href && (link.closest('section[aria-label]')?.getAttribute('aria-label') ?? null) === rail
+  ))
+}
+
 export function SeriesBrowse() {
   const store = useStore()
   const navigate = useNavigate()
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const pageRef = useRef<HTMLDivElement>(null)
+  const [browseReturn] = useState(() => {
+    const entry = navigationType === 'POP' ? seriesBrowseReturns.get(location.key) : undefined
+    return entry && entry.profileId === store.activeProfile.id ? entry : undefined
+  })
   const { isKidsMode } = useProfiles()
   const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
   const mediaServerSeries = useMemo(
@@ -70,12 +103,13 @@ export function SeriesBrowse() {
   const { library } = store
   const [params, setParams] = useSearchParams()
 
-  const [activeTab, setActiveTab] = useState<string>('browse')
+  const [activeTab, setActiveTab] = useState<string>(() => browseReturn?.activeTab ?? 'browse')
   const [selectedGenre, setSelectedGenre] = useState<string | null>(() => params.get('genre'))
-  const [selectedSubgenre, setSelectedSubgenre] = useState<string | null>(null)
-  const [heroIndex, setHeroIndex] = useState(0)
+  const [selectedSubgenre, setSelectedSubgenre] = useState<string | null>(() => browseReturn?.subgenre ?? null)
+  const [heroIndex, setHeroIndex] = useState(() => browseReturn?.heroIndex ?? 0)
 
   const urlGenreParam = params.get('genre')
+  const previousUrlGenre = useRef(urlGenreParam)
   const urlSeriesParam = params.get('series')
   useEffect(() => {
     if (urlSeriesParam) {
@@ -84,6 +118,8 @@ export function SeriesBrowse() {
   }, [urlSeriesParam, navigate])
 
   useEffect(() => {
+    if (urlGenreParam === previousUrlGenre.current) return
+    previousUrlGenre.current = urlGenreParam
     if (urlGenreParam) {
       setSelectedGenre(urlGenreParam)
       setSelectedSubgenre(null)
@@ -96,8 +132,61 @@ export function SeriesBrowse() {
     posterUrl?: string
     playFullUrl?: string
   }>({ open: false, title: '' })
-  const [providerLimit, setProviderLimit] = useState(100)
-  const [providerQuery, setProviderQuery] = useState('')
+  const [providerLimit, setProviderLimit] = useState(() => browseReturn?.limit ?? 100)
+  const [providerQuery, setProviderQuery] = useState(() => browseReturn?.query ?? '')
+
+  const rememberSeriesCard = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const root = pageRef.current
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null
+    if (!root || !link || link.target === '_blank' || link.origin !== window.location.origin || !/^\/(?:series|tv-shows)\/[^/]+/.test(link.pathname)) return
+    const href = link.getAttribute('href')!
+    const rail = link.closest('section[aria-label]')?.getAttribute('aria-label') ?? null
+    const occurrence = matchingSeriesLinks(root, href, rail).indexOf(link)
+    if (occurrence < 0) return
+    seriesBrowseReturns.delete(location.key)
+    seriesBrowseReturns.set(location.key, {
+      profileId: store.activeProfile.id, href, rail, occurrence, focus: event.detail === 0, top: link.getBoundingClientRect().top,
+      horizontal: link.closest('.streaming-rail-track')?.scrollLeft ?? 0,
+      activeTab, heroIndex, subgenre: selectedSubgenre, query: providerQuery, limit: providerLimit,
+    })
+    if (seriesBrowseReturns.size > 32) {
+      const oldest = seriesBrowseReturns.keys().next().value
+      if (oldest !== undefined) seriesBrowseReturns.delete(oldest)
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!browseReturn) return
+    let frame = 0
+    let framesLeft = 40
+    // Run just after shell route focus, then use the actual card position, not a stale absolute offset.
+    const restore = () => {
+      const root = pageRef.current
+      if (!root) return
+      const link = matchingSeriesLinks(root, browseReturn.href, browseReturn.rail)[browseReturn.occurrence]
+      if (!link || !link.getClientRects().length) {
+        if (--framesLeft > 0) frame = requestAnimationFrame(restore)
+        return
+      }
+      const track = link.closest<HTMLElement>('.streaming-rail-track')
+      if (track) track.scrollLeft = browseReturn.horizontal
+      const top = Math.max(0, window.scrollY + link.getBoundingClientRect().top - browseReturn.top)
+      window.scrollTo({ top, behavior: 'instant' })
+      const source = getLastInputSource()
+      if (browseReturn.focus && source !== 'pointer' && source !== 'touch' && (
+        document.activeElement === document.body || document.activeElement === link ||
+        document.activeElement?.matches('.page-title, h1[tabindex="-1"], main')
+      )) {
+        focusAndReveal(link, false, source)
+      }
+    }
+    const timer = window.setTimeout(restore, 120)
+    return () => {
+      window.clearTimeout(timer)
+      cancelAnimationFrame(frame)
+    }
+  }, [browseReturn])
 
   const enabledSources = useMemo(() => store.xtreamSources.filter((s) => s.enabled), [store.xtreamSources])
   const enabledSourceIds = useMemo(() => new Set(enabledSources.map((s) => s.id)), [enabledSources])
@@ -470,7 +559,7 @@ export function SeriesBrowse() {
   const sourceName = (id: string) => store.xtreamSources.find((s) => s.id === id)?.name ?? 'Provider'
 
   return (
-    <div className="streaming-page series-screen">
+    <div ref={pageRef} className="streaming-page series-screen" onClickCapture={rememberSeriesCard}>
       <PageHeader
         title="TV Shows"
         searchPlaceholder="Search TV shows, seasons, episodes..."

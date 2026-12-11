@@ -11,7 +11,7 @@ import { EpisodeCard, PosterCard, Section, XtreamArt } from '../components/Tiles
 import { EpisodeDetailModal } from '../components/EpisodeDetailModal'
 import { TitleActions } from '../components/TitleActions'
 import { useToast } from '../components/Toast'
-import { Art, DemoNote, ProgressBar, StateBlock } from '../components/ui'
+import { Art, ProgressBar, StateBlock } from '../components/ui'
 import { seriesNextUp } from '../lib/library'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
@@ -267,13 +267,14 @@ function CatalogSeriesDetailView({
   const effectiveSeriesSynopsis = richSeriesMeta?.overview || s.synopsis
   const activeMetaSeason = richSeriesMeta?.seasons?.find((sn) => sn.seasonNumber === seasonNo)
   const effectiveSeasonPoster = activeMetaSeason?.posterUrl || resolvedSeasonPoster.src
+  const distinctSeasonPoster = effectiveSeasonPoster && effectiveSeasonPoster !== effectiveSeriesPoster ? effectiveSeasonPoster : null
 
   return (
     <article className="detail detail-series">
       <header className="detail-hero">
         <Art
           src={seasonBackdrop}
-          alt={s.title}
+          alt=""
           contentId={seriesContentId}
           artworkType="series-backdrop"
           candidateSrcs={resolvedBackdrop.candidateSrcs}
@@ -315,18 +316,25 @@ function CatalogSeriesDetailView({
                   <TechnicalBadge key={b} format={b} compact />
                 ))}
                 {s.certificate && <AgeRatingBadge rating={s.certificate} />}
-                {s.trailerUrl && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-small"
-                    onClick={() => setTrailerOpen(true)}
-                    title="Watch series preview"
-                  >
-                    <Icon name="play" size={14} />
-                    <span>Trailer</span>
-                  </button>
-                )}
               </div>
+              {(episodes.length > 0 || s.trailerUrl) && (
+                <div className="series-hero-actions">
+                  {episodes.length > 0 && (
+                    <button type="button" className="btn btn-secondary series-episodes-jump" onClick={() => {
+                      const season = tabs.current[seasonNo - 1]
+                      season?.scrollIntoView({ block: 'start', behavior: 'auto' })
+                      season?.focus({ preventScroll: true })
+                    }}>
+                      <Icon name="series" size={16} /> Browse episodes
+                    </button>
+                  )}
+                  {s.trailerUrl && (
+                    <button type="button" className="btn btn-ghost btn-small" onClick={() => setTrailerOpen(true)} title="Watch series preview">
+                      <Icon name="play" size={14} /> Trailer
+                    </button>
+                  )}
+                </div>
+              )}
               <p className="detail-synopsis">{effectiveSeriesSynopsis}</p>
               {watchedEps > 0 && (
                 <div className="detail-progress">
@@ -335,15 +343,18 @@ function CatalogSeriesDetailView({
                 </div>
               )}
               <TitleActions title={s} />
-              {(store.demoTitles || isSampleProvider) && (
-                <DemoNote>Sample series and episode activity is simulated and kept separate from your personal history. No playable source is connected.</DemoNote>
-              )}
             </div>
           </div>
         </div>
       </header>
 
-      <section className="episodes" aria-label="Episodes">
+      <section className="episodes" aria-labelledby="series-episode-heading">
+        <div className="series-episodes-intro">
+          <h2 id="series-episode-heading" className="series-episode-heading">Episodes</h2>
+          {(store.demoTitles || isSampleProvider) && (
+            <p><Icon name="info" size={14} /> Sample activity stays separate from your viewing history.</p>
+          )}
+        </div>
         <div className="episodes-head">
           <div className="tabs" role="tablist" aria-label="Seasons" onKeyDown={onTabKey}>
             {s.seasons.map((_, i) => (
@@ -383,18 +394,20 @@ function CatalogSeriesDetailView({
           </button>
         </div>
 
-        {effectiveSeasonPoster && (
+        {(distinctSeasonPoster || activeMetaSeason?.overview) && (
           <div className="season-poster-strip">
-            <div className="season-poster-thumb">
-              <Art
-                src={effectiveSeasonPoster}
-                alt={`${s.title} Season ${seasonNo} poster`}
-                contentId={`season:${s.id}:${seasonNo}`}
-                fitMode="poster"
-                eager
-                fallbackIcon="series"
-              />
-            </div>
+            {distinctSeasonPoster && (
+              <div className="season-poster-thumb">
+                <Art
+                  src={distinctSeasonPoster}
+                  alt={`${s.title} Season ${seasonNo} poster`}
+                  contentId={`season:${s.id}:${seasonNo}`}
+                  fitMode="poster"
+                  eager
+                  fallbackIcon="series"
+                />
+              </div>
+            )}
             <div>
               <strong>{activeMetaSeason?.name || `Season ${seasonNo}`}</strong>
               <p className="faint" style={{ margin: '4px 0 0', fontSize: '0.84rem' }}>

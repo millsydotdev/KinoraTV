@@ -655,3 +655,85 @@
   .detail-editorial-movie .detail-backdrop { display: none; }
   .detail-editorial-movie .detail-hero { border: 1px solid CanvasText; }
 }
+
+/* A series is an episode workspace: keep artwork atmospheric, then put the list within easy reach. */
+.detail-series .detail-hero {
+  min-height: 0;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 8%, #10151e), #090b10 70%);
+}
+.detail-series .detail-backdrop { background: transparent; }
+.detail-series .detail-backdrop .art-fallback { display: none; }
+.detail-series .detail-hero-layout { align-items: center; }
+.detail-series .detail-hero .title-actions { margin-top: 0; }
+.detail-series .detail-hero .title-actions-primary > [role='status'] { color: rgba(255, 255, 255, .76); }
+.detail-series .series-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.detail-series .series-episodes-jump {
+  border-color: rgba(255, 255, 255, .42);
+  background: rgba(8, 10, 16, .74);
+  color: #fff;
+}
+.detail-series .series-episodes-jump:hover { background: rgba(40, 47, 58, .92); }
+.detail-series .episodes { padding-top: 18px; }
+.detail-series .series-episodes-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+.detail-series .series-episode-heading { margin: 0; color: var(--text); font-size: 1.25rem; }
+.detail-series .series-episodes-intro > p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: .8125rem;
+}
+.detail-series .series-episodes-intro > p svg { flex: 0 0 auto; }
+.detail-series .episodes-head .tab { scroll-margin-block-start: 64px; }
+@media (max-width: 640px) {
+  .detail-series .detail-hero { margin-inline: 12px; padding-bottom: 16px; }
+  .detail-series .detail-hero-content { margin-top: 4px; padding-inline: 12px; }
+  .detail-series .detail-hero-layout:has(> .detail-hero-poster-wrap img) {
+    display: grid;
+    grid-template-columns: clamp(72px, 21vw, 106px) minmax(0, 1fr);
+    gap: 8px 12px;
+    align-items: start;
+  }
+  .detail-series .detail-hero-layout:has(> .detail-hero-poster-wrap img) .detail-hero-meta-col { display: contents; }
+  .detail-series .detail-hero-layout > .detail-hero-poster-wrap:has(img) {
+    display: block;
+    grid-column: 1;
+    grid-row: 2 / span 3;
+    width: 100%;
+  }
+  .detail-series .detail-hero-layout:has(> .detail-hero-poster-wrap img) .detail-hero-meta-col > :is(.kicker, .title-xl, .detail-tagline) { grid-column: 2; align-self: center; }
+  .detail-series .detail-hero-layout:has(> .detail-hero-poster-wrap img) .detail-hero-meta-col > :not(.kicker, .title-xl, .detail-tagline) { grid-column: 1 / -1; }
+  .detail-series .detail-hero .detail-tagline { font-size: 1rem; line-height: 1.35; }
+  .detail-series .detail-hero .detail-synopsis { font-size: .9375rem; line-height: 1.5; }
+  .detail-series .detail-hero .title-actions { gap: 6px; }
+  .detail-series .detail-hero .title-actions-primary > [role='status'] { font-size: .8125rem; }
+  .detail-series .detail-hero .title-actions-primary > .btn { min-height: 44px; padding-inline: 10px; }
+  .detail-series .detail-hero :is(.title-actions-feedback, .title-actions-library, .title-actions-utility) { gap: 4px; padding-inline: 4px; }
+  .detail-series .series-hero-actions .series-episodes-jump { flex: 1 1 auto; }
+  .detail-series .series-hero-actions .btn,
+  .detail-series .episodes-head :is(.tab, .btn),
+  .detail-series .episode-card-btn-row .btn { min-height: 44px; }
+  .detail-series .episode-card {
+    grid-template-columns: minmax(84px, 36%) minmax(0, 1fr);
+    align-items: center;
+    padding: 9px;
+    gap: 10px;
+  }
+  .detail-series .episode-still-badge { display: none; }
+  .detail-series .episode-fallback-tag { inset: auto 3px 3px; text-align: center; }
+  .detail-series .episode-card-btn-row { flex-wrap: wrap; gap: 6px; }
+}
+:root[data-mode='tv'] .detail-series :is(.series-hero-actions .btn, .episodes-head .tab, .episodes-head .btn) {
+  min-height: 48px;
+}
+@media (forced-colors: active) {
+  .detail-series .detail-backdrop { display: none; }
+  .detail-series .detail-hero { border-color: CanvasText; }
+}
