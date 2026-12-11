@@ -33,6 +33,7 @@ export interface DownloadsModalProps {
   onClose: () => void
   onPlayItem?: (item: DownloadItem, streamUrl: string) => void
   onOpenBookItem?: (item: DownloadItem) => void
+  allowOfflineMediaPlayback?: boolean
 }
 
 type FilterTab = 'all' | 'queue' | 'completed'
@@ -61,7 +62,7 @@ function isInDownloadQueue(item: DownloadItem): boolean {
   return item.status !== 'completed' && item.status !== 'cancelled'
 }
 
-export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: DownloadsModalProps) {
+export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allowOfflineMediaPlayback = true }: DownloadsModalProps) {
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
   const [titleQuery, setTitleQuery] = useState('')
@@ -579,7 +580,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                       {isCompleted && (
                         <div className="download-completed-info">
                           <span>
-                            {formatBytes(item.totalBytes)} · {item.kind === 'book' ? 'Ready to open in Reader' : 'Ready for offline playback'}
+                            {formatBytes(item.totalBytes)} · {item.kind === 'book' ? 'Ready to open in Reader' : allowOfflineMediaPlayback ? 'Ready for offline playback' : 'Offline playback unavailable in Kids Mode'}
                           </span>
                         </div>
                       )}
@@ -641,7 +642,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         </button>
                       )}
 
-                      {isCompleted && item.kind !== 'book' && onPlayItem && (
+                      {isCompleted && item.kind !== 'book' && allowOfflineMediaPlayback && onPlayItem && (
                         <button
                           type="button"
                           className="btn btn-primary btn-small"

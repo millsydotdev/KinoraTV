@@ -57,6 +57,7 @@ import { WhatsNewModal, hasSeenWhatsNew, prepareWhatsNewForStartup } from './com
 import { AmbientScreensaver } from './components/AmbientScreensaver'
 import { RemoteHintBar } from './components/RemoteHintBar'
 import { channelRef, downloadRef } from './data/refs'
+import { offlineAudioTrack } from './lib/downloadPlayback'
 import { claimAutomaticSetupOpen } from './lib/onboarding'
 import { useFeatureFlag } from './lib/featureFlags'
 import { hydrateTraktConfig, performTraktSync } from './lib/trakt'
@@ -996,14 +997,24 @@ function Shell() {
           <DownloadsModal
             key={store.activeProfile.id}
             open
+            allowOfflineMediaPlayback={!store.isKidsMode}
             onClose={() => setDownloadsModalOpen(false)}
             onOpenBookItem={(item) => {
               setDownloadsModalOpen(false)
               navigate('/books', { state: { bookDownloadId: item.id } })
             }}
             onPlayItem={(item) => {
+              if (store.isKidsMode) return
+              if (item.kind === 'audio') {
+                const track = offlineAudioTrack(item)
+                if (!track) return
+                playbackCtx.stopPlayback()
+                mediaLibrary.playAudio(track)
+                if (inPlayer) navigate('/library')
+              } else {
+                navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)
+              }
               setDownloadsModalOpen(false)
-              navigate(`/watch/${encodeURIComponent(downloadRef(item.id, item.extension))}`)
             }}
           />
         </Suspense>

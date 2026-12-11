@@ -187,6 +187,23 @@ describe('DownloadsModal', () => {
     expect(host.textContent).not.toContain('No downloads match that title')
   })
 
+  it('does not expose offline video or audio playback controls in Kids Mode while preserving Reader', async () => {
+    const saved = mockItems[1]!
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue([
+      saved,
+      { ...saved, id: 'offline-audio', title: 'Saved audio', kind: 'audio' },
+      { ...saved, id: 'offline-book', title: 'Saved book', kind: 'book' },
+    ])
+    const play = vi.fn()
+    const openBook = vi.fn()
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} onPlayItem={play} onOpenBookItem={openBook} allowOfflineMediaPlayback={false} />))
+    expect(host.querySelector('button[title="Play offline stream"]')).toBeNull()
+    expect(host.textContent).toContain('Offline playback unavailable in Kids Mode')
+    expect(host.querySelector('button[title="Open book in Kinora Reader"]')).not.toBeNull()
+    expect(play).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('does not render when open is false', () => {
     act(() => {
       root.render(<DownloadsModal open={false} onClose={vi.fn()} />)

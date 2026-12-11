@@ -5,6 +5,7 @@ import type { Channel, Episode, Movie, Programme, Series } from './types'
 import type { LocalEpisode, LocalMovie, LocalSeries, LocalSubtitleTrack } from '../lib/native'
 import { mediaServerManager, type MediaServerEpisode } from '../lib/mediaServer'
 import { findStalkerVodItem } from '../lib/stalker'
+import { describeSavedVideo } from '../lib/downloadPlayback'
 
 let globalLocalMovieFinder: ((id: string) => LocalMovie | undefined) | null = null
 let globalLocalEpisodeFinder: ((id: string) => { episode: LocalEpisode; series: LocalSeries } | undefined) | null = null
@@ -363,35 +364,7 @@ export function resolve(
       item: { id: rest, title: rec?.title ?? 'DVR Recording', channelName: rec?.channelName ?? 'Live TV', durationSecs: rec?.durationSecs ?? 3600 },
     }
   }
-  if (kind === 'download') {
-    const [downloadId = '', fileName = 'video.mp4'] = rest.split('/')
-    return {
-      kind: 'movie',
-      ref,
-      title: 'Downloaded Media',
-      meta: 'Offline Playback',
-      art: '',
-      focus: 50,
-      href: '/library',
-      play,
-      streamUrl: `kstream://localhost/downloads/${downloadId}/${fileName}`,
-      item: {
-        kind: 'movie',
-        id: downloadId,
-        title: 'Offline Video',
-        year: 2026,
-        runtime: 120,
-        genres: ['Offline'],
-        tagline: 'Downloaded for offline viewing',
-        synopsis: 'Media downloaded for offline viewing.',
-        art: '',
-        focus: 50,
-        added: new Date().toISOString(),
-        audio: ['Stereo'],
-        subtitles: [],
-      },
-    }
-  }
+  if (kind === 'download') return describeSavedVideo(ref)
   if (kind === 'catchup') {
     const parts = rest.split(':')
     const subkind = parts[0]

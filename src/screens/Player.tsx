@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { channelRef, episodeCode, findNextEpisodeFromRef, resolve } from '../data/refs'
+import { describeSavedVideo } from '../lib/downloadPlayback'
+import { useSavedVideo } from '../state/useSavedVideo'
 import { Icon, type IconName } from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
@@ -168,12 +170,48 @@ function getBufferAhead(video: HTMLVideoElement | null): string {
 
 export function Player() {
   const { ref = '' } = useParams()
+  return ref.startsWith('download:') ? <SavedVideoPlayer refId={ref} /> : <PlayerScreen />
+}
+
+function SavedVideoPlayer({ refId }: { refId: string }) {
+  const store = useStore()
+  const { stopPlayback } = useUniversalPlayback()
+  const profileId = store.activeProfile?.id ?? ''
+  const saved = useSavedVideo(refId, profileId, Boolean(profileId) && !store.isKidsMode)
+  const media = saved.status === 'ready' ? describeSavedVideo(refId, saved.item) : undefined
+  useEffect(() => {
+    if (saved.status !== 'ready') stopPlayback()
+  }, [saved.status, stopPlayback])
+
+  // Only mount the playback screen once the saved identity is validated.
+  // A pending or superseded lookup must not initialize a player.
+  if (media) return <PlayerScreen key={`${profileId}:${refId}`} savedVideoItem={media} />
+
+  const restricted = saved.status === 'restricted'
+  const pending = saved.status === 'loading'
+  return (
+    <div className="page">
+      <StateBlock icon={restricted ? 'lock' : pending ? 'download' : 'warning'}
+        title={restricted ? 'Restricted in Kids Mode' : pending ? 'Checking saved video…' : 'Saved video unavailable'}
+        action={restricted
+          ? <><Link to="/library" className="btn btn-secondary">Back to Library</Link> <Link to="/settings/profiles" className="btn btn-primary">Switch Profile</Link></>
+          : <Link to="/library" className="btn btn-primary">Back to Library</Link>}>
+        {restricted
+          ? 'This saved video doesn’t have a verified age rating for Kids Mode.'
+          : pending ? 'Finding this download on your device.' : 'Check its status in Downloads or reconnect the storage where it was saved.'}
+      </StateBlock>
+    </div>
+  )
+}
+
+function PlayerScreen({ savedVideoItem }: { savedVideoItem?: ReturnType<typeof describeSavedVideo> }) {
+  const { ref = '' } = useParams()
   const navigate = useNavigate()
   const store = useStore()
   const toast = useToast()
   const now = useNow()
   const { prefs, library } = store
-  const item = resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
+  const item = savedVideoItem ?? resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
   const shell = useRef<HTMLDivElement>(null)
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(80)
@@ -1697,8 +1735,8 @@ export function Player() {
     )
   }
 
-  const audioTracks: string[] = demoMovie ? demoMovie.audio : ['English stereo', 'English Audio Description']
-  const subtitleTracks: string[] = demoMovie ? demoMovie.subtitles : ['English', 'English (SDH)']
+  const audioTracks: string[] = demoMovie ? demoMovie.audio : savedVideoItem ? [] : ['English stereo', 'English Audio Description']
+  const subtitleTracks: string[] = demoMovie ? demoMovie.subtitles : savedVideoItem ? [] : ['English', 'English (SDH)']
   const nextUp = item.kind === 'episode' ? findNextEpisodeFromRef(item.ref) : undefined
   const watched = library.watched.includes(item.ref)
   const heading = item.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title)
@@ -1708,7 +1746,7 @@ export function Player() {
     : item.kind === 'channel' ? (programme ? `${programme.title} · until ${clock(programme.stop, prefs.timeFormat)}` : categoryLabel(item.item))
       : item.kind === 'recording' && recItem ? `${recItem.channelName} · DVR Recording`
         : item.kind === 'catchup' ? `Catch-up TV · ${item.item.durationMins}m`
-          : item.kind === 'movie' ? `(${item.item.year})` : item.meta
+          : item.kind === 'movie' && !savedVideoItem ? `(${item.item.year})` : item.meta
 
   const handleSelectServer = (variant: StreamVariant) => {
     setStreamSelection({ ref: item.ref, id: variant.id })
