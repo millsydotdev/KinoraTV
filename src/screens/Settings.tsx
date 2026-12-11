@@ -1,5 +1,8 @@
-import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
+import type { InputAction, InputSourceKind } from '../lib/inputManager'
+import { getTopOverlay } from '../lib/overlayFocus'
+import { focusAndReveal } from '../lib/remoteNav'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
@@ -577,6 +580,91 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
         />
       </div>
     </>
+  )
+}
+
+const LAYOUT_OPTIONS = [
+  { value: 'standard', icon: 'layoutSidebar', title: 'Standard', description: 'Sidebar + Content' },
+  { value: 'compact', icon: 'layoutCompact', title: 'Compact', description: 'More content' },
+  { value: 'wide', icon: 'layoutWide', title: 'Wide', description: 'Expanded content' },
+  { value: 'tv', icon: 'desktop', title: 'TV Mode', description: '10ft / Remote style' },
+] as const satisfies readonly { value: Prefs['layoutMode']; icon: IconName; title: string; description: string }[]
+
+function SettingsLayoutChoices({ layout, view, apply }: {
+  layout: Prefs['layoutMode']
+  view: Prefs['viewMode']
+  apply: (prefs: Partial<Prefs>) => boolean
+}) {
+  const group = useRef<HTMLDivElement>(null)
+  const toast = useToast()
+  const selected = LAYOUT_OPTIONS.find((option) => option.value === layout)?.value ?? 'standard'
+  const choose = useCallback((value: typeof selected) => {
+    const viewMode = value === 'tv' ? 'tv' : 'desktop'
+    if (selected === value && view === viewMode) return true
+    if (apply({ layoutMode: value, viewMode })) return true
+    toast('Could not save this layout. Check storage and try again.')
+    return false
+  }, [apply, selected, toast, view])
+
+  const move = useCallback((direction: 'previous' | 'next' | 'first' | 'last', source?: 'remote' | 'gamepad') => {
+    const controls = [...(group.current?.querySelectorAll<HTMLButtonElement>('button[role="radio"]') ?? [])]
+    const index = controls.findIndex((button) => button === document.activeElement)
+    if (index < 0) return false
+    const next = direction === 'first' ? 0 : direction === 'last' ? controls.length - 1
+      : (index + controls.length + (direction === 'next' ? 1 : -1)) % controls.length
+    const option = LAYOUT_OPTIONS[next]
+    const button = controls[next]
+    if (!option || !button) return false
+    if (choose(option.value)) {
+      if (source) focusAndReveal(button, true, source)
+      else button.focus()
+    }
+    return true
+  }, [choose])
+
+  useEffect(() => {
+    const onInput = (event: Event) => {
+      if (event.defaultPrevented || getTopOverlay()) return
+      const detail = (event as CustomEvent<{ action: InputAction; source: InputSourceKind }>).detail
+      if ((detail?.source === 'remote' || detail?.source === 'gamepad') && (detail.action === 'left' || detail.action === 'right')
+        && move(detail.action === 'left' ? 'previous' : 'next', detail.source)) {
+        event.preventDefault()
+      }
+    }
+    window.addEventListener('kinora:input-action', onInput)
+    return () => window.removeEventListener('kinora:input-action', onInput)
+  }, [move])
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const direction = event.key === 'Home' ? 'first' : event.key === 'End' ? 'last'
+      : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? 'previous'
+      : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 'next' : null
+    if (direction && move(direction)) event.preventDefault()
+  }
+
+  return (
+    <div ref={group} className="settings-layout-cards-grid" role="radiogroup" aria-label="Layout mode" onKeyDown={onKeyDown}>
+      {LAYOUT_OPTIONS.map(({ value, icon, title, description }) => {
+        const active = value === selected
+        return (
+          <button
+            key={value}
+            type="button"
+            className={`settings-layout-option-card ${active ? 'is-active' : ''}`}
+            role="radio"
+            aria-checked={active}
+            tabIndex={active ? 0 : -1}
+            onClick={() => { choose(value) }}
+          >
+            {active && <span className="settings-layout-badge"><Icon name="check" size={10} /></span>}
+            <Icon name={icon} size={22} />
+            <span className="settings-layout-title">{title}</span>
+            <span className="settings-layout-sub">{description}</span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -1402,67 +1490,7 @@ function AppearanceSection({
       {/* Layout */}
       <div className="settings-section-card material-surface" data-material-surface="settings" id="set-layout-mode">
         <h3 className="settings-card-title">Layout</h3>
-        <div className="settings-layout-cards-grid" role="radiogroup" aria-label="Layout mode">
-          <button
-            type="button"
-            className={`settings-layout-option-card ${prefs.layoutMode === 'standard' ? 'is-active' : ''}`}
-            onClick={() => { setPref('layoutMode', 'standard'); setPref('viewMode', 'desktop') }}
-            role="radio"
-            aria-checked={prefs.layoutMode === 'standard'}
-          >
-            {prefs.layoutMode === 'standard' && (
-              <span className="settings-layout-badge"><Icon name="check" size={10} /></span>
-            )}
-            <Icon name="layoutSidebar" size={22} />
-            <span className="settings-layout-title">Standard</span>
-            <span className="settings-layout-sub">Sidebar + Content</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-layout-option-card ${prefs.layoutMode === 'compact' ? 'is-active' : ''}`}
-            onClick={() => { setPref('layoutMode', 'compact'); setPref('viewMode', 'desktop') }}
-            role="radio"
-            aria-checked={prefs.layoutMode === 'compact'}
-          >
-            {prefs.layoutMode === 'compact' && (
-              <span className="settings-layout-badge"><Icon name="check" size={10} /></span>
-            )}
-            <Icon name="layoutCompact" size={22} />
-            <span className="settings-layout-title">Compact</span>
-            <span className="settings-layout-sub">More content</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-layout-option-card ${prefs.layoutMode === 'wide' ? 'is-active' : ''}`}
-            onClick={() => { setPref('layoutMode', 'wide'); setPref('viewMode', 'desktop') }}
-            role="radio"
-            aria-checked={prefs.layoutMode === 'wide'}
-          >
-            {prefs.layoutMode === 'wide' && (
-              <span className="settings-layout-badge"><Icon name="check" size={10} /></span>
-            )}
-            <Icon name="layoutWide" size={22} />
-            <span className="settings-layout-title">Wide</span>
-            <span className="settings-layout-sub">Expanded content</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-layout-option-card ${prefs.layoutMode === 'tv' ? 'is-active' : ''}`}
-            onClick={() => { setPref('layoutMode', 'tv'); setPref('viewMode', 'tv') }}
-            role="radio"
-            aria-checked={prefs.layoutMode === 'tv'}
-          >
-            {prefs.layoutMode === 'tv' && (
-              <span className="settings-layout-badge"><Icon name="check" size={10} /></span>
-            )}
-            <Icon name="desktop" size={22} />
-            <span className="settings-layout-title">TV Mode</span>
-            <span className="settings-layout-sub">10ft / Remote style</span>
-          </button>
-        </div>
+        <SettingsLayoutChoices layout={prefs.layoutMode} view={prefs.viewMode} apply={applyPrefs} />
       </div>
 
       {/* Display Options */}

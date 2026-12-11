@@ -1254,6 +1254,31 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').reduceTransparency).toBe(true)
   }, 20_000)
 
+  it('saves the layout and viewing mode together and keeps one keyboard entry in Layout', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({
+      layoutMode: 'standard', viewMode: 'desktop', showMediaRatings: false,
+    }))
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    const disclose = document.querySelector<HTMLDetailsElement>('details.appearance-customize')!
+    disclose.open = true
+    const group = document.querySelector('#set-layout-mode [role="radiogroup"]')!
+    const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    const preferences = () => JSON.parse(localStorage.getItem('kinora.prefs.v2')!)
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1, -1, -1])
+    await act(async () => {
+      radios[0]!.focus()
+      radios[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    expect(preferences()).toMatchObject({ layoutMode: 'compact', viewMode: 'desktop', showMediaRatings: false })
+    expect(document.activeElement).toBe(radios[1])
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1, -1])
+    await act(async () => radios[3]!.click())
+    expect(preferences()).toMatchObject({ layoutMode: 'tv', viewMode: 'tv' })
+    await act(async () => radios[0]!.click())
+    expect(preferences()).toMatchObject({ layoutMode: 'standard', viewMode: 'desktop', showMediaRatings: false })
+    expect(radios[0]!.getAttribute('aria-checked')).toBe('true')
+  }, 20_000)
+
   it('keeps every settings category in a named group for the narrow 200 percent layout', async () => {
     await act(async () => {
       root!.render(
