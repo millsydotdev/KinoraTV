@@ -266,10 +266,10 @@ export function Search() {
   if (needle && !isSafeSearchBlocked) {
     const matchedSavedAudioIds = new Set<string>()
     const findAudio = (kind: 'music' | 'audiobook') => audioCatalogue(
-      store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, kind, store.isKidsMode,
-    ).filter(({ savedResource }) => scope !== 'library' || Boolean(savedResource))
+      store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, kind, store.isKidsMode, localCatalogue.music,
+    ).filter(({ savedResource, localFile }) => scope !== 'library' || Boolean(savedResource || localFile))
       .filter(({ savedResource, track }) => has(track.name, track.provider, savedResource?.description, ...(savedResource?.tags ?? [])))
-      .map(({ savedResource, track, routeId }) => {
+      .map(({ savedResource, track, routeId, localFile }) => {
         if (savedResource) matchedSavedAudioIds.add(savedResource.id)
         const page = kind === 'music' ? '/music' : '/audiobooks'
         return {
@@ -280,7 +280,7 @@ export function Search() {
             fallbackIcon={kind === 'music' ? 'music' : 'book'} />,
           title: track.name,
           sub: track.provider,
-          badge: <span className="res-provenance-pill">{savedResource ? 'Saved Audio' : kind === 'music' ? 'Queued Music' : 'Queued Audiobook'}</span>,
+          badge: <span className="res-provenance-pill">{localFile ? 'Local WAV' : savedResource ? 'Saved Audio' : kind === 'music' ? 'Queued Music' : 'Queued Audiobook'}</span>,
         }
       })
     groups.audio = findAudio('music')

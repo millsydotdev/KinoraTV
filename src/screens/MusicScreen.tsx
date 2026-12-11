@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
-import { audioCatalogue } from '../lib/audioCatalogue'
+import { audioCatalogue, localMusicTrack } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { inNativeShell } from '../lib/native'
@@ -26,7 +26,7 @@ export function MusicScreen() {
       return
     }
     if (openedTrackId.current === requestedTrackId) return
-    const track = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode)
+    const track = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode, catalogue.music)
       .find((entry) => entry.routeId === requestedTrackId)?.track
     if (!track) return
     openedTrackId.current = requestedTrackId
@@ -34,7 +34,7 @@ export function MusicScreen() {
     const next = new URLSearchParams(searchParams)
     next.delete('play')
     setSearchParams(next, { replace: true })
-  }, [requestedTrackId, searchParams, setSearchParams, store.mediaLibrary])
+  }, [requestedTrackId, searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, catalogue.music])
   const fromOnboarding = searchParams.get('onboarding') === 'music'
   const customHero = (
     <>
@@ -78,9 +78,7 @@ export function MusicScreen() {
                         <span className="faint">{info || 'No artist or album folder'}</span>
                       </div>
                       <button type="button" className="btn btn-secondary btn-small" aria-label={`${active ? 'Pause' : 'Play'} ${track.title}`}
-                        onClick={() => current ? store.mediaLibrary.toggleAudioPlay() : store.mediaLibrary.playAudio({
-                          id: track.id, name: track.title, provider: info || 'Local Music', streamUrl: track.streamUrl, mediaType: 'music',
-                        })}>
+                        onClick={() => current ? store.mediaLibrary.toggleAudioPlay() : store.mediaLibrary.playAudio(localMusicTrack(track))}>
                         <Icon name={active ? 'pause' : 'play'} size={15} /> {active ? 'Pause' : 'Play'}
                       </button>
                     </li>

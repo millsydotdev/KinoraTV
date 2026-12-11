@@ -2,6 +2,7 @@ import { hasDirectResourcePlayback } from '../data/provenance'
 import type { MediaResource, PersonalResourceItem } from '../data/personalLibrary'
 import type { AudioTrackState } from '../state/mediaLibrary'
 import { isExternalItemKidSafe, isResourceKidSafe } from './kidsMode'
+import type { LocalMusicTrack } from './native'
 
 type AudioKind = 'music' | 'audiobook'
 type SavedSource = Pick<PersonalResourceItem, 'enabled'> & { resource: MediaResource }
@@ -10,10 +11,16 @@ export interface AudioCatalogueItem {
   routeId: string
   track: AudioTrackState
   savedResource?: MediaResource
+  localFile?: LocalMusicTrack
+}
+
+export function localMusicTrack(track: LocalMusicTrack): AudioTrackState {
+  const provider = [track.artist, track.album].filter(Boolean).join(' · ') || 'Local Music'
+  return { id: track.id, name: track.title, provider, streamUrl: track.streamUrl, mediaType: 'music' }
 }
 
 /** Entries come from recordings already saved by this profile, never catalogue/provider landing pages. */
-export function audioCatalogue(queue: readonly AudioTrackState[], sources: readonly SavedSource[], kind: AudioKind, kidsMode: boolean): AudioCatalogueItem[] {
+export function audioCatalogue(queue: readonly AudioTrackState[], sources: readonly SavedSource[], kind: AudioKind, kidsMode: boolean, localTracks: readonly LocalMusicTrack[] = []): AudioCatalogueItem[] {
   const category = kind === 'music' ? 'music' : 'audiobooks'
   const entries = new Map<string, AudioCatalogueItem>()
   const disabled = new Set(sources.filter((item) => item.enabled === false).map((item) => item.resource.id))
@@ -37,6 +44,11 @@ export function audioCatalogue(queue: readonly AudioTrackState[], sources: reado
       track: { id: resource.id, name: resource.name, provider: resource.provider, streamUrl,
         artworkUrl: resource.artworkUrl, accentHue: resource.accentHue, mediaType: kind },
     })
+  }
+  if (kind === 'music' && !kidsMode) {
+    for (const localFile of localTracks) {
+      entries.set(localFile.id, { routeId: localFile.id, track: localMusicTrack(localFile), localFile })
+    }
   }
   return [...entries.values()]
 }
