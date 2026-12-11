@@ -173,14 +173,7 @@ impl DownloadEngine {
             if let Ok(data) = fs::read(dir.join(DOWNLOADS_FILE)) {
                 if let Ok(mut items) = serde_json::from_slice::<Vec<DownloadItem>>(&data) {
                     for item in &mut items {
-                        // Any item left in Downloading state is transitioned to Paused on restart
-                        if item.status == DownloadStatus::Downloading
-                            || item.status == DownloadStatus::Queued
-                        {
-                            item.status = DownloadStatus::Paused;
-                            item.speed_bps = 0;
-                            item.eta_seconds = None;
-                        }
+                        Self::restore_item(item, dir);
                     }
                     loaded_items = items;
                 }
@@ -195,6 +188,71 @@ impl DownloadEngine {
             policy,
             persist_lock: Mutex::new(()),
         })
+    }
+
+    fn owned_media_path(item: &DownloadItem, downloads_dir: &Path) -> Option<PathBuf> {
+        let valid_id = item
+            .id
+            .strip_prefix("dl-")
+            .is_some_and(|id| id.len() == 12 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if !valid_id
+            || item.extension.is_empty()
+            || !item
+                .extension
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        Some(
+            downloads_dir
+                .join(&item.id)
+                .join(format!("video.{}", item.extension)),
+        )
+    }
+
+    fn restore_item(item: &mut DownloadItem, downloads_dir: &Path) {
+        if matches!(
+            item.status,
+            DownloadStatus::Downloading | DownloadStatus::Queued
+        ) {
+            item.status = DownloadStatus::Paused;
+            item.speed_bps = 0;
+            item.eta_seconds = None;
+        }
+
+        // Only inspect files that this downloader could have created in this app data folder.
+        // An imported or legacy entry with a different path must not be touched at startup.
+        let Some(target_path) = Self::owned_media_path(item, downloads_dir) else {
+            return;
+        };
+        if item.file_path.as_deref().map(Path::new) != Some(target_path.as_path()) {
+            return;
+        }
+
+        let stored_bytes = match fs::symlink_metadata(&target_path) {
+            Ok(metadata) if metadata.is_file() => metadata.len(),
+            Ok(_) => 0,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => return, // An unavailable filesystem is not evidence the file is gone.
+        };
+
+        if item.status == DownloadStatus::Completed
+            && (stored_bytes == 0 || stored_bytes != item.downloaded_bytes)
+        {
+            item.status = DownloadStatus::Failed;
+            item.error_message = Some(
+                "The saved download is missing or incomplete. Retry the download to restore it."
+                    .into(),
+            );
+            item.completed_at = None;
+            item.file_path = None; // A Retry must replace these bytes, not trust an old validator.
+        }
+        if matches!(item.status, DownloadStatus::Failed | DownloadStatus::Paused) {
+            item.downloaded_bytes = stored_bytes;
+            item.speed_bps = 0;
+            item.eta_seconds = None;
+        }
     }
 
     fn now_secs() -> i64 {
@@ -419,14 +477,31 @@ impl DownloadEngine {
                 )
             })?;
         }
-        if let Some(path) = self.get(id).and_then(|item| item.file_path) {
-            remove_if_present(Path::new(&path)).map_err(|_| {
+        let file_path = self.get(id).and_then(|item| {
+            item.file_path.as_ref().map(PathBuf::from).or_else(|| {
+                self.data_dir
+                    .as_ref()
+                    .and_then(|dir| Self::owned_media_path(&item, dir))
+            })
+        });
+        if let Some(path) = file_path {
+            remove_if_present(&path).map_err(|_| {
                 IngestError::new(
                     ErrorCode::Storage,
                     "Could not remove the partial download file.",
                 )
             })?;
         }
+        {
+            let mut items = self.items.lock().unwrap();
+            if let Some(item) = items.iter_mut().find(|i| i.id == id) {
+                item.downloaded_bytes = 0;
+                item.total_bytes = 0;
+                item.completed_at = None;
+                item.error_message = None;
+            }
+        }
+        self.persist();
         Ok(())
     }
 
@@ -544,7 +619,11 @@ impl DownloadEngine {
 
         let validator_path = item_dir.join(RESUME_VALIDATOR_FILE);
         let mut existing_bytes = fs::metadata(&target_path).map_or(0, |metadata| metadata.len());
-        let mut validator = if (1..MAX_DOWNLOAD_SIZE_BYTES).contains(&existing_bytes) {
+        let mut validator = if item.file_path.as_deref().map(Path::new)
+            == Some(target_path.as_path())
+            && (1..MAX_DOWNLOAD_SIZE_BYTES).contains(&existing_bytes)
+            && (item.total_bytes == 0 || existing_bytes < item.total_bytes)
+        {
             read_resume_validator(&validator_path)
         } else {
             None
@@ -1607,6 +1686,85 @@ mod tests {
         })
         .await;
         assert_eq!(fs::read(completed.file_path.unwrap()).unwrap(), b"uvwxyz");
+    }
+
+    #[test]
+    fn restart_reports_actual_partial_bytes_instead_of_stale_saved_progress() {
+        let temp = TempDir::new("restart-after-stop");
+        let engine = DownloadEngine::new(Some(temp.path().into()));
+        let item = engine
+            .queue_download(
+                "https://example.com/video.mp4",
+                "Video",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let own = temp.path().join("downloads").join(&item.id);
+        fs::create_dir_all(&own).unwrap();
+        let file = own.join("video.mp4");
+        fs::write(&file, b"already written bytes").unwrap();
+        engine.update_status(
+            &item.id,
+            DownloadStatus::Downloading,
+            Some(file.to_string_lossy().into()),
+        );
+        assert_eq!(engine.get(&item.id).unwrap().downloaded_bytes, 0);
+        drop(engine);
+
+        let restored = DownloadEngine::new(Some(temp.path().into()))
+            .get(&item.id)
+            .unwrap();
+        assert_eq!(restored.status, DownloadStatus::Paused);
+        assert_eq!(
+            restored.downloaded_bytes,
+            b"already written bytes".len() as u64
+        );
+        assert_eq!(restored.speed_bps, 0);
+        assert_eq!(restored.eta_seconds, None);
+    }
+
+    #[test]
+    fn restart_retries_missing_owned_media_but_keeps_intact_downloads() {
+        let temp = TempDir::new("restart-unavailable-media");
+        let engine = DownloadEngine::new(Some(temp.path().into()));
+        let make_completed = |title, content: &[u8]| {
+            let item = engine
+                .queue_download("https://example.com/video.mp4", title, "movie", "mp4", None)
+                .unwrap();
+            let own = temp.path().join("downloads").join(&item.id);
+            fs::create_dir_all(&own).unwrap();
+            let file = own.join("video.mp4");
+            fs::write(&file, content).unwrap();
+            engine.mark_completed(&item.id, &file.to_string_lossy(), content.len() as u64);
+            (item.id, file)
+        };
+        let (missing, missing_file) = make_completed("Missing", b"was here");
+        let (truncated, truncated_file) = make_completed("Truncated", b"was longer");
+        let (intact, intact_file) = make_completed("Intact", b"still here");
+        fs::remove_file(missing_file).unwrap();
+        fs::write(&truncated_file, b"was").unwrap();
+        drop(engine);
+
+        let restored = DownloadEngine::new(Some(temp.path().into()));
+        assert_eq!(
+            restored.get(&missing).unwrap().status,
+            DownloadStatus::Failed
+        );
+        assert_eq!(restored.get(&missing).unwrap().downloaded_bytes, 0);
+        assert_eq!(
+            restored.get(&truncated).unwrap().status,
+            DownloadStatus::Failed
+        );
+        assert_eq!(restored.get(&truncated).unwrap().downloaded_bytes, 3);
+        assert!(restored.get(&truncated).unwrap().file_path.is_none());
+        assert_eq!(
+            restored.get(&intact).unwrap().status,
+            DownloadStatus::Completed
+        );
+        assert_eq!(fs::read(intact_file).unwrap(), b"still here");
+        assert_eq!(fs::read(truncated_file).unwrap(), b"was");
     }
 
     #[tokio::test]
