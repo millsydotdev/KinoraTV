@@ -21,6 +21,21 @@ const MAX_DOWNLOAD_SIZE_BYTES: u64 = 50 * 1024 * 1024 * 1024; // 50 GB
 const RESUME_VALIDATOR_FILE: &str = ".resume-etag";
 const MAX_VALIDATOR_BYTES: u64 = 1_024;
 
+const DOWNLOAD_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_DOWNLOAD_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn media_download_policy() -> Policy {
+    Policy {
+        // The client total timeout covers the entire response, not just request startup.
+        // Large healthy transfers must not inherit the playlist's 30-second limit.
+        total_timeout: MAX_DOWNLOAD_DURATION,
+        read_timeout: Some(DOWNLOAD_BODY_IDLE_TIMEOUT),
+        noun: "media download",
+        ..Policy::default()
+    }
+}
+
 fn strong_etag(value: &str) -> Option<&str> {
     let quoted = value.strip_prefix('"')?.strip_suffix('"')?;
     (value.len() as u64 <= MAX_VALIDATOR_BYTES
@@ -162,7 +177,7 @@ pub struct DownloadEngine {
 
 impl DownloadEngine {
     pub fn new(app_data_dir: Option<PathBuf>) -> Arc<Self> {
-        Self::new_with_policy(app_data_dir, Policy::default())
+        Self::new_with_policy(app_data_dir, media_download_policy())
     }
 
     fn new_with_policy(app_data_dir: Option<PathBuf>, policy: Policy) -> Arc<Self> {
@@ -654,15 +669,19 @@ impl DownloadEngine {
             let response = tokio::select! {
                 biased;
                 _ = rx.recv() => return,
-                response = req.send() => response,
+                response = tokio::time::timeout(DOWNLOAD_HEADER_TIMEOUT, req.send()) => response,
             };
             let res = match response {
-                Ok(response) => response,
-                Err(error) => {
+                Ok(Ok(response)) => response,
+                Ok(Err(error)) => {
                     engine.mark_failed(
                         &id,
                         &format!("Network request failed: {}", error.without_url()),
                     );
+                    return;
+                }
+                Err(_) => {
+                    engine.mark_failed(&id, "The server took too long to begin the download.");
                     return;
                 }
             };
@@ -1765,6 +1784,103 @@ mod tests {
         );
         assert_eq!(fs::read(intact_file).unwrap(), b"still here");
         assert_eq!(fs::read(truncated_file).unwrap(), b"was");
+    }
+
+    #[test]
+    fn media_deadlines_allow_large_transfers_but_not_indefinite_stalls() {
+        let playlist_policy = Policy::default();
+        let download_policy = media_download_policy();
+        assert_eq!(DOWNLOAD_HEADER_TIMEOUT, playlist_policy.total_timeout);
+        assert!(download_policy.total_timeout > playlist_policy.total_timeout);
+        assert!(download_policy.total_timeout < Duration::from_secs(25 * 60 * 60));
+        assert_eq!(
+            download_policy.read_timeout,
+            Some(DOWNLOAD_BODY_IDLE_TIMEOUT)
+        );
+    }
+
+    #[tokio::test]
+    async fn progressing_body_is_not_mistaken_for_a_stalled_download() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("slow-but-progressing");
+        let engine = DownloadEngine::new_with_policy(
+            Some(temp.path().into()),
+            Policy {
+                allow_loopback: true,
+                read_timeout: Some(Duration::from_millis(220)),
+                ..media_download_policy()
+            },
+        );
+        let (listener, url) = fixture_listener().await;
+        let item = engine
+            .start_download(&url, "Video", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut response).await;
+        response
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\na")
+            .await
+            .unwrap();
+        for byte in b"bcde" {
+            tokio::time::sleep(Duration::from_millis(75)).await;
+            response.write_all(&[*byte]).await.unwrap();
+        }
+
+        let done =
+            wait_for_item(&engine, &item.id, |i| i.status == DownloadStatus::Completed).await;
+        assert_eq!(fs::read(done.file_path.unwrap()).unwrap(), b"abcde");
+    }
+
+    #[tokio::test]
+    async fn stalled_body_fails_and_preserves_the_partial_file_for_retry() {
+        use tokio::io::AsyncWriteExt;
+
+        let temp = TempDir::new("stalled-body");
+        let engine = DownloadEngine::new_with_policy(
+            Some(temp.path().into()),
+            Policy {
+                allow_loopback: true,
+                read_timeout: Some(Duration::from_millis(100)),
+                ..media_download_policy()
+            },
+        );
+        let (listener, url) = fixture_listener().await;
+        let item = engine
+            .start_download(&url, "Video", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut response).await;
+        response
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nab")
+            .await
+            .unwrap();
+
+        let failed = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let received = engine.get(&item.id).unwrap();
+                if received.status == DownloadStatus::Failed {
+                    break received;
+                }
+                assert_ne!(received.status, DownloadStatus::Completed);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(fs::read(failed.file_path.unwrap()).unwrap(), b"ab");
+        assert!(failed
+            .error_message
+            .unwrap()
+            .starts_with("Stream read error:"));
     }
 
     #[tokio::test]
