@@ -184,7 +184,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   const { library, findChannel, programmeAt, demoTitles, xtreamCatalogue, mediaLibrary } = store
   const { isKidsMode } = useProfiles()
   const [, setParams] = useSearchParams()
-  const [analyticsTimeRange, setAnalyticsTimeRange] = useState<'7d' | '30d' | '1y' | 'all'>('all')
+  const [analyticsTimeRange, setAnalyticsTimeRange] = useState<'7d' | '30d' | 'this-year' | 'all'>('all')
   const findMovie = (sId: string, id: string) => xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
   const safeRef = (r: string) => isRefKidSafe(r, isKidsMode, findChannel, findCatalogTitle)
@@ -204,10 +204,11 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
   const recent = resolveAll(historyRefs, now, findChannel, programmeAt, demoTitles, findMovie, findSeries).slice(0, 8)
   const seeAll = (t: TabId) => <button type="button" className="view-all" onClick={() => go(t)}>View All<Icon name="right" size={16} /></button>
 
+  const yearStart = new Date(new Date(now).getFullYear(), 0, 1).getTime()
   const filteredHistory = library.history.filter((h) => {
     if (analyticsTimeRange === '7d') return now - h.at <= 7 * 86400000
     if (analyticsTimeRange === '30d') return now - h.at <= 30 * 86400000
-    if (analyticsTimeRange === '1y') return now - h.at <= 365 * 86400000
+    if (analyticsTimeRange === 'this-year') return h.at >= yearStart && h.at <= now
     return true
   })
   const libraryTitleCount =
@@ -230,12 +231,12 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
             variant="compact"
             align="right"
             value={analyticsTimeRange}
-            onChange={(val) => setAnalyticsTimeRange(val as '7d' | '30d' | '1y' | 'all')}
+            onChange={(val) => setAnalyticsTimeRange(val as '7d' | '30d' | 'this-year' | 'all')}
             ariaLabel="Time range for viewing metrics"
             options={[
               { value: '7d', label: 'Past 7 Days' },
               { value: '30d', label: 'Past 30 Days' },
-              { value: '1y', label: 'This Year' },
+              { value: 'this-year', label: 'This Year' },
               { value: 'all', label: 'All Time' },
             ]}
           />
