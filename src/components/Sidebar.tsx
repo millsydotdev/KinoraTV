@@ -5,6 +5,7 @@ import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
 import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
+import { focusAndReveal } from '../lib/remoteNav'
 import { Icon, type IconName } from './Icon'
 import { KPlayMark } from './KPlayMark'
 import './Sidebar.css'
@@ -613,7 +614,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   }, [flyout])
 
   useLayoutEffect(() => {
-    if (flyout) flyoutRef.current?.querySelector<HTMLElement>('a[href]')?.focus({ preventScroll: true })
+    if (!flyout || !flyoutRef.current || !flyoutTriggerRef.current) return
+    const trigger = flyoutTriggerRef.current.getBoundingClientRect()
+    const height = flyoutRef.current.getBoundingClientRect().height
+    const top = Math.max(8, Math.min(trigger.top, window.innerHeight - height - 8))
+    if (top !== flyout.top) setFlyout((current) => current && { ...current, top })
+    const initial = flyoutRef.current.querySelector<HTMLElement>('a[aria-current="page"]')
+      ?? flyoutRef.current.querySelector<HTMLElement>('a[href]')
+    initial?.focus({ preventScroll: true })
   }, [flyout?.sectionId])
 
   const openFlyout = (section: NavSection, trigger: HTMLButtonElement) => {
@@ -1027,14 +1035,27 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
             ref={flyoutRef}
             id={`sidebar-flyout-${section.id}`}
             className="sidebar-flyout material-surface"
-            data-material-surface="sidebar"
+            data-material-surface="menu"
             aria-label={`${section.label} navigation`}
             style={{ top: flyout.top, left: flyout.left }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault()
                 closeFlyout(true)
+                return
               }
+              if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+              const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('a[href]'))
+              if (!links.length) return
+              const current = links.findIndex((link) => link === document.activeElement)
+              const next = event.key === 'Home' ? 0
+                : event.key === 'End' ? links.length - 1
+                : event.key === 'ArrowUp' ? (current <= 0 ? links.length - 1 : current - 1)
+                : (current + 1) % links.length
+              event.preventDefault()
+              event.stopPropagation()
+              const target = links[next]
+              if (target) focusAndReveal(target)
             }}
           >
             <div className="sidebar-flyout-title">{section.label}</div>

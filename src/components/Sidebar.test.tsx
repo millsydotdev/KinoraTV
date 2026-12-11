@@ -189,6 +189,12 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(liveButton.getAttribute('aria-expanded')).toBe('true')
     expect(liveButton.getAttribute('aria-controls')).toBe('sidebar-flyout-live')
 
+    await act(async () => flyout?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    expect(document.activeElement?.textContent).toContain('Channels')
+    await act(async () => flyout?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })))
+    expect(document.activeElement?.textContent).toContain('Recordings')
+    await act(async () => flyout?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })))
+    expect(document.activeElement?.textContent).toContain('TV Guide')
     await act(async () => flyout?.dispatchEvent(new Event('scroll', { bubbles: true })))
     expect(document.querySelector('#sidebar-flyout-live')).toBe(flyout)
 

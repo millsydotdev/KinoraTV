@@ -557,16 +557,19 @@
   padding: 10px;
   border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong, var(--line)));
   border-radius: var(--shell-radius, 20px);
-  background: color-mix(in srgb, var(--surface-2) 88%, transparent);
+  background: var(--surface-2);
   box-shadow: var(--shadow, 0 12px 36px rgb(0 0 0 / .28));
-  backdrop-filter: blur(var(--glass-blur-floating, 20px));
-  -webkit-backdrop-filter: blur(var(--glass-blur-floating, 20px));
+}
+
+/* The floating list overlays other routes' selections; keep those from reading as choices here. */
+.sidebar-flyout.material-surface[data-material-surface='menu'] {
+  --material-opacity-effective: max(92%, var(--material-menu-opacity-effective, 100%));
 }
 
 .sidebar-flyout-title {
   padding: 5px 9px 8px;
-  color: var(--text-3);
-  font-size: .7rem;
+  color: var(--text-2);
+  font-size: .75rem;
   font-weight: 700;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -576,7 +579,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--geometry-radius-navigation-item, 10px);
@@ -586,12 +589,20 @@
   transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
 }
 
-.sidebar-flyout-link:hover,
-.sidebar-flyout-link:focus-visible {
+.sidebar-flyout-link:hover {
   color: var(--text);
   background: var(--state-hover);
   border-color: var(--line);
-  outline: none;
+}
+
+.sidebar-flyout-link:focus-visible {
+  color: var(--text);
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .sidebar-flyout-link:focus-visible { outline-color: Highlight; }
 }
 
 .sidebar-flyout-link.is-active {
