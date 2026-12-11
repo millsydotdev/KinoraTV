@@ -184,8 +184,8 @@ export function Recordings() {
 
   const handleStop = async (rec: Recording) => {
     try {
-      await store.stopRecording(rec.id)
-      toast(`Stopped recording "${rec.title}"`)
+      const stopped = await store.stopRecording(rec.id)
+      toast(stopped.status === 'failed' ? stopped.errorMessage || 'No media was captured.' : `Stopped recording "${rec.title}"`)
     } catch {
       toast('Could not stop recording')
     }
@@ -516,13 +516,19 @@ export function Recordings() {
               </div>
 
               <div className="recording-actions">
-                {(rec.status === 'completed' || rec.status === 'recording') && (
+                {rec.status === 'recording' && (!rec.filePath || rec.durationSecs <= 0) && (
+                  <span className="recording-meta">Watch becomes available after the first segment is saved.</span>
+                )}
+                {rec.status === 'completed' && (!rec.filePath || rec.durationSecs <= 0) && (
+                  <span className="recording-meta">No saved media is available for this recording.</span>
+                )}
+                {(rec.status === 'completed' || rec.status === 'recording') && rec.filePath && rec.durationSecs > 0 && (
                   <button
                     type="button"
                     className="btn btn-primary btn-small"
                     onClick={() => handlePlay(rec)}
                   >
-                    <Icon name="play" size={14} /> Watch
+                    <Icon name="play" size={14} /> {rec.status === 'recording' ? 'Watch recording in progress' : 'Watch'}
                   </button>
                 )}
 

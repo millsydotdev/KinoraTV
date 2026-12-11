@@ -285,7 +285,7 @@ impl DvrEngine {
                         if path.exists() && has_segments && rec.file_size_bytes > 0 {
                             rec.status = RecordingStatus::Completed;
                             rec.end_time = now;
-                            rec.duration_secs = (now - rec.start_time).max(1) as u64;
+                            rec.duration_secs = rec.duration_secs.max(1);
                             if let Ok(content) = fs::read_to_string(&path) {
                                 if !content.contains("#EXT-X-ENDLIST") {
                                     let mut updated = content;
@@ -1024,7 +1024,7 @@ impl DvrEngine {
         }
 
         rec.file_size_bytes = next_file_size;
-        rec.duration_secs = next_duration;
+        rec.duration_secs = next_duration.max(1);
 
         Ok(rec.file_size_bytes)
     }
@@ -1104,7 +1104,8 @@ impl DvrEngine {
         let content = fs::read_to_string(&path).map_err(|_| {
             IngestError::new(ErrorCode::Storage, "Could not read recording playlist.")
         })?;
-        let needs_finalize = !content.contains("#EXT-X-ENDLIST");
+        let has_media = content.lines().any(|line| line.starts_with("#EXTINF:"));
+        let needs_finalize = has_media && !content.contains("#EXT-X-ENDLIST");
         if needs_finalize {
             let mut updated = content.clone();
             if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
@@ -1119,8 +1120,13 @@ impl DvrEngine {
         }
 
         let previous = recs[index].clone();
-        recs[index].status = RecordingStatus::Completed;
-        recs[index].duration_secs = (now - recs[index].start_time).max(1) as u64;
+        recs[index].status = if has_media {
+            RecordingStatus::Completed
+        } else {
+            recs[index].error_message =
+                Some("No media was captured before recording stopped.".into());
+            RecordingStatus::Failed
+        };
         recs[index].end_time = now;
         if let Some(dir) = &self.dir {
             if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
@@ -1522,6 +1528,7 @@ impl DvrEngine {
                             Ok((file_path, size)) => {
                                 folders_to_remove.push(folder);
                                 rec.status = RecordingStatus::Recording;
+                                rec.duration_secs = 0;
                                 rec.file_path = Some(file_path);
                                 rec.file_size_bytes = size;
                                 to_spawn.push((rec.id.clone(), validated_url, effective_end));
@@ -1545,42 +1552,46 @@ impl DvrEngine {
                 } else if rec.status == RecordingStatus::Recording && current_time >= effective_end
                 {
                     to_stop.push(rec.id.clone());
-                    let playlist_finalized = rec.file_path.as_ref().is_some_and(|fp| {
-                        let path = PathBuf::from(fp);
-                        let Ok(content) = fs::read_to_string(&path) else {
-                            return false;
-                        };
-                        if content.contains("#EXT-X-ENDLIST") {
-                            return true;
-                        }
-                        let mut updated = content.clone();
-                        if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
-                            updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
-                        }
-                        updated.push_str("#EXT-X-ENDLIST\n");
-                        if Self::atomic_write_file(
-                            &path,
-                            updated.as_bytes(),
-                            "Could not finalize recording playlist.",
-                        )
-                        .is_err()
-                        {
-                            return false;
-                        }
-                        playlists_to_restore.push((path, content));
-                        true
-                    });
+                    let has_media = rec.duration_secs > 0;
+                    let playlist_finalized = has_media
+                        && rec.file_path.as_ref().is_some_and(|fp| {
+                            let path = PathBuf::from(fp);
+                            let Ok(content) = fs::read_to_string(&path) else {
+                                return false;
+                            };
+                            if content.contains("#EXT-X-ENDLIST") {
+                                return true;
+                            }
+                            let mut updated = content.clone();
+                            if !updated.contains("#EXT-X-PLAYLIST-TYPE:VOD") {
+                                updated.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
+                            }
+                            updated.push_str("#EXT-X-ENDLIST\n");
+                            if Self::atomic_write_file(
+                                &path,
+                                updated.as_bytes(),
+                                "Could not finalize recording playlist.",
+                            )
+                            .is_err()
+                            {
+                                return false;
+                            }
+                            playlists_to_restore.push((path, content));
+                            true
+                        });
                     if playlist_finalized {
                         rec.status = RecordingStatus::Completed;
-                        rec.duration_secs = (rec.end_time - rec.start_time).max(60) as u64;
                         if let Some(rule_id) = &rec.series_rule_id {
                             completed_rules.push(rule_id.clone());
                         }
                     } else {
                         rec.status = RecordingStatus::Failed;
-                        rec.error_message = Some(
-                            "Recording could not be finalized because its playlist was unavailable.".into(),
-                        );
+                        rec.error_message = Some(if has_media {
+                            "Recording could not be finalized because its playlist was unavailable."
+                                .into()
+                        } else {
+                            "No media was captured before the recording ended.".into()
+                        });
                         rec.end_time = current_time;
                     }
                     changed = true;
@@ -1694,29 +1705,26 @@ impl DvrEngine {
             };
         }
 
-        let recordings = self.get_recordings();
-        let rec = match recordings.into_iter().find(|r| r.id == recording_id) {
-            Some(r) => r,
-            None => {
-                return DvrReply {
-                    status: 404,
-                    headers: headers_cors,
-                    body: b"Recording Not Found".to_vec(),
-                };
-            }
-        };
-
-        let file_path = match rec.file_path {
-            Some(fp) => {
+        // Playlist refreshes and segment reads for simultaneous playback should
+        // not clone every recording or retain the lock during filesystem access.
+        let recording = self
+            .recordings
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|rec| rec.id == recording_id)
+            .map(|rec| (rec.duration_secs, rec.file_path.clone()));
+        let file_path = match recording {
+            Some((duration, Some(fp))) if duration > 0 => {
                 let p = PathBuf::from(fp);
                 let parent = p.parent().unwrap_or(&p);
                 parent.join(file_name)
             }
-            None => {
+            _ => {
                 return DvrReply {
                     status: 404,
                     headers: headers_cors,
-                    body: b"Recording File Not Found".to_vec(),
+                    body: b"Recording media is not available.".to_vec(),
                 };
             }
         };
@@ -1741,6 +1749,16 @@ impl DvrEngine {
         };
 
         let mime = if file_name.ends_with(".m3u8") {
+            if !bytes
+                .split(|&byte| byte == b'\n')
+                .any(|line| line.starts_with(b"#EXTINF:"))
+            {
+                return DvrReply {
+                    status: 404,
+                    headers: headers_cors,
+                    body: b"Recording media is not available.".to_vec(),
+                };
+            }
             "application/vnd.apple.mpegurl"
         } else if file_name.ends_with(".ts") {
             "video/mp2t"
@@ -1752,6 +1770,9 @@ impl DvrEngine {
 
         let mut res_headers = headers_cors;
         res_headers.push(("Content-Type", mime.to_string()));
+        if file_name.ends_with(".m3u8") {
+            res_headers.push(("Cache-Control", "no-store".to_string()));
+        }
         res_headers.push(("Accept-Ranges", "bytes".to_string()));
 
         // Handle simple range requests if requested
@@ -2773,6 +2794,117 @@ mod tests {
             assert_eq!(range_reply.status, 206);
             assert_eq!(range_reply.body.len(), 100);
         });
+    }
+
+    #[test]
+    fn watch_during_two_captures_waits_for_saved_media_and_reloads_playlist() {
+        let temp = TempDir::new("capture-ready");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut settings = engine.get_config();
+        settings.auto_delete_unprotected = false;
+        settings.min_free_disk_space_bytes = 0;
+        engine.save_config(settings).unwrap();
+        // Start outside a runtime to exercise actual capture state and protocol
+        // without contacting a provider; feed saved segments through append_segment.
+        let start = |channel: &str| {
+            engine
+                .start_live_hls_recording(
+                    channel.into(),
+                    channel.into(),
+                    None,
+                    None,
+                    format!("Watch {channel}"),
+                    None,
+                    Some(120),
+                    Some("https://example.com/playlist.m3u8".into()),
+                )
+                .unwrap()
+        };
+        let first = start("First");
+        let second = start("Second");
+        let empty = start("No media");
+        let due_empty = start("No media by deadline");
+        let start = now_secs();
+        let scheduled = engine
+            .schedule_recording(
+                "Scheduled".into(),
+                "Scheduled".into(),
+                None,
+                None,
+                "Scheduled".into(),
+                None,
+                start,
+                start + 120,
+                Some(0),
+                Some(0),
+                None,
+            )
+            .unwrap();
+        engine.register_scheduled_stream_url(
+            &scheduled.id,
+            "https://example.com/playlist.m3u8".into(),
+        );
+        engine.tick(start).unwrap();
+        let scheduled_started = engine
+            .get_recordings()
+            .into_iter()
+            .find(|rec| rec.id == scheduled.id)
+            .unwrap();
+        assert_eq!(scheduled_started.status, RecordingStatus::Recording);
+        assert_eq!(scheduled_started.duration_secs, 0);
+        assert_eq!(
+            engine.stop_recording(&empty.id).unwrap().status,
+            RecordingStatus::Failed
+        );
+        tauri::async_runtime::block_on(async {
+            let path = |id| format!("/dvr/{id}/playlist.m3u8");
+            let initial = engine.serve("GET", &path(&first.id), None, &[]).await;
+            assert_eq!(initial.status, 404);
+            engine
+                .append_segment(&first.id, b"first-channel segment", 0.25)
+                .unwrap();
+            engine
+                .append_segment(&second.id, b"second-channel segment", 6.0)
+                .unwrap();
+            let serve = engine.serve("GET", &path(&first.id), None, &[]).await;
+            assert_eq!(serve.status, 200);
+            assert!(serve
+                .headers
+                .iter()
+                .any(|(name, value)| *name == "Cache-Control" && value == "no-store"));
+            let segment = engine
+                .serve("GET", &format!("/dvr/{}/segment_0.ts", first.id), None, &[])
+                .await;
+            assert_eq!(segment.body, b"first-channel segment");
+            let segment = engine
+                .serve(
+                    "GET",
+                    &format!("/dvr/{}/segment_0.ts", second.id),
+                    None,
+                    &[],
+                )
+                .await;
+            assert_eq!(segment.body, b"second-channel segment");
+            engine
+                .append_segment(&first.id, b"another first-channel segment", 6.0)
+                .unwrap();
+            let reload = engine.serve("GET", &path(&first.id), None, &[]).await;
+            assert!(String::from_utf8_lossy(&reload.body).contains("segment_1.ts"));
+        });
+        assert_eq!(engine.stop_recording(&first.id).unwrap().duration_secs, 7);
+        engine.tick(due_empty.end_time + 1).unwrap();
+        let all = engine.get_recordings();
+        assert_eq!(
+            all.iter().find(|r| r.id == due_empty.id).unwrap().status,
+            RecordingStatus::Failed
+        );
+        assert_eq!(
+            all.iter()
+                .find(|r| r.id == second.id)
+                .unwrap()
+                .duration_secs,
+            6
+        );
     }
 
     #[test]

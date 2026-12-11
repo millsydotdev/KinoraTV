@@ -36,7 +36,7 @@ function mount(store: Record<string, unknown>) {
     root.render(
       <MemoryRouter initialEntries={['/recordings']}>
         <StoreContext.Provider value={store as never}>
-          <Routes><Route path="/recordings" element={<Recordings />} /></Routes>
+          <Routes><Route path="/recordings" element={<Recordings />} /><Route path="/watch/:ref" element={<p>Opened recording playback</p>} /></Routes>
         </StoreContext.Provider>
       </MemoryRouter>,
     )
@@ -107,6 +107,21 @@ describe('Recordings action recovery', () => {
     expect(cancel).toBeTruthy()
     expect(cancel?.disabled).toBe(false)
     unmount()
+  })
+
+  it('keeps the stop action but waits for saved media before allowing watch during capture', async () => {
+    const capturing = { ...recording, status: 'recording' as const, filePath: '/fixture/playlist.m3u8' }
+    const initial = mount(storeWith([{ ...capturing, durationSecs: 0 }]))
+    expect(initial.host.textContent).toContain('Watch becomes available after the first segment is saved.')
+    expect([...initial.host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Stop')).toBeTruthy()
+    expect([...initial.host.querySelectorAll('button')].some(button => button.textContent?.trim().startsWith('Watch'))).toBe(false)
+    initial.unmount()
+
+    const ready = mount(storeWith([{ ...capturing, durationSecs: 6 }]))
+    const button = [...ready.host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Watch recording in progress')!
+    await act(async () => button.click())
+    expect(ready.host.textContent).toContain('Opened recording playback')
+    ready.unmount()
   })
 
   it('labels a reached recording quota separately from low free disk space', () => {
