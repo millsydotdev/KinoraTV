@@ -469,3 +469,65 @@
     min-width: 44px;
   }
 }
+
+/* One visual family for status and legacy app notices; the native queue owns all interactions. */
+.ds-toast-stack .kinora-glass-notice {
+  --notice-accent: var(--role-notification-accent, var(--accent));
+  column-gap: 10px;
+  width: max-content;
+  border-radius: var(--geometry-radius-floating, 16px);
+  text-align: start;
+}
+
+.ds-toast-stack .kinora-notice-success { --notice-accent: var(--ok); }
+.ds-toast-stack .kinora-notice-warning { --notice-accent: var(--warn); }
+.ds-toast-stack .kinora-notice-error { --notice-accent: var(--bad); }
+
+.kinora-notice-icon {
+  display: inline-grid;
+  flex: 0 0 22px;
+  place-items: center;
+  color: var(--notice-accent);
+}
+
+.kinora-notice-message { min-width: 0; overflow-wrap: anywhere; }
+
+:root[data-material-tier='full'][data-material-style='optical']:not([data-mode='tv']):not([data-motion='reduce']):not([data-transparency='reduced']) .ds-toast-stack .kinora-glass-notice {
+  animation: kinora-glass-notice-in 270ms cubic-bezier(.22, .82, .24, 1) both;
+}
+
+@keyframes kinora-glass-notice-in {
+  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  :root[data-material-tier='full'][data-material-style='optical'] .ds-toast-stack .kinora-glass-notice { animation: none; }
+}
+
+/* Keep the app's material underneath the optical glaze. Untinted canvas pixels
+   can be nearly black or white when a film or light page sits behind the notice. */
+.ds-toast-stack .kinora-glass-notice[data-glass-host][data-glass-ready] {
+  background: color-mix(in oklab, var(--surface-modal, var(--surface)) 96%, transparent) !important;
+  border-color: color-mix(in oklab, var(--notice-accent) 34%, var(--line-strong)) !important;
+  box-shadow: var(--elevation-2), inset 0 1px 0 var(--specular-top, transparent) !important;
+}
+
+.ds-toast-stack .kinora-glass-notice[data-glass-ready] > canvas {
+  opacity: .43;
+}
+
+.ds-toast-stack .kinora-glass-notice :is(.ds-toast-action-btn, button:not(.ds-toast-close-btn)) {
+  color: var(--text);
+  background: var(--state-hover);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+.ds-toast-stack .kinora-glass-notice :is(.ds-toast-action-btn, button:not(.ds-toast-close-btn)):hover {
+  background: var(--accent-soft);
+}
+
+@media (pointer: coarse) {
+  .ds-toast-stack .kinora-glass-notice button { min-width: 44px; min-height: 44px; }
+}

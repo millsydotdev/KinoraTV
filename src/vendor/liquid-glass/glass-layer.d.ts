@@ -10,6 +10,7 @@ export interface GlassLayerOptions {
   except?: string
   live?: boolean
   swell?: boolean
+  pull?: boolean
   optics?: {
     outlineColor?: string
     outlineAlpha?: number
@@ -26,6 +27,18 @@ export interface GlassLayerOptions {
     shadowFlush?: boolean
     tintColor?: string
     cursorLight?: boolean
+    bendMode?: 'radial'
+    borderColor?: string
+    borderAlpha?: number
+    borderWidth?: number
+    frostMix?: number
+    frostEdge?: number
+    refraction?: number
+    bendDepth?: number
+    bendCurve?: number
+    dispersion?: number
+    magnify?: number
+    light?: number
   }
 }
 

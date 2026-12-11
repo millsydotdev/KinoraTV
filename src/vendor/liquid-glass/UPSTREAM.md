@@ -46,3 +46,7 @@ resolution, audio or other factual media badge uses this widget.
 ## GlassButton for the Help Centre setup link
 
 The Help Centre link uses the complete GlassButton in tinted, no-pull, asChild mode. Its declared SDK dependencies are the registry's exact @ui-sdk/core and @ui-sdk/react 0.1.0-beta.13, both Apache-2.0 (license notices included in the published packages). The SDK is loaded only with the lazy GlassButton chunk; the actual Open setup link uses the asChild path and retains routing, role, URL and keyboard behavior. No app-wide SDK CSS is imported.
+
+## Notification surface
+
+The pinned [GlassToast source](https://github.com/bilalgursen/liquid-glass/blob/81a9f3aa223391c22fc56289734bfc2e73143d9c/src/components/liquid-glass/glass-toast.tsx) (Git blob `08155ee118536e5955a545e871211a4cd1502481`) supplies the radial frost settings. Kinora reuses the existing optical renderer with a notification-stack boundary, no page gather, no pointer tracking, and no additional queue. Only the newest toast may mount an optic. Text and controls are never sampled; normal notice, error, Undo, timeouts and docking remain with the existing provider.

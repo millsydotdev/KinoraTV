@@ -1,5 +1,6 @@
 import { getTopOverlay } from '../lib/overlayFocus'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { OpticalNotificationLayer } from './OpticalNotificationLayer'
 import { Icon, type IconName } from './Icon'
 import { APP_VERSION } from '../lib/native'
 import { useOptionalUIState } from '../state/uiState'
@@ -313,15 +314,18 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           {toasts.filter((t) => t.toastStyle === 'legacy').map((t) => (
             <div
               key={t.id}
-              className={`toast toast-${t.level} material-surface`}
+              className={`toast toast-${t.level} material-surface kinora-glass-notice kinora-notice-${t.level}`}
+              data-glass-host=""
               data-material-surface="notification"
               onMouseEnter={() => pauseToast(t.id)}
               onMouseLeave={() => resumeToast(t.id)}
               onFocus={() => pauseToast(t.id)}
               onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}
             >
-              <span>{t.message}</span>
-              {t.action && <button type="button" onClick={() => runAction(t.id)}>{t.action.label}</button>}
+              {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer />}
+              <NoticeIcon level={t.level} />
+              <span data-glass-skip className="kinora-notice-message">{t.message}</span>
+              {t.action && <button type="button" data-glass-skip onClick={() => runAction(t.id)}>{t.action.label}</button>}
             </div>
           ))}
         </div>
@@ -329,7 +333,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           {toasts.filter((t) => t.toastStyle !== 'legacy').map((t) => (
             <div
               key={t.id}
-              className={`ds-toast ds-toast-${t.level} material-surface`}
+              className={`ds-toast ds-toast-${t.level} material-surface kinora-glass-notice kinora-notice-${t.level}`}
+              data-glass-host=""
               data-material-surface="notification"
               role={t.level === 'error' ? 'alert' : undefined}
               aria-live={t.level === 'error' ? 'assertive' : undefined}
@@ -338,7 +343,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               onFocus={() => pauseToast(t.id)}
               onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}
             >
-              <div className="ds-toast-content">
+              {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer />}
+              <NoticeIcon level={t.level} />
+              <div className="ds-toast-content" data-glass-skip>
                 <strong className="ds-toast-title">{t.title}</strong>
                 <span className="ds-toast-msg">{t.message}</span>
               </div>
@@ -346,6 +353,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   className="ds-toast-action-btn"
+                  data-glass-skip
                   onClick={() => runAction(t.id)}
                 >
                   {t.action.label}
@@ -354,6 +362,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 className="ds-toast-close-btn"
+                data-glass-skip
                 aria-label="Dismiss toast"
                 onClick={() => dismissToast(t.id)}
               >
@@ -377,6 +386,14 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       />
     </NotificationContext.Provider>
   )
+}
+
+const noticeIcons: Record<NotificationLevel, IconName> = {
+  info: 'info', success: 'check', warning: 'alertCircle', error: 'alertCircle',
+}
+
+function NoticeIcon({ level }: { level: NotificationLevel }) {
+  return <span className="kinora-notice-icon" aria-hidden="true" data-glass-skip><Icon name={noticeIcons[level]} size={18} /></span>
 }
 
 const defaultNotificationContext: NotificationContextType = {
