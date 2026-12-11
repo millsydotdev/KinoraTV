@@ -66,6 +66,7 @@ fn main() {
             "dvr_start_recording",
             "dvr_stop_recording",
             "dvr_schedule_recording",
+            "dvr_bind_scheduled_sources",
             "dvr_cancel_recording",
             "dvr_delete_recording",
             "dvr_protect_recording",

@@ -1281,6 +1281,17 @@ export async function dvrGetStorageInfo(): Promise<StorageInfo | null> {
   }
 }
 
+export interface ScheduledSourceBinding {
+  recordingId: string
+  channelId: string
+  streamUrl: string
+}
+
+export async function dvrBindScheduledSources(bindings: ScheduledSourceBinding[]): Promise<void> {
+  if (!isTauri()) return
+  await invoke('dvr_bind_scheduled_sources', { bindings })
+}
+
 export interface ProgrammeCandidate {
   channelId: string
   channelName: string

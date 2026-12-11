@@ -11,11 +11,12 @@ import {
   connectStalker, loadStalkerCatalogue,
   removeGuide as forgetGuide, saveSources, loadXtreamVodDetails, loadXtreamEpg, updateRemoteChannels, updateRemoteSources, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, dvrScheduleRecording, dvrCancelRecording, dvrDeleteRecording, dvrProtectRecording,
-  dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules,
+  dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
   type XtreamCategory, type XtreamLiveStream, type XtreamUserInfo, type XtreamServerInfo, type XtreamCapabilities, type XtreamEpisode,
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
+import { scheduledSourceBindings } from './scheduledSources'
 import { createGuideRequestTracker } from './guideRequests'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
@@ -1840,6 +1841,11 @@ function useStoreValue(
   useEffect(() => {
     void refreshDvrState()
   }, [refreshDvrState])
+
+  useEffect(() => {
+    const bindings = scheduledSourceBindings(recordings, allChannelsById)
+    void dvrBindScheduledSources(bindings).catch(() => {})
+  }, [recordings, allChannelsById])
 
   const lastRuleEvalSigRef = useRef<string>('')
   useEffect(() => {

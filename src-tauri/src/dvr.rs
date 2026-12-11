@@ -118,6 +118,14 @@ pub struct SeriesRule {
     pub created_at: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledSourceBinding {
+    pub recording_id: String,
+    pub channel_id: String,
+    pub stream_url: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgrammeCandidate {
@@ -259,6 +267,7 @@ pub struct DvrEngine {
     active_captures: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// In-memory only stream URLs for scheduled recordings; never written to disk.
     scheduled_urls: Arc<Mutex<HashMap<String, String>>>,
+    rebound_scheduled_urls: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl DvrEngine {
@@ -327,6 +336,7 @@ impl DvrEngine {
             config: Arc::new(Mutex::new(config)),
             active_captures: Arc::new(Mutex::new(HashMap::new())),
             scheduled_urls: Arc::new(Mutex::new(HashMap::new())),
+            rebound_scheduled_urls: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -615,6 +625,10 @@ impl DvrEngine {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(recording_id);
+        self.rebound_scheduled_urls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(recording_id);
     }
 
     fn mark_recording_failed(&self, recording_id: &str, message: &str) {
@@ -888,6 +902,36 @@ impl DvrEngine {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(recording_id.to_owned(), stream_url);
+        }
+    }
+
+    /// Rebind real channels to restored or generated schedules without storing
+    /// stream addresses (which may embed provider credentials) on disk.
+    pub fn bind_scheduled_sources(&self, bindings: Vec<ScheduledSourceBinding>) {
+        let sources: Vec<_> = bindings
+            .into_iter()
+            .filter_map(|binding| {
+                let url = fetch::check_url(&binding.stream_url, &fetch::Policy::default()).ok()?;
+                Some((binding.recording_id, binding.channel_id, url.to_string()))
+            })
+            .collect();
+        let recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let scheduled: HashMap<_, _> = recordings
+            .iter()
+            .filter(|recording| recording.status == RecordingStatus::Scheduled)
+            .map(|recording| (recording.id.as_str(), recording.channel_id.as_str()))
+            .collect();
+        let mut urls = self
+            .rebound_scheduled_urls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        // Each call describes all current bindings. Removed or disabled channels
+        // lose their automatic address, while explicit variants stay separate.
+        urls.clear();
+        for (recording_id, channel_id, url) in sources {
+            if scheduled.get(recording_id.as_str()).copied() == Some(channel_id.as_str()) {
+                urls.insert(recording_id, url);
+            }
         }
     }
 
@@ -1519,7 +1563,14 @@ impl DvrEngine {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .get(&rec.id)
-                        .cloned();
+                        .cloned()
+                        .or_else(|| {
+                            self.rebound_scheduled_urls
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .get(&rec.id)
+                                .cloned()
+                        });
                     due_ids.push(rec.id.clone());
                     if let Some(validated_url) = maybe_url
                         .and_then(|raw| fetch::check_url(&raw, &fetch::Policy::default()).ok())
@@ -1617,6 +1668,10 @@ impl DvrEngine {
             }
             drop(recs);
             for id in due_ids {
+                self.rebound_scheduled_urls
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&id);
                 self.scheduled_urls
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -2794,6 +2849,67 @@ mod tests {
             assert_eq!(range_reply.status, 206);
             assert_eq!(range_reply.body.len(), 100);
         });
+    }
+
+    #[test]
+    fn rebind_restored_schedules_without_storing_urls_or_choosing_another_channel() {
+        let temp = TempDir::new("restore-schedule-source");
+        let start = now_secs() + 60;
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let scheduled = engine
+            .schedule_recording(
+                "exact-source".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                start,
+                start + 600,
+                Some(0),
+                Some(0),
+                None,
+            )
+            .unwrap();
+        drop(engine);
+        let restarted = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let binding = |channel: &str, url: &str| ScheduledSourceBinding {
+            recording_id: scheduled.id.clone(),
+            channel_id: channel.to_owned(),
+            stream_url: url.to_owned(),
+        };
+        restarted.bind_scheduled_sources(vec![binding(
+            "different-source",
+            "https://example.com/other.m3u8",
+        )]);
+        assert!(restarted.rebound_scheduled_urls.lock().unwrap().is_empty());
+        restarted.bind_scheduled_sources(vec![binding(
+            "exact-source",
+            "https://example.com/live.m3u8?key=fixture",
+        )]);
+        restarted.bind_scheduled_sources(Vec::new());
+        assert!(restarted.rebound_scheduled_urls.lock().unwrap().is_empty());
+        restarted.bind_scheduled_sources(vec![binding(
+            "exact-source",
+            "https://example.com/replaced.m3u8?key=fixture",
+        )]);
+        assert!(restarted
+            .rebound_scheduled_urls
+            .lock()
+            .unwrap()
+            .get(&scheduled.id)
+            .unwrap()
+            .contains("replaced.m3u8"));
+        let saved = fs::read_to_string(temp.path().join("dvr").join(RECORDINGS_FILE)).unwrap();
+        assert!(!saved.contains("key=fixture"));
+        restarted.tick(start).unwrap();
+        let recording = restarted
+            .get_recordings()
+            .into_iter()
+            .find(|rec| rec.id == scheduled.id)
+            .unwrap();
+        assert_eq!(recording.status, RecordingStatus::Recording);
+        assert!(recording.file_path.is_some());
     }
 
     #[test]

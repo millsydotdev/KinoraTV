@@ -1002,6 +1002,14 @@ mod desktop {
     }
 
     #[tauri::command]
+    fn dvr_bind_scheduled_sources(
+        bindings: Vec<dvr::ScheduledSourceBinding>,
+        dvr: tauri::State<'_, dvr::DvrEngine>,
+    ) {
+        dvr.bind_scheduled_sources(bindings);
+    }
+
+    #[tauri::command]
     fn dvr_cancel_recording(
         recording_id: String,
         dvr: tauri::State<'_, dvr::DvrEngine>,
@@ -2299,6 +2307,7 @@ end run"#;
                 dvr_start_recording,
                 dvr_stop_recording,
                 dvr_schedule_recording,
+                dvr_bind_scheduled_sources,
                 dvr_cancel_recording,
                 dvr_delete_recording,
                 dvr_protect_recording,
