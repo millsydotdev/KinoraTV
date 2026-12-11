@@ -436,6 +436,9 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const busy = s.status === 'importing'
   const refreshed = s.status === 'parsed' && s.op > 0 && !s.error
   const groups = channelGroups(s.channels).length
+  const isFile = s.origin === 'file'
+  const cancelled = s.error === 'Refresh cancelled'
+  const availability = !busy && !isFile && s.status === 'saved' ? unavailableReason(s) : null
 
   const handleRefreshPlaylist = async () => {
     const taskId = startTask(`Refreshing ${s.name}`, 'Downloading playlist…')
@@ -476,86 +479,111 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   }
 
   return (
-    <div className="source-detail">
-      <p><span className={`pill pill-${statusTone(s)}`}>{statusText(s)}</span></p>
-      {s.status === 'failed' && s.error && (
-        <p className="field-error" role="alert">{s.error}{s.lastSuccess ? ' The channels from the last successful import are still shown.' : ''}</p>
-      )}
-      {testingConn && (
-        <p className="pill pill-pending" style={{ display: 'inline-flex', gap: 6, alignItems: 'center', marginBottom: 12 }}>
-          <Icon name="refresh" size={14} className="spin" />
-          <span>Testing connection…</span>
+    <div className="playlist-detail">
+      <div className="playlist-detail-summary">
+        <span className="source-icon"><Icon name={isFile ? 'folder' : 'live'} /></span>
+        <div>
+          <p className="playlist-detail-type">{isFile ? 'M3U playlist file' : 'M3U playlist from an address'}</p>
+          <div className="playlist-detail-status" role="status" aria-atomic="true">
+            <span className={`pill pill-${cancelled ? 'pending' : statusTone(s)}`}>
+              {cancelled ? 'Refresh cancelled' : busy && !isFile ? 'Refreshing…' : statusText(s)}
+            </span>
+            {cancelled && s.lastSuccess && <span>The last imported channels are unchanged.</span>}
+            {availability && <span>{availability}</span>}
+          </div>
+        </div>
+      </div>
+
+      {s.status === 'failed' && s.error && !cancelled && (
+        <p className="playlist-detail-error field-error" role="alert">
+          {s.error}{s.lastSuccess ? ' The channels from the last successful import are still shown.' : ''}
         </p>
       )}
-      {connResult && <ConnectionStatusDisplay result={connResult} />}
-      <dl className="detail-facts">
-        <div><dt>Type</dt><dd>{s.origin === 'url' ? 'M3U playlist from an address' : 'M3U playlist file'}</dd></div>
-        <div><dt>{s.origin === 'url' ? 'Address' : 'File'}</dt><dd className="source-url-full">{s.label}</dd></div>
-        <div><dt>Added</dt><dd>{relative(s.addedAt, now)}</dd></div>
-        <div><dt>Last import</dt><dd>{s.lastSuccess ? relative(s.lastSuccess, now) : 'Never'}</dd></div>
-        <div><dt>Channels</dt><dd className="tnum">{s.channels.length} in {groups} {groups === 1 ? 'group' : 'groups'}</dd></div>
-        <div><dt>Skipped</dt><dd className="tnum">{s.skipped} malformed, {s.duplicates} exact repeats</dd></div>
-        <div><dt>Playback</dt><dd>Not tested. Kinora has read the channel list; it has not tried to play any stream.</dd></div>
-        <div><dt>Saved</dt><dd>On this device, without stream addresses</dd></div>
-      </dl>
-      {unavailableReason(s) && s.status !== 'importing' && <p className="faint">{unavailableReason(s)}</p>}
-      <div className="playlist-detail-actions" role="group" aria-label="Playlist actions">
-        {s.origin === 'url' ? (
-          <>
-            <button
-              ref={refreshButton}
-              type="button"
-              className="btn btn-secondary btn-small playlist-action-main"
-              aria-busy={busy || undefined}
-              aria-disabled={busy || undefined}
-              onClick={() => { if (!busy) void handleRefreshPlaylist() }}
-            >
-              <Icon name={refreshed ? 'check' : 'refresh'} size={16} className={busy ? 'spin' : undefined} />
-              <span>{busy ? 'Refreshing…' : 'Refresh now'}</span>
-            </button>
-            {busy && (
+
+      <section className="playlist-detail-section">
+        <h3>Source information</h3>
+        <dl className="playlist-detail-facts">
+          <div><dt>{isFile ? 'File' : 'Address'}</dt><dd>{s.label}</dd></div>
+          <div><dt>Added</dt><dd>{relative(s.addedAt, now)}</dd></div>
+          <div><dt>Last import</dt><dd>{s.lastSuccess ? relative(s.lastSuccess, now) : 'Never'}</dd></div>
+        </dl>
+      </section>
+
+      <section className="playlist-detail-section">
+        <h3>Import and playback</h3>
+        <dl className="playlist-detail-facts">
+          <div><dt>Channels</dt><dd className="tnum">{s.channels.length} in {groups} {groups === 1 ? 'group' : 'groups'}</dd></div>
+          <div><dt>Skipped</dt><dd className="tnum">{s.skipped} malformed, {s.duplicates} exact repeats</dd></div>
+        </dl>
+        <p className="playlist-detail-note"><strong>Playback not tested.</strong>{s.lastSuccess ? ' Kinora has read the channel list; it has not tried to play any stream.' : ' No successful playlist import yet.'}</p>
+        <p className="playlist-detail-note">Saved on this device, without stream addresses.</p>
+        {s.warnings.length > 0 && (
+          <details className="playlist-detail-notes">
+            <summary>Import notes ({s.warnings.length})</summary>
+            <ul className="check-list">{s.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+          </details>
+        )}
+      </section>
+
+      <div className="playlist-detail-bottom">
+        {isFile && <p className="playlist-detail-note">A file cannot be refreshed on its own: choose it again to read its current contents.</p>}
+        {!isFile && (
+          <div className="playlist-detail-connection" role="status" aria-atomic="true">
+            {testingConn && <p className="pill pill-pending"><Icon name="refresh" size={14} className="spin" />Testing connection…</p>}
+            {connResult && <ConnectionStatusDisplay result={connResult} />}
+          </div>
+        )}
+        <div className="playlist-detail-actions" role="group" aria-label="Playlist actions">
+          {s.origin === 'url' ? (
+            <>
+              <button
+                ref={refreshButton}
+                type="button"
+                className="btn btn-secondary btn-small playlist-action-main"
+                aria-busy={busy || undefined}
+                aria-disabled={busy || undefined}
+                onClick={() => { if (!busy) void handleRefreshPlaylist() }}
+              >
+                <Icon name={refreshed ? 'check' : 'refresh'} size={16} className={busy ? 'spin' : undefined} />
+                <span>{busy ? 'Refreshing…' : 'Refresh now'}</span>
+              </button>
+              {busy && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() => {
+                    store.cancelRefreshPlaylist(s.id)
+                    refreshButton.current?.focus()
+                    toast(`Cancelled refresh for ${s.name}`)
+                  }}
+                >
+                  <Icon name="close" size={16} />Cancel
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-secondary btn-small"
-                onClick={() => {
-                  store.cancelRefreshPlaylist(s.id)
-                  refreshButton.current?.focus()
-                  toast(`Cancelled refresh for ${s.name}`)
-                }}
+                onClick={() => void handleTestConnection()}
+                disabled={testingConn || busy}
               >
-                <Icon name="close" size={16} />Cancel
+                <Icon name="activity" size={16} />{testingConn ? 'Testing…' : 'Test Connection'}
               </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-small"
-              onClick={() => void handleTestConnection()}
-              disabled={testingConn || busy}
-            >
-              <Icon name="activity" size={16} />{testingConn ? 'Testing…' : 'Test Connection'}
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" className="btn btn-secondary btn-small playlist-action-main" onClick={() => fileInput.current?.click()} disabled={busy}>
-              <Icon name="refresh" size={16} />{busy ? 'Importing…' : 'Choose the file again'}
-            </button>
-            <input ref={fileInput} type="file" accept={PLAYLIST_ACCEPT} hidden onChange={(e) => {
-              const file = e.target.files?.[0]
-              e.target.value = ''
-              if (file) void store.reimportPlaylist(s.id, file)
-            }} />
-          </>
-        )}
-        <button type="button" className="btn btn-secondary btn-small playlist-action-remove" onClick={onRemove} disabled={busy}><Icon name="trash" size={16} />Remove</button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn btn-secondary btn-small playlist-action-main" onClick={() => fileInput.current?.click()} disabled={busy}>
+                <Icon name="refresh" size={16} />{busy ? 'Importing…' : 'Choose the file again'}
+              </button>
+              <input ref={fileInput} type="file" accept={PLAYLIST_ACCEPT} hidden onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (file) void store.reimportPlaylist(s.id, file)
+              }} />
+            </>
+          )}
+          <button type="button" className="btn btn-secondary btn-small playlist-action-remove" onClick={onRemove} disabled={busy}><Icon name="trash" size={16} />Remove</button>
+        </div>
       </div>
-      {s.origin === 'file' && <p className="faint">A file cannot be refreshed on its own: choose it again to read its current contents.</p>}
-      {s.warnings.length > 0 && (
-        <section>
-          <h3 className="label">Import notes</h3>
-          <ul className="check-list">{s.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
-        </section>
-      )}
     </div>
   )
 }

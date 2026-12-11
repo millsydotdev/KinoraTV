@@ -38,10 +38,10 @@ describe('imported playlist sources in the UI', () => {
     const html = render(<PlaylistDetail source={source} onRemove={() => {}} />)
     const t = text(html)
     expect(t).toContain('https://playlists.example/…')
-    expect(t).toContain('Not tested. Kinora has read the channel list; it has not tried to play any stream.')
+    expect(t).toContain('Playback not tested. Kinora has read the channel list; it has not tried to play any stream.')
     expect(t).toContain('1 malformed, 0 exact repeats')
     expect(t).toContain('Line 9: entry has no stream address.')
-    expect(t).toContain('On this device, without stream addresses')
+    expect(t).toContain('Saved on this device, without stream addresses')
     expect(t).not.toMatch(/\b(working|playable|healthy|available|live)\b/i)
     for (const s of SECRETS) expect(html).not.toContain(s)
   })
@@ -53,6 +53,16 @@ describe('imported playlist sources in the UI', () => {
     expect(t).toContain('Refresh now')
     expect(t).toContain('playlists.example did not send the playlist in time. The channels from the last successful import are still shown.')
     expect(t).not.toContain('Parsed')
+  })
+
+  it('distinguishes cancellation from import failure, including before the first successful import', () => {
+    const cancelled = { ...source, error: 'Refresh cancelled' }
+    const withChannels = text(render(<PlaylistDetail source={cancelled} onRemove={() => {}} />))
+    expect(withChannels).toContain('Refresh cancelled The last imported channels are unchanged.')
+    const withoutChannels = text(render(<PlaylistDetail source={{ ...cancelled, status: 'failed', lastSuccess: null, channels: [] }} onRemove={() => {}} />))
+    expect(withoutChannels).toContain('Refresh cancelled')
+    expect(withoutChannels).toContain('No successful playlist import yet.')
+    expect(withoutChannels).not.toContain('Import failed')
   })
 
   it('offers re-import, not refresh, for a local file', () => {

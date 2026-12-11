@@ -93,6 +93,49 @@
 .source-url-full { word-break: break-all; }
 
 .source-detail { display: grid; gap: 22px; padding-bottom: 32px; }
+.sheet:has(.playlist-detail) .dialog-head h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+.sheet:has(.playlist-detail) .dialog-head .icon-btn { flex: none; }
+.sheet:has(.playlist-detail) .dialog-body { max-block-size: none; }
+.playlist-detail {
+  display: grid;
+  gap: 20px;
+  padding-block: 4px 24px;
+}
+.playlist-detail-summary { display: flex; align-items: flex-start; gap: 12px; }
+.playlist-detail-summary > div { min-inline-size: 0; }
+.playlist-detail-type { font-size: 0.875rem; font-weight: 600; color: var(--text); margin-block-end: 6px; }
+.playlist-detail-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 0.8125rem; color: var(--text-2); }
+.playlist-detail-status .pill,
+.playlist-detail-connection .pill { white-space: normal; }
+.playlist-detail-error {
+  background: var(--bad-bg);
+  border-inline-start: 2px solid var(--bad);
+  border-radius: var(--r-s);
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+}
+.playlist-detail-section,
+.playlist-detail-bottom { border-block-start: 1px solid var(--line); padding-block-start: 14px; }
+.playlist-detail-section h3 { font-size: 0.9375rem; font-weight: 700; margin-block-end: 10px; }
+.playlist-detail-facts { display: grid; gap: 7px; margin: 0; }
+.playlist-detail-facts > div {
+  display: grid;
+  grid-template-columns: minmax(5rem, 26%) minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 0.875rem;
+}
+.playlist-detail-facts dt { color: var(--text-2); }
+.playlist-detail-facts dd { margin: 0; overflow-wrap: anywhere; }
+.playlist-detail-note { color: var(--text-2); font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.playlist-detail-note strong { color: var(--text); }
+.playlist-detail-facts + .playlist-detail-note { margin-block-start: 11px; }
+.playlist-detail-note + .playlist-detail-note { margin-block-start: 5px; }
+.playlist-detail-notes { margin-block-start: 6px; font-size: 0.8125rem; color: var(--text-2); }
+.playlist-detail-notes summary { cursor: pointer; inline-size: fit-content; padding-block: 8px; }
+.playlist-detail-notes .check-list { margin-block-start: 4px; overflow-wrap: anywhere; }
+.playlist-detail-bottom { display: grid; gap: 10px; }
+.playlist-detail-connection:empty { display: none; }
+.playlist-detail-connection .field-error { overflow-wrap: anywhere; }
 .playlist-detail-actions {
   display: flex;
   flex-wrap: wrap;
