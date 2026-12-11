@@ -186,6 +186,8 @@ export function WhatsNewModal({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
   const [seenVersions, setSeenVersions] = useState(() => new Set(readSeenState(profileId).versions))
   const [seenFeatures, setSeenFeatures] = useState(() => new Set(readSeenState(profileId).features))
+  const modalRef = useRef<HTMLDialogElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const activeRelease = useMemo(
     () => releases.find((r) => r.version === selectedVersion) ?? initialRelease,
@@ -222,17 +224,49 @@ export function WhatsNewModal({
   }
 
   useEffect(() => {
+    const modal = modalRef.current
+    if (!open || !modal) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (!modal.open) modal.showModal()
+    closeButton.current?.focus()
+    return () => {
+      if (modal.open) modal.close()
+      // Native restoration can be skipped if React removed the dialog first.
+      if (opener?.isConnected && (document.activeElement === document.body || modal.contains(document.activeElement))) {
+        opener.focus()
+      }
+    }
+  }, [open])
+
+  useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
+      const modal = modalRef.current
+      if (!modal?.open || (document.activeElement?.closest('dialog[open]') && !modal.contains(document.activeElement))) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        close()
+        onClose()
+        return
+      }
+      if (e.key !== 'Tab') return
+
+      const controls = Array.from(modal.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden')
+      const first = controls[0]
+      const last = controls.at(-1)
+      if (!first || !last) return
+      const active = document.activeElement
+      if (!modal.contains(active) || active === modal || (e.shiftKey ? active === first : active === last)) {
+        e.preventDefault()
+        const next = e.shiftKey ? last : first
+        next.focus()
       }
     }
-      window.addEventListener('keydown', onKeyDown, true)
-      return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, onClose, profileId])
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
 
   const categories = useMemo(
     () => getReleaseCategories(activeRelease, showTechnical),
@@ -271,9 +305,10 @@ export function WhatsNewModal({
   if (!open) return null
 
   const dialogNode = (
-    <div
+    <dialog
+      ref={modalRef}
       className="whats-new-backdrop"
-      role="dialog"
+      data-preserve-route-focus
       aria-modal="true"
       aria-labelledby="whats-new-title"
       onClick={close}
@@ -287,6 +322,7 @@ export function WhatsNewModal({
           <button
             type="button"
             className="whats-new-close-btn"
+            ref={closeButton}
             onClick={close}
             aria-label="Close release notes"
           >
@@ -428,7 +464,7 @@ export function WhatsNewModal({
           </div>
         </footer>
       </div>
-    </div>
+    </dialog>
   )
 
   return typeof document !== 'undefined' ? createPortal(dialogNode, document.body) : dialogNode

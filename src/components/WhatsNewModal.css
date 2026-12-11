@@ -1,6 +1,14 @@
 .whats-new-backdrop {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  color: inherit;
   background: rgb(var(--scrim, 0 0 0) / 0.72);
   backdrop-filter: blur(var(--glass-blur-scrim));
   display: flex;
@@ -9,6 +17,9 @@
   z-index: var(--z-modal, 200);
   padding: 1.5rem;
 }
+
+.whats-new-backdrop:not([open]) { display: none; }
+.whats-new-backdrop::backdrop { background: transparent; }
 
 .whats-new-modal {
   width: 100%;

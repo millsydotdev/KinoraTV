@@ -401,6 +401,13 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'default')).toMatchObject({ open: false, canRecordInstalledVersion: true })
   })
 
+  it('opens release notes in a native modal and focuses its close button', async () => {
+    await mount(<WhatsNewModal open onClose={() => {}} />)
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.whats-new-backdrop')
+    expect(dialog?.open).toBe(true)
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close release notes')
+  })
+
   it('defers the installed release when the user chooses Remind me later', async () => {
     expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default').open).toBe(true)
     const onClose = vi.fn()
