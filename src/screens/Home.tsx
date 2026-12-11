@@ -25,6 +25,7 @@ import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { isLogoArtwork } from '../components/ResourceCard'
 import type { MediaResource } from '../data/personalLibrary'
 import { HomeCustomizeModal } from '../components/HomeCustomizeModal'
+import { HomeSampleStatus } from '../components/HomeSampleStatus'
 import { GenreCard } from '../components/GenreCard'
 import { DEFAULT_HOME_SECTIONS } from '../state/userPreferences'
 import {
@@ -247,7 +248,7 @@ function HomeHero({
             <span className="sr-only">{currentSlide?.kind === 'live' ? 'Toggle Favourite' : 'Add to Library'}</span>
           </button>
         </div>
-        {store.demoTitles && <small className="home-demo-status">Sample titles and schedules</small>}
+        {store.demoTitles && <HomeSampleStatus />}
       </div>
 
       {/* Carousel arrow buttons and dots */}

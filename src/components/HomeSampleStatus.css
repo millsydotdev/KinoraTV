@@ -1,0 +1,54 @@
+.home-sample-status {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  max-inline-size: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--cinema-line, var(--line-strong));
+  border-radius: 999px;
+  background: var(--cinema-surface, var(--surface-1));
+}
+
+.home-sample-label {
+  position: relative;
+  z-index: 1;
+  color: var(--cinema-text, var(--text));
+}
+
+.home-sample-status > .home-sample-optic {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cinema-surface-2, var(--surface-2));
+}
+
+.home-sample-optic:not([data-glass-ready]) {
+  opacity: 0;
+}
+
+.home-sample-optic > canvas {
+  position: absolute;
+  width: 0;
+  height: 0;
+  max-width: none;
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .home-sample-status {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .home-sample-label {
+    color: CanvasText;
+  }
+
+  .home-sample-optic {
+    display: none;
+  }
+}

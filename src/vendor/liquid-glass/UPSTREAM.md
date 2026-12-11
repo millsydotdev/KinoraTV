@@ -22,3 +22,18 @@ Copy the four optical source files and the LICENSE directly from the pinned comm
 Remove the emitted _jsx(GlassStyles, {}), child from GlassLayer. The kit injects an inline style element by default; Kinora's packaged policy only accepts external styles. For glass-layer.css, copy the GLASS_CSS template, substitute the literal TEMPO_CSS from engine.js, trim leading/trailing whitespace, and append a newline. The stylesheet is bundled normally; no CSP or build hooks are changed. glass-layer.d.ts is the local declaration for the props this app uses.
 
 The adapters enable non-live layers only for full-optical, mouse/keyboard desktop-style use. Search background capture is limited to the header search container; it does not capture films, artwork, or the app-wide DOM. Native search, list, form submission, modal and focus logic stay in Kinora. Unsupported rendering, GPU context loss, touch, TV, reduced motion/transparency and non-full modes retain native/CSS surfaces. The Now Playing metadata uses the complete GlassCard in documented tinted mode (no backdrop capture); the official card registry item has no extra dependencies and also matches the pinned source.
+
+## GlassBadge optic for the Home sample status
+
+The upstream [badge registry item](https://liquidglass.onemorethink.dev/r/badge.json) matches
+`glass-badge.tsx` at the same pin (Git blob `ec26e2d10f03c79d49b631d08d42593e207c7b84`).
+Its baked lens/bevel/shadow, quarter-resolution backdrop sampling, tint, refraction, dispersion,
+and renderer/observer lifecycle are retained in `glass-badge.js`. The JavaScript is transpiled
+as above from this pinned input. This is the badge **optic**, not the original moving marquee widget.
+
+The adaptation removes the text painter, animation/hover loop, body reflection and CSS injection.
+The view never requests another frame for motion, and captures only its positioned status wrapper;
+it skips the accessible text and the canvas host. The app keeps its DOM label and local CSS backing
+under the optic. One Home sample-mode status may mount this optic; forced colors, reduced effects,
+touch/compact, TV and non-full optical modes keep the static CSS/DOM status. No authority,
+resolution, audio or other factual media badge uses this widget.
