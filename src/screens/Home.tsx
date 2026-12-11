@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
@@ -293,6 +293,7 @@ interface HomeSideHubProps {
   storageText: string
   collapsed?: boolean
   onToggleCollapse?: () => void
+  panelRef?: Ref<HTMLElement>
 }
 
 function HomeSideHub({
@@ -305,6 +306,7 @@ function HomeSideHub({
   storageText,
   collapsed = false,
   onToggleCollapse,
+  panelRef,
 }: HomeSideHubProps) {
   const store = useStore()
   const navigate = useNavigate()
@@ -327,7 +329,12 @@ function HomeSideHub({
 
   return (
     <aside
+      ref={panelRef}
       id="home-side-hub"
+      role="dialog"
+      aria-modal={!collapsed}
+      tabIndex={-1}
+      data-preserve-route-focus
       className={`home-side-hub${collapsed ? ' is-collapsed' : ''}`}
       aria-hidden={collapsed}
       aria-label="Live TV and Library"
@@ -1202,6 +1209,7 @@ export function Home() {
   const [hubOpen, setHubOpen] = useState(false)
   const hubCollapsed = !hubOpen
   const hubToggleRef = useRef<HTMLButtonElement>(null)
+  const homeHubRef = useRef<HTMLElement>(null)
   const toggleHub = () => setHubOpen((o) => !o)
   const closeHub = () => {
     setHubOpen(false)
@@ -1210,16 +1218,50 @@ export function Home() {
 
   useEffect(() => {
     if (!hubOpen) return
-    document.querySelector<HTMLButtonElement>('.home-side-hub-collapse-btn')?.focus()
+    let entry = 0
+    let attempts = 0
+    const focusDrawer = () => {
+      const hub = homeHubRef.current
+      if (!hub || hub.contains(document.activeElement)) return
+      const close = hub.querySelector<HTMLButtonElement>('.home-side-hub-collapse-btn')
+      close?.focus()
+      // The opening transition can leave the drawer temporarily non-focusable.
+      if (!hub.contains(document.activeElement) && ++attempts < 24) {
+        entry = window.requestAnimationFrame(focusDrawer)
+      }
+    }
+    entry = window.requestAnimationFrame(focusDrawer)
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
         e.stopPropagation()
         setHubOpen(false)
         hubToggleRef.current?.focus()
+        return
+      }
+      const hub = homeHubRef.current
+      if (e.key !== 'Tab' || !hub) return
+
+      const controls = Array.from(hub.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden')
+      const first = controls[0]
+      const last = controls.at(-1)
+      const active = document.activeElement
+      if (!first || !last) {
+        e.preventDefault()
+        hub.focus()
+      } else if (!hub.contains(active) || active === hub || (e.shiftKey ? active === first : active === last)) {
+        e.preventDefault()
+        const next = e.shiftKey ? last : first
+        next.focus()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.cancelAnimationFrame(entry)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
   }, [hubOpen])
 
   return (
@@ -1243,7 +1285,7 @@ export function Home() {
         }
       />
       <div className="home-layout-container">
-        <div className="home-main-flow">
+        <div className="home-main-flow" inert={hubOpen}>
           <HomeHero
             slides={feed.featuredSlides}
             previewChannel={previewChannel}
@@ -1292,6 +1334,7 @@ export function Home() {
         )}
 
         <HomeSideHub
+          panelRef={homeHubRef}
           channels={channels}
           now={now}
           previewChannel={previewChannel}

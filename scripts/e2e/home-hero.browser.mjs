@@ -60,6 +60,21 @@ try {
         mkdirSync(evidence, { recursive: true })
         await page.screenshot({ path: path.join(evidence, `home-hero-${theme}-${width}.png`), animations: 'disabled' })
       }
+      // KQA-008: the modal Home drawer must keep real keyboard focus inside.
+      const openHub = page.getByRole('button', { name: 'Open Live & Library panel' })
+      await openHub.focus()
+      await page.keyboard.press('Enter')
+      const hub = page.getByRole('dialog', { name: 'Live TV and Library' })
+      await hub.getByRole('button', { name: 'Close panel' }).waitFor()
+      await page.waitForFunction(() => document.activeElement?.classList.contains('home-side-hub-collapse-btn'))
+      for (const key of ['Tab', 'Shift+Tab']) {
+        for (let step = 0; step < 20; step += 1) {
+          await page.keyboard.press(key)
+          assert.equal(await hub.evaluate((panel) => panel.contains(document.activeElement)), true)
+        }
+      }
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => document.activeElement?.classList.contains('header-hub-toggle-btn'))
       await page.close()
       console.log(`PASS: ${width}x${height} ${theme} Home hero, badge, overflow and keyboard focus`)
     }
