@@ -55,6 +55,11 @@
   overflow-wrap: anywhere;
 }
 
+.local-music-source {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .local-music-browse button[aria-pressed='true'] {
   border-color: currentColor;
   font-weight: 700;
