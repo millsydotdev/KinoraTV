@@ -222,6 +222,11 @@
   justify-self: end;
 }
 
+.audio-player-timer-control,
+.audio-player-queue-control {
+  position: relative;
+}
+
 .audio-player-btn-secondary {
   width: 36px;
   height: 36px;
@@ -491,40 +496,83 @@
 
 @media (max-width: 640px) {
   .audio-player-container {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'identity expand stop'
+      'transport timer queue';
     padding: 8px 10px;
     gap: 8px;
   }
   .audio-player-info {
-    grid-column: 1;
-    grid-row: 1;
+    grid-area: identity;
+    min-height: 44px;
+    gap: 8px;
   }
+  .audio-player-avatar {
+    width: 36px;
+    height: 36px;
+  }
+  .audio-player-text {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 6px;
+    row-gap: 0;
+    min-width: 0;
+  }
+  .audio-player-title-row {
+    display: contents;
+  }
+  .audio-player-name {
+    grid-area: 1 / 1 / 2 / -1;
+    max-width: none;
+  }
+  .audio-player-provider {
+    grid-area: 2 / 1;
+  }
+  .audio-player-live-badge {
+    grid-area: 2 / 2;
+  }
+
+  .audio-player-center,
   .audio-player-side {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .audio-player-center {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    width: 100%;
+    display: contents;
   }
   .audio-player-controls {
+    grid-area: transport;
     flex-wrap: wrap;
     justify-content: center;
     gap: 4px;
   }
-  .audio-player-side {
-    margin-left: auto;
-    gap: 4px;
+  .audio-player-timer-control {
+    grid-area: timer;
+    align-self: start;
+  }
+  .audio-player-queue-control {
+    grid-area: queue;
+    align-self: start;
+  }
+  .audio-player-btn-secondary,
+  .audio-player-btn-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .audio-player-expand {
+    grid-area: expand;
+  }
+  .audio-player-btn-close {
+    grid-area: stop;
+  }
+  .audio-player-seek-row {
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
   .audio-player-status-row {
     padding: 0 10px calc(8px + var(--safe-bottom, 0px));
   }
   .audio-player-error {
     width: 100%;
-  }
-  .audio-player-name {
-    max-width: 140px;
   }
 }
 

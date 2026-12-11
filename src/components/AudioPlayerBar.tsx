@@ -1188,7 +1188,7 @@ export function AudioPlayerBar({
           {/* Volume, Sleep Timer, Queue & Close */}
           <div className="audio-player-side">
             {/* Sleep Timer */}
-            <div style={{ position: 'relative' }}>
+            <div className="audio-player-timer-control">
               <button
                 type="button"
                 className={`audio-player-btn audio-player-btn-secondary ${sleepTimerRemaining ? 'is-active' : ''}`}
@@ -1237,7 +1237,7 @@ export function AudioPlayerBar({
             </div>
 
             {/* Queue Drawer Button */}
-            <div style={{ position: 'relative' }} onKeyDown={handleQueueEscape}>
+            <div className="audio-player-queue-control" onKeyDown={handleQueueEscape}>
               <button
                 type="button"
                 className={`audio-player-btn audio-player-btn-secondary ${queueOpen ? 'is-active' : ''}`}
@@ -1321,7 +1321,7 @@ export function AudioPlayerBar({
             </div>
             <button
               type="button"
-              className="audio-player-btn audio-player-btn-secondary"
+              className="audio-player-btn audio-player-btn-secondary audio-player-expand"
               onClick={() => setNowPlayingExpanded(true)}
               aria-label="Expand Now Playing visualizer"
               title="Expand visualizer"
