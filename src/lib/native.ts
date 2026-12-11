@@ -3025,6 +3025,7 @@ export interface LocalMusicTrack {
   album: string | null
   trackNumber: number | null
   durationSecs: number
+  format?: 'wav' | 'flac'
   streamUrl: string
 }
 
@@ -3189,7 +3190,7 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
           artist: isText(track.artist, 200) ? track.artist : null,
           album: isText(track.album, 200) ? track.album : null,
           trackNumber: isCount(track.trackNumber, 999) && track.trackNumber > 0 ? track.trackNumber : null,
-          durationSecs: track.durationSecs, streamUrl: `${origin}/local/${track.id}/stream`,
+          durationSecs: track.durationSecs, format: track.format === 'flac' ? 'flac' : 'wav', streamUrl: `${origin}/local/${track.id}/stream`,
         }]
       })
     return {

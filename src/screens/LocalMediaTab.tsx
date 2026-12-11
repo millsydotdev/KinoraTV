@@ -322,7 +322,7 @@ export function LocalMediaTab() {
             <Icon name="folder" size={36} />
             <h3>No Local Folders Connected</h3>
             <p>
-              Connect folders containing your personal movies, TV series or WAV music to play them directly
+              Connect folders containing your personal movies, TV series or PCM WAV and FLAC music to play them directly
               within Kinora with automatic technical badges, resolution detection, and local artwork.
             </p>
             <button
@@ -353,7 +353,7 @@ export function LocalMediaTab() {
                     {lib.folders[0] || 'No path configured'}
                   </code>
                   {lib.mediaType === 'music' && (
-                    <p className="muted">{musicCounts.get(lib.id) ?? 0} WAV tracks indexed. Rescan after adding new files.</p>
+                    <p className="muted">{musicCounts.get(lib.id) ?? 0} music tracks indexed. Rescan after adding new files.</p>
                   )}
                   {lib.mediaType === 'music' && lastScanResult?.libraryId === lib.id && lastScanResult.errors.length > 0 &&
                     <p role="alert">Music scan incomplete. Previously indexed tracks were kept.</p>}
@@ -642,7 +642,7 @@ export function LocalMediaTab() {
             {pickerPending && <p role="status">Waiting for the folder picker. You can still type a path.</p>}
             {pickerNotice && <p role="alert">{pickerNotice}</p>}
             <span className="input-hint">
-              Choose a folder containing your {addType === 'movies' ? 'films' : addType === 'tv' ? 'TV episodes' : 'PCM WAV music'}, or enter its path. Kinora checks that it is available before adding it.
+              Choose a folder containing your {addType === 'movies' ? 'films' : addType === 'tv' ? 'TV episodes' : 'PCM WAV or FLAC music'}, or enter its path. Kinora checks that it is available before adding it.
             </span>
           </div>
         </form>

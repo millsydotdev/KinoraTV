@@ -144,6 +144,12 @@ pub struct LocalMusicTrack {
     pub track_number: Option<u32>,
     pub file_size_bytes: u64,
     pub duration_secs: u64,
+    #[serde(default = "legacy_music_format")]
+    pub format: String,
+}
+
+fn legacy_music_format() -> String {
+    "wav".into()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -517,6 +523,7 @@ impl LocalMediaEngine {
                             track_number: track.track_number,
                             file_size_bytes: track.bytes,
                             duration_secs: track.duration_secs,
+                            format: track.format.into(),
                         })
                     }));
                 }
@@ -1242,6 +1249,7 @@ impl LocalMediaEngine {
                 .to_lowercase();
             let mime = match ext_str.as_str() {
                 "wav" => "audio/wav",
+                "flac" if media_id.starts_with("la_") => "audio/flac",
                 "mkv" => "video/x-matroska",
                 "webm" => "video/webm",
                 "mov" => "video/quicktime",
@@ -1894,7 +1902,7 @@ fn valid_volume_label(label: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[tokio::test]
-    async fn music_catalogue_indexes_persists_and_serves_validated_wav() {
+    async fn music_catalogue_persists_and_serves_validated_wav_and_flac() {
         use std::time::{SystemTime, UNIX_EPOCH};
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1921,6 +1929,9 @@ mod tests {
         wave.resize(16044, 0);
         fs::write(album.join("01 - Fixture.wav"), &wave).unwrap();
         fs::write(album.join("Fake.wav"), b"not sound").unwrap();
+        let flac = local_audio::flac_header(&[0; 8]);
+        fs::write(album.join("02 - Lossless.FLAC"), &flac).unwrap();
+        fs::write(album.join("Fake.flac"), &wave).unwrap();
         let engine = LocalMediaEngine::new(Some(app_data.clone()));
         engine
             .save_library(LocalLibrary {
@@ -1934,7 +1945,7 @@ mod tests {
             })
             .unwrap();
         let result = engine.scan_library("music_fixture").unwrap();
-        assert_eq!(result.items_indexed, 1);
+        assert_eq!(result.items_indexed, 2);
         let legacy =
             fs::read_to_string(app_data.join("sources").join("local_libraries.json")).unwrap();
         assert_eq!(legacy.trim(), "[]");
@@ -1942,10 +1953,28 @@ mod tests {
         assert_eq!(saved.get_libraries()[0].media_type, LocalMediaType::Music);
         let cat = saved.get_catalogue();
         assert!(cat.movies.is_empty() && cat.series.is_empty());
-        assert_eq!(cat.music[0].title, "Fixture");
-        assert_eq!(cat.music[0].artist.as_deref(), Some("Artist"));
-        assert_eq!(cat.total_media_bytes, 16044);
-        let path = format!("/local/{}/stream", cat.music[0].id);
+        let wave_entry = cat
+            .music
+            .iter()
+            .find(|track| track.format == "wav")
+            .unwrap();
+        assert_eq!(wave_entry.title, "Fixture");
+        assert_eq!(wave_entry.artist.as_deref(), Some("Artist"));
+        assert_eq!(cat.total_media_bytes, 16044 + flac.len() as u64);
+        let path = format!("/local/{}/stream", wave_entry.id);
+        let flac_entry = cat
+            .music
+            .iter()
+            .find(|track| track.format == "flac")
+            .unwrap();
+        assert_eq!(flac_entry.title, "Lossless");
+        let flac_url = format!("/local/{}/stream", flac_entry.id);
+        let response = saved.serve("GET", &flac_url, None, &["bytes=0-43"]).await;
+        assert_eq!(response.status, 206);
+        assert_eq!(response.body, flac[..44]);
+        assert!(response
+            .headers
+            .contains(&("content-type", "audio/flac".into())));
         let response = saved.serve("GET", &path, None, &["bytes=0-43"]).await;
         assert_eq!(response.status, 206);
         assert_eq!(response.body, wave[..44]);
@@ -1958,7 +1987,7 @@ mod tests {
             .unwrap()
             .errors
             .is_empty());
-        assert_eq!(saved.get_catalogue().music.len(), 1);
+        assert_eq!(saved.get_catalogue().music.len(), 2);
         saved.delete_library("music_fixture").unwrap();
         assert_eq!(saved.get_catalogue().total_media_bytes, 0);
         assert_eq!(saved.serve("GET", &path, None, &[]).await.status, 404);

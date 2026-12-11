@@ -280,7 +280,7 @@ export function Search() {
             fallbackIcon={kind === 'music' ? 'music' : 'book'} />,
           title: track.name,
           sub: track.provider,
-          badge: <span className="res-provenance-pill">{localFile ? 'Local WAV' : savedResource ? 'Saved Audio' : kind === 'music' ? 'Queued Music' : 'Queued Audiobook'}</span>,
+          badge: <span className="res-provenance-pill">{localFile ? (localFile.format === 'flac' ? 'Local FLAC' : 'Local WAV') : savedResource ? 'Saved Audio' : kind === 'music' ? 'Queued Music' : 'Queued Audiobook'}</span>,
         }
       })
     groups.audio = findAudio('music')

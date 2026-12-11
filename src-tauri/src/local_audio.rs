@@ -1,4 +1,4 @@
-//! Bounded discovery for PCM WAV music in explicitly selected folders.
+//! Bounded discovery for PCM WAV and FLAC music in explicitly selected folders.
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -7,6 +7,10 @@ const MAX_DEPTH: usize = 8;
 const MAX_ENTRIES: usize = 25_000;
 const MAX_TRACKS: usize = 10_000;
 const MAX_HEADER_BYTES: u64 = 256 * 1024;
+const MAX_FLAC_HEADER_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_FLAC_COMMENT_BYTES: u64 = 64 * 1024;
+const MAX_FLAC_BLOCKS: usize = 64;
+const MAX_FLAC_TAGS: u32 = 256;
 
 #[derive(Debug)]
 pub(super) struct FoundTrack {
@@ -17,6 +21,7 @@ pub(super) struct FoundTrack {
     pub track_number: Option<u32>,
     pub bytes: u64,
     pub duration_secs: u64,
+    pub format: &'static str,
 }
 
 fn field(value: &str) -> Option<String> {
@@ -71,7 +76,9 @@ pub(super) fn scan(root: &Path) -> (Vec<FoundTrack>, Option<&'static str>) {
                 && path
                     .extension()
                     .and_then(|v| v.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("flac")
+                    })
             {
                 let Ok(path) = path.canonicalize() else {
                     inaccessible = true;
@@ -98,7 +105,12 @@ pub(super) fn scan(root: &Path) -> (Vec<FoundTrack>, Option<&'static str>) {
 fn track(root: &Path, path: PathBuf) -> Option<FoundTrack> {
     let file = File::open(&path).ok()?;
     let bytes = file.metadata().ok()?.len();
-    let duration_secs = pcm_duration(file, bytes)?;
+    let is_flac = path.extension()?.to_str()?.eq_ignore_ascii_case("flac");
+    let (duration_secs, tags) = if is_flac {
+        flac_metadata(file, bytes)?
+    } else {
+        (pcm_duration(file, bytes)?, FlacTags::default())
+    };
     let stem = path.file_stem()?.to_str()?;
     let (track_number, title) = stem
         .split_once([' ', '.', '-', '_'])
@@ -120,13 +132,123 @@ fn track(root: &Path, path: PathBuf) -> Option<FoundTrack> {
     let artist = folders.next();
     Some(FoundTrack {
         path,
-        title,
-        artist,
-        album,
-        track_number,
+        title: tags.title.unwrap_or(title),
+        artist: tags.artist.or(artist),
+        album: tags.album.or(album),
+        track_number: tags.track_number.or(track_number),
         bytes,
         duration_secs,
+        format: if is_flac { "flac" } else { "wav" },
     })
+}
+
+#[derive(Default)]
+struct FlacTags {
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    track_number: Option<u32>,
+}
+
+fn flac_comment_tags(mut bytes: &[u8]) -> Option<FlacTags> {
+    fn take_u32(input: &mut &[u8]) -> Option<u32> {
+        let (number, rest) = input.split_at_checked(4)?;
+        *input = rest;
+        Some(u32::from_le_bytes(number.try_into().ok()?))
+    }
+    fn take_string<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let length = take_u32(input)? as usize;
+        let (value, rest) = input.split_at_checked(length)?;
+        *input = rest;
+        Some(value)
+    }
+    take_string(&mut bytes)?; // Encoder name, not display metadata.
+    let count = take_u32(&mut bytes)?;
+    if count > MAX_FLAC_TAGS {
+        return None;
+    }
+    let mut tags = FlacTags::default();
+    for _ in 0..count {
+        let entry = take_string(&mut bytes)?;
+        let Ok(entry) = std::str::from_utf8(entry) else {
+            continue;
+        };
+        let Some((key, value)) = entry.split_once('=') else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("TITLE") && tags.title.is_none() {
+            tags.title = field(value);
+        } else if key.eq_ignore_ascii_case("ARTIST") && tags.artist.is_none() {
+            tags.artist = field(value);
+        } else if key.eq_ignore_ascii_case("ALBUM") && tags.album.is_none() {
+            tags.album = field(value);
+        } else if key.eq_ignore_ascii_case("TRACKNUMBER") && tags.track_number.is_none() {
+            let value = value.split_once('/').map_or(value, |(number, _)| number);
+            tags.track_number = value.trim().parse().ok().filter(|n| (1..=999).contains(n));
+        }
+    }
+    Some(tags)
+}
+
+fn flac_metadata(mut input: impl Read + Seek, bytes: u64) -> Option<(u64, FlacTags)> {
+    let mut magic = [0; 4];
+    input.read_exact(&mut magic).ok()?;
+    if &magic != b"fLaC" {
+        return None;
+    }
+    let mut position = 4;
+    let mut duration = None;
+    let mut tags = None;
+    for index in 0..MAX_FLAC_BLOCKS {
+        let mut block = [0; 4];
+        input.read_exact(&mut block).ok()?;
+        let block_type = block[0] & 127;
+        let size = u64::from(u32::from_be_bytes([0, block[1], block[2], block[3]]));
+        let next = position + 4 + size;
+        if next > bytes || next > MAX_FLAC_HEADER_BYTES || block_type == 127 {
+            return None;
+        }
+        if index == 0 {
+            if block_type != 0 || size != 34 {
+                return None;
+            }
+            let mut stream = [0; 34];
+            input.read_exact(&mut stream).ok()?;
+            let min_block = u16::from_be_bytes(stream[..2].try_into().ok()?);
+            let max_block = u16::from_be_bytes(stream[2..4].try_into().ok()?);
+            let encoded = u64::from_be_bytes(stream[10..18].try_into().ok()?);
+            let rate = encoded >> 44;
+            let bits_per_sample = ((encoded >> 36) & 31) + 1;
+            let samples = encoded & ((1 << 36) - 1);
+            if min_block < 16
+                || max_block < min_block
+                || !(1..=1_048_575).contains(&rate)
+                || bits_per_sample < 4
+                || samples == 0
+            {
+                return None;
+            }
+            duration = Some(samples / rate);
+        } else if block_type == 0 {
+            return None; // STREAMINFO may occur only once.
+        } else if block_type == 4 && size <= MAX_FLAC_COMMENT_BYTES && tags.is_none() {
+            let mut comment = vec![0; size as usize];
+            input.read_exact(&mut comment).ok()?;
+            tags = flac_comment_tags(&comment);
+        }
+        // Don't allocate or read pictures, padding or oversized tags.
+        input.seek(SeekFrom::Start(next)).ok()?;
+        position = next;
+        if block[0] & 128 != 0 {
+            // Check that metadata is followed by an audio frame, not a metadata-only file.
+            // The playback decoder still validates each frame's data and checksum.
+            let mut prefix = [0; 6];
+            input.read_exact(&mut prefix).ok()?;
+            return (prefix[0] == 0xff && (prefix[1] & 0xfe) == 0xf8 && prefix[2] >> 4 != 0)
+                .then_some((duration?, tags.unwrap_or_default()));
+        }
+    }
+    None
 }
 
 fn pcm_duration(mut input: impl Read + Seek, bytes: u64) -> Option<u64> {
@@ -184,6 +306,22 @@ fn pcm_duration(mut input: impl Read + Seek, bytes: u64) -> Option<u64> {
 }
 
 #[cfg(test)]
+pub(super) fn flac_header(comment: &[u8]) -> Vec<u8> {
+    let mut result = b"fLaC".to_vec();
+    result.extend([0, 0, 0, 34]);
+    let mut stream = [0; 34];
+    stream[..4].copy_from_slice(&[0, 16, 0, 16]);
+    let encoded = (44_100u64 << 44) | (15 << 36) | (44_100 * 7);
+    stream[10..18].copy_from_slice(&encoded.to_be_bytes());
+    result.extend(stream);
+    result.push(128 | 4);
+    result.extend(&(comment.len() as u32).to_be_bytes()[1..]);
+    result.extend(comment);
+    result.extend([0xff, 0xf8, 0x60, 0x08, 0, 0]);
+    result
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -201,6 +339,44 @@ mod tests {
         wav.extend(16000u32.to_le_bytes());
         wav.resize(16044, 0);
         wav
+    }
+
+    #[test]
+    fn validates_flac_header_and_bounds_and_reads_comments() {
+        use std::io::Cursor;
+        let mut comment = vec![0; 4];
+        let pairs = [
+            "tITle=Embedded title",
+            "ARTIST=Embedded artist",
+            "ALBUM=An album",
+            "TRACKNUMBER=2/14",
+            "TITLE=Duplicate",
+        ];
+        comment.extend((pairs.len() as u32).to_le_bytes());
+        for pair in pairs {
+            comment.extend((pair.len() as u32).to_le_bytes());
+            comment.extend(pair.as_bytes());
+        }
+        let bytes = flac_header(&comment);
+        let (duration, tags) = flac_metadata(Cursor::new(&bytes), bytes.len() as u64).unwrap();
+        assert_eq!(duration, 7);
+        assert_eq!(tags.title.as_deref(), Some("Embedded title"));
+        assert_eq!(tags.artist.as_deref(), Some("Embedded artist"));
+        assert_eq!(tags.album.as_deref(), Some("An album"));
+        assert_eq!(tags.track_number, Some(2));
+        let mut broken = bytes.clone();
+        broken[45] = 255; // Impossible metadata length for this file.
+        assert!(flac_metadata(Cursor::new(&broken), broken.len() as u64).is_none());
+        let truncated = &bytes[..bytes.len() - 6];
+        assert!(flac_metadata(Cursor::new(truncated), truncated.len() as u64).is_none());
+        let oversized = flac_header(&vec![1; MAX_FLAC_COMMENT_BYTES as usize + 1]);
+        let (_, tags) = flac_metadata(Cursor::new(&oversized), oversized.len() as u64).unwrap();
+        assert!(tags.title.is_none());
+        let mut truncated_tags = bytes.clone();
+        truncated_tags[46..50].copy_from_slice(&u32::MAX.to_le_bytes());
+        let (_, tags) =
+            flac_metadata(Cursor::new(&truncated_tags), truncated_tags.len() as u64).unwrap();
+        assert!(tags.title.is_none());
     }
 
     #[test]
