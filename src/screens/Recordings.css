@@ -1,7 +1,8 @@
 .recordings-screen {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  --recordings-control-height: 40px;
+  gap: 16px;
   padding-bottom: calc(76px + var(--bottom-chrome-offset, 0px));
   box-sizing: border-box;
   width: 100%;
@@ -14,12 +15,11 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 18px 22px;
+  gap: 10px 16px;
+  padding: 12px 16px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: var(--elevation-float), inset 0 1px 0 var(--specular-top);
+  border-radius: var(--r-m);
 }
 
 .dvr-storage-banner.is-low-disk {
@@ -41,7 +41,7 @@
   flex-direction: column;
   gap: 6px;
   flex: 1;
-  min-width: 240px;
+  min-width: min(100%, 190px);
 }
 
 .dvr-storage-row {
@@ -59,7 +59,7 @@
 }
 
 .dvr-storage-bar-track {
-  height: 8px;
+  height: 5px;
   background: var(--line);
   border-radius: 999px;
   overflow: hidden;
@@ -77,32 +77,76 @@
 }
 
 .recordings-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  gap: 10px;
 }
-
+.recordings-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.recordings-search {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--recordings-control-height);
+  gap: 8px;
+  flex: 1 1 240px;
+  max-width: 400px;
+  padding-inline: 10px 4px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-input, var(--surface-2));
+  color: var(--text-2);
+}
+.recordings-search :is(svg, .icon-btn) { flex: 0 0 auto; }
+.recordings-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: .875rem;
+}
+.recordings-search:has(input:is(:focus-visible, [data-tv-focused='true'])) {
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--focus));
+  outline-offset: var(--focus-offset, 2px);
+}
+:root .recordings-toolbar .recordings-search input:is(:focus-visible, [data-tv-focused='true']) { outline: none; }
+.recordings-search input::placeholder { color: var(--text-2); }
+.recordings-search input::-webkit-search-cancel-button { appearance: none; }
+.recordings-search .icon-btn { min-width: 32px; min-height: 32px; }
+.recordings-refresh { flex: 0 0 auto; }
 .recordings-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
-
-.recordings-search-input {
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface-input, var(--surface-2));
-  color: var(--text);
-  font-size: 0.875rem;
-  min-width: 220px;
+.recordings-tabs .chip {
+  min-height: var(--recordings-control-height);
+  gap: 5px;
 }
-
-.recordings-search-input::placeholder {
-  color: var(--text-3);
+.recordings-tab-count { color: var(--text-2); }
+@media (min-width: 1350px) {
+  .recordings-toolbar { grid-template-columns: minmax(290px, 1fr) minmax(0, auto); align-items: center; }
+  .recordings-tabs { justify-content: flex-end; }
 }
+.recordings-screen .recordings-refresh,
+.recordings-screen .dvr-storage-banner > .btn,
+.recordings-recovery > .btn { min-height: var(--recordings-control-height); }
+.recordings-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 0 14px 14px;
+  border-inline-start: 2px solid var(--line-strong);
+}
+.recordings-recovery h2 { margin: 0; font-size: 1.05rem; color: var(--text); }
+.recordings-recovery p { margin: 4px 0 0; color: var(--text-2); font-size: .875rem; }
 
 .recordings-grid {
   display: grid;
@@ -342,7 +386,36 @@
 }
 
 .rec-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 640px) {
+  .recordings-screen { --recordings-control-height: 44px; gap: 12px; }
+  .recordings-screen .dvr-storage-banner { padding: 10px 12px; }
+  .recordings-screen .dvr-storage-row { gap: 3px 8px; font-size: .8125rem; }
+  .recordings-screen .dvr-storage-banner > .btn { padding-inline: 10px; }
+  .recordings-find { gap: 6px; }
+  .recordings-search { flex-basis: 0; max-width: none; padding-inline-start: 7px; }
+  .recordings-search .icon-btn { min-width: 44px; min-height: 44px; }
+  .recordings-refresh { padding-inline: 8px; }
+  .recordings-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .recordings-tabs .chip {
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 2px 4px;
+    padding: 5px;
+    border-radius: var(--r-s);
+    font-size: .75rem;
+    line-height: 1.12;
+    text-align: center;
+    white-space: normal;
+  }
+  .recording-card { padding: 14px; }
+  .recording-actions .btn { min-height: var(--recordings-control-height); }
+}
 @media (max-width: 400px) {
   .rec-header-actions { flex-direction: row; }
   .rec-header-actions .btn { padding-inline: 10px; }
+}
+:root[data-mode='tv'] .recordings-screen { --recordings-control-height: 48px; }
+:root[data-mode='tv'] .recording-actions .btn { min-height: var(--recordings-control-height); }
+@media (forced-colors: active) {
+  .recordings-search:has(input:is(:focus-visible, [data-tv-focused='true'])) { outline-color: Highlight; }
 }

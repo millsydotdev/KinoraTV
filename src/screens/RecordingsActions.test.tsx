@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Recording } from '../lib/native'
+import type { Recording, SeriesRule } from '../lib/native'
 import { StoreContext } from '../state/store'
 import { Recordings } from './Recordings'
 
@@ -66,6 +66,37 @@ afterEach(() => {
 })
 
 describe('Recordings action recovery', () => {
+  it('recovers a search miss in recordings and rules without leaving or claiming rules are absent', async () => {
+    const rule: SeriesRule = {
+      id: 'rule-1', title: 'Saved Rule', channelId: null, recordType: 'all_episodes', paddingStartMins: 0,
+      paddingEndMins: 0, retentionDays: 30, keepMaxEpisodes: null, isActive: true, createdAt: 1_799_000_000,
+    }
+    const { host, unmount } = mount({ ...storeWith([recording]), seriesRules: [rule] })
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+    const namedButton = (name: string) => [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === name)
+    const noMatch = () => act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, 'not present')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    await noMatch()
+    expect(host.textContent).toContain('No matching recordings')
+    expect(namedButton('Browse Live TV Guide')).toBeUndefined()
+    await act(async () => namedButton('Clear search')!.click())
+    expect(host.textContent).toContain(recording.title)
+    expect(document.activeElement).toBe(search)
+
+    await noMatch()
+    await act(async () => namedButton('Series Rules (1)')!.click())
+    expect(host.textContent).toContain('No matching series rules')
+    expect(host.textContent).not.toContain('No series rules configured')
+    await act(async () => namedButton('Clear search')!.click())
+    expect(host.textContent).toContain(rule.title)
+    expect(document.activeElement).toBe(search)
+    expect(search.getAttribute('aria-label')).toBe('Filter series rules')
+    unmount()
+  })
+
   it('reports a native DVR read failure instead of a browser empty state and offers retry', async () => {
     isTauri.mockReturnValue(true)
     const store = { ...storeWith([]), dvrAvailability: 'unavailable' }

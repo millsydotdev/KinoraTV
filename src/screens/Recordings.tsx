@@ -69,6 +69,11 @@ export function Recordings() {
 
   const [tab, setTab] = useState<TabKind>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    setSearchQuery('')
+    searchRef.current?.focus({ preventScroll: true })
+  }
   const [ruleModalOpen, setRuleModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
   const [diagnosticTarget, setDiagnosticTarget] = useState<Recording | null>(null)
@@ -177,6 +182,11 @@ export function Recordings() {
     if (!q) return rules
     return rules.filter((r) => r.title.toLowerCase().includes(q))
   }, [rules, searchQuery])
+
+  const showRules = tab === 'rules'
+  const queryActive = Boolean(searchQuery.trim())
+  const matchCount = showRules ? filteredRules.length : filteredRecordings.length
+  const noSearchMatches = queryActive && counts[tab] > 0 && matchCount === 0
 
   const handlePlay = (rec: Recording) => {
     navigate(`/watch/${encodeURIComponent(recordingRef(rec.id))}`)
@@ -302,7 +312,7 @@ export function Recordings() {
           <div className="dvr-storage-metrics">
             <div className="dvr-storage-row">
               <span>
-                <strong>DVR quota:</strong> {formatBytes(usedBytes)} used of {maxCap ? formatBytes(maxCap) : 'unavailable'} configured limit
+                <strong>DVR quota:</strong> {formatBytes(usedBytes)} used{maxCap ? ` of ${formatBytes(maxCap)}` : ' · limit unavailable'}
               </span>
               <span>
                 {storage.totalDiskBytes > 0 ? `${formatBytes(storage.availableDiskBytes)} free on disk` : 'Disk capacity unavailable'} ({storage.recordingCount} recordings)
@@ -348,46 +358,62 @@ export function Recordings() {
       </div>
 
       <div className="recordings-toolbar">
-        {nativeDvr && (
-          <button type="button" className="btn btn-secondary btn-small" disabled={isCheckingDvr}
-            onClick={() => { void refreshDvr() }}>
-            {isCheckingDvr ? 'Refreshing recordings…' : 'Refresh recordings'}
-          </button>
-        )}
-        <div className="recordings-tabs" role="tablist" aria-label="Recording filters">
+        <div className="recordings-find">
+          <div className="recordings-search">
+            <Icon name="search" size={16} />
+            <input
+              ref={searchRef}
+              type="search"
+              className="recordings-search-input"
+              placeholder={showRules ? 'Find a series rule' : 'Find a recording'}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label={showRules ? 'Filter series rules' : 'Filter recordings'}
+            />
+            {queryActive && !noSearchMatches && (
+              <button type="button" className="icon-btn" aria-label="Clear search" onClick={clearSearch}>
+                <Icon name="close" size={15} />
+              </button>
+            )}
+          </div>
+          {nativeDvr && (
+            <button type="button" className="btn btn-secondary btn-small recordings-refresh" disabled={isCheckingDvr}
+              onClick={() => { void refreshDvr() }}>
+              {isCheckingDvr ? 'Refreshing recordings…' : 'Refresh recordings'}
+            </button>
+          )}
+        </div>
+        <div className="recordings-tabs" role="group" aria-label="Recording filters">
           <Chip active={tab === 'all'} onClick={() => setTab('all')}>
-            All ({counts.all})
+            <span>All</span> <span className="recordings-tab-count tnum">({counts.all})</span>
           </Chip>
           <Chip active={tab === 'recording'} onClick={() => setTab('recording')}>
-            Recording ({counts.recording})
+            <span>Recording</span> <span className="recordings-tab-count tnum">({counts.recording})</span>
           </Chip>
           <Chip active={tab === 'scheduled'} onClick={() => setTab('scheduled')}>
-            Scheduled ({counts.scheduled})
+            <span>Scheduled</span> <span className="recordings-tab-count tnum">({counts.scheduled})</span>
           </Chip>
           <Chip active={tab === 'completed'} onClick={() => setTab('completed')}>
-            Completed ({counts.completed})
+            <span>Completed</span> <span className="recordings-tab-count tnum">({counts.completed})</span>
           </Chip>
           <Chip active={tab === 'failed'} onClick={() => setTab('failed')}>
-            Failed / Cancelled ({counts.failed})
+            <span>Failed / Cancelled</span> <span className="recordings-tab-count tnum">({counts.failed})</span>
           </Chip>
           <Chip active={tab === 'rules'} onClick={() => setTab('rules')}>
-            Series Rules ({counts.rules})
+            <span>Series Rules</span> <span className="recordings-tab-count tnum">({counts.rules})</span>
           </Chip>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <input
-            type="search"
-            className="recordings-search-input"
-            placeholder="Filter recordings..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Filter recordings"
-          />
         </div>
       </div>
 
-      {(isCheckingDvr || cannotReadDvr) && (tab === 'rules' ? rules.length === 0 : recordings.length === 0) ? null : tab === 'rules' ? (
+      {(isCheckingDvr || cannotReadDvr) && (showRules ? rules.length === 0 : recordings.length === 0) ? null : noSearchMatches ? (
+        <section className="recordings-recovery" aria-labelledby="recordings-recovery-title">
+          <div role="status">
+            <h2 id="recordings-recovery-title">{showRules ? 'No matching series rules' : 'No matching recordings'}</h2>
+            <p>Try a different {showRules ? 'series title' : 'title or channel'}, or clear your search.</p>
+          </div>
+          <button type="button" className="btn btn-secondary" onClick={clearSearch}>Clear search</button>
+        </section>
+      ) : showRules ? (
         filteredRules.length === 0 ? (
           <EmptyState
             icon="record"
@@ -452,13 +478,15 @@ export function Recordings() {
       ) : filteredRecordings.length === 0 ? (
         <EmptyState
           icon="record"
-          title={searchQuery ? 'No matching recordings' : 'No recordings in this view'}
-          body="Start recording directly from any live channel player, or schedule upcoming broadcasts from the Live TV guide."
-          action={
+          title="No recordings in this view"
+          body={recordings.length ? 'There are no recordings in this status. Show all to see your other recordings.' : 'Start recording directly from any live channel player, or schedule upcoming broadcasts from the Live TV guide.'}
+          action={recordings.length ? (
+            <button type="button" className="btn btn-secondary" onClick={() => { setTab('all'); clearSearch() }}>Show all recordings</button>
+          ) : (
             <button type="button" className="btn btn-primary" onClick={() => navigate('/live')}>
               <Icon name="live" size={16} /> Browse Live TV Guide
             </button>
-          }
+          )}
         />
       ) : (
         <div className="recordings-grid" data-testid="recordings-grid">
