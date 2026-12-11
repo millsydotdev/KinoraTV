@@ -82,6 +82,8 @@ export function CategoryDrawer({
     const q = filter.trim().toLowerCase()
     return categories.filter((g) => g.toLowerCase().includes(q))
   }, [groups, filter])
+  const shortcuts: string[] = filteredGroups.filter((group) => group === 'All' || group === 'Favourites' || group === 'Recently Watched')
+  const browseGroups = filteredGroups.filter((group) => !shortcuts.includes(group))
   const filteredBouquets = useMemo(() => {
     if (!filter.trim()) return bouquets
     const q = filter.trim().toLowerCase()
@@ -120,7 +122,7 @@ export function CategoryDrawer({
         <div className="category-drawer-head">
           <div className="category-drawer-title">
             <Icon name="layoutSidebar" size={18} />
-            <h2>Categories</h2>
+            <div><h2>Categories</h2><p>Choose the channels shown in the guide.</p></div>
           </div>
           <button
             type="button"
@@ -139,7 +141,7 @@ export function CategoryDrawer({
             type="text"
             className="category-search-field"
             aria-label="Search categories and bouquets"
-            placeholder="Search categories..."
+            placeholder="Filter categories and bouquets"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
@@ -183,13 +185,14 @@ export function CategoryDrawer({
             </div>
           )}
 
-          {filteredGroups.length > 0 && (
-            <div className="category-section">
-              {filteredBouquets.length > 0 && (
-                <span className="category-section-title">All Categories</span>
-              )}
+          {[
+            { label: 'Quick picks', items: shortcuts },
+            { label: 'Browse categories', items: browseGroups },
+          ].map(({ label, items }) => items.length > 0 && (
+            <div className="category-section" key={label}>
+              <span className="category-section-title">{label}</span>
               <div className="category-items">
-                {filteredGroups.map((g) => {
+                {items.map((g) => {
                   const isSelected = activeGroup === g
                   const count = categoryCounts.get(g)
                   return (
@@ -203,17 +206,17 @@ export function CategoryDrawer({
                         onClose()
                       }}
                     >
-                      <Icon name={getCategoryIcon(g)} size={15} className="cat-icon" />
+                      <Icon name={getCategoryIcon(g)} size={16} className="cat-icon" />
                       <span className="cat-name" title={g}>{g}</span>
-                      {count !== undefined && count > 0 && (
-                        <span className="cat-count">{count}</span>
+                      {count !== undefined && (
+                        <span className="cat-count tnum">{count}</span>
                       )}
                     </button>
                   )
                 })}
               </div>
             </div>
-          )}
+          ))}
           {filteredGroups.length === 0 && filteredBouquets.length === 0 && (
             <p className="category-search-empty" role="status">No categories or bouquets match “{filter.trim()}”.</p>
           )}

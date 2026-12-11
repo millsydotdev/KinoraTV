@@ -484,7 +484,7 @@ export function LiveTV() {
   })
   const rowH = ROW_H[prefs.density]
   const preferredColW = { narrow: 184, standard: 248, wide: 312 }[prefs.guideColumnWidth]
-  const colW = compactCol ? Math.max(92, Math.min(preferredColW, Math.round((scrollState.clientWidth || 350) * 0.4))) : preferredColW
+  const colW = compactCol ? Math.max(92, Math.min(preferredColW, Math.round((scrollState.clientWidth || 350) * 0.32))) : preferredColW
   const rawPpm = (scrollState.clientWidth - colW) / (prefs.guideZoom * 60)
   const ppm = Number.isFinite(rawPpm) && rawPpm > 0 ? rawPpm : 0.1
   const dayMinutes = (dayEnd - dayStart) / MIN
@@ -1409,13 +1409,13 @@ export function LiveTV() {
         title={<span className="live-page-title"><span>Live TV</span>{channelMode === 'demo' && <span className="live-sample-label" title="Fictional demonstration channels and schedules">Demo</span>}</span>}
         search={false}
       />
-      <div className={`page live${reallyPlaying ? ' is-docked-playing' : ''}`}>
+      <div className={`page live${view === 'guide' ? ' is-timetable' : ''}${reallyPlaying ? ' is-docked-playing' : ''}`}>
         <div className="live-utility-bar" ref={utilityBarRef}>
-          <div className="live-utility-left">
+          <div className="live-utility-left" role="group" aria-label="Guide navigation">
             {guideActions}
           </div>
 
-          <div className="live-utility-right">
+          <div className="live-utility-right" role="group" aria-label="Find and filter channels">
             {params.get('fromPlayer') === '1' && playing && (
               <Link className="btn btn-secondary btn-small" to={`/watch/${encodeURIComponent(channelRef(playing.id))}`}>
                 <Icon name="play" size={14} /> Return to Player
@@ -1441,14 +1441,14 @@ export function LiveTV() {
             <div className="live-popover-wrap">
               <button
                 type="button"
-                className={`now-btn${openMenu === 'filters' ? ' is-open' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`}
+                className={`now-btn live-toolbar-extra${openMenu === 'filters' ? ' is-open' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`}
                 aria-expanded={openMenu === 'filters'}
                 aria-haspopup="true"
                 aria-label="Open channel filters"
                 onClick={() => setOpenMenu((m) => (m === 'filters' ? null : 'filters'))}
               >
                 <Icon name="filter" size={14} />
-                <span>Filters</span>
+                <span className="live-toolbar-extra-label">Filters</span>
                 {activeFilterCount > 0 && <span className="live-filter-badge tnum">{activeFilterCount}</span>}
                 <Icon name="down" size={12} />
               </button>
@@ -1567,14 +1567,14 @@ export function LiveTV() {
             <div className="live-popover-wrap">
               <button
                 type="button"
-                className={`now-btn${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
+                className={`now-btn live-toolbar-extra${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
                 aria-expanded={openMenu === 'tools'}
                 aria-haspopup="true"
                 aria-label="Live TV tools"
                 onClick={() => setOpenMenu((m) => (m === 'tools' ? null : 'tools'))}
               >
                 <Icon name="adjustments" size={14} />
-                <span>Tools</span>
+                <span className="live-toolbar-extra-label">Tools</span>
                 <Icon name="down" size={12} />
               </button>
 
@@ -1730,6 +1730,8 @@ export function LiveTV() {
               onClick={() => setCategoryDrawerOpen(true)}
               title="Open Category Drawer (Alt+C)"
               aria-label="Open Category Drawer"
+              aria-haspopup="dialog"
+              aria-expanded={categoryDrawerOpen}
             >
               <Icon name="layoutSidebar" size={14} />
               <span>Categories</span>
@@ -1830,7 +1832,7 @@ export function LiveTV() {
               <div className="live-no-guide-banner" role="status">
                 <div className="live-no-guide-info">
                   <Icon name="info" size={16} />
-                  <span>No XMLTV guide connected. Programme schedule slots will display "No listings" until an XMLTV guide is added.</span>
+                  <span><strong>No programme guide connected.</strong> Channels are available, but listings require an XMLTV guide.</span>
                 </div>
                 <Link to="/sources" className="btn btn-secondary btn-small">
                   <Icon name="plus" size={14} />

@@ -1636,3 +1636,135 @@
 }
 
 .live-chips { flex-basis: auto; }
+
+/* The Guide is a workspace: put navigation first, and spend the window on
+   listings rather than nested chrome. Keep exactly the existing scroll grid. */
+.is-timetable {
+  --guide-control-size: 40px;
+  --guide-control-radius: var(--r-s);
+}
+.is-timetable .live-utility-bar {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.is-timetable .live-search-box,
+.is-timetable .now-btn {
+  min-height: var(--guide-control-size);
+  border-radius: var(--guide-control-radius);
+}
+.is-timetable .live-category-rail {
+  margin-bottom: 0;
+}
+.is-timetable .live-chips {
+  align-items: center;
+  gap: 6px;
+  padding-inline: 0;
+}
+.is-timetable .live-chips :is(.chip, .chip-action-btn) {
+  min-height: var(--guide-control-size);
+}
+.is-timetable .guide-overview {
+  margin-top: 3px;
+  padding-inline: 0;
+  border-color: var(--line);
+}
+.is-timetable :is(.guide-overview-scale, .guide-overview-kicker) {
+  color: var(--text-2);
+}
+.is-timetable .guide-overview-track {
+  background: var(--surface-3);
+}
+.is-timetable .guide-overview-window {
+  inset-block: -1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 28%, var(--surface-3));
+}
+.is-timetable .guide-overview-window::after { display: none; }
+.is-timetable .guide-overview-current > span {
+  padding-inline: 4px;
+  border-radius: 2px;
+}
+.is-timetable .guide-head,
+.is-timetable .guide-corner {
+  background: var(--surface);
+}
+.is-timetable .guide-corner-count {
+  color: var(--text-2);
+}
+.is-timetable .live-no-guide-banner {
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--r-s);
+}
+@media (max-width: 960px) {
+  .is-timetable { --guide-control-size: 44px; }
+  .is-timetable .guide-overview { min-height: 70px; }
+}
+@media (max-width: 640px) {
+  .is-timetable .live-utility-right { flex-wrap: nowrap; gap: 6px; }
+  .is-timetable .live-search-box { flex: 1 1 0; }
+  .is-timetable .live-toolbar-extra { padding-inline: 10px; }
+  .is-timetable .live-toolbar-extra .live-toolbar-extra-label,
+  .is-timetable .live-toolbar-extra > svg:last-child { display: none; }
+  .is-timetable .live-toolbar-extra { min-width: var(--guide-control-size); justify-content: center; }
+  .is-timetable .guide-overview { gap: 4px 8px; }
+  .is-timetable .guide-overview-step { flex: 0 0 auto; width: clamp(28px, 9vw, 40px); min-height: 36px; }
+  .is-timetable .guide-overview-track { margin-bottom: 3px; }
+  .is-timetable .prog { padding-inline: 5px; }
+  .is-timetable .prog-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    font-size: .76rem;
+  }
+  .is-timetable .prog-time { text-overflow: clip; }
+  .is-timetable .live-utility-right:has(> a) { flex-wrap: wrap; }
+  .is-timetable .live-utility-right > a { flex: 1 1 100%; }
+}
+@media (max-width: 420px) {
+  .is-timetable .guide-overview {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    min-height: 72px;
+  }
+  .is-timetable .guide-overview-readout { grid-column: 2; grid-row: 1; }
+  .is-timetable .guide-overview-navigator { grid-column: 1 / -1; grid-row: 2; }
+  .is-timetable .guide-overview-date { flex-wrap: nowrap; }
+  .is-timetable .guide-overview-readout .guide-overview-kicker,
+  .is-timetable .guide-overview-date > .guide-overview-kicker { display: none; }
+}
+:root[data-mode='tv'] .is-timetable {
+  --guide-control-size: 48px;
+}
+:root[data-mode='tv'] .is-timetable .guide-overview-scale { font-size: .82rem; }
+@media (forced-colors: active) {
+  .is-timetable .guide-overview-window { border: 1px solid Highlight; }
+  .is-timetable .guide-overview-current { background: CanvasText; }
+}
+
+/* Keep one deliberate Clear affordance and an empty state aligned to the
+   guide itself, not a large modal-looking box in the middle of the route. */
+.is-timetable .live-search-box input::-webkit-search-cancel-button { appearance: none; }
+.is-timetable > .state {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  max-width: none;
+  margin: 0;
+  padding: 20px 16px;
+  align-items: start;
+  text-align: start;
+  justify-items: start;
+  justify-content: start;
+  border-radius: var(--r-s);
+  box-shadow: none;
+}
+.is-timetable > .state .icon-mark {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+}
+.is-timetable > .state :is(h3, p, a, button) { grid-column: 2; }
+.is-timetable > .state :is(a, button) { margin-top: 6px; }

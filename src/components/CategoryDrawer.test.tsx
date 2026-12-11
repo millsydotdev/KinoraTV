@@ -78,6 +78,11 @@ describe('CategoryDrawer', () => {
     // Bouquet should be present
     expect(host.textContent).toContain('Weekend Sports')
 
+    const sections = [...host.querySelectorAll('.category-section')]
+    expect(sections.map((section) => section.querySelector('.category-section-title')?.textContent)).toEqual(['Custom Bouquets', 'Quick picks', 'Browse categories'])
+    expect(sections[1]?.querySelectorAll('.category-item-btn')).toHaveLength(1)
+    expect(sections[2]?.querySelectorAll('.category-item-btn')).toHaveLength(2)
+
     // All categories should be present
     expect(host.textContent).toContain('Sports')
     expect(host.textContent).toContain('News')
