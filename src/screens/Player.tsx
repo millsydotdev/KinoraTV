@@ -170,7 +170,31 @@ function getBufferAhead(video: HTMLVideoElement | null): string {
 
 export function Player() {
   const { ref = '' } = useParams()
+  const { xtreamSources } = useStore()
+  const providerId = /^(?:movie|episode):xt:([^:]+):/.exec(ref)?.[1]
+  const disabledProvider = providerId === 'kinora-server'
+    ? undefined
+    : xtreamSources.find((source) => source.id === providerId && source.enabled === false)
+
+  if (disabledProvider) return <DisabledProviderPlayback sourceName={disabledProvider.name} itemRef={ref} />
   return ref.startsWith('download:') ? <SavedVideoPlayer refId={ref} /> : <PlayerScreen />
+}
+
+function DisabledProviderPlayback({ sourceName, itemRef }: { sourceName: string; itemRef: string }) {
+  const { activeStream, stopPlayback } = useUniversalPlayback()
+  const activeRef = activeStream?.ref
+
+  useEffect(() => {
+    if (activeRef === itemRef) stopPlayback()
+  }, [activeRef, itemRef, stopPlayback])
+
+  return (
+    <div className="page">
+      <StateBlock icon="sources" title="Source is disabled" action={<Link to="/sources" className="btn btn-primary">Manage Sources</Link>}>
+        Enable {sourceName} in Sources to play this title. Your saved progress is unchanged.
+      </StateBlock>
+    </div>
+  )
 }
 
 function SavedVideoPlayer({ refId }: { refId: string }) {

@@ -9,7 +9,7 @@ import { ToastProvider } from '../components/Toast'
 import { attachHlsMedia, fromDashError, fromHlsError, HLS_MSE_BUFFER_LIMITS, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
 import { IngestError, type OpenedStream, type PlaylistChannel, type Recording } from '../lib/native'
 import { createSource, type PlaylistSource } from '../state/playlists'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, type XtreamSource, type XtreamTitle } from '../state/store'
 import { Player } from './Player'
 
 const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false), dvrGetRecordings: vi.fn(), dvrGetConfig: vi.fn(), dvrStartRecording: vi.fn() }))
@@ -127,14 +127,14 @@ function Navigator() {
   go = useNavigate()
   return null
 }
-async function mount(path: string, playlists: PlaylistSource[] = [source]) {
+async function mount(path: string, playlists: PlaylistSource[] = [source], xtream?: { sources: XtreamSource[]; movies: XtreamTitle[] }) {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
     root.render(
       <MemoryRouter initialEntries={[path]}>
-        <StoreProvider initialPlaylists={playlists} initialDemo={playlists.length === 0}>
+        <StoreProvider initialPlaylists={playlists} initialDemo={playlists.length === 0} initialXtreamSources={xtream?.sources} initialXtreamCatalogue={xtream ? { movies: xtream.movies, series: [] } : undefined}>
           <ToastProvider>
             <Navigator />
             <Routes><Route path="/watch/:ref" element={<Player />} /><Route path="*" element={<p>elsewhere</p>} /></Routes>
@@ -187,6 +187,17 @@ afterEach(async () => {
   document.body.replaceChildren()
   localStorage.clear()
   vi.restoreAllMocks()
+})
+
+it('does not open a saved movie from an explicitly disabled provider', async () => {
+  const disabledProvider: XtreamSource = { id: 'xt-disabled-direct', name: 'Paused Provider', enabled: false, connected: true, server: null, addedAt: 1, lastSuccess: 1, movies: 1, series: 0 }
+  const cachedMovie: XtreamTitle = { id: '101', kind: 'movie', sourceId: disabledProvider.id, name: 'Unavailable Dunes', categoryName: 'Film', categoryId: 'f', year: 2024, plot: null, extension: 'mp4', artworkKey: '' }
+  const ref = encodeURIComponent('movie:xt:xt-disabled-direct:101')
+  await mount(`/watch/${ref}`, [], { sources: [disabledProvider], movies: [cachedMovie] })
+  expect(native.openStream).not.toHaveBeenCalled()
+  expect(text()).toContain('Source is disabled')
+  expect(text()).toContain('Paused Provider')
+  expect(host.querySelector('a[href="/sources"]')).not.toBeNull()
 })
 
 describe('Player DVR actions', () => {

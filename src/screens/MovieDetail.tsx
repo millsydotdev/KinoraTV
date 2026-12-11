@@ -555,6 +555,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const store = useStore()
   const toast = useToast()
   const isPairedServer = movie.sourceId === 'kinora-server'
+  const source = store.xtreamSources.find((item) => item.id === movie.sourceId)
+  const isProviderDisabled = !isPairedServer && source?.enabled === false
   const [details, setDetails] = useState<XtreamMovieDetails | null>(null)
   const [detailsLoading, setDetailsLoading] = useState(!isPairedServer)
   const [detailsError, setDetailsError] = useState(false)
@@ -562,7 +564,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const [collecting, setCollecting] = useState(false)
 
   useEffect(() => {
-    if (isPairedServer) return // synced title metadata is already available locally
+    if (isPairedServer || isProviderDisabled) return // use locally available metadata
     let active = true
     setDetailsLoading(true)
     setDetailsError(false)
@@ -577,9 +579,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
         if (active) setDetailsLoading(false)
       })
     return () => { active = false }
-  }, [isPairedServer, movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
+  }, [isPairedServer, isProviderDisabled, movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
 
-  const source = store.xtreamSources.find((item) => item.id === movie.sourceId)
   const ref = `movie:xt:${movie.sourceId}:${movie.id}`
   const inWatchlist = store.library.watchlist.includes(ref)
   const inFav = store.library.favourites.includes(ref)
@@ -595,10 +596,11 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const effectiveArtwork = details?.backdrop || details?.artworkKey || movie.artworkKey
 
   const similar = useMemo(() => {
+    if (isProviderDisabled) return []
     return store.xtreamCatalogue.movies
       .filter((m) => m.sourceId === movie.sourceId && m.id !== movie.id && (m.categoryId === movie.categoryId || (m.categoryName && m.categoryName === movie.categoryName)))
       .slice(0, 6)
-  }, [store.xtreamCatalogue.movies, movie.sourceId, movie.id, movie.categoryId, movie.categoryName])
+  }, [isProviderDisabled, store.xtreamCatalogue.movies, movie.sourceId, movie.id, movie.categoryId, movie.categoryName])
 
   const sourceNames = useMemo(() => {
     const map: Record<string, string> = {}
@@ -617,7 +619,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
     <article className="detail">
       <header className="detail-hero">
         <XtreamArt
-          artworkKey={effectiveArtwork}
+          artworkKey={isProviderDisabled ? null : effectiveArtwork}
+          autoEnrich={!isProviderDisabled}
           alt={movie.name}
           fallbackTitle={movie.name}
           fallbackYear={movie.year}
@@ -660,10 +663,17 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
           )}
           <div className="title-actions">
             <div className="title-actions-primary">
-              <Link to={`/watch/${encodeURIComponent(ref)}`} className="btn btn-primary">
-                <Icon name="play" size={18} />
-                <span>Play Movie</span>
-              </Link>
+              {isProviderDisabled ? (
+                <Link to="/sources" className="btn btn-primary">
+                  <Icon name="sources" size={18} />
+                  <span>Manage Sources</span>
+                </Link>
+              ) : (
+                <Link to={`/watch/${encodeURIComponent(ref)}`} className="btn btn-primary">
+                  <Icon name="play" size={18} />
+                  <span>Play Movie</span>
+                </Link>
+              )}
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -709,6 +719,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
               <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={details?.name || movie.name} />
             </div>
           </div>
+          {isProviderDisabled && <p role="status">This source is disabled. Enable it in Sources to play this movie.</p>}
           {variants.length > 1 && (
             <div className="detail-variants" style={{ marginTop: 20 }}>
               <p style={{ fontSize: '0.85rem', color: 'rgb(var(--fg-muted-rgb))', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -747,8 +758,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
       </header>
 
       <div className="detail-body">
-        {detailsLoading && <p className="faint" role="status">Loading additional movie details...</p>}
-        {detailsError && (
+        {!isProviderDisabled && detailsLoading && <p className="faint" role="status">Loading additional movie details...</p>}
+        {!isProviderDisabled && detailsError && (
           <StateBlock
             icon="warning"
             title="Could not load additional movie details"
