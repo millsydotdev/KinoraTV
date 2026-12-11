@@ -29,6 +29,7 @@ import { activeChannels, createSource, fileLabel, removeSource, restoreSource, r
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary } from './mediaLibrary'
+import { writePortableBackupSections } from '../lib/portableBackupTransaction'
 import { useUserPreferencesStore } from './userPreferences'
 import { useProfiles } from './profiles'
 import { filterKidSafeChannels, filterKidSafeProgrammes, filterKidSafeXtreamTitles, isProgrammeKidSafe } from '../lib/kidsMode'
@@ -1938,6 +1939,26 @@ function useStoreValue(
       }
       setPrefs(next)
       return true
+    },
+    importPortableSettings: (sections: { prefs?: Partial<Prefs>; library?: Library; userPreferences?: object; streamOffsets?: object }) => {
+      const nextPrefs = sections.prefs ? sanitizePrefs({ ...prefs, ...sections.prefs }) : undefined
+      const writes: [string, unknown][] = []
+      if (nextPrefs) writes.push([profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`, nextPrefs])
+      if (sections.library) writes.push([demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`, sections.library])
+      if (sections.userPreferences) writes.push([`kinora.userPreferences.v1.${profileId}`, sections.userPreferences])
+      if (sections.streamOffsets) writes.push(['kinora.stream_offsets.v1', sections.streamOffsets])
+
+      const result = writePortableBackupSections(localStorage, writes)
+      if (result !== 'saved') return result
+
+      // Don't publish anything until every selected section has been saved.
+      if (nextPrefs) setPrefsState({ profileId, value: nextPrefs })
+      if (sections.library) {
+        if (demoActive) setDemoLib(sections.library)
+        else setRealLibState({ profileId, value: sections.library })
+      }
+      if (sections.userPreferences) userPreferences.refreshRestoredPreferences()
+      return result
     },
     /** Empties the library in use; in sample mode, puts the sample activity back instead when asked. */
     resetLibrary: (to: 'empty' | 'demo') => setLibrary(to === 'empty' ? emptyLibrary : demoLibrary(Date.now())),

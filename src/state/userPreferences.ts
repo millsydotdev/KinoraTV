@@ -136,6 +136,11 @@ export function useUserPreferencesStore(profileId = 'default') {
     }
   }, [profileId])
 
+  const refreshRestoredPreferences = useCallback(() => {
+    setData(loadUserPreferences(profileId))
+    setSaveState('saved')
+  }, [profileId])
+
   const restorePreferences = useCallback((value: unknown): boolean => {
     if (!value || typeof value !== 'object' || (value as Partial<UserPreferencesData>).version !== 1) return false
     try {
@@ -144,10 +149,9 @@ export function useUserPreferencesStore(profileId = 'default') {
       setSaveState('error')
       return false
     }
-    setData(loadUserPreferences(profileId))
-    setSaveState('saved')
+    refreshRestoredPreferences()
     return true
-  }, [profileId])
+  }, [profileId, refreshRestoredPreferences])
 
   const setRating = useCallback(
     (ref: string, val: RatingValue | null) => {
@@ -310,6 +314,7 @@ export function useUserPreferencesStore(profileId = 'default') {
     preferences: data,
     saveState,
     restorePreferences,
+    refreshRestoredPreferences,
     setRating,
     setDislikeFeedback,
     hideItem,

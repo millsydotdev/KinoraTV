@@ -4164,40 +4164,23 @@ function DataSection() {
                       }
                     }
 
-                    // Snapshot previous state for rollback if storage or application fails
-                    const previousPrefs = { ...store.prefs }
-                    const previousLib = { ...store.library }
-                    let extraCount = 0
-
-                    try {
-                      if (updatedCount > 0) {
-                        if (!store.importPrefs(nextPrefs)) throw new Error('Preference storage failed')
-                      }
-                      if (doc.library && typeof doc.library === 'object') {
-                        if (!store.importLibrary(doc.library)) throw new Error('Library storage failed')
-                        extraCount++
-                      }
-                      if (doc.userPreferences && typeof doc.userPreferences === 'object') {
-                        const key = `kinora.userPreferences.v1.${store.activeProfile?.id ?? 'default'}`
-                        localStorage.setItem(key, JSON.stringify(doc.userPreferences))
-                        extraCount++
-                      }
-                      if (doc.streamOffsets && typeof doc.streamOffsets === 'object') {
-                        localStorage.setItem('kinora.stream_offsets.v1', JSON.stringify(doc.streamOffsets))
-                        extraCount++
-                      }
-
-                      if (updatedCount > 0 || extraCount > 0) {
-                        toast(`Settings and library imported successfully (${updatedCount} preferences, ${extraCount} data sections restored)`)
-                      } else {
-                        toast('No valid Kinora preferences found in backup file')
-                      }
-                    } catch {
-                      // Rollback atomically on unexpected error
-                      store.importPrefs(previousPrefs)
-                      store.importLibrary(previousLib)
-                      toast('Restore failed and was rolled back safely')
+                    const library = doc.library && typeof doc.library === 'object' ? doc.library : undefined
+                    const userPreferences = doc.userPreferences && typeof doc.userPreferences === 'object' ? doc.userPreferences : undefined
+                    const streamOffsets = doc.streamOffsets && typeof doc.streamOffsets === 'object' ? doc.streamOffsets : undefined
+                    const extraCount = [library, userPreferences, streamOffsets].filter(Boolean).length
+                    if (updatedCount === 0 && extraCount === 0) {
+                      toast('No valid Kinora preferences found in backup file')
+                      return
                     }
+                    const result = store.importPortableSettings({
+                      prefs: updatedCount > 0 ? nextPrefs : undefined,
+                      library,
+                      userPreferences,
+                      streamOffsets,
+                    })
+                    if (result === 'saved') toast(`Settings and library imported successfully (${updatedCount} preferences, ${extraCount} data sections restored)`)
+                    else if (result === 'rolled-back') toast('Restore failed. No backup changes were kept. Check storage and try again.')
+                    else toast('Restore failed and some earlier data could not be reverted. Check storage before retrying.')
                   } catch {
                     toast('Failed to parse settings backup file')
                   }
