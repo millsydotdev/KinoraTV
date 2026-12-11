@@ -88,6 +88,7 @@ export function getEqPresetGains(preset: EqualizerPreset): EqGains {
 
 interface AudioPlayerBarProps {
   profileId?: string
+  tvMode?: boolean
   track: AudioTrackState | null
   isPlaying: boolean
   volume: number
@@ -114,6 +115,7 @@ interface AudioPlayerBarProps {
 
 export function AudioPlayerBar({
   profileId = 'default',
+  tvMode = false,
   track,
   isPlaying,
   volume,
@@ -163,6 +165,79 @@ export function AudioPlayerBar({
   const [queueAnnouncement, setQueueAnnouncement] = useState('')
   const [timerOpen, setTimerOpen] = useState(false)
   const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
+  const phoneQuery = '(max-width: 640px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse)'
+  const [phoneWidth, setPhoneWidth] = useState(() => typeof window !== 'undefined' && (window.matchMedia?.(phoneQuery)?.matches ?? false))
+  const phone = phoneWidth && !tvMode
+  const [phoneMenu, setPhoneMenu] = useState(false)
+  const phoneMoreRef = useRef<HTMLButtonElement>(null)
+  const phoneMenuRef = useRef<HTMLDivElement>(null)
+  const phoneOpenerRef = useRef<HTMLButtonElement | null>(null)
+  const phoneActionRef = useRef<HTMLButtonElement | null>(null)
+  const phoneMenuId = useId()
+  useEffect(() => {
+    const query = window.matchMedia?.(phoneQuery)
+    if (!query) return
+    const update = () => setPhoneWidth(query.matches)
+    query.addEventListener?.('change', update)
+    return () => query.removeEventListener?.('change', update)
+  }, [phoneQuery])
+  const phoneProfileRef = useRef(profileId)
+  useEffect(() => {
+    const changed = phoneProfileRef.current !== profileId
+    phoneProfileRef.current = profileId
+    if (!phone || !changed) return
+    setPhoneMenu(false)
+    setNowPlayingExpanded(false)
+    setQueueOpen(false)
+    setTimerOpen(false)
+    phoneOpenerRef.current = null
+    phoneActionRef.current = null
+  }, [profileId, phone])
+  useEffect(() => {
+    setPhoneMenu(false)
+    setQueueOpen(false)
+    setTimerOpen(false)
+    phoneActionRef.current = null
+  }, [phone])
+  useEffect(() => {
+    if (!phone || !phoneMenu) return
+    const menu = phoneMenuRef.current
+    if (!menu) return
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    items[0]?.focus()
+    const pointer = (e: PointerEvent) => {
+      if (e.target instanceof Node && !menu.contains(e.target) && !phoneMoreRef.current?.contains(e.target)) setPhoneMenu(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setPhoneMenu(false)
+        phoneMoreRef.current?.focus()
+      }
+      if (!menu.contains(document.activeElement)) return
+      if (e.key === 'Tab') {
+        // Close first and let the browser continue from the trigger in tab order.
+        setPhoneMenu(false)
+        phoneMoreRef.current?.focus()
+        return
+      }
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const index = items.findIndex((item) => item === document.activeElement)
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
+        (index + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
+      items[next]?.focus()
+    }
+    document.addEventListener('pointerdown', pointer, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', pointer, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [phone, phoneMenu])
+
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [savedPlaybackRate, setSavedPlaybackRate] = useState(() => ({ profileId, value: readAudioSpeed(profileId) }))
@@ -569,7 +644,7 @@ export function AudioPlayerBar({
 
   // Close open popovers on Escape
   useEffect(() => {
-    if (!queueOpen && !timerOpen) return
+    if (phone || (!queueOpen && !timerOpen)) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (queueOpen && queueDrawerRef.current?.contains(document.activeElement)) queueTriggerRef.current?.focus()
@@ -579,7 +654,7 @@ export function AudioPlayerBar({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [queueOpen, timerOpen])
+  }, [queueOpen, timerOpen, phone])
 
   // Load audio track and enforce audio/video mutual exclusion
   useEffect(() => {
@@ -899,6 +974,7 @@ export function AudioPlayerBar({
       audioRef.current.load()
     }
     setNowPlayingExpanded(false)
+    setPhoneMenu(false)
     setQueueOpen(false)
     setTimerOpen(false)
     onStop()
@@ -910,10 +986,121 @@ export function AudioPlayerBar({
     : playbackConfirmed ? 'Playing'
     : !isPlaying ? 'Paused'
     : playbackPhase === 'buffering' ? 'Buffering' : 'Connecting'
-  const modalNode = nowPlayingExpanded ? (
+  const phonePane = phone ? queueOpen ? 'queue' : timerOpen ? 'timer' : null : null
+  const closePhoneSheet = () => {
+    if (phonePane) {
+      setQueueOpen(false)
+      setTimerOpen(false)
+      if (nowPlayingExpanded) return
+    }
+    setNowPlayingExpanded(false)
+    const opener = phoneOpenerRef.current
+    phoneOpenerRef.current = null
+    requestAnimationFrame(() => opener?.isConnected && opener.focus({ preventScroll: true }))
+  }
+  const openPhonePane = (pane: 'queue' | 'timer', opener: HTMLButtonElement) => {
+    if (!nowPlayingExpanded) phoneOpenerRef.current = phoneMoreRef.current
+    else phoneActionRef.current = opener
+    setPhoneMenu(false)
+    setQueueOpen(pane === 'queue')
+    setTimerOpen(pane === 'timer')
+  }
+  const timerContent = (
+    <div className={phone ? "audio-phone-timer-content" : "audio-timer-popover"} role={phone ? "group" : "menu"} aria-label={phone ? "Sleep timer options" : undefined}>
+      {!phone && <p style={{ margin: '4px 8px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-3)' }}>Sleep Timer</p>}
+      {[15, 30, 45, 60].map((mins) => (
+        <button
+          key={mins}
+          type="button"
+          className={`audio-timer-option ${sleepTimerRemaining && Math.round(sleepTimerRemaining / 60) === mins ? 'is-active' : ''}`}
+          onClick={() => {
+            onSetSleepTimer?.(mins)
+            phone ? closePhoneSheet() : setTimerOpen(false)
+          }}
+        >
+          {mins} minutes
+        </button>
+      ))}
+      <button
+        type="button"
+        className="audio-timer-option"
+        onClick={() => {
+          onSetSleepTimer?.(null)
+          phone ? closePhoneSheet() : setTimerOpen(false)
+        }}
+      >
+        Turn off timer
+      </button>
+    </div>
+  )
+  const queueContent = (
+    <div id={queueDrawerId} ref={queueDrawerRef} className={phone ? "audio-phone-queue-content" : "audio-queue-drawer"} role={phone ? "group" : "dialog"} aria-label="Audio Queue">
+      <span className="sr-only" role="status">{queueAnnouncement}</span>
+      <div className="audio-queue-header">
+        <span className="audio-queue-title">Up Next ({queue.length})</span>
+        {queue.length > 0 && onClearQueue && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={onClearQueue}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      {queue.length === 0 ? (
+        <p className="faint" style={{ padding: '16px', margin: 0, textAlign: 'center', fontSize: '0.8125rem' }}>
+          {phone ? 'Queue is empty. Add audio from your library or catalogue.' : 'Queue is empty. Add stations or podcasts from the catalogue.'}
+        </p>
+      ) : (
+        <ul className="audio-queue-list">
+          {queue.map((item, idx) => (
+            <li key={`${item.id}-${idx}`} className="audio-queue-item" data-queue-position={idx}>
+              <div className="audio-queue-item-info">
+                <span className="audio-queue-item-title">{item.name}</span>
+                <span className="audio-queue-item-provider">{item.provider}</span>
+              </div>
+              <div className="audio-queue-item-actions">
+                {onMoveInQueue && queue.length > 1 && ([-1, 1] as const).map((direction) => (
+                  <button key={direction} type="button" className="icon-btn" data-queue-move={direction}
+                    disabled={idx + direction < 0 || idx + direction >= queue.length}
+                    title={direction < 0 ? 'Move earlier' : 'Move later'}
+                    aria-label={`Move ${item.name} ${direction < 0 ? 'earlier' : 'later'} (queue item ${idx + 1})`}
+                    onClick={() => moveQueueRow(idx, direction)}>
+                    <Icon name={direction < 0 ? 'up' : 'down'} size={16} />
+                  </button>
+                ))}
+                {onRemoveFromQueue && (
+                  <button type="button" className="icon-btn" onClick={() => onRemoveFromQueue(idx)}
+                    aria-label={`Remove ${item.name} from queue`}>
+                    <Icon name="close" size={14} />
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+  const modalNode = nowPlayingExpanded || phonePane ? (
     <AudioNowPlayingModal
-      isOpen={nowPlayingExpanded}
-      onClose={() => setNowPlayingExpanded(false)}
+      isOpen
+      onClose={phone ? closePhoneSheet : () => setNowPlayingExpanded(false)}
+      phone={phone}
+      phonePane={phonePane}
+      phonePaneContent={phonePane === 'queue' ? queueContent : phonePane === 'timer' ? timerContent : undefined}
+      phoneTimerRemaining={sleepTimerRemaining}
+      phoneSeekable={track.mediaType !== 'radio' && !!audioRef.current?.seekable?.length}
+      canSetPhoneTimer={!!onSetSleepTimer}
+      onOpenPhonePane={openPhonePane}
+      phoneReturnActionRef={phoneActionRef}
+      onPhoneStop={handleStop}
+      onToggleShuffle={onToggleShuffle}
+      shuffle={shuffle}
+      onCycleRepeatMode={onCycleRepeatMode}
+      repeatMode={repeatMode}
+      onPrevious={canPlayPrevious || track.mediaType !== 'radio' ? handlePrevious : undefined}
       track={track}
       isPlaying={isPlaying}
       playbackStatus={status}
@@ -944,7 +1131,7 @@ export function AudioPlayerBar({
 
   return (
     <>
-      <aside ref={barRef} className="audio-player-bar material-surface" data-material-surface="audioBar" aria-label="Audio Playback Bar">
+      <aside ref={barRef} className={`audio-player-bar material-surface${phone ? " audio-player-quiet" : ""}`} data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
           ref={audioRef}
           onWaiting={() => {
@@ -1046,10 +1233,17 @@ export function AudioPlayerBar({
           <button
             type="button"
             className="audio-player-info"
-            onClick={() => setNowPlayingExpanded(true)}
+            onClick={(event) => {
+              if (phone) {
+                setPhoneMenu(false)
+                phoneOpenerRef.current = event.currentTarget
+              }
+              setNowPlayingExpanded(true)
+            }}
             style={{ cursor: 'pointer' }}
-            title="Click to expand Now Playing Visualizer"
-            aria-label="Expand Now Playing Visualizer"
+            title={phone ? 'Open Now Playing' : 'Click to expand Now Playing Visualizer'}
+            aria-label={phone ? `Open Now Playing: ${track.name}` : 'Expand Now Playing Visualizer'}
+            aria-haspopup={phone ? 'dialog' : undefined}
           >
             <div className="audio-player-avatar" style={{ '--track-hue': track.accentHue ?? 210 } as React.CSSProperties}>
               {cover.src ? (
@@ -1062,14 +1256,42 @@ export function AudioPlayerBar({
             <div className="audio-player-text">
               <div className="audio-player-title-row">
                 <span className="audio-player-name">{track.name}</span>
-                <span className="audio-player-live-badge">
+                {!phone && <span className="audio-player-live-badge">
                   {track.mediaType === 'podcast' ? 'PODCAST' : track.mediaType === 'audiobook' ? 'AUDIOBOOK' : track.mediaType === 'music' ? 'MUSIC' : 'LIVE RADIO'}
-                </span>
+                </span>}
               </div>
-              <span className="audio-player-provider">{track.provider}</span>
+              <span className="audio-player-provider">{phone
+                ? track.mediaType === 'radio' ? (status === 'Playing' ? 'Live radio' : status)
+                  : status === 'Playing' || status === 'Paused' ? track.provider : status
+                : track.provider}</span>
             </div>
           </button>
 
+          {phone ? <>
+            <button type="button" className="audio-player-btn audio-player-btn-main audio-quiet-play"
+              onClick={handleTogglePlay} aria-label={isPlaying ? 'Pause audio' : 'Play audio'}>
+              <Icon name={isPlaying ? 'pause' : 'play'} size={22} />
+            </button>
+            <button type="button" className="audio-quiet-more" ref={phoneMoreRef}
+              aria-label="More audio controls" aria-haspopup="menu" aria-expanded={phoneMenu}
+              aria-controls={phoneMenu ? phoneMenuId : undefined}
+              onClick={() => setPhoneMenu((open) => !open)}>
+              <Icon name="more" size={22} />
+            </button>
+            {phoneMenu && <div id={phoneMenuId} className="audio-quiet-menu material-surface"
+              data-material-surface="menu" ref={phoneMenuRef} role="menu" aria-label="More audio controls">
+              <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => openPhonePane('queue', event.currentTarget)}>
+                <Icon name="queue" size={20} /> <span>Up Next</span>
+              </button>
+              {onSetSleepTimer && <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => openPhonePane('timer', event.currentTarget)}>
+                <Icon name="moon" size={20} /> <span>Sleep timer</span>
+                {sleepTimerRemaining !== null && <small>{Math.ceil(sleepTimerRemaining / 60)} min</small>}
+              </button>}
+              <button type="button" role="menuitem" tabIndex={-1} className="audio-quiet-danger" onClick={handleStop}>
+                <span className="audio-stop-mark" aria-hidden="true" /> <span>Stop playback</span>
+              </button>
+            </div>}
+          </> : <>
           {/* Playback Controls */}
           <div className="audio-player-center">
             <div className="audio-player-controls">
@@ -1206,34 +1428,7 @@ export function AudioPlayerBar({
                   </span>
                 )}
               </button>
-              {timerOpen && (
-                <div className="audio-timer-popover" role="menu">
-                  <p style={{ margin: '4px 8px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-3)' }}>Sleep Timer</p>
-                  {[15, 30, 45, 60].map((mins) => (
-                    <button
-                      key={mins}
-                      type="button"
-                      className={`audio-timer-option ${sleepTimerRemaining && Math.round(sleepTimerRemaining / 60) === mins ? 'is-active' : ''}`}
-                      onClick={() => {
-                        onSetSleepTimer?.(mins)
-                        setTimerOpen(false)
-                      }}
-                    >
-                      {mins} minutes
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="audio-timer-option"
-                    onClick={() => {
-                      onSetSleepTimer?.(null)
-                      setTimerOpen(false)
-                    }}
-                  >
-                    Turn off timer
-                  </button>
-                </div>
-              )}
+              {timerOpen && timerContent}
             </div>
 
             {/* Queue Drawer Button */}
@@ -1254,56 +1449,7 @@ export function AudioPlayerBar({
                 <Icon name="queue" size={16} />
                 {queue.length > 0 && <span className="audio-badge-counter">{queue.length}</span>}
               </button>
-              {queueOpen && (
-                <div id={queueDrawerId} ref={queueDrawerRef} className="audio-queue-drawer" role="dialog" aria-label="Audio Queue">
-                  <span className="sr-only" role="status">{queueAnnouncement}</span>
-                  <div className="audio-queue-header">
-                    <span className="audio-queue-title">Up Next ({queue.length})</span>
-                    {queue.length > 0 && onClearQueue && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small"
-                        onClick={onClearQueue}
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  {queue.length === 0 ? (
-                    <p className="faint" style={{ padding: '16px', margin: 0, textAlign: 'center', fontSize: '0.8125rem' }}>
-                      Queue is empty. Add stations or podcasts from the catalogue.
-                    </p>
-                  ) : (
-                    <ul className="audio-queue-list">
-                      {queue.map((item, idx) => (
-                        <li key={`${item.id}-${idx}`} className="audio-queue-item" data-queue-position={idx}>
-                          <div className="audio-queue-item-info">
-                            <span className="audio-queue-item-title">{item.name}</span>
-                            <span className="audio-queue-item-provider">{item.provider}</span>
-                          </div>
-                          <div className="audio-queue-item-actions">
-                            {onMoveInQueue && queue.length > 1 && ([-1, 1] as const).map((direction) => (
-                              <button key={direction} type="button" className="icon-btn" data-queue-move={direction}
-                                disabled={idx + direction < 0 || idx + direction >= queue.length}
-                                title={direction < 0 ? 'Move earlier' : 'Move later'}
-                                aria-label={`Move ${item.name} ${direction < 0 ? 'earlier' : 'later'} (queue item ${idx + 1})`}
-                                onClick={() => moveQueueRow(idx, direction)}>
-                                <Icon name={direction < 0 ? 'up' : 'down'} size={16} />
-                              </button>
-                            ))}
-                            {onRemoveFromQueue && (
-                              <button type="button" className="icon-btn" onClick={() => onRemoveFromQueue(idx)}
-                                aria-label={`Remove ${item.name} from queue`}>
-                                <Icon name="close" size={14} />
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
+              {queueOpen && queueContent}
             </div>
 
             <div className="audio-player-volume-group">
@@ -1338,6 +1484,7 @@ export function AudioPlayerBar({
               <Icon name="close" size={16} />
             </button>
           </div>
+          </>}
         </div>
         {error && (
           <div className="audio-player-status-row">

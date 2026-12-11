@@ -214,3 +214,158 @@
   [data-audio-kind='radio'] .anp-transport-row { justify-content: flex-start; gap: 22px; }
   [data-audio-kind='radio'] .anp-volume-wrap { inline-size: clamp(145px, 27%, 220px); }
 }
+
+/* Phone-only sheet: the surrounding page remains a real, inert surface. */
+.audio-phone-sheet {
+  --anp-panel: var(--surface-2);
+  --anp-ink: var(--text);
+  --anp-secondary: var(--text-2);
+  --anp-stroke: var(--line-strong);
+  position: fixed;
+  inset: auto 0 0;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  max-block-size: min(76dvh, calc(100dvh - var(--safe-top, 0px) - 12px));
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: var(--geometry-radius-floating-panel, 22px) var(--geometry-radius-floating-panel, 22px) 0 0;
+  color: var(--text);
+  background-color: var(--surface-2);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.audio-phone-sheet::backdrop { background: rgb(0 0 0 / .44); }
+.audio-phone-sheet-inner {
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr);
+  max-block-size: min(76dvh, calc(100dvh - var(--safe-top, 0px) - 12px));
+  padding-block-end: var(--safe-bottom, 0px);
+  box-sizing: border-box;
+}
+.audio-phone-sheet-header {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  padding-inline: max(16px, var(--safe-left, 0px)) max(10px, var(--safe-right, 0px));
+  gap: 12px;
+}
+.audio-phone-sheet-header::after {
+  position: absolute;
+  content: '';
+  pointer-events: none;
+  inset-block-start: 8px;
+  inset-inline: calc(50% - 18px) auto;
+  inline-size: 36px;
+  block-size: 3px;
+  background: var(--text-3);
+  border-radius: 8px;
+  opacity: .7;
+}
+.audio-phone-sheet-header h2 { margin: 0; color: var(--text-2); font-size: .82rem; line-height: 1.2; }
+.audio-phone-sheet-close,
+.audio-phone-minor-btn {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding-inline: 8px;
+  border: 1px solid transparent;
+  background: none;
+  border-radius: var(--geometry-radius-control, 10px);
+  color: var(--text);
+  font: inherit;
+}
+.audio-phone-sheet-scroll {
+  min-block-size: 0;
+  max-inline-size: 35rem;
+  inline-size: 100%;
+  box-sizing: border-box;
+  margin-inline: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px max(14px, var(--safe-right, 0px)) 10px max(14px, var(--safe-left, 0px));
+}
+.audio-phone-track { text-align: center; }
+.audio-phone-track h3 {
+  margin: 9px auto 0;
+  max-inline-size: 24ch;
+  font-size: clamp(1.35rem, 5.8vw, 1.85rem);
+  line-height: 1.12;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.audio-phone-track p { margin: 6px 0 0; color: var(--text-2); overflow-wrap: anywhere; }
+.audio-phone-cover {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  inline-size: clamp(56px, 15vw, 90px);
+  aspect-ratio: 1;
+  margin-inline: auto;
+  border-radius: var(--geometry-radius-artwork, 14px);
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.audio-phone-play-state { font-size: .875rem; }
+.audio-phone-play-state::before {
+  display: inline-block; content: ''; vertical-align: .13em; margin-inline-end: 7px;
+  inline-size: 7px; block-size: 7px; border-radius: 50%; background: currentColor;
+}
+.audio-phone-play-state[data-playing]::before { color: var(--ok, var(--accent)); }
+.audio-phone-seek { margin: 8px auto 0; max-inline-size: 27rem; }
+.audio-phone-seek input { min-block-size: 44px; min-inline-size: 0; }
+.audio-phone-transport { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 10px auto 15px; }
+.audio-phone-main-btn {
+  display: grid; place-items: center;
+  inline-size: 60px; block-size: 60px;
+  border: 0; border-radius: 50%;
+  background: var(--accent); color: var(--accent-contrast, var(--accent-ink));
+}
+.audio-phone-transport > .audio-phone-minor-btn { font-weight: 650; font-size: .85rem; }
+.audio-phone-actions { border-top: 1px solid var(--line-strong); }
+.audio-phone-actions > button {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding: 5px 8px;
+  gap: 11px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  text-align: start;
+  font: inherit;
+}
+.audio-phone-actions small, .audio-phone-format { color: var(--text-2); }
+.audio-phone-actions .audio-phone-stop { color: var(--danger); }
+.audio-phone-tools { margin-block-start: 2px; }
+.audio-phone-tools summary { min-block-size: 44px; padding: 12px 8px; color: var(--text-2); cursor: pointer; }
+.audio-phone-extra-transport { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.audio-phone-tools .audio-phone-minor-btn { border-color: var(--line); }
+.audio-phone-tools .anp-volume-wrap { margin: 10px 0; display: flex; inline-size: 100%; max-inline-size: 27rem; }
+.audio-phone-tools .anp-volume-slider { min-block-size: 44px; flex: 1; max-inline-size: none; }
+.audio-phone-tools .anp-listening { gap: 10px; margin-block-end: 12px; }
+.audio-phone-tools .anp-listening-panel, .audio-phone-tools .anp-sound-panel { background: var(--surface-3); }
+.audio-phone-queue-content .audio-queue-item { gap: 8px; }
+.audio-phone-queue-content .audio-queue-item-actions .icon-btn { min-inline-size: 44px; min-block-size: 44px; }
+.audio-phone-queue-content .audio-queue-list { max-height: none; }
+.audio-phone-timer-content { display: grid; }
+.audio-phone-timer-content .audio-timer-option { min-block-size: 48px; }
+.audio-phone-sheet :is(button,input,summary):focus-visible { outline: 2px solid var(--focus, var(--accent-text)); outline-offset: -2px; }
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .audio-phone-sheet, .audio-phone-sheet-inner { max-block-size: calc(100dvh - var(--safe-top, 0px) - 8px); }
+  .audio-phone-sheet-inner { grid-template-rows: 44px minmax(0, 1fr); }
+  .audio-phone-cover { inline-size: 48px; }
+}
+@media (forced-colors: active) {
+  .audio-phone-sheet { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
+  .audio-phone-main-btn { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+  .audio-phone-actions .audio-phone-stop { color: ButtonText; }
+  .audio-phone-sheet :is(button,input,summary):focus-visible { outline-color: Highlight; }
+}

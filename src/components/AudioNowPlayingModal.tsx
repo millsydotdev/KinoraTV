@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useState, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { LyricsViewer } from './LyricsViewer'
@@ -54,6 +54,20 @@ export interface AudioNowPlayingModalProps {
   onCycleSpeed?: () => void
   onUpdateLyrics?: (lyrics: string) => void
   audiobookBookmarks?: AudiobookBookmarkControls
+  phone?: boolean
+  phonePane?: 'queue' | 'timer' | null
+  phonePaneContent?: ReactNode
+  phoneTimerRemaining?: number | null
+  phoneSeekable?: boolean
+  canSetPhoneTimer?: boolean
+  onOpenPhonePane?: (pane: 'queue' | 'timer', opener: HTMLButtonElement) => void
+  phoneReturnActionRef?: RefObject<HTMLButtonElement | null>
+  onPhoneStop?: () => void
+  onToggleShuffle?: () => void
+  shuffle?: boolean
+  onCycleRepeatMode?: () => void
+  repeatMode?: 'off' | 'one' | 'all'
+  onPrevious?: () => void
 }
 
 export type EqualizerPreset =
@@ -98,14 +112,62 @@ export function AudioNowPlayingModal({
   onCycleSpeed,
   onUpdateLyrics,
   audiobookBookmarks,
+  phone = false,
+  phonePane,
+  phonePaneContent,
+  phoneTimerRemaining,
+  phoneSeekable,
+  canSetPhoneTimer,
+  onOpenPhonePane,
+  phoneReturnActionRef,
+  onPhoneStop,
+  onToggleShuffle,
+  shuffle,
+  onCycleRepeatMode,
+  repeatMode,
+  onPrevious,
 }: AudioNowPlayingModalProps) {
   const [internalEqPreset, setInternalEqPreset] = useState<EqualizerPreset>('Flat')
   const [viewMode, setViewMode] = useState<'visualizer' | 'lyrics'>(() => (track.lyrics ? 'lyrics' : 'visualizer'))
   const eqPreset = externalEqPreset ?? internalEqPreset
   const setEqPreset = onExternalSelectEqPreset ?? setInternalEqPreset
 
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const phoneCloseRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!isOpen || !phone || !dialog || typeof dialog.showModal !== 'function') return
+    dialog.showModal()
+    phoneCloseRef.current?.focus({ preventScroll: true })
+    return () => { if (dialog.open) dialog.close() }
+  }, [isOpen, phone])
+  useLayoutEffect(() => {
+    if (!isOpen || !phone) return
+    if (phonePane) phoneCloseRef.current?.focus({ preventScroll: true })
+    else if (phoneReturnActionRef?.current) {
+      const action = phoneReturnActionRef.current.dataset.audioReturnAction
+      phoneReturnActionRef.current = null
+      if (action === 'queue' || action === 'timer') {
+        dialogRef.current?.querySelector<HTMLButtonElement>(`[data-audio-return-action="${action}"]`)?.focus({ preventScroll: true })
+      }
+    }
+  }, [isOpen, phone, phonePane, phoneReturnActionRef])
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || !phone) return
+    const back = (event: KeyboardEvent) => {
+      // Guard the app's window Back mapping before it can leave the underlying route.
+      if (!['Escape', 'BrowserBack', 'GoBack'].includes(event.key) || !dialogRef.current?.open) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      closeRef.current()
+    }
+    window.addEventListener('keydown', back, true)
+    return () => window.removeEventListener('keydown', back, true)
+  }, [isOpen, phone])
+  useEffect(() => {
+    if (!isOpen || phone) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -115,7 +177,7 @@ export function AudioNowPlayingModal({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [isOpen, onClose])
+  }, [isOpen, onClose, phone])
 
   const viewId = useId()
   const cover = useAudioTrackArtwork(isOpen ? track : null)
@@ -127,33 +189,7 @@ export function AudioNowPlayingModal({
   const audioBadges = deriveAudioBadges(track, { sampleRate }).filter((tag) => tag !== 'Live Radio' && tag !== mediaLabel)
   const provider = track.provider.trim().toLowerCase() !== track.name.trim().toLowerCase() ? track.provider : ''
 
-  return (
-    <div
-      className="audio-now-playing-overlay"
-      data-audio-kind={radio ? 'radio' : 'on-demand'}
-      style={{ '--track-hue': track.accentHue ?? 220 } as React.CSSProperties}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Now Playing: ${track.name}`}
-    >
-      <header className="anp-header">
-        <div className="anp-header-inner">
-          <div className="anp-heading"><Icon name="music" size={18} /> Now Playing</div>
-          <button
-            type="button"
-            className="anp-close-btn"
-            onClick={onClose}
-            aria-label="Close now playing overlay"
-            title="Minimize player"
-          >
-            <Icon name="down" size={18} /> <span>Minimize</span>
-          </button>
-        </div>
-      </header>
-
-      <div className="anp-workspace">
-        <div className="anp-scroll">
-          <div className="anp-body">
+  const identity = (
             <NowPlayingMetadata>
               <div className={`anp-identity${cover.src ? ' has-art' : ''}`}>
                 {cover.src ? (
@@ -179,7 +215,8 @@ export function AudioNowPlayingModal({
                 </div>
               </div>
             </NowPlayingMetadata>
-
+  )
+  const listening = (
             <section className="anp-listening" aria-label="Listening tools">
               <section className="anp-listening-panel" aria-labelledby={`${viewId}-heading`}>
                 <div className="anp-panel-heading">
@@ -238,6 +275,120 @@ export function AudioNowPlayingModal({
                 </div>
               </section>
             </section>
+  )
+  const volumeControls = (
+              <div className="anp-volume-wrap">
+                <Icon name={volume === 0 ? 'mute' : 'volume'} size={18} />
+                <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
+                  className="anp-volume-slider" aria-label="Master volume" />
+                <span className="anp-volume-value">{Math.round(volume * 100)}%</span>
+              </div>
+  )
+  if (phone) {
+    const paneTitle = phonePane === 'queue' ? 'Up Next' : phonePane === 'timer' ? 'Sleep timer' : 'Now Playing'
+    const statusLabel = radio && playbackStatus === 'Playing' ? 'Live radio' : playbackStatus
+    return (
+      <dialog ref={dialogRef} className="audio-phone-sheet material-surface"
+        data-material-surface="audioExpanded" aria-labelledby={`${viewId}-phone-title`}
+        onCancel={(event) => { event.preventDefault(); onClose() }}
+        onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+        <div className="audio-phone-sheet-inner">
+          <header className="audio-phone-sheet-header">
+            <h2 id={`${viewId}-phone-title`}>{paneTitle}</h2>
+            <button type="button" ref={phoneCloseRef} aria-label={phonePane ? `Close ${paneTitle}` : 'Minimize Now Playing'}
+              className="audio-phone-sheet-close" onClick={onClose}>
+              <Icon name={phonePane ? 'back' : 'down'} size={22} />
+            </button>
+          </header>
+          <div className="audio-phone-sheet-scroll" key={phonePane ?? 'player'}>
+            {phonePane ? phonePaneContent : <>
+              <section className="audio-phone-track" aria-label="Track details">
+                <div className="audio-phone-cover">
+                  {cover.src ? <Art key={cover.imageKey} src={cover.src} candidateSrcs={cover.candidateSrcs} alt=""
+                    contentId={cover.contentId} className="anp-art-img" fallbackIcon={mediaIcon} />
+                    : <Icon name={mediaIcon} size={42} />}
+                </div>
+                <h3>{track.name}</h3>
+                {provider && <p>{provider}</p>}
+                <p className="audio-phone-play-state" role="status" data-playing={playbackStatus === 'Playing' || undefined}>{statusLabel}</p>
+              </section>
+              {phoneSeekable && Number.isFinite(duration) && duration > 0 && onSeek && (
+                <div className="anp-seek-row audio-phone-seek">
+                  <span className="anp-time tnum">{`${Math.floor(currentTime / 60)}:${String(Math.floor(currentTime % 60)).padStart(2, '0')}`}</span>
+                  <input type="range" min={0} max={duration} step={1} value={Math.min(currentTime, duration)}
+                    onChange={(e) => onSeek(parseFloat(e.target.value))} aria-label="Seek audio position" className="anp-seek-slider" />
+                  <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
+                </div>
+              )}
+              <div className="audio-phone-transport" role="group" aria-label="Playback controls">
+                {phoneSeekable && onSkip && <button type="button" className="audio-phone-minor-btn" onClick={() => onSkip(-15)} aria-label="Rewind 15 seconds">−15s</button>}
+                <button type="button" className="audio-phone-main-btn" onClick={onTogglePlay} aria-label={isPlaying ? 'Pause audio' : 'Play audio'}>
+                  <Icon name={isPlaying ? 'pause' : 'play'} size={28} />
+                </button>
+                {phoneSeekable && onSkip && <button type="button" className="audio-phone-minor-btn" onClick={() => onSkip(30)} aria-label="Skip forward 30 seconds">+30s</button>}
+                {radio && hasQueue && onPlayNext && <button type="button" className="audio-phone-minor-btn" onClick={onPlayNext} aria-label="Skip to next track"><Icon name="skip" size={23} /></button>}
+              </div>
+              <div className="audio-phone-actions">
+                <button type="button" data-audio-return-action="queue" onClick={(event) => onOpenPhonePane?.('queue', event.currentTarget)}>
+                  <Icon name="queue" size={20} /><span>Up Next</span><Icon name="right" size={18} />
+                </button>
+                {canSetPhoneTimer && <button type="button" data-audio-return-action="timer" onClick={(event) => onOpenPhonePane?.('timer', event.currentTarget)}>
+                  <Icon name="moon" size={20} /><span>Sleep timer{phoneTimerRemaining != null && <small> · {Math.ceil(phoneTimerRemaining / 60)} min</small>}</span><Icon name="right" size={18} />
+                </button>}
+                <button type="button" className="audio-phone-stop" onClick={onPhoneStop}>
+                  <span className="audio-stop-mark" aria-hidden="true" /><span>Stop playback</span>
+                </button>
+              </div>
+              <details className="audio-phone-tools">
+                <summary>Listening tools</summary>
+                <div className="audio-phone-extra-transport">
+                  {onPrevious && <button type="button" className="audio-phone-minor-btn" onClick={onPrevious}>Previous track or restart</button>}
+                  {!radio && hasQueue && onPlayNext && <button type="button" className="audio-phone-minor-btn" onClick={onPlayNext}>Next track</button>}
+                  {onToggleShuffle && <button type="button" className="audio-phone-minor-btn" onClick={onToggleShuffle} aria-pressed={shuffle}>Shuffle</button>}
+                  {onCycleRepeatMode && <button type="button" className="audio-phone-minor-btn" onClick={onCycleRepeatMode}>Repeat: {repeatMode}</button>}
+                  {!radio && onCycleSpeed && <button type="button" className="audio-phone-minor-btn" onClick={onCycleSpeed}>Playback speed: {playbackRate}×</button>}
+                  {!!audioBadges.length && <p className="audio-phone-format">{audioBadges.join(' · ')}</p>}
+                </div>
+                {volumeControls}
+                {listening}
+              </details>
+            </>}
+          </div>
+        </div>
+      </dialog>
+    )
+  }
+
+  return (
+    <div
+      className="audio-now-playing-overlay"
+      data-audio-kind={radio ? 'radio' : 'on-demand'}
+      style={{ '--track-hue': track.accentHue ?? 220 } as React.CSSProperties}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Now Playing: ${track.name}`}
+    >
+      <header className="anp-header">
+        <div className="anp-header-inner">
+          <div className="anp-heading"><Icon name="music" size={18} /> Now Playing</div>
+          <button
+            type="button"
+            className="anp-close-btn"
+            onClick={onClose}
+            aria-label="Close now playing overlay"
+            title="Minimize player"
+          >
+            <Icon name="down" size={18} /> <span>Minimize</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="anp-workspace">
+        <div className="anp-scroll">
+          <div className="anp-body">
+            {identity}
+
+            {listening}
           </div>
         </div>
 
@@ -266,12 +417,7 @@ export function AudioNowPlayingModal({
                   <button type="button" className="anp-btn-skip" onClick={onPlayNext} aria-label="Skip to next track" title="Next track"><Icon name="skip" size={20} /></button>
                 )}
               </div>
-              <div className="anp-volume-wrap">
-                <Icon name={volume === 0 ? 'mute' : 'volume'} size={18} />
-                <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-                  className="anp-volume-slider" aria-label="Master volume" />
-                <span className="anp-volume-value">{Math.round(volume * 100)}%</span>
-              </div>
+              {volumeControls}
             </div>
           </div>
         </footer>

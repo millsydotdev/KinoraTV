@@ -103,4 +103,47 @@ describe('AudioNowPlayingModal visualizer status', () => {
     expect(onPlayNext).toHaveBeenCalledOnce()
     expect(onCycleSpeed).toHaveBeenCalledOnce()
   })
+
+  it('reuses one native phone sheet for the real transport and a selected audio pane', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const onClose = vi.fn()
+    const onTogglePlay = vi.fn()
+    const onOpenPhonePane = vi.fn()
+    const onPhoneStop = vi.fn()
+    const track = { id: 'radio-mobile', name: 'Station', provider: 'Example Radio', streamUrl: 'https://audio.example.test/live.mp3', mediaType: 'radio' as const }
+    const render = (pane?: 'queue' | 'timer') => (
+      <AudioNowPlayingModal isOpen phone phonePane={pane} phonePaneContent={pane && <p>Actual pane content</p>}
+        phoneTimerRemaining={900} canSetPhoneTimer onClose={onClose} onOpenPhonePane={onOpenPhonePane}
+        onPhoneStop={onPhoneStop} track={track} playbackStatus="Playing" isPlaying volume={0.8}
+        onTogglePlay={onTogglePlay} onVolumeChange={() => {}} />
+    )
+    await act(async () => root.render(render()))
+    const native = host.querySelector('dialog.audio-phone-sheet')!
+    expect(native).not.toBeNull()
+    expect(host.querySelector('.audio-now-playing-overlay')).toBeNull()
+    expect(native.querySelector('input[aria-label="Seek audio position"]')).toBeNull()
+    expect(native.querySelector('[role="status"]')?.textContent).toBe('Live radio')
+    const click = async (el: Element | null) => {
+      expect(el).not.toBeNull()
+      await act(async () => { (el as HTMLButtonElement).click() })
+    }
+    await click(native.querySelector('button[aria-label="Pause audio"]'))
+    expect(onTogglePlay).toHaveBeenCalledOnce()
+    await click(native.querySelector('[data-audio-return-action="queue"]'))
+    expect(onOpenPhonePane).toHaveBeenLastCalledWith('queue', expect.any(HTMLButtonElement))
+    expect(native.querySelector('[data-audio-return-action="timer"]')?.textContent).toContain('15 min')
+    await act(async () => root.render(render('queue')))
+    expect(host.querySelector('dialog.audio-phone-sheet')).toBe(native)
+    expect(host.querySelectorAll('dialog')).toHaveLength(1)
+    expect(native.textContent).toContain('Actual pane content')
+    expect(native.querySelector('button[aria-label="Pause audio"]')).toBeNull()
+    await click(native.querySelector('button[aria-label="Close Up Next"]'))
+    expect(onClose).toHaveBeenCalledOnce()
+    await act(async () => root.render(render()))
+    await click(native.querySelector('.audio-phone-stop'))
+    expect(onPhoneStop).toHaveBeenCalledOnce()
+  })
+
 })

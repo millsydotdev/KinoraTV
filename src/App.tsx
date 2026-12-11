@@ -969,6 +969,7 @@ function Shell() {
       </div>
       {!inPlayer && !isSetupRoute && (
         <AudioPlayerBar
+          tvMode={prefs.viewMode === 'tv'}
           profileId={store.activeProfile.id}
           track={mediaLibrary.currentAudio}
           isPlaying={mediaLibrary.isAudioPlaying}

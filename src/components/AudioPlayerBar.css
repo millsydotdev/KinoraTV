@@ -597,3 +597,96 @@
     padding-bottom: 10px;
   }
 }
+
+/* Phone-only Quiet Dock: title, playback and one labelled overflow. */
+.audio-player-quiet {
+  inset-inline: 0;
+  bottom: 0;
+  border-inline: 0;
+  border-bottom: 0;
+  border-radius: var(--geometry-radius-floating-panel, 16px) var(--geometry-radius-floating-panel, 16px) 0 0;
+  padding-block-end: var(--safe-bottom, 0px);
+}
+.audio-player-quiet .audio-player-container {
+  position: relative;
+  display: grid;
+  grid-template: 'identity quiet-play quiet-more' / minmax(0, 1fr) 48px 44px;
+  padding: 8px max(10px, var(--safe-right, 0px)) 8px max(12px, var(--safe-left, 0px));
+  gap: 5px;
+}
+.audio-player-quiet .audio-player-info {
+  grid-area: identity;
+  justify-self: stretch;
+  min-height: 48px;
+  width: 100%;
+  gap: 9px;
+  padding-inline: 0 3px;
+  border-radius: var(--geometry-radius-control, 10px);
+}
+.audio-player-quiet .audio-player-avatar { flex: 0 0 40px; inline-size: 40px; block-size: 40px; }
+.audio-player-quiet .audio-player-text,
+.audio-player-quiet .audio-player-title-row { min-inline-size: 0; inline-size: 100%; }
+.audio-player-quiet .audio-player-name { max-inline-size: none; }
+.audio-player-quiet .audio-player-provider { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-inline-size: none; }
+.audio-player-btn.audio-quiet-play {
+  grid-area: quiet-play;
+  inline-size: 48px;
+  block-size: 48px;
+  min-inline-size: 48px;
+  border-radius: 50%;
+  color: var(--accent-contrast, var(--accent-ink));
+  background: var(--accent);
+}
+.audio-quiet-more {
+  grid-area: quiet-more;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border: 1px solid transparent;
+  border-radius: var(--geometry-radius-control, 10px);
+  color: var(--text);
+  background: none;
+}
+.audio-quiet-more[aria-expanded='true'] { background: var(--state-selected, var(--state-hover)); }
+.audio-quiet-menu.material-surface {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: max(10px, var(--safe-right, 0px));
+  inset-block-end: calc(100% + 8px);
+  inline-size: min(16rem, calc(100vw - 24px));
+  max-block-size: calc(100dvh - var(--audio-bar-height, 64px) - var(--safe-top, 0px) - 18px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--geometry-radius-floating-panel, 16px);
+  /* The material system owns the specular gradients. An opaque base keeps
+     text and artwork on the underlying page out of this small action menu. */
+  background-color: var(--bg) !important;
+  box-shadow: var(--shadow);
+}
+.audio-quiet-menu button {
+  display: grid;
+  grid-template-columns: 22px minmax(0,1fr) auto;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: 46px;
+  text-align: start;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.audio-quiet-menu button:focus-visible { background: var(--state-hover); outline-offset: -2px; }
+.audio-quiet-menu button small { color: var(--text-2); white-space: nowrap; }
+.audio-quiet-menu .audio-quiet-danger { border-top: 1px solid var(--line); color: var(--danger); }
+.audio-player-quiet .audio-player-status-row { padding-inline: max(12px, var(--safe-left, 0px)) max(12px, var(--safe-right, 0px)); }
+@media (forced-colors: active) {
+  .audio-player-btn.audio-quiet-play { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+  .audio-quiet-menu.material-surface { background-color: Canvas !important; border-color: CanvasText; }
+  .audio-quiet-menu .audio-quiet-danger { color: ButtonText; }
+}
+
+.audio-stop-mark { inline-size: 15px; block-size: 15px; margin-inline-start: 2px; border: 2px solid currentColor; border-radius: 3px; }
