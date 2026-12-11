@@ -17,6 +17,7 @@ import {
   type PlaylistSource,
 } from '../state/playlists'
 import { useStore, type XtreamSource } from '../state/store'
+import { loadNewsFeed, newsUrl } from '../lib/newsFeeds'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { XtreamServerModal } from '../components/XtreamServerModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
@@ -999,7 +1000,9 @@ export function AddSource() {
       ? (kindParam as ExtendedSourceKind)
       : 'm3u'
   const [kind, setKind] = useState<ExtendedSourceKind>(initialKind)
-  const [category, setCategory] = useState('radio')
+  const isNewsFeed = kind === 'custom' && searchParams.get('newsFeed') === '1'
+  const [newsPreview, setNewsPreview] = useState<{ count: number; profileId: string } | null>(null)
+  const [category, setCategory] = useState(isNewsFeed ? 'news' : 'radio')
   const [subcategory, setSubcategory] = useState('')
   const [provider, setProvider] = useState('')
   const [description, setDescription] = useState('')
@@ -1175,6 +1178,45 @@ export function AddSource() {
       }
       return
     }
+    if (isNewsFeed) {
+      if (reading.current) return
+      const address = newsUrl(url)
+      if (!address) return setErrors({ url: 'Use a public RSS or Atom HTTP(S) address without credentials.' })
+      if (store.isKidsMode) return setErrors({ url: 'News feeds are not available on children’s profiles.' })
+      const alreadyConnected = store.mediaLibrary.mySources.some(({ resource }) => resource.tags?.includes('news-feed') && newsUrl(resource.url) === address)
+      if (alreadyConnected) return setErrors({ url: 'This news feed already exists in this profile. Manage or re-enable it in My Sources.' })
+      const profileId = store.activeProfile.id
+      const token = ++attempt.current
+      reading.current = true
+      setBusy(true)
+      setErrors({})
+      try {
+        const feed = await loadNewsFeed(address)
+        if (token !== attempt.current || profileId !== activeProfile.current) return
+        if (!feed.articles.length) throw new Error('This feed did not contain readable article links.')
+        const label = name.trim() || feed.title.slice(0, 48)
+        const today = new Date().toISOString().slice(0, 10)
+        setName(label)
+        setCustomPreview({
+          name: label, description: description.trim() || 'Public publisher headlines and feed summaries',
+          category: 'news', subcategory: 'General', resourceType: 'rss',
+          url: address, discoveryUrl: address, provider: provider.trim() || feed.title,
+          dateDiscovered: today, lastVerified: today, verificationStatus: 'verified',
+          provides: 'Headlines and summaries. Full articles stay on the publisher site.',
+          supportedByKinora: true, tags: ['news-feed', 'news', 'personal'],
+        })
+        setNewsPreview({ count: feed.articles.length, profileId })
+        setStep(2)
+      } catch (error) {
+        if (token === attempt.current && profileId === activeProfile.current) {
+          setErrors({ url: error instanceof Error ? error.message : 'Could not read this news feed.' })
+        }
+      } finally {
+        reading.current = false
+        if (token === attempt.current) setBusy(false)
+      }
+      return
+    }
     if (isPersonalMedia) {
       const trimmedUrl = url.trim()
       const trimmedName = name.trim()
@@ -1315,9 +1357,17 @@ export function AddSource() {
 
   const add = () => {
     if (customPreview) {
+      const isValidatedNews = customPreview.tags.includes('news-feed')
+      if (isValidatedNews && newsPreview?.profileId !== activeProfile.current) {
+        setNewsPreview(null)
+        setCustomPreview(null)
+        setErrors({ url: 'The active profile changed. Validate the news feed again.' })
+        setStep(1)
+        return
+      }
       store.mediaLibrary.addCustomResource(customPreview, notes.trim() || undefined)
       toast(`Added ${name.trim()} to your personal sources.`)
-      navigate('/sources?tab=my-sources')
+      navigate(isValidatedNews ? '/news' : '/sources?tab=my-sources')
       return
     }
     if (stalkerPreview) {
@@ -1427,7 +1477,7 @@ export function AddSource() {
   const steps = ['Discover', 'Validate', 'Add']
   return (
     <>
-      <PageHeader title="Add Source" tabs={<button type="button" className="text-link" onClick={handleBack}><Icon name="back" size={16} />Back to Sources</button>} />
+      <PageHeader title={isNewsFeed ? "Connect News Feed" : "Add Source"} tabs={<button type="button" className="text-link" onClick={handleBack}><Icon name="back" size={16} />Back to Sources</button>} />
       <div className="page add-source">
         <ol className="steps" aria-label="Progress">
           {steps.map((label, i) => (
@@ -1525,7 +1575,7 @@ export function AddSource() {
             </label>}
 
             <label className="field">
-              <span>{kind === 'radio' ? 'Audio Stream URL' : kind === 'podcast' ? 'RSS Feed URL' : kind === 'api' ? 'API Endpoint URL' : 'Resource URL'}</span>
+              <span>{kind === 'radio' ? 'Audio Stream URL' : kind === 'podcast' || isNewsFeed ? 'RSS Feed URL' : kind === 'api' ? 'API Endpoint URL' : 'Resource URL'}</span>
               <input
                 className="input"
                 type="text"
@@ -1538,7 +1588,7 @@ export function AddSource() {
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Must begin with http:// or https://. Sources are kept locally.</span>}
             </label>
 
-            {(kind === 'custom' || kind === 'api') && (
+            {!isNewsFeed && (kind === 'custom' || kind === 'api') && (
               <label className="field">
                 <span>Category</span>
                 <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -1782,7 +1832,7 @@ export function AddSource() {
         {step === 2 && customPreview && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />Resource configured (not yet connectivity-tested)</p>
+              <p className="validate-status is-ok"><Icon name="check" size={18} />{isNewsFeed && newsPreview ? `Feed connected: ${newsPreview.count} readable ${newsPreview.count === 1 ? 'article' : 'articles'}` : 'Resource configured (not yet connectivity-tested)'}</p>
               <ul className="check-list">
                 <li><Icon name="check" size={16} />Type: {customPreview.resourceType.toUpperCase()} ({getCategory(customPreview.category)?.name ?? customPreview.category})</li>
                 <li><Icon name="check" size={16} />Provider: {customPreview.provider}</li>
@@ -1813,7 +1863,7 @@ export function AddSource() {
               <div><dt>Category</dt><dd>{getCategory(customPreview.category)?.name ?? customPreview.category}</dd></div>
               <div><dt>Subcategory</dt><dd>{customPreview.subcategory}</dd></div>
               <div><dt>Provider</dt><dd>{customPreview.provider}</dd></div>
-              <div><dt>Playback</dt><dd>{customPreview.playbackType === 'audio' ? 'Live audio stream (AudioPlayerBar)' : 'Web resource'}</dd></div>
+              <div><dt>Playback</dt><dd>{customPreview.playbackType === 'audio' ? 'Live audio stream (AudioPlayerBar)' : isNewsFeed ? 'Headlines and publisher summaries' : 'Web resource'}</dd></div>
               {notes.trim() && <div><dt>Notes</dt><dd>{notes.trim()}</dd></div>}
               <div><dt>Saved</dt><dd>On this device in Personal Media Library</dd></div>
             </dl>

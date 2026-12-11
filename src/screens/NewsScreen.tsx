@@ -1,4 +1,5 @@
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
+import { NewsFeedPanel } from './NewsFeedPanel'
 import { Icon } from '../components/Icon'
 
 export function NewsScreen() {
@@ -30,5 +31,5 @@ export function NewsScreen() {
 
   const featured = ['res-new-reuters', 'res-new-ap-news', 'res-live-france24-en', 'res-live-dw-en', 'res-live-euronews-en']
 
-  return <MediaCategoryPage categoryId="news" customBannerHero={customHero} featuredIds={featured} />
+  return <MediaCategoryPage categoryId="news" customBannerHero={<>{customHero}<NewsFeedPanel /></>} featuredIds={featured} />
 }
