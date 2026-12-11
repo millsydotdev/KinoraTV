@@ -365,6 +365,51 @@ try {
   }).join('; ')
   console.log(`MEASURE settings map: ${mapLine}`)
 
+  // Search stays reachable in the short 200% viewport and opens its actual row.
+  const keyPress = async (key, keyCode) => {
+    await cdp.send('Input.dispatchKeyEvent', {
+      type: key === 'Enter' ? 'keyDown' : 'rawKeyDown', key, code: key, windowsVirtualKeyCode: keyCode,
+      ...(key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}),
+    }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: keyCode }, session)
+  }
+  const setSettingsSearch = async (value) => evaluate(`(() => {
+    const search = document.querySelector('.settings-mobile-nav input[aria-label="Find a setting"]')
+    search.focus()
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setValue.call(search, ${JSON.stringify(value)})
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  await evaluate("localStorage.setItem('kinora.settings.group.local-media-libraries', 'false')")
+  await setSettingsSearch('a')
+  await waitFor(() => evaluate("document.querySelectorAll('.settings-mobile-nav .settings-search-result').length > 5"), 'settings search results at 200%')
+  const searchScroll = await evaluate('window.scrollY')
+  await keyPress('ArrowUp', 38)
+  const searchPlacement = await waitFor(() => evaluate(`(() => {
+    const popup = document.querySelector('.settings-mobile-nav .settings-search-results')
+    const active = popup?.querySelector('[aria-selected="true"]')
+    if (!active) return null
+    const bounds = popup.getBoundingClientRect()
+    const result = active.getBoundingClientRect()
+    return { scroll: popup.scrollTop, top: bounds.top, bottom: bounds.bottom, activeTop: result.top, activeBottom: result.bottom, viewport: innerHeight }
+  })()`), 'keyboard result at 200%')
+  assert.ok(searchPlacement.scroll > 0, 'ArrowUp brings the last match into the list scrollport')
+  assert.ok(searchPlacement.top >= 0 && searchPlacement.bottom <= searchPlacement.viewport, 'the whole popup remains inside the viewport at 200%')
+  assert.ok(searchPlacement.activeTop >= searchPlacement.top && searchPlacement.activeBottom <= searchPlacement.bottom + 1, 'the selected result is visible')
+  assert.equal(await evaluate('window.scrollY'), searchScroll, 'moving in search results does not scroll the app')
+  await screenshot('shell-settings-zoom200-keyboard-search.png')
+  await setSettingsSearch('local media folders')
+  await waitFor(() => evaluate("document.querySelectorAll('.settings-mobile-nav .settings-search-result').length === 1"), 'local media folder result')
+  await keyPress('Enter', 13)
+  await waitFor(() => evaluate(`
+    document.activeElement.id === 'set-local-folders' &&
+    document.querySelector('#collapsible-settings-group-local-media-libraries .collapsible-trigger')?.getAttribute('aria-expanded') === 'true'
+  `), 'settings search opens its saved collapsed group and focuses its row')
+  await keyPress('Tab', 9)
+  assert.equal(await evaluate("document.activeElement.dataset.testid"), 'settings-add-media-folder', 'Tab reaches the destination control')
+  console.log(`MEASURE settings keyboard search at 200%: ${JSON.stringify(searchPlacement)}, collapsed match revealed, focused, Tab enters its control`)
+
   // 6. Settings in TV mode keeps the grouped navigation and the Navigation group.
   await setViewport(1920, 1080, 1)
   await openSettings()

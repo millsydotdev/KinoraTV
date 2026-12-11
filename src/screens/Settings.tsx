@@ -144,12 +144,27 @@ const SETTING_DIRECT_LINKS = [
   { label: 'Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour' },
 ]
 
+function revealSelectedSettingResult(popup: HTMLDivElement) {
+  const selected = popup.querySelector<HTMLElement>('[aria-selected="true"]')
+  if (!selected || selected === selected.parentElement?.firstElementChild) {
+    popup.scrollTop = 0
+    return
+  }
+  const result = selected.getBoundingClientRect()
+  const viewport = popup.getBoundingClientRect()
+  const top = viewport.top + popup.clientTop
+  const bottom = top + popup.clientHeight
+  if (result.top < top) popup.scrollTop += result.top - top
+  else if (result.bottom > bottom) popup.scrollTop += result.bottom - bottom
+}
+
 function SettingsSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const navigate = useNavigate()
   const listId = useId()
   const [activeIndex, setActiveIndex] = useState(-1)
   const [popupOpen, setPopupOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
   const needle = value.trim().toLowerCase()
   const words = needle.split(/\s+/).filter(Boolean)
   const matches = words.length
@@ -164,17 +179,39 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
   const showPopup = popupOpen && Boolean(needle)
   useLayoutEffect(() => {
     const popup = scrollRef.current
-    if (popup && activeIndex <= 0) { popup.scrollTop = 0; return }
-    const selected = popup?.querySelector<HTMLElement>('[aria-selected="true"]')
-    if (!popup || !selected) return
-    const result = selected.getBoundingClientRect()
-    const viewport = popup.getBoundingClientRect()
-    const top = viewport.top + popup.clientTop
-    const bottom = top + popup.clientHeight
-    if (result.top < top) popup.scrollTop += result.top - top
-    else if (result.bottom > bottom) popup.scrollTop += result.bottom - bottom
+    const search = searchRef.current
+    if (!showPopup || !popup || !search) return
+    const visual = window.visualViewport
+    const reposition = (event?: Event) => {
+      if (event?.target instanceof Node && popup.contains(event.target)) return
+      const input = search.getBoundingClientRect()
+      const viewportTop = visual?.offsetTop ?? 0
+      const viewportHeight = visual?.height ?? window.innerHeight
+      const spaceBelow = viewportTop + viewportHeight - input.bottom - 16
+      const spaceAbove = input.top - viewportTop - 16
+      const contentHeight = popup.firstElementChild?.scrollHeight ?? popup.scrollHeight
+      const desiredHeight = Math.min(320, viewportHeight * 0.45, contentHeight + 12)
+      const showAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow
+      popup.toggleAttribute('data-results-above', showAbove)
+      popup.style.setProperty('--settings-results-max', `${Math.max(0, Math.floor(showAbove ? spaceAbove : spaceBelow))}px`)
+      revealSelectedSettingResult(popup)
+    }
+    reposition()
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, { capture: true, passive: true })
+    visual?.addEventListener('resize', reposition)
+    visual?.addEventListener('scroll', reposition)
+    return () => {
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+      visual?.removeEventListener('resize', reposition)
+      visual?.removeEventListener('scroll', reposition)
+    }
+  }, [showPopup, value])
+  useLayoutEffect(() => {
+    const popup = scrollRef.current
+    if (popup) revealSelectedSettingResult(popup)
   }, [activeIndex, showPopup, value])
-
 
   const openMatch = (index: number) => {
     const match = matches[index]
@@ -187,6 +224,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
   return (
     <div className="settings-search">
       <input
+        ref={searchRef}
         type="search"
         className="input"
         value={value}
