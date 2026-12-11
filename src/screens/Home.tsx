@@ -20,6 +20,7 @@ import { useNow, clock } from '../lib/time'
 import { NOT_TESTED } from '../state/playlists'
 import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
+import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
@@ -758,6 +759,12 @@ export function Home() {
     userPreferences,
   } = store
 
+  const providerCatalogue = useMemo(
+    () => browsableXtreamCatalogue(xtreamCatalogue, xtreamSources),
+    [xtreamCatalogue, xtreamSources],
+  )
+  const providerTitlesPresent = providerCatalogue.movies.length > 0 || providerCatalogue.series.length > 0
+
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const { isKidsMode, activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
@@ -793,7 +800,7 @@ export function Home() {
       nextProgramme,
       allMovies: movies,
       allSeries: series,
-      xtreamCatalogue,
+      xtreamCatalogue: providerCatalogue,
       mediaLibrary,
       localCatalogue,
       mediaServerItems,
@@ -815,7 +822,7 @@ export function Home() {
     findChannel,
     programmeAt,
     nextProgramme,
-    xtreamCatalogue,
+    providerCatalogue,
     mediaLibrary,
     localCatalogue,
     mediaServerItems,
@@ -1358,7 +1365,7 @@ export function Home() {
 
             <p className="footer-note faint">
               {channelMode === 'playlists'
-                ? `Channels come from your imported playlists (${NOT_TESTED.toLowerCase()}). ${xtreamSources.length > 0 ? 'Films and series come from your provider.' : 'Kinora has no source for films and series yet.'}`
+                ? `Channels come from your imported playlists (${NOT_TESTED.toLowerCase()}). ${providerTitlesPresent ? 'Films and series come from your connected catalogue.' : 'No connected films or series are available right now.'}`
                 : demoTitles
                   ? 'Sample mode: movies, series, channels and the guide are fictional, and nothing is streamed. Add a source, or turn sample mode off in Settings › Data.'
                   : 'Open catalogue: browsing public domain classics and curated archives. Connect a playlist or tuner in Sources for live television.'}
@@ -1382,8 +1389,8 @@ export function Home() {
           channels={channels}
           now={now}
           previewChannel={previewChannel}
-          totalMovies={(demoTitles ? movies.length : 0) + xtreamCatalogue.movies.length + (localCatalogue?.movies?.length || 0)}
-          totalSeries={(demoTitles ? series.length : 0) + xtreamCatalogue.series.length + (localCatalogue?.series?.length || 0)}
+          totalMovies={(demoTitles ? movies.length : 0) + providerCatalogue.movies.length + (localCatalogue?.movies?.length || 0)}
+          totalSeries={(demoTitles ? series.length : 0) + providerCatalogue.series.length + (localCatalogue?.series?.length || 0)}
           totalChannels={channels.length || (demoTitles ? 45 : 0)}
           storageText={
             storageSummary && storageSummary.totalDiskBytes > 0
