@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { IconName } from '../components/Icon'
 import { clearTraktTokens } from '../lib/trakt'
 import { clearPodcastProfile } from './podcastSubscriptions'
@@ -309,6 +309,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const latestProfiles = useRef(profiles)
+  latestProfiles.current = profiles
+
+  // Write first so a failed create or edit never becomes visible as a saved profile.
+  const persistProfileEdit = (next: UserProfile[]) => {
+    localStorage.setItem(PROFILES_KEY, JSON.stringify(next))
+    latestProfiles.current = next
+    setProfiles(next)
+  }
+
   const addProfile = (
     name: string,
     isKids = false,
@@ -330,7 +340,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       pin: storedPin,
       createdAt: Date.now(),
     }
-    setProfiles((prev) => [...prev, newProfile])
+    persistProfileEdit([...latestProfiles.current, newProfile])
     return newProfile
   }
 
@@ -343,9 +353,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         sanitized.pin = undefined
       }
     }
-    setProfiles((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...sanitized, id: p.id } : p)),
-    )
+    const current = latestProfiles.current
+    if (!current.some((profile) => profile.id === id)) throw new Error('Household profile is no longer available.')
+    persistProfileEdit(current.map((profile) => (
+      profile.id === id ? { ...profile, ...sanitized, id: profile.id } : profile
+    )))
   }
 
   const deleteProfile = async (id: string): Promise<boolean> => {

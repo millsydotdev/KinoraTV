@@ -120,6 +120,36 @@ describe('ProfileProvider and useProfiles', () => {
     expect(first).toMatch(/^profile-[0-9a-f-]{36}$/)
   })
 
+  it('keeps failed profile edits out of the saved list and merges later same-task changes', async () => {
+    await act(async () => {
+      root.render(<ProfileProvider><Harness /></ProfileProvider>)
+    })
+    const key = 'kinora.profiles.v1'
+    const original = localStorage.getItem(key)
+    const write = localStorage.setItem.bind(localStorage)
+    const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name === key) throw new DOMException('Fixture full', 'QuotaExceededError')
+      write(name, value)
+    })
+    try {
+      expect(() => currentContext!.addProfile('Temporary')).toThrow()
+      expect(() => currentContext!.updateProfile('default', { name: 'Unstored name' })).toThrow()
+      expect(currentContext!.profiles.map((profile) => profile.name)).toEqual(['Primary User'])
+      expect(localStorage.getItem(key)).toBe(original)
+    } finally {
+      blocked.mockRestore()
+    }
+
+    await act(async () => {
+      const added = currentContext!.addProfile('Retry')
+      currentContext!.updateProfile(added.id, { name: 'Renamed' })
+      currentContext!.addProfile('Another profile')
+      const stored = JSON.parse(localStorage.getItem(key)!) as UserProfile[]
+      expect(stored.map((profile) => profile.name)).toEqual(['Primary User', 'Renamed', 'Another profile'])
+    })
+    expect(currentContext!.profiles.map((profile) => profile.name)).toEqual(['Primary User', 'Renamed', 'Another profile'])
+  })
+
   it('manages parental PIN configuration, salted hashing and verification', async () => {
     await act(async () => {
       root.render(

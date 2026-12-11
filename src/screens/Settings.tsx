@@ -2818,6 +2818,8 @@ function ProfilesSection() {
   const toast = useToast()
   const [newOpen, setNewOpen] = useState(false)
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
+  const [profileDraftError, setProfileDraftError] = useState('')
+  const profileDraftSaved = useRef(false)
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
   const [pinSwitchTarget, setPinSwitchTarget] = useState<{ id: string; name: string } | null>(null)
   const [pinSwitchInput, setPinSwitchInput] = useState('')
@@ -2877,15 +2879,23 @@ function ProfilesSection() {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim()) return
-    if (editingProfileId) {
-      updateProfile(editingProfileId, { name: name.trim(), isKids, avatarColor: color, avatarIcon: icon })
-      toast(`Updated profile “${name.trim()}”`)
-      setEditingProfileId(null)
-    } else {
-      addProfile(name.trim(), isKids, color, icon)
-      toast(`Created profile “${name.trim()}”`)
+    const draftName = name.trim()
+    if (!draftName || profileDraftSaved.current) return
+    profileDraftSaved.current = true
+    setProfileDraftError('')
+    try {
+      if (editingProfileId) {
+        updateProfile(editingProfileId, { name: draftName, isKids, avatarColor: color, avatarIcon: icon })
+      } else {
+        addProfile(draftName, isKids, color, icon)
+      }
+    } catch {
+      profileDraftSaved.current = false
+      setProfileDraftError('Could not save this profile. Your changes are still here. Try again.')
+      return
     }
+    toast(editingProfileId ? `Updated profile “${draftName}”` : `Created profile “${draftName}”`)
+    setEditingProfileId(null)
     setName('')
     setIsKids(false)
     setNewOpen(false)
@@ -3016,6 +3026,8 @@ function ProfilesSection() {
                     setIsKids(p.isKids)
                     setColor(p.avatarColor)
                     setIcon(p.avatarIcon)
+                    profileDraftSaved.current = false
+                    setProfileDraftError('')
                     setNewOpen(true)
                   }}
                 >
@@ -3045,6 +3057,8 @@ function ProfilesSection() {
               setIsKids(false)
               setColor('#3b82f6')
               setIcon('user')
+              profileDraftSaved.current = false
+              setProfileDraftError('')
               setNewOpen(true)
             }}
           >
@@ -3244,6 +3258,7 @@ function ProfilesSection() {
         }
       >
         <form id="new-profile-form" onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {profileDraftError && <p role="alert" className="field-error">{profileDraftError}</p>}
           <label className="field">
             <span>Profile name</span>
             <input
