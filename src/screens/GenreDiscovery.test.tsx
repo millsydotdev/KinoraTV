@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { NotificationProvider } from '../components/Notifications'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
 import { DiscoverScreen } from './DiscoverScreen'
 import { GenreBrowseScreen } from './GenreBrowseScreen'
 import { Settings } from './Settings'
@@ -16,6 +16,7 @@ import {
   getSubgenresForParent,
 } from '../data/genreTaxonomy'
 import { classifyGenre, classifyGenreList } from '../lib/genreClassifier'
+import { clientSyncManager } from '../lib/clientSync'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -125,6 +126,66 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
 
     const pills = document.querySelectorAll('.streaming-nav-pill')
     expect(pills.length).toBeGreaterThan(0)
+  })
+
+  it('updates genre routes when a restored provider is disabled or enabled', async () => {
+    const provider = { id: 'xt-genre-main', name: 'Local fixture', addedAt: 1, lastSuccess: 1, movies: 1, series: 1, connected: true, server: null, enabled: true }
+    const media = { id: '101', kind: 'movie' as const, sourceId: provider.id, name: 'Dunes Film', categoryId: 'f', categoryName: 'Documentary', year: 2025, plot: 'Natural history', extension: 'mp4', artworkKey: 'film' }
+    function SwitchFixtureProvider() {
+      const store = useStore()
+      const enabled = store.xtreamSources.find((source) => source.id === provider.id)?.enabled !== false
+      return <button type="button" onClick={() => store.toggleXtreamSource(provider.id, !enabled)}>Toggle fixture</button>
+    }
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/genres/documentary?type=movies']}>
+          <NotificationProvider><ToastProvider>
+            <StoreProvider
+              initialXtreamSources={[provider, { ...provider, id: 'xt-genre-offline', connected: false }]}
+              initialXtreamCatalogue={{
+                movies: [media, { ...media, sourceId: 'xt-genre-offline', name: 'Offline Dunes' }],
+                series: [{ ...media, id: '201', kind: 'series', name: 'Dunes Series' }],
+              }}>
+              <SwitchFixtureProvider />
+              <Routes><Route path="/genres/:genreId" element={<GenreBrowseScreen />} /></Routes>
+            </StoreProvider>
+          </ToastProvider></NotificationProvider>
+        </MemoryRouter>,
+      )
+    })
+    const activeMovie = () => host!.querySelector('a[href="/movies/xt%3Axt-genre-main%3A101"]')
+    const toggle = () => Array.from(host!.querySelectorAll('button')).find((button) => button.textContent === 'Toggle fixture')!
+    expect(activeMovie()).not.toBeNull()
+    expect(host!.textContent).not.toContain('Offline Dunes')
+    await act(async () => toggle().click())
+    expect(activeMovie()).toBeNull()
+    await act(async () => toggle().click())
+    expect(activeMovie()).not.toBeNull()
+  })
+
+  it('keeps an available paired-server title even without an Xtream provider record', async () => {
+    const state = clientSyncManager.getState()
+    const readSync = vi.spyOn(clientSyncManager, 'getState').mockReturnValue({
+      ...state,
+      status: 'connected',
+      media: [{ id: 'remote-doc-4', kind: 'movie', title: 'Remote Documentary', genres: ['Documentary'] }],
+    })
+    try {
+      await act(async () => {
+        root!.render(
+          <MemoryRouter initialEntries={['/genres/documentary']}>
+            <NotificationProvider><ToastProvider>
+              <StoreProvider>
+                <Routes><Route path="/genres/:genreId" element={<GenreBrowseScreen />} /></Routes>
+              </StoreProvider>
+            </ToastProvider></NotificationProvider>
+          </MemoryRouter>,
+        )
+      })
+      expect(host!.querySelector('a[href="/movies/xt%3Akinora-server%3Aremote-doc-4"]')?.textContent).toContain('Remote Documentary')
+    } finally {
+      readSync.mockRestore()
+    }
   })
 
   it('renders GenreArtworkSettings inside Settings', async () => {

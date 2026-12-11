@@ -88,6 +88,12 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
     const entriesBySubgenre = new Map<string, GenreMediaEntry[]>()
     const countsByGenre = new Map<string, number>()
     const countsBySubgenre = new Map<string, number>()
+    // Restored caches intentionally survive disabling or disconnecting a
+    // provider, but Explore should only present titles that can be opened.
+    const enabledXtreamIds = new Set(store.xtreamSources
+      .filter((source) => source.enabled !== false && source.connected)
+      .map((source) => source.id))
+    const providerAvailable = (sourceId: string) => sourceId === 'kinora-server' || enabledXtreamIds.has(sourceId)
 
     for (const g of CANONICAL_GENRES) {
       entriesByGenre.set(g.id, [])
@@ -128,7 +134,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    for (const m of filterKidSafeXtreamTitles(store.xtreamCatalogue?.movies || [], store.isKidsMode)) {
+    for (const m of filterKidSafeXtreamTitles(store.xtreamCatalogue.movies.filter((item) => providerAvailable(item.sourceId)), store.isKidsMode)) {
       const classified = classifyMovie(
         {
           title: m.name,
@@ -198,7 +204,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       }
     }
 
-    for (const s of filterKidSafeXtreamTitles(store.xtreamCatalogue?.series || [], store.isKidsMode)) {
+    for (const s of filterKidSafeXtreamTitles(store.xtreamCatalogue.series.filter((item) => providerAvailable(item.sourceId)), store.isKidsMode)) {
       const classified = classifySeries(
         {
           title: s.name,
@@ -323,7 +329,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       allEntries: uniqueByMediaRef(allEntries),
       getEntriesForGenre,
     }
-  }, [store.demoTitles, store.isKidsMode, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, store.channels, store.mediaLibrary.allResources, customProviderMappings])
+  }, [store.demoTitles, store.isKidsMode, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, store.xtreamSources, store.channels, store.mediaLibrary.allResources, customProviderMappings])
 }
 
 export function genreEntryHref(entry: GenreMediaEntry): string {

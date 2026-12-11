@@ -11,6 +11,7 @@ const { state } = vi.hoisted(() => ({
     isKidsMode: false,
     channels: [],
     mediaLibrary: { allResources: [] as MediaResource[] },
+    xtreamSources: [{ id: 'example', enabled: true, connected: true }],
     xtreamCatalogue: { movies: [] as unknown[], series: [] as unknown[] },
   },
 }))
