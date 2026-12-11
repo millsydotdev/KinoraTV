@@ -33,6 +33,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
 import { aggregateVodTitles } from '../lib/vodAggregation'
+import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import './Browse.css'
 import './MediaStreaming.css'
 
@@ -154,13 +155,16 @@ export function Movies() {
   const [providerLimit, setProviderLimit] = useState(100)
   const [providerQuery, setProviderQuery] = useState('')
 
-  const enabledSources = useMemo(() => store.xtreamSources.filter((s) => s.enabled), [store.xtreamSources])
-  const enabledSourceIds = useMemo(() => new Set(enabledSources.map((s) => s.id)), [enabledSources])
-
-  const safeXtreamMovies = useMemo(() => {
-    const enabledMovies = store.xtreamCatalogue.movies.filter((m) => enabledSourceIds.has(m.sourceId))
-    return filterKidSafeXtreamTitles(enabledMovies, isKidsMode)
-  }, [store.xtreamCatalogue.movies, enabledSourceIds, isKidsMode])
+  const providerCatalogue = useMemo(
+    () => browsableXtreamCatalogue(store.xtreamCatalogue, store.xtreamSources),
+    [store.xtreamCatalogue, store.xtreamSources],
+  )
+  const safeXtreamMovies = useMemo(
+    () => filterKidSafeXtreamTitles(providerCatalogue.movies, isKidsMode),
+    [providerCatalogue.movies, isKidsMode],
+  )
+  const enabledSourceIds = useMemo(() => new Set(safeXtreamMovies.map((item) => item.sourceId)), [safeXtreamMovies])
+  const enabledSources = useMemo(() => store.xtreamSources.filter((source) => enabledSourceIds.has(source.id)), [store.xtreamSources, enabledSourceIds])
 
   const vodCategories = useMemo(() => {
     const list = store.xtreamCatalogue.vodCategories.filter((c) => enabledSourceIds.has(c.sourceId))
@@ -189,7 +193,7 @@ export function Movies() {
     window.addEventListener('kinora:stalker-vod-updated', refresh)
     return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
   }, [])
-  const hasXtream = store.xtreamSources.length > 0 && safeXtreamMovies.length > 0
+  const hasXtream = safeXtreamMovies.length > 0
   const hasDemo = (store.demoTitles || isSampleProvider) && safeMovies.length > 0
   const activeCinemaMovies = useMemo(() => hasDemo ? safeMovies : openMovies, [hasDemo, safeMovies, openMovies])
 
@@ -208,7 +212,8 @@ export function Movies() {
 
   const normalizedQuery = providerQuery.trim().toLowerCase()
   const category = params.get('category') ?? 'All'
-  const provider = params.get('provider') ?? 'All'
+  const requestedProvider = params.get('provider')
+  const provider = requestedProvider && enabledSourceIds.has(requestedProvider) ? requestedProvider : 'All'
   const year = params.get('year') ?? 'All'
   const sort = (params.get('sort') ?? 'title') as SortKey
 
@@ -282,7 +287,7 @@ export function Movies() {
   }, [hasXtream, safeXtreamMovies, category, provider, year, selectedGenre, selectedSubgenre, activeParentGenre, prefs.hideWatched, library.watched, normalizedQuery, sort, activeTab])
 
   const sourceNames = useMemo(() => {
-    const map: Record<string, string> = {}
+    const map: Record<string, string> = { 'kinora-server': 'Kinora Server' }
     for (const s of enabledSources) {
       map[s.id] = s.name
     }
