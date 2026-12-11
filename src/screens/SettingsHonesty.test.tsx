@@ -1345,6 +1345,39 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
   }, 20_000)
 
+  it('keeps a newly saved look when an earlier file import finishes', async () => {
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
+    const nameSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    const saveLook = async (name: string) => {
+      await act(async () => {
+        nameSetter.call(nameInput, name)
+        nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const save = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Save look')!
+      await act(async () => save.click())
+    }
+    await saveLook('First stable look')
+    const key = 'kinora.appearance.looks.v1'
+    const fileData = JSON.parse(localStorage.getItem(key)!)
+    fileData.looks[0].name = 'Imported evening look'
+    let pending!: FileReader
+    vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
+      pending = this
+    })
+    const input = document.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!
+    Object.defineProperty(input, 'files', { value: [new File([JSON.stringify(fileData)], 'looks.json')] })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await saveLook('New look while loading')
+    await act(async () => {
+      Object.defineProperty(pending, 'result', { value: JSON.stringify(fileData) })
+      pending.dispatchEvent(new Event('load'))
+    })
+    expect(JSON.parse(localStorage.getItem(key)!).looks.map(({ name }: { name: string }) => name)).toEqual([
+      'First stable look', 'New look while loading', 'Imported evening look',
+    ])
+  }, 20_000)
+
   it('clears the reset-preview toast after applying the appearance', async () => {
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
     await act(async () => {

@@ -544,6 +544,8 @@ function AppearanceSection({
   const notifications = useContext(NotificationContext)
   const [draft, setDraft] = useState<AppearanceLookSettings>(() => appearanceLookSettings(savedPrefs))
   const [looksState, setLooksState] = useState(() => ({ profileId, ...loadAppearanceLooks(localStorage, profileId) }))
+  const latestLooks = useRef(looksState)
+  const lookReadEpoch = useRef(0)
   const [newLookName, setNewLookName] = useState('')
   const [editingLook, setEditingLook] = useState<{ id: string; name: string } | null>(null)
   const [studioBackdrop, setStudioBackdrop] = useState<'cinema' | 'warm' | 'detail'>('cinema')
@@ -572,8 +574,11 @@ function AppearanceSection({
   useEffect(() => {
     setDraft(appearanceLookSettings(savedPrefs))
   }, [profileId])
-  useEffect(() => {
-    setLooksState({ profileId, ...loadAppearanceLooks(localStorage, profileId) })
+  useLayoutEffect(() => {
+    const current = { profileId, ...loadAppearanceLooks(localStorage, profileId) }
+    latestLooks.current = current
+    setLooksState(current)
+    return () => { lookReadEpoch.current += 1 }
   }, [profileId])
   useLayoutEffect(() => {
     const root = document.documentElement
@@ -604,12 +609,16 @@ function AppearanceSection({
     apply(draft)
     return () => apply(appearanceLookSettings(savedPrefs))
   }, [draft, savedPrefs, systemTheme])
-  const commitLooks = (next: AppearanceLook[]) => {
+  const commitLooks = (update: (current: AppearanceLook[]) => AppearanceLook[]) => {
+    if (latestLooks.current.profileId !== profileId) return false
+    const next = update(latestLooks.current.looks)
     if (!saveAppearanceLooks(localStorage, profileId, next)) {
       toast('Could not save My Looks. Check storage and try again.')
       return false
     }
-    setLooksState({ profileId, looks: next })
+    const committed = { profileId, looks: next }
+    latestLooks.current = committed
+    setLooksState(committed)
     return true
   }
   const applyAppearanceDraft = () => {
@@ -625,7 +634,7 @@ function AppearanceSection({
     if (!name || name.length > 48) return
     const now = Date.now()
     const look: AppearanceLook = { id: `look-${crypto.randomUUID()}`, name, createdAt: now, updatedAt: now, settings: draft }
-    if (commitLooks([...looks, look])) {
+    if (commitLooks((current) => [...current, look])) {
       setNewLookName('')
       toast(`Saved ${name} to My Looks`)
     }
@@ -633,7 +642,7 @@ function AppearanceSection({
   const renameLook = (look: AppearanceLook) => {
     const name = editingLook?.name.trim() ?? ''
     if (!name || name.length > 48) return
-    if (commitLooks(looks.map((item) => item.id === look.id ? { ...item, name, updatedAt: Date.now() } : item))) {
+    if (commitLooks((current) => current.map((item) => item.id === look.id ? { ...item, name, updatedAt: Date.now() } : item))) {
       setEditingLook(null)
       toast('Look name updated')
     }
@@ -649,7 +658,7 @@ function AppearanceSection({
       updatedAt: now,
       settings: look.settings,
     }
-    if (commitLooks([...looks, copy])) {
+    if (commitLooks((current) => [...current, copy])) {
       toast(`Duplicated ${look.name}`)
     }
   }
@@ -677,8 +686,10 @@ function AppearanceSection({
     }
   }
   const importLooks = (file: File) => {
+    const epoch = lookReadEpoch.current
     const reader = new FileReader()
     reader.onload = (event) => {
+      if (epoch !== lookReadEpoch.current) return
       try {
         const imported = parseAppearanceLooks(JSON.parse(String(event.target?.result ?? '')))
         if (!imported) {
@@ -687,12 +698,14 @@ function AppearanceSection({
         }
         const now = Date.now()
         const additions = imported.map((look) => ({ ...look, id: `look-${crypto.randomUUID()}`, createdAt: now, updatedAt: now }))
-        if (commitLooks([...looks, ...additions])) toast(`Imported ${additions.length} look${additions.length === 1 ? '' : 's'}`)
+        if (commitLooks((current) => [...current, ...additions])) toast(`Imported ${additions.length} look${additions.length === 1 ? '' : 's'}`)
       } catch {
         toast('Could not read the My Looks file')
       }
     }
-    reader.onerror = () => toast('Could not read the My Looks file')
+    reader.onerror = () => {
+      if (epoch === lookReadEpoch.current) toast('Could not read the My Looks file')
+    }
     reader.readAsText(file)
   }
   const applyAppearance = (profile: 'spatial' | 'classic') => {
@@ -875,7 +888,7 @@ function AppearanceSection({
                 <button type="button" className="btn btn-secondary btn-small" disabled={!editingLook.name.trim()} onClick={() => renameLook(look)}>Save name</button>
                 <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingLook(null)}>Cancel</button>
               </> : <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingLook({ id: look.id, name: look.name })}>Rename</button>}
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (commitLooks(looks.filter((item) => item.id !== look.id))) toast(`Deleted ${look.name}`) }}>Delete</button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (commitLooks((current) => current.filter((item) => item.id !== look.id))) toast(`Deleted ${look.name}`) }}>Delete</button>
             </div>
           </Row>
         ))}
