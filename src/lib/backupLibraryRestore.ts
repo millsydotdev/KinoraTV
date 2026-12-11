@@ -27,3 +27,12 @@ export function mergeLibraryBackup(value: Record<string, unknown>, current: Libr
   }
   return { ok: true, library: foundSection ? next : null }
 }
+
+/** Portable settings replaces the whole library, so every section must be explicitly valid. */
+export function readPortableLibraryBackup(value: unknown): Library | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  if (libraryBackupFields.some(key => !Object.hasOwn(raw, key))) return null
+  const checked = mergeLibraryBackup(raw, sanitizeLibrary(null))
+  return checked.ok ? checked.library : null
+}

@@ -18,7 +18,7 @@ import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
-import { mergeLibraryBackup } from '../lib/backupLibraryRestore'
+import { mergeLibraryBackup, readPortableLibraryBackup } from '../lib/backupLibraryRestore'
 import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
 import { defaultTypography, resolveTypography } from '../lib/typography'
 import { defaultMotion, resolveMotion } from '../lib/motion'
@@ -4124,36 +4124,10 @@ function DataSection() {
                     return
                   }
 
-                  // Pre-validate library structure if present
-                  if (doc.library !== undefined) {
-                    if (!doc.library || typeof doc.library !== 'object') {
-                      toast('Invalid settings backup: corrupted library section')
-                      return
-                    }
-                    if (doc.library.favourites && !Array.isArray(doc.library.favourites)) {
-                      toast('Invalid settings backup: malformed favourites in library')
-                      return
-                    }
-                    if (doc.library.watchlist && !Array.isArray(doc.library.watchlist)) {
-                      toast('Invalid settings backup: malformed watchlist in library')
-                      return
-                    }
-                    if (doc.library.watched && !Array.isArray(doc.library.watched)) {
-                      toast('Invalid settings backup: malformed watched items in library')
-                      return
-                    }
-                    if (doc.library.history && !Array.isArray(doc.library.history)) {
-                      toast('Invalid settings backup: malformed history in library')
-                      return
-                    }
-                    if (doc.library.collections && !Array.isArray(doc.library.collections)) {
-                      toast('Invalid settings backup: malformed collections in library')
-                      return
-                    }
-                    if (doc.library.reminders && !Array.isArray(doc.library.reminders)) {
-                      toast('Invalid settings backup: malformed reminders in library')
-                      return
-                    }
+                  const library = doc.library === undefined ? undefined : readPortableLibraryBackup(doc.library)
+                  if (library === null) {
+                    toast('Invalid settings backup: the Library is incomplete or damaged. Use a complete Kinora settings export. No changes were made.')
+                    return
                   }
 
                   // Pre-validation succeeded: build preferences object for single atomic update
@@ -4167,7 +4141,6 @@ function DataSection() {
                     }
                   }
 
-                  const library = doc.library && typeof doc.library === 'object' ? doc.library : undefined
                   const userPreferences = doc.userPreferences && typeof doc.userPreferences === 'object' ? doc.userPreferences : undefined
                   const streamOffsets = doc.streamOffsets && typeof doc.streamOffsets === 'object' ? doc.streamOffsets : undefined
                   const extraCount = [library, userPreferences, streamOffsets].filter(Boolean).length
