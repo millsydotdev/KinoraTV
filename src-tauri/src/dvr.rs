@@ -272,13 +272,35 @@ fn safe_name(input: &str) -> String {
     }
 }
 
+type ActiveCaptures = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
+
+/// Scheduler must not finalize a capture while its worker is deciding whether
+/// the recording completed or has a recoverable partial file.
+struct CaptureLease {
+    captures: ActiveCaptures,
+    recording_id: String,
+    stop_flag: Arc<AtomicBool>,
+}
+
+impl Drop for CaptureLease {
+    fn drop(&mut self) {
+        let mut captures = self.captures.lock().unwrap_or_else(|p| p.into_inner());
+        if captures
+            .get(&self.recording_id)
+            .is_some_and(|flag| Arc::ptr_eq(flag, &self.stop_flag))
+        {
+            captures.remove(&self.recording_id);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DvrEngine {
     dir: Option<PathBuf>,
     recordings: Arc<Mutex<Vec<Recording>>>,
     rules: Arc<Mutex<Vec<SeriesRule>>>,
     config: Arc<Mutex<DvrConfig>>,
-    active_captures: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    active_captures: ActiveCaptures,
     /// In-memory only stream URLs for scheduled recordings; never written to disk.
     scheduled_urls: Arc<Mutex<HashMap<String, String>>>,
     rebound_scheduled_urls: Arc<Mutex<HashMap<String, String>>>,
@@ -700,20 +722,38 @@ impl DvrEngine {
         true
     }
 
-    fn spawn_hls_capture(&self, recording_id: String, stream_url: Url, end_time: i64) {
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        self.active_captures
+    fn claim_capture(&self, recording_id: &str) -> Option<CaptureLease> {
+        let mut captures = self
+            .active_captures
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(recording_id.clone(), stop_flag.clone());
-        let engine = self.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                engine
-                    .run_hls_capture(recording_id, stream_url, end_time, stop_flag)
-                    .await;
-            });
+            .unwrap_or_else(|p| p.into_inner());
+        if captures.contains_key(recording_id) {
+            return None;
         }
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        captures.insert(recording_id.to_owned(), stop_flag.clone());
+        Some(CaptureLease {
+            captures: self.active_captures.clone(),
+            recording_id: recording_id.to_owned(),
+            stop_flag,
+        })
+    }
+
+    fn spawn_hls_capture(&self, recording_id: String, stream_url: Url, end_time: i64) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let Some(lease) = self.claim_capture(&recording_id) else {
+            return;
+        };
+        let stop_flag = lease.stop_flag.clone();
+        let engine = self.clone();
+        handle.spawn(async move {
+            let _lease = lease;
+            engine
+                .run_hls_capture(recording_id, stream_url, end_time, stop_flag)
+                .await;
+        });
     }
 
     async fn run_hls_capture(
@@ -892,10 +932,6 @@ impl DvrEngine {
                 "Recording stopped before a missing stream segment could be recovered.",
             );
         }
-        self.active_captures
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&recording_id);
         let still_recording = self
             .recordings
             .lock()
@@ -1741,6 +1777,16 @@ impl DvrEngine {
                     changed = true;
                 } else if rec.status == RecordingStatus::Recording && current_time >= effective_end
                 {
+                    if self
+                        .active_captures
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .contains_key(&rec.id)
+                    {
+                        // The bounded capture worker owns the outcome. An
+                        // unresolved segment must never be masked as completed.
+                        continue;
+                    }
                     to_stop.push(rec.id.clone());
                     let has_media = rec.duration_secs > 0;
                     let playlist_finalized = has_media
@@ -3059,6 +3105,66 @@ mod tests {
             .unwrap();
         assert_eq!(completed.status, RecordingStatus::Completed);
         assert_eq!(completed.duration_secs, 6);
+    }
+
+    #[test]
+    fn scheduler_does_not_complete_capture_before_worker_reports_partial_outcome() {
+        let temp = TempDir::new("capture-deadline-owner");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.auto_delete_unprotected = false;
+        config.min_free_disk_space_bytes = 0;
+        engine.save_config(config).unwrap();
+        let rec = engine
+            .start_manual_recording(
+                "source".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+            )
+            .unwrap();
+        let lease = engine.claim_capture(&rec.id).unwrap();
+        assert!(engine.claim_capture(&rec.id).is_none());
+        engine.tick(rec.end_time + 1).unwrap();
+        assert_eq!(
+            engine.get_recordings()[0].status,
+            RecordingStatus::Recording
+        );
+        engine.mark_recording_failed(
+            &rec.id,
+            "Recording stopped before a missing stream segment could be recovered.",
+        );
+        drop(lease);
+        engine.tick(rec.end_time + 2).unwrap();
+        assert_eq!(engine.get_recordings()[0].status, RecordingStatus::Failed);
+
+        let stale = engine
+            .start_manual_recording(
+                "stale".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+            )
+            .unwrap();
+        let previous_worker = engine.claim_capture(&stale.id).unwrap();
+        engine.signal_stop_capture(&stale.id);
+        let newer_worker = engine.claim_capture(&stale.id).unwrap();
+        drop(previous_worker);
+        assert!(engine.claim_capture(&stale.id).is_none());
+        drop(newer_worker);
+        engine.tick(stale.end_time + 3).unwrap();
+        let stale = engine
+            .get_recordings()
+            .into_iter()
+            .find(|rec| rec.id == stale.id)
+            .unwrap();
+        assert_eq!(stale.status, RecordingStatus::Completed);
     }
 
     #[test]
