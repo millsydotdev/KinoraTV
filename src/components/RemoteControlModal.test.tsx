@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RemoteControlModal } from './RemoteControlModal'
@@ -54,6 +54,35 @@ describe('RemoteControlModal', () => {
       root.render(<RemoteControlModal open={false} onClose={() => {}} />)
     })
     expect(host.innerHTML).toBe('')
+  })
+
+  it('names the hub, moves focus inside, wraps Tab and restores the opener', async () => {
+    vi.mocked(nativeModule.getRemoteServerStatus).mockResolvedValue(null)
+    function Fixture() {
+      const [open, setOpen] = useState(false)
+      return <>
+        <button type="button" id="open-hub" onClick={() => setOpen(true)}>Open hub</button>
+        <RemoteControlModal open={open} onClose={() => setOpen(false)} />
+        <button type="button">Background</button>
+      </>
+    }
+    await act(async () => root.render(<Fixture />))
+    const opener = host.querySelector<HTMLButtonElement>('#open-hub')!
+    opener.focus()
+    await act(async () => opener.click())
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!
+    const label = dialog.getAttribute('aria-labelledby')
+    expect(document.getElementById(label ?? '')?.textContent).toBe('Wireless Remote Control & Connected Devices')
+    const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+    const last = [...dialog.querySelectorAll<HTMLButtonElement>('button:not([disabled])')].at(-1)
+    expect(document.activeElement).toBe(close)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(last)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(close)
+    await act(async () => close.click())
+    expect(document.activeElement).toBe(opener)
+    expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
   })
 
   it('renders pairing PIN, server URL and QR code when open and running', async () => {

@@ -242,6 +242,7 @@ function Shell() {
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null)
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
+  const remoteReturnFocusRef = useRef<HTMLElement | null>(null)
   const [traktModalOpen, setTraktModalOpen] = useState(false)
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false)
   const [screensaverActive, setScreensaverActive] = useState(false)
@@ -478,7 +479,12 @@ function Shell() {
       }
     }
     window.addEventListener('kinora:play_media_item', handlePlayMediaItem)
-    const handleOpenMobileRemote = () => setRemoteModalOpen(true)
+    const handleOpenMobileRemote = () => {
+      if (shortcutStateRef.current.remoteModalOpen) return
+      // The palette's input unmounts before this dialog opens.
+      remoteReturnFocusRef.current = shortcutStateRef.current.paletteOpen ? paletteReturnFocusRef.current : null
+      setRemoteModalOpen(true)
+    }
     window.addEventListener('kinora:open-mobile-remote', handleOpenMobileRemote)
     const handleOpenTraktSync = () => setTraktModalOpen(true)
     window.addEventListener('kinora:open-trakt-sync', handleOpenTraktSync)
@@ -670,6 +676,18 @@ function Shell() {
     if (!target) return
     window.requestAnimationFrame(() => {
       if (target.isConnected && !document.querySelector('dialog[open], [aria-modal="true"]')) {
+        target.focus()
+      }
+    })
+  }, [])
+
+  const closeRemoteModal = useCallback(() => {
+    setRemoteModalOpen(false)
+    const target = remoteReturnFocusRef.current
+    remoteReturnFocusRef.current = null
+    if (!target) return
+    window.requestAnimationFrame(() => {
+      if (target.isConnected && !shortcutStateRef.current.remoteModalOpen && !document.querySelector('dialog[open], [aria-modal="true"]')) {
         target.focus()
       }
     })
@@ -990,7 +1008,7 @@ function Shell() {
         }
       />
       <GuidedTourHost />
-      {remoteModalOpen && <Suspense fallback={null}><RemoteControlModal open onClose={() => setRemoteModalOpen(false)} /></Suspense>}
+      {remoteModalOpen && <Suspense fallback={null}><RemoteControlModal open onClose={closeRemoteModal} /></Suspense>}
       {traktModalOpen && <Suspense fallback={null}><TraktSettingsModal open onClose={() => setTraktModalOpen(false)} /></Suspense>}
       {downloadsModalOpen && (
         <Suspense fallback={null}>

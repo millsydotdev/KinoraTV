@@ -2,7 +2,8 @@
 // Shows the pairing PIN, QR code, local Wi-Fi URL, connected devices, and audit log.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import { Icon } from './Icon'
 import { writeClipboardText } from '../lib/clipboard'
 import {
@@ -26,6 +27,9 @@ export interface RemoteControlModalProps {
 }
 
 export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  useFocusTrap(dialogRef, open)
   const [status, setStatus] = useState<RemoteServerStatus | null>(null)
   const [devices, setDevices] = useState<TrustedDevice[]>([])
   const [auditLog, setAuditLog] = useState<AuditedAction[]>([])
@@ -178,12 +182,12 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   const clientCount = status?.connectedClients ?? activeDevices.length
 
   return (
-    <div className="remote-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="remote-modal-backdrop" ref={dialogRef} onClick={onClose} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="remote-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="remote-modal-header">
           <div className="remote-modal-title">
             <Icon name="remote" size={20} />
-            <span>Wireless Remote Control & Connected Devices</span>
+            <span id={titleId}>Wireless Remote Control & Connected Devices</span>
           </div>
           <button
             type="button"
