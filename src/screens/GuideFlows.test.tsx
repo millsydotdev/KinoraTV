@@ -379,9 +379,12 @@ describe('Live TV with a guide', () => {
     expect(new URLSearchParams(locationKey.split('?')[1]).get('guideDay')).toBe('0')
   })
 
-  it('closes the Time panel when keyboard focus moves to the next Guide control', async () => {
+  it('exposes the Time panel as a disclosure and closes it when keyboard focus leaves', async () => {
     await mount('/live')
-    await click(document.querySelector('[aria-label="Time jump and timeline zoom"]')!)
+    const trigger = document.querySelector('[aria-label="Time jump and timeline zoom"]')!
+    await click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(document.getElementById(trigger.getAttribute('aria-controls')!)?.getAttribute('aria-label')).toBe('Timeline controls')
 
     const lastTimeControl = document.querySelector<HTMLButtonElement>('.live-zoom-seg-btn:last-child')!
     const nextControl = document.querySelector<HTMLButtonElement>('[aria-label="Open channel filters"]')!
@@ -389,6 +392,7 @@ describe('Live TV with a guide', () => {
     await act(async () => nextControl.focus())
 
     expect(document.activeElement).toBe(nextControl)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(document.querySelector('.guide-time-popover')).toBeNull()
   })
 

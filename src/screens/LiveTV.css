@@ -104,9 +104,20 @@
   box-shadow: 0 0 0 1px var(--surface);
   pointer-events: none;
 }
-.guide-overview-current > span { position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%); padding: 2px 5px; border-radius: var(--r-xs); background: var(--text); color: var(--bg); font-size: .625rem; font-weight: 700; line-height: 1.2; white-space: nowrap; }
-.guide-overview-current[data-edge='start'] > span { left: 0; transform: none; }
-.guide-overview-current[data-edge='end'] > span { left: auto; right: 0; transform: none; }
+/* A small marker points into the rail without covering the clock ticks. */
+.guide-overview-current::before {
+  content: '';
+  position: absolute;
+  inset: -1px auto auto 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: currentColor;
+  color: var(--text);
+}
+.guide-overview-current[data-edge='start']::before { left: 0; transform: none; }
+.guide-overview-current[data-edge='end']::before { left: auto; right: 0; transform: none; }
 .guide-overview-track input {
   position: absolute;
   inset: -16px 0;
@@ -122,7 +133,9 @@
 .guide-overview-track input::-moz-range-track { height: 10px; background: transparent; }
 .guide-overview-track input::-webkit-slider-thumb { appearance: none; width: 1px; height: 10px; opacity: 0; }
 .guide-overview-track input::-moz-range-thumb { width: 1px; height: 10px; border: 0; opacity: 0; }
-.guide-overview-track:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 4px; }
+/* The 44px slider is an invisible hit area; only its visible rail gets a ring. */
+:root .live .guide-overview-track input:is(:focus-visible, [data-tv-focused='true']) { outline: none; }
+.guide-overview-track:has(input:is(:focus-visible, [data-tv-focused='true'])) { outline: var(--focus-width, 2px) solid var(--focus-color, var(--focus)); outline-offset: 4px; }
 .guide-overview-track input:disabled { cursor: default; }
 .guide-overview-window::after {
   content: '';
@@ -160,7 +173,8 @@
   align-items: center;
   gap: 8px;
 }
-.guide-date-inline { display: flex; align-items: center; }
+.guide-actions:has(.guide-date-inline) { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.guide-date-inline { display: flex; align-items: center; min-width: 0; }
 .guide-actions > .now-btn,
 .guide-actions .live-popover-wrap > .now-btn { height: 40px; }
 .guide-actions > .now-btn { border-color: color-mix(in srgb, var(--accent) 56%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent-text); }
@@ -341,6 +355,7 @@
 }
 
 .guide-time-popover { z-index: var(--z-popover, 120); min-width: 0; max-width: calc(100vw - 24px); max-height: calc(100dvh - 110px); overflow: auto; overscroll-behavior: contain; }
+.guide-time-popover[data-side='above'] { top: auto; bottom: calc(100% + 6px); }
 
 .live-popover-right {
   right: 0;
@@ -1655,6 +1670,12 @@
 .is-timetable .live-category-rail {
   margin-bottom: 0;
 }
+/* Tint communicates emphasis; text stays readable with every accent preset. */
+.is-timetable .guide-actions > .now-btn,
+.is-timetable .live-chips .chip-category-drawer,
+.is-timetable .guide-time-popover :is(.live-popover-jump, .live-zoom-seg-btn.is-active) {
+  color: var(--text);
+}
 .is-timetable .live-chips {
   align-items: center;
   gap: 6px;
@@ -1680,10 +1701,6 @@
   background: color-mix(in srgb, var(--accent) 28%, var(--surface-3));
 }
 .is-timetable .guide-overview-window::after { display: none; }
-.is-timetable .guide-overview-current > span {
-  padding-inline: 4px;
-  border-radius: 2px;
-}
 .is-timetable .guide-head,
 .is-timetable .guide-corner {
   background: var(--surface);
@@ -1700,6 +1717,9 @@
   .is-timetable .guide-overview { min-height: 70px; }
 }
 @media (max-width: 640px) {
+  .is-timetable .guide-date-inline { flex-basis: 100%; }
+  .is-timetable .guide-date-inline :is(.guide-overview-step, .date-select-dropdown .ds-dropdown-trigger) { min-height: 44px; }
+  .is-timetable .guide-date-inline .guide-overview-step { min-width: 44px; }
   .is-timetable .live-utility-right { flex-wrap: nowrap; gap: 6px; }
   .is-timetable .live-search-box { flex: 1 1 0; }
   .is-timetable .live-toolbar-extra { padding-inline: 10px; }
@@ -1707,7 +1727,8 @@
   .is-timetable .live-toolbar-extra > svg:last-child { display: none; }
   .is-timetable .live-toolbar-extra { min-width: var(--guide-control-size); justify-content: center; }
   .is-timetable .guide-overview { gap: 4px 8px; }
-  .is-timetable .guide-overview-step { flex: 0 0 auto; width: clamp(28px, 9vw, 40px); min-height: 36px; }
+  .is-timetable .guide-overview-step { flex: 0 0 auto; width: 44px; min-height: 44px; }
+  .is-timetable .guide-overview-date .date-select-dropdown .ds-dropdown-trigger { min-height: 44px; }
   .is-timetable .guide-overview-track { margin-bottom: 3px; }
   .is-timetable .prog { padding-inline: 5px; }
   .is-timetable .prog-title {
@@ -1736,10 +1757,23 @@
 :root[data-mode='tv'] .is-timetable {
   --guide-control-size: 48px;
 }
+@media (max-width: 360px) {
+  .is-timetable .guide-overview { grid-template-columns: minmax(0, 1fr); }
+  .is-timetable .guide-overview-readout { grid-column: 1; grid-row: 3; justify-content: flex-start; }
+  .is-timetable .guide-overview-readout .guide-overview-kicker { display: inline; }
+}
+@media (min-width: 961px) {
+  :root[data-mode='tv'] .is-timetable .guide-overview {
+    grid-template-columns: minmax(300px, 320px) minmax(180px, 1fr) auto;
+  }
+}
 :root[data-mode='tv'] .is-timetable .guide-overview-scale { font-size: .82rem; }
+:root[data-mode='tv'] .is-timetable .guide-overview-step { width: 48px; min-height: 48px; flex: 0 0 auto; }
+:root[data-mode='tv'] .is-timetable .guide-overview-date .date-select-dropdown .ds-dropdown-trigger { min-height: 48px; }
 @media (forced-colors: active) {
   .is-timetable .guide-overview-window { border: 1px solid Highlight; }
   .is-timetable .guide-overview-current { background: CanvasText; }
+  .is-timetable .guide-overview-track:has(input:is(:focus-visible, [data-tv-focused='true'])) { outline-color: Highlight; }
 }
 
 /* Keep one deliberate Clear affordance and an empty state aligned to the

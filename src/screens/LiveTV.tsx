@@ -104,7 +104,7 @@ export function LiveTV() {
   const utilityBarRef = useRef<HTMLDivElement>(null)
   const timeMenuRef = useRef<HTMLDivElement>(null)
   const timeTriggerRef = useRef<HTMLButtonElement>(null)
-  const [timePopoverPlacement, setTimePopoverPlacement] = useState<{ left: number; width: number } | null>(null)
+  const [timePopoverPlacement, setTimePopoverPlacement] = useState<{ left: number; width: number; maxHeight: number; above: boolean } | null>(null)
 
   useLayoutEffect(() => {
     if (openMenu !== 'time') return
@@ -112,9 +112,15 @@ export function LiveTV() {
       const anchor = timeMenuRef.current?.getBoundingClientRect()
       if (!anchor) return
       const sidebarRight = document.querySelector<HTMLElement>('.sidebar')?.getBoundingClientRect().right ?? 0
-      const left = Math.max(12, anchor.left, sidebarRight + 8)
-      const width = Math.max(180, Math.min(320, window.innerWidth - left - 12))
-      setTimePopoverPlacement({ left: left - anchor.left, width })
+      const gutter = 12
+      const edge = window.innerWidth - gutter
+      const minLeft = Math.min(Math.max(gutter, sidebarRight + 8), Math.max(gutter, edge - 180))
+      const width = Math.min(320, edge - minLeft)
+      const left = Math.max(minLeft, Math.min(anchor.left, edge - width))
+      const below = window.innerHeight - anchor.bottom - 6 - gutter
+      const above = anchor.top - 6 - gutter
+      const openAbove = below < 280 && above > below
+      setTimePopoverPlacement({ left: left - anchor.left, width, maxHeight: Math.max(0, openAbove ? above : below), above: openAbove })
     }
     place()
     window.addEventListener('resize', place)
@@ -1171,7 +1177,7 @@ export function LiveTV() {
           ref={timeTriggerRef}
           className={`now-btn${openMenu === 'time' ? ' is-open' : ''}`}
           aria-expanded={openMenu === 'time'}
-          aria-haspopup="true"
+          aria-controls={openMenu === 'time' ? 'guide-time-controls' : undefined}
           aria-label="Time jump and timeline zoom"
           onClick={() => setOpenMenu((m) => (m === 'time' ? null : 'time'))}
         >
@@ -1181,7 +1187,11 @@ export function LiveTV() {
         </button>
 
         {openMenu === 'time' && (
-          <div className="live-popover live-popover-left guide-time-popover material-surface" style={timePopoverPlacement ? { left: `${timePopoverPlacement.left}px`, width: `${timePopoverPlacement.width}px` } : undefined} data-material-surface="popover" role="region" aria-label="Timeline controls">
+          <div id="guide-time-controls" className="live-popover live-popover-left guide-time-popover material-surface"
+            style={timePopoverPlacement ? { left: timePopoverPlacement.left, width: timePopoverPlacement.width, maxHeight: timePopoverPlacement.maxHeight } : undefined}
+            data-side={timePopoverPlacement?.above ? 'above' : undefined}
+            data-material-surface="popover" role="region" aria-label="Timeline controls"
+          >
             <div className="live-popover-section">
               <span className="live-popover-heading">Jump to time</span>
               <div className="live-popover-grid">
@@ -1767,7 +1777,7 @@ export function LiveTV() {
                 {overviewTicks.map((tick) => <span key={tick.hour} className={`guide-overview-tick${tick.hour === 0 ? ' is-first' : tick.hour === 24 ? ' is-last' : ''}`} style={{ left: `${tick.position}%` }}>{tick.label}</span>)}
               </div>
               <div className="guide-overview-track">
-                {showNow && <span className="guide-overview-current" data-edge={nowDayPosition <= 0 ? 'start' : nowDayPosition >= 100 ? 'end' : undefined} style={{ left: `${nowDayPosition}%` }} aria-hidden="true"><span>Now</span></span>}
+                {showNow && <span className="guide-overview-current" data-edge={nowDayPosition <= 0 ? 'start' : nowDayPosition >= 100 ? 'end' : undefined} style={{ left: `${nowDayPosition}%` }} aria-hidden="true" />}
                 <span ref={overviewWindowRef} className="guide-overview-window" style={{ left: `${overviewWindowLeft}%`, width: `${overviewWindowWidth}%` }} aria-hidden="true" />
               <input
                 ref={overviewRangeRef}

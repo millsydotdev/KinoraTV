@@ -58,12 +58,18 @@ afterEach(async () => {
 
 describe('Live TV with a large playlist', () => {
   it('shows an accessible full-day navigator and keeps the guide viewport bounded', async () => {
+    const now = new Date(2026, 11, 11, 6, 4).getTime()
+    vi.useFakeTimers({ toFake: ['Date'], now })
     await mount('/live')
     expect(document.querySelector('[role="group"][aria-label="Full-day guide navigation"]')).toBeTruthy()
     expect(document.querySelector('[aria-label="Move through the full day"]')).toBeTruthy()
     expect(document.querySelector('.guide-overview-window')).toBeTruthy()
     expect(document.querySelectorAll('.guide-overview-tick')).toHaveLength(5)
-    expect(document.querySelector('.guide-overview-current')?.textContent).toBe('Now')
+    const marker = document.querySelector<HTMLElement>('.guide-overview-current')
+    expect(marker?.getAttribute('aria-hidden')).toBe('true')
+    expect(Number.parseFloat(marker?.style.left ?? '')).toBeCloseTo((6 * 60 + 4) / (24 * 60) * 100)
+    expect(document.querySelector('.guide-current-time-note[role="note"]')?.textContent).toBe('Current time 06:04.')
+    expect(document.querySelector('[aria-label="Jump to current time"]')?.textContent).toContain('Now')
     expect(document.querySelector('.guide-scroll')).toBeTruthy()
     expect(document.querySelector('.page-header .tabs')).toBeNull()
   })
