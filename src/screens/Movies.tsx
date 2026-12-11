@@ -335,7 +335,7 @@ export function Movies() {
   // Top featured hero slides
   const heroSlides = useMemo<HeroSlideData[]>(() => {
     if (hasXtream) {
-      return safeXtreamMovies.slice(0, 5).map((m) => ({
+      return aggregateVodTitles(safeXtreamMovies, sourceNames, 5).map((m) => ({
         id: `xt:${m.sourceId}:${m.id}`,
         kicker: 'FEATURED MOVIE',
         title: m.name,
@@ -346,7 +346,7 @@ export function Movies() {
         genre: m.categoryName || 'Movie',
         runtime: undefined,
         ageRating: undefined,
-        badges: getTechnicalBadges(m),
+        badges: getTechnicalBadges({ ...m, name: m.sourceTitle }),
         playUrl: `/watch/${encodeURIComponent(`movie:xt:${m.sourceId}:${m.id}`)}`,
         detailUrl: `/movies/${encodeURIComponent(`xt:${m.sourceId}:${m.id}`)}`,
         itemRef: `movie:xt:${m.sourceId}:${m.id}`,
@@ -429,7 +429,7 @@ export function Movies() {
       }))
     }
     return []
-  }, [hasXtream, hasDemo, publicDiscoveryFilms, safeXtreamMovies, safeMovies])
+  }, [hasXtream, hasDemo, publicDiscoveryFilms, safeXtreamMovies, safeMovies, sourceNames])
 
   // Rails data
   const trendingXtream = useMemo(() => safeXtreamMovies.slice(0, 8), [safeXtreamMovies])

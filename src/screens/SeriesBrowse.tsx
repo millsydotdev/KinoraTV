@@ -269,7 +269,7 @@ export function SeriesBrowse() {
   // Hero slides
   const heroSlides = useMemo<HeroSlideData[]>(() => {
     if (hasXtream) {
-      return safeXtreamSeries.slice(0, 5).map((s) => ({
+      return aggregateVodTitles(safeXtreamSeries, sourceNames, 5).map((s) => ({
         id: `xt:${s.sourceId}:${s.id}`,
         kicker: 'FEATURED SERIES',
         title: s.name,
@@ -280,7 +280,7 @@ export function SeriesBrowse() {
         genre: s.categoryName || 'TV Series',
         runtime: undefined,
         ageRating: undefined,
-        badges: getTechnicalBadges(s),
+        badges: getTechnicalBadges({ ...s, name: s.sourceTitle }),
         playUrl: `/series/${encodeURIComponent(`xt:${s.sourceId}:${s.id}`)}`,
         detailUrl: `/series/${encodeURIComponent(`xt:${s.sourceId}:${s.id}`)}`,
         itemRef: `series:xt:${s.sourceId}:${s.id}`,
@@ -356,7 +356,7 @@ export function SeriesBrowse() {
       })
     }
     return []
-  }, [hasXtream, hasDemo, publicDiscoverySeries, safeXtreamSeries, safeSeries, openSeries])
+  }, [hasXtream, hasDemo, publicDiscoverySeries, safeXtreamSeries, safeSeries, openSeries, sourceNames])
 
   // Rails data
   const trendingXtream = useMemo(() => safeXtreamSeries.slice(0, 8), [safeXtreamSeries])

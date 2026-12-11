@@ -19,6 +19,7 @@ export interface AggregatedVodVariant {
 }
 
 export interface AggregatedVodTitle extends XtreamTitle {
+  sourceTitle: string
   variants: AggregatedVodVariant[]
   totalSources: number
 }
@@ -103,12 +104,16 @@ export function canonicalVodKey(cleanTitle: string, year: number | null): string
 export function aggregateVodTitles(
   titles: XtreamTitle[],
   sourceNames: Record<string, string>,
+  maxGroups = Number.POSITIVE_INFINITY,
 ): AggregatedVodTitle[] {
-  const groups = new Map<string, { primary: XtreamTitle; primaryQuality: AggregatedVodVariant['quality']; variants: AggregatedVodVariant[] }>()
+  const groups = new Map<string, { primary: XtreamTitle; primaryQuality: AggregatedVodVariant['quality']; sourceTitle: string; variants: AggregatedVodVariant[] }>()
 
   for (const item of titles) {
     const { cleanTitle, year, quality } = normalizeVodTitle(item.name, item.year)
-    const key = `${item.kind}:${canonicalVodKey(cleanTitle, year)}`
+    const normalized = canonicalVodKey(cleanTitle, year)
+    const key = normalized ? `${item.kind}:${normalized}` : JSON.stringify([item.kind, item.sourceId, item.id])
+    const existing = groups.get(key)
+    if (!existing && groups.size >= maxGroups) continue
     const srcName = sourceNames[item.sourceId] || 'Source'
     const streamId = String(item.id)
     const ext = item.extension || 'mp4'
@@ -125,7 +130,6 @@ export function aggregateVodTitles(
       streamUrl,
     }
 
-    const existing = groups.get(key)
     if (!existing) {
       groups.set(key, {
         primary: {
@@ -134,6 +138,7 @@ export function aggregateVodTitles(
           year: year ?? item.year,
         },
         primaryQuality: quality,
+        sourceTitle: item.name,
         variants: [variant],
       })
     } else {
@@ -144,13 +149,15 @@ export function aggregateVodTitles(
           year: year ?? item.year,
         }
         existing.primaryQuality = quality
+        existing.sourceTitle = item.name
       }
       if (!existing.variants.some((entry) => entry.id === variant.id)) existing.variants.push(variant)
     }
   }
 
-  return Array.from(groups.values()).map(({ primary, variants }) => ({
+  return Array.from(groups.values()).map(({ primary, variants, sourceTitle }) => ({
     ...primary,
+    sourceTitle,
     variants,
     totalSources: new Set(variants.map((v) => v.sourceId)).size,
   }))

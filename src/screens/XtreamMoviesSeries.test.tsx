@@ -821,6 +821,30 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(host.textContent).toContain('Switch to Mirror Source - 4K')
   })
 
+  it.each([
+    { route: '/movies', sourceKey: 'movies', heading: 'Featured Movie', title: 'Alpha Horizon', watch: '/watch/movie:xt:src-2:high-quality' },
+    { route: '/series', sourceKey: 'series', heading: 'Featured TV Show', title: 'Solar Odyssey', watch: '/series/xt:src-2:high-quality' },
+  ] as const)('shows one featured title at its best available quality on $route', async ({ route, sourceKey, heading, title, watch }) => {
+    const base = { addedAt: 1, lastSuccess: 1, movies: 1, series: 1, liveChannels: 0, connected: true, server: null, enabled: true }
+    const catalogue = { ...sampleCatalogue, [sourceKey]: [
+      ...sampleCatalogue[sourceKey],
+      { ...sampleCatalogue[sourceKey][0], sourceId: 'src-2', id: 'high-quality', name: `${title} [4K]`, plot: 'High quality record' },
+    ] }
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={[route]}>
+        <ToastProvider><StoreProvider initialXtreamSources={[{ ...base, id: 'src-1', name: 'Original' }, { ...base, id: 'src-2', name: 'Best' }]} initialXtreamCatalogue={catalogue}>
+          <Routes><Route path="/movies" element={<Movies />} /><Route path="/series" element={<SeriesBrowse />} /></Routes>
+        </StoreProvider></ToastProvider>
+      </MemoryRouter>,
+    ))
+    const featured = host.querySelector(`[aria-label="${heading}"]`)
+    expect(featured?.textContent).toContain(title)
+    expect(featured?.textContent).toContain('High quality record')
+    expect(featured?.querySelectorAll('[role="tab"]')).toHaveLength(sampleCatalogue[sourceKey].length)
+    const play = featured?.querySelector<HTMLAnchorElement>('a.streaming-btn-watch')
+    expect(decodeURIComponent(play?.pathname ?? '')).toBe(watch)
+  })
+
   it('aggregates multi-source VOD titles in Movies catalogue and shows multi-source badge', async () => {
     const multiCat: any = {
       ...sampleCatalogue,
