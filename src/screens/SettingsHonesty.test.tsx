@@ -1088,6 +1088,10 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const result = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
       .find((button) => button.textContent?.includes('Household profiles and parental PIN'))
     expect(result?.textContent).toContain('User Profile')
+    expect(result?.tabIndex).toBe(-1)
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
+    expect(input!.getAttribute('aria-activedescendant')).toBe(result?.id)
+
     await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
     await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     await settle()

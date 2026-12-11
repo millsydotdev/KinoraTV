@@ -148,6 +148,8 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
   const navigate = useNavigate()
   const listId = useId()
   const [activeIndex, setActiveIndex] = useState(-1)
+  const [popupOpen, setPopupOpen] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const needle = value.trim().toLowerCase()
   const words = needle.split(/\s+/).filter(Boolean)
   const matches = words.length
@@ -159,10 +161,26 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
     : []
 
   useEffect(() => setActiveIndex(-1), [value])
+  const showPopup = popupOpen && Boolean(needle)
+  useLayoutEffect(() => {
+    const popup = scrollRef.current
+    if (popup && activeIndex <= 0) { popup.scrollTop = 0; return }
+    const selected = popup?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!popup || !selected) return
+    const result = selected.getBoundingClientRect()
+    const viewport = popup.getBoundingClientRect()
+    const top = viewport.top + popup.clientTop
+    const bottom = top + popup.clientHeight
+    if (result.top < top) popup.scrollTop += result.top - top
+    else if (result.bottom > bottom) popup.scrollTop += result.bottom - bottom
+  }, [activeIndex, showPopup, value])
+
 
   const openMatch = (index: number) => {
     const match = matches[index]
     if (!match) return
+    setPopupOpen(false)
+    onChange('')
     navigate(`/settings/${match.section}?highlight=${encodeURIComponent(match.rowId)}`)
   }
 
@@ -172,7 +190,9 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
         type="search"
         className="input"
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onFocus={() => setPopupOpen(true)}
+        onBlur={() => setPopupOpen(false)}
+        onChange={(event) => { onChange(event.target.value); setPopupOpen(true) }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' && matches.length) {
             event.preventDefault()
@@ -186,18 +206,19 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
           } else if (event.key === 'Escape' && value) {
             event.preventDefault()
             onChange('')
+            setPopupOpen(false)
           }
         }}
         placeholder="Find a setting..."
         aria-label="Find a setting"
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={matches.length > 0}
-        aria-controls={listId}
-        aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+        aria-expanded={showPopup && matches.length > 0}
+        aria-controls={showPopup && matches.length ? listId : undefined}
+        aria-activedescendant={showPopup && matches[activeIndex] ? `${listId}-${activeIndex}` : undefined}
       />
-      {needle && (
-        <div className="settings-search-results">
+      {showPopup && (
+        <div ref={scrollRef} className="settings-search-results">
           {matches.length ? (
             <div id={listId} role="listbox" aria-label="Matching settings">
               {matches.map((match, index) => {
@@ -208,8 +229,10 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
                     id={`${listId}-${index}`}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={index === activeIndex}
                     className="settings-search-result"
+                    onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => openMatch(index)}
                   >
