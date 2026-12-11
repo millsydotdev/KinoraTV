@@ -785,6 +785,70 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(podcastProgress.save).toHaveBeenCalledWith('ep-resume-fixture', 130000, false, expect.any(String))
   })
 
+  it('resumes a paused podcast near the end and checkpoints only its current source and profile', async () => {
+    const track: AudioTrackState = {
+      ...sampleTrack, id: 'episode-near-end', streamUrl: 'https://podcast.example.test/near-end.ogg', mediaType: 'podcast',
+    }
+    podcastProgress.get.mockReturnValue({ positionMs: 12267, isFinished: false })
+    const render = (active: AudioTrackState, profileId: string, isPlaying: boolean) => act(async () => root.render(
+      <AudioPlayerBar track={active} profileId={profileId} isPlaying={isPlaying} volume={0.8}
+        onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await render(track, 'profile-listener', true)
+    await settle()
+    const audio = host.querySelector('audio')!
+    const emit = (name: string) => act(async () => { audio.dispatchEvent(new Event(name)) })
+    Object.defineProperty(audio, 'duration', { value: 15.0065, configurable: true })
+    await emit('loadedmetadata')
+    expect(podcastProgress.get).toHaveBeenLastCalledWith(track.id, 'profile-listener')
+    expect(audio.currentTime).toBe(12.267)
+
+    audio.currentTime = 12.349
+    await render(track, 'profile-listener', false)
+    await emit('pause')
+    expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 12349, false, 'profile-listener')
+    podcastProgress.save.mockClear()
+
+    let finishReplacement!: (opened: { url: string; session: number; format: 'direct' }) => void
+    native.openStream.mockReturnValueOnce(new Promise((resolve) => { finishReplacement = resolve }))
+    const replacement = { ...track, streamUrl: 'https://podcast.example.test/moved.ogg' }
+    await render(replacement, 'profile-other', false)
+    await settle()
+    await emit('loadedmetadata')
+    await emit('timeupdate')
+    await emit('pause')
+    await emit('ended')
+    expect(podcastProgress.get).toHaveBeenLastCalledWith(track.id, 'profile-listener')
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await act(async () => { finishReplacement({ url: 'kstream://localhost/audio-handle-2', session: 43, format: 'direct' }) })
+    await settle()
+    await emit('loadedmetadata')
+    expect(podcastProgress.get).toHaveBeenLastCalledWith(track.id, 'profile-other')
+    audio.currentTime = 15.0065
+    Object.defineProperty(audio, 'ended', { value: true, configurable: true })
+    await emit('pause')
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await emit('ended')
+    expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 0, true, 'profile-other')
+  })
+
+  it.each([
+    { positionMs: 13000, isFinished: true },
+    { positionMs: 16000, isFinished: false },
+  ])('does not seek to finished or out-of-range podcast progress: %j', async (saved) => {
+    const track: AudioTrackState = {
+      ...sampleTrack, id: 'episode-start-over', streamUrl: 'https://podcast.example.test/start-over.ogg', mediaType: 'podcast',
+    }
+    podcastProgress.get.mockReturnValue(saved)
+    await act(async () => root.render(<AudioPlayerBar track={track} isPlaying volume={0.8}
+      onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+    await settle()
+    const audio = host.querySelector('audio')!
+    Object.defineProperty(audio, 'duration', { value: 15, configurable: true })
+    await act(async () => { audio.dispatchEvent(new Event('loadedmetadata')) })
+    expect(audio.currentTime).toBe(0)
+  })
+
   it('resumes and saves audiobook progress in the active profile without colliding with podcast ids', async () => {
     const audiobookTrack: AudioTrackState = {
       id: 'shared-item-id',

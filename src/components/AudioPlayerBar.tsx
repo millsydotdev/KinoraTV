@@ -179,6 +179,7 @@ export function AudioPlayerBar({
     }
   }, [clearFailedPlayIntent])
 
+  const podcastResumeKey = track?.mediaType === 'podcast' ? `${profileId}:podcast:${track.id}` : null
   const audiobookResumeKey = track?.mediaType === 'audiobook' ? `${profileId}:audiobook:${track.id}` : null
   const restoreAudiobookPosition = (el: HTMLAudioElement) => {
     if (!audiobookResumeKey || !track || resumedTrackIdRef.current === audiobookResumeKey) return
@@ -208,6 +209,32 @@ export function AudioPlayerBar({
     if (track?.mediaType !== 'audiobook' || !audiobookResumeKey ||
         resumedTrackIdRef.current !== audiobookResumeKey || !sourceReadyRef.current ||
         el.ended || !Number.isFinite(el.currentTime) || el.currentTime <= 0) return
+    saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
+  }
+
+  const isCurrentPodcastSource = (el: HTMLAudioElement) => {
+    const ready = sourceReadyRef.current
+    return Boolean(track && podcastResumeKey && ready && ready.element === el &&
+      ready.profileId === profileId && ready.id === track.id && ready.streamUrl === track.streamUrl)
+  }
+  const restorePodcastPosition = (el: HTMLAudioElement) => {
+    if (!track || !podcastResumeKey || resumedTrackIdRef.current === podcastResumeKey ||
+        !isCurrentPodcastSource(el)) return
+    resumedTrackIdRef.current = podcastResumeKey
+    const saved = getEpisodePlaybackProgress(progressTrackId(track), profileId)
+    const target = (saved?.positionMs ?? 0) / 1000
+    // Natural completion, not proximity to the end, decides whether to start over.
+    if (saved && !saved.isFinished && Number.isFinite(target) && target > 2 &&
+        (!Number.isFinite(el.duration) || el.duration <= 0 || target < el.duration)) {
+      el.currentTime = target
+      setCurrentTime(target)
+    }
+  }
+  const savePausedPodcastPosition = (el: HTMLAudioElement) => {
+    if (!track || !podcastResumeKey || resumedTrackIdRef.current !== podcastResumeKey ||
+        !isCurrentPodcastSource(el) || el.ended || el.seeking ||
+        !Number.isFinite(el.currentTime) || el.currentTime <= 0 ||
+        (Number.isFinite(el.duration) && el.currentTime >= el.duration)) return
     saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
   }
 
@@ -838,6 +865,7 @@ export function AudioPlayerBar({
             setConfirmedAudio(null)
             if (!playIntentRef.current) {
               savePausedAudiobookPosition(event.currentTarget)
+              savePausedPodcastPosition(event.currentTarget)
               setPlaybackPhase(null)
             }
           }}
@@ -845,7 +873,8 @@ export function AudioPlayerBar({
             if (audioRef.current) {
               const nowSec = audioRef.current.currentTime
               setCurrentTime(nowSec)
-              const canSaveProgress = track.mediaType === 'podcast' ||
+              const canSaveProgress = (podcastResumeKey && resumedTrackIdRef.current === podcastResumeKey &&
+                isCurrentPodcastSource(audioRef.current)) ||
                 (track.mediaType === 'audiobook' && resumedTrackIdRef.current === audiobookResumeKey)
               if (canSaveProgress && nowSec > 0 && !audioRef.current.ended) {
                 const nowMs = Date.now()
@@ -867,23 +896,15 @@ export function AudioPlayerBar({
               setDuration(dur)
               audioRef.current.playbackRate = isOnDemandAudio ? playbackRate : 1
               restoreAudiobookPosition(audioRef.current)
-              const progressId = progressTrackId(track)
-              const resumeKey = `${profileId}:${track.mediaType}:${track.id}`
-              if (track.mediaType === 'podcast' && resumedTrackIdRef.current !== resumeKey) {
-                resumedTrackIdRef.current = resumeKey
-                const saved = getEpisodePlaybackProgress(progressId, profileId)
-                if (saved && !saved.isFinished && saved.positionMs > 2000) {
-                  const targetSec = saved.positionMs / 1000
-                  if (dur <= 0 || targetSec < dur - 5) {
-                    audioRef.current.currentTime = targetSec
-                    setCurrentTime(targetSec)
-                  }
-                }
-              }
+              restorePodcastPosition(audioRef.current)
             }
           }}
-          onCanPlay={(event) => restoreAudiobookPosition(event.currentTarget)}
-          onEnded={() => {
+          onCanPlay={(event) => {
+            restoreAudiobookPosition(event.currentTarget)
+            restorePodcastPosition(event.currentTarget)
+          }}
+          onEnded={(event) => {
+            if (podcastResumeKey && !isCurrentPodcastSource(event.currentTarget)) return
             setConfirmedAudio(null)
             if (repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0
