@@ -294,6 +294,39 @@ let currentProfileId = 'default'
     expect(currentLib.recentlyPlayedStations.map((track) => track.id)).toEqual(['radio-track'])
   })
 
+  it('only exposes a running analyzer reported for the exact current confirmed station', async () => {
+    const station: AudioTrackState = {
+      id: 'station-id', name: 'Exact station', provider: 'Local radio',
+      streamUrl: 'https://radio.example/first.ogg', mediaType: 'radio',
+    }
+    const replacement = { ...station, streamUrl: 'https://radio.example/replacement.ogg' }
+    const firstAnalyser = { id: 'first-analyser-must-not-persist' } as unknown as AnalyserNode
+    const secondAnalyser = { id: 'second-analyser' } as unknown as AnalyserNode
+    await act(async () => currentLib.playAudio(station))
+    expect(currentLib.radioAnalyser).toBeNull()
+    await act(async () => currentLib.reportRadioPlayback(station, true, firstAnalyser))
+    expect(currentLib.radioPlaybackConfirmed).toBe(true)
+    expect(currentLib.radioAnalyser).toBe(firstAnalyser)
+    expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('first-analyser-must-not-persist')
+
+    await act(async () => currentLib.playAudio(replacement))
+    await act(async () => currentLib.reportRadioPlayback(station, true, firstAnalyser))
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
+    expect(currentLib.radioAnalyser).toBeNull()
+    await act(async () => currentLib.reportRadioPlayback(replacement, true))
+    expect(currentLib.radioPlaybackConfirmed).toBe(true)
+    expect(currentLib.radioAnalyser).toBeNull()
+    await act(async () => currentLib.reportRadioPlayback(replacement, true, secondAnalyser))
+    expect(currentLib.radioAnalyser).toBe(secondAnalyser)
+    await act(async () => currentLib.reportRadioPlayback(replacement, false))
+    expect(currentLib.radioAnalyser).toBeNull()
+    await act(async () => currentLib.reportRadioPlayback(replacement, true, secondAnalyser))
+    currentProfileId = 'different-listener'
+    await act(async () => root.render(<TestHookComponent />))
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
+    expect(currentLib.radioAnalyser).toBeNull()
+  })
+
   it('isolates personal library data across different profiles', async () => {
     let lib1!: PersonalMediaLibrary
     let lib2!: PersonalMediaLibrary

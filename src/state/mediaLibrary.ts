@@ -103,7 +103,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   const [isAudioPlayingState, setIsAudioPlaying] = useState(false)
   const isAudioPlaying = audioStateProfileId === profileId && isAudioPlayingState
   const [audioVolume, setAudioVolume] = useState(0.8)
-  const [heardStation, setHeardStation] = useState<{profileId: string; station: AudioTrackState} | null>(null)
+  const [heardStation, setHeardStation] = useState<{ profileId: string; station: AudioTrackState; analyser: AnalyserNode | null } | null>(null)
   const [audioErrorState, setAudioError] = useState<string | null>(null)
   const audioError = audioStateProfileId === profileId ? audioErrorState : null
   const activeAudio = audioStateProfileId === profileId ? currentAudio : null
@@ -230,13 +230,14 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     playAudio(track)
   }, [playAudio, updateAudioQueue])
 
-  const reportRadioPlayback = useCallback((station: AudioTrackState, playbackStarted: boolean) => {
+  const reportRadioPlayback = useCallback((station: AudioTrackState, playbackStarted: boolean, analyser?: AnalyserNode) => {
     if (!activeAudio || activeAudio.id !== station.id || activeAudio.streamUrl !== station.streamUrl ||
       (station.mediaType !== 'radio' && station.mediaType !== undefined)) return
     setHeardStation((previous) => {
       if (!playbackStarted) return previous ? null : previous
-      if (previous?.station === station && previous.profileId === profileId) return previous
-      return { profileId, station }
+      const liveAnalyser = analyser ?? null
+      if (previous?.station === station && previous.profileId === profileId && previous.analyser === liveAnalyser) return previous
+      return { profileId, station, analyser: liveAnalyser }
     })
     if (playbackStarted) {
       updateRecentlyPlayedStations((prev) => {
@@ -742,6 +743,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     audioRepeatMode,
     recentlyPlayedStations,
     radioPlaybackConfirmed,
+    radioAnalyser: radioPlaybackConfirmed ? heardStation?.analyser ?? null : null,
     reportRadioPlayback,
     sleepTimerRemaining,
     playAudio,

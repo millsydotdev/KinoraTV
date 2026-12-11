@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { useStore } from '../state/store'
 import { useToast } from '../components/Toast'
 import { AudioVisualizer } from '../components/AudioVisualizer'
+import { resolveMotion } from '../lib/motion'
+
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 export function RadioScreen() {
   const store = useStore()
@@ -12,7 +15,22 @@ export function RadioScreen() {
   const [searchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'radio'
   const toast = useToast()
-  const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, recentlyPlayedStations, playAudio } = mediaLibrary
+  const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, radioAnalyser, recentlyPlayedStations, playAudio } = mediaLibrary
+  const [systemReducedMotion, setSystemReducedMotion] = useState(() =>
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.(REDUCED_MOTION_QUERY).matches),
+  )
+  useEffect(() => {
+    const query = window.matchMedia?.(REDUCED_MOTION_QUERY)
+    if (!query) return
+    const sync = () => setSystemReducedMotion(query.matches)
+    sync()
+    query.addEventListener?.('change', sync)
+    return () => query.removeEventListener?.('change', sync)
+  }, [])
+  const { motion, reduceMotion, animatedTransitions } = store.prefs
+  const spectrumReduced = resolveMotion(motion, { reduceMotion, animatedTransitions, systemReducedMotion }).reduced
+  const showLiveSpectrum = radioPlaybackConfirmed && Boolean(radioAnalyser) && !spectrumReduced
+  const spectrumStatus = spectrumReduced ? 'Spectrum hidden by reduced motion' : showLiveSpectrum ? 'Live audio spectrum' : 'Audio spectrum unavailable'
   const isRadioSelected = Boolean(currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
   const radioStatus = radioPlaybackConfirmed ? 'Now playing' : isAudioPlaying ? 'Tuning into' : 'Not playing'
   const [customOpen, setCustomOpen] = useState(false)
@@ -161,9 +179,9 @@ export function RadioScreen() {
                   {radioStatus}: {currentAudio.name}
                 </span>
               </div>
-              {radioPlaybackConfirmed && <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>Ambient Audio Spectrum</span>}
+              {radioPlaybackConfirmed && <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>{spectrumStatus}</span>}
             </div>
-            {radioPlaybackConfirmed && <AudioVisualizer isPlaying={true} height={72} showControls={true} defaultMode="bars" />}
+            {showLiveSpectrum && <AudioVisualizer analyserNode={radioAnalyser} isPlaying height={72} showControls defaultMode="bars" />}
           </div>
         )}
       </div>

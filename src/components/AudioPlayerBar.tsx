@@ -94,7 +94,7 @@ interface AudioPlayerBarProps {
   onClearQueue?: () => void
   sleepTimerRemaining?: number | null
   onSetSleepTimer?: (mins: number | null) => void
-  onRadioPlayback?: (track: AudioTrackState, confirmed: boolean) => void
+  onRadioPlayback?: (track: AudioTrackState, confirmed: boolean, analyser?: AnalyserNode) => void
   onUpdateLyrics?: (lyrics: string) => void
 }
 
@@ -178,11 +178,6 @@ export function AudioPlayerBar({
       clearFailedPlayIntent()
     }
   }, [clearFailedPlayIntent])
-
-  const radioTrack = track && (track.mediaType === 'radio' || track.mediaType === undefined) ? track : null
-  useEffect(() => {
-    if (radioTrack) onRadioPlayback?.(radioTrack, Boolean(isPlaying && confirmedRadio?.id === radioTrack.id && confirmedRadio.streamUrl === radioTrack.streamUrl))
-  }, [radioTrack, isPlaying, confirmedRadio, onRadioPlayback])
 
   const audiobookResumeKey = track?.mediaType === 'audiobook' ? `${profileId}:audiobook:${track.id}` : null
   const restoreAudiobookPosition = (el: HTMLAudioElement) => {
@@ -343,6 +338,30 @@ export function AudioPlayerBar({
   const trebleFilterRef = useRef<BiquadFilterNode | null>(null)
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null)
   const [sampleRate, setSampleRate] = useState<number | null>(null)
+  const [runningAnalysisContext, setRunningAnalysisContext] = useState<BaseAudioContext | null>(null)
+
+  useEffect(() => {
+    const context = analyserNode?.context
+    if (!context) {
+      setRunningAnalysisContext(null)
+      return
+    }
+    const syncAnalysisState = () => setRunningAnalysisContext(context.state === 'running' ? context : null)
+    syncAnalysisState()
+    context.addEventListener('statechange', syncAnalysisState)
+    return () => context.removeEventListener('statechange', syncAnalysisState)
+  }, [analyserNode])
+
+  const radioTrack = track && (track.mediaType === 'radio' || track.mediaType === undefined) ? track : null
+  const inlineAnalyser = analyserNode && analyserNode.context === runningAnalysisContext && !nowPlayingExpanded
+    ? analyserNode
+    : undefined
+  useEffect(() => {
+    if (!radioTrack) return
+    const confirmed = Boolean(isPlaying && confirmedRadio?.id === radioTrack.id && confirmedRadio.streamUrl === radioTrack.streamUrl)
+    if (confirmed && inlineAnalyser) onRadioPlayback?.(radioTrack, true, inlineAnalyser)
+    else onRadioPlayback?.(radioTrack, confirmed)
+  }, [radioTrack, isPlaying, confirmedRadio, inlineAnalyser, onRadioPlayback])
 
   const releaseActiveSession = useCallback(() => {
     if (engineCleanupRef.current) {

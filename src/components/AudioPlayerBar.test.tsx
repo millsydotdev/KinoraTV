@@ -183,6 +183,35 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
   })
 
+  it('reports the same radio analyzer only while its existing audio context is running', async () => {
+    const report = vi.fn()
+    const context = Object.assign(new EventTarget(), { state: 'suspended' })
+    const analyser = { context, fftSize: 64, frequencyBinCount: 32, connect: vi.fn(), disconnect: vi.fn() }
+    createAnalyserSpy.mockReturnValue(analyser)
+    await act(async () => root.render(
+      <AudioPlayerBar track={sampleTrack} isPlaying volume={0.8} onTogglePlay={() => {}}
+        onStop={() => {}} onVolumeChange={() => {}} onRadioPlayback={report} />,
+    ))
+    await settle()
+    await act(async () => { host.querySelector('audio')!.dispatchEvent(new Event('playing')) })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, true)
+
+    await act(async () => {
+      context.state = 'running'
+      context.dispatchEvent(new Event('statechange'))
+    })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, true, analyser)
+    expect(createAnalyserSpy).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      context.state = 'suspended'
+      context.dispatchEvent(new Event('statechange'))
+    })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, true)
+    await act(async () => { host.querySelector('audio')!.dispatchEvent(new Event('waiting')) })
+    expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
+    expect(createAnalyserSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('initializes Web Audio EQ and Analyser after track mounts from initial null state', async () => {
     // Render with null track first (matches initial app boot)
     await act(async () => {
