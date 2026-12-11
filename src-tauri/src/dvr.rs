@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1885,6 +1885,15 @@ impl DvrEngine {
             };
         }
 
+        if !ranges.is_empty()
+            && matches!(
+                file_path.extension().and_then(|v| v.to_str()),
+                Some("ts" | "mp4")
+            )
+        {
+            return serve_saved_media_range(&file_path, ranges, headers_cors);
+        }
+
         let mut bytes = match fs::read(&file_path) {
             Ok(b) => b,
             Err(_) => {
@@ -1977,6 +1986,85 @@ impl DvrEngine {
             body: bytes,
         }
     }
+}
+
+/// Return only the bytes the player sought, not a copy of the entire segment.
+fn serve_saved_media_range(
+    path: &Path,
+    ranges: &[&str],
+    mut headers: Vec<(&'static str, String)>,
+) -> DvrReply {
+    let read_error = |headers| DvrReply {
+        status: 500,
+        headers,
+        body: b"Read Error".to_vec(),
+    };
+    let Ok(mut file) = File::open(path) else {
+        return read_error(headers);
+    };
+    let Ok(metadata) = file.metadata() else {
+        return read_error(headers);
+    };
+    let len = metadata.len();
+    headers.push(("Accept-Ranges", "bytes".to_string()));
+    let parsed = if let [range] = ranges {
+        parse_saved_media_range(range, len)
+    } else {
+        None
+    };
+    let Some((start, end)) = parsed else {
+        headers.push(("Content-Range", format!("bytes */{len}")));
+        headers.push(("Content-Length", "0".to_string()));
+        return DvrReply {
+            status: 416,
+            headers,
+            body: Vec::new(),
+        };
+    };
+    let end = end.min(start.saturating_add(MAX_HLS_SEGMENT_BYTES as u64 - 1));
+    let count = (end - start + 1) as usize;
+    let mut bytes = vec![0; count];
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut bytes).is_err() {
+        return read_error(headers);
+    }
+    headers.push((
+        "Content-Type",
+        if path.extension().is_some_and(|ext| ext == "mp4") {
+            "video/mp4".to_string()
+        } else {
+            "video/mp2t".to_string()
+        },
+    ));
+    headers.push(("Content-Range", format!("bytes {start}-{end}/{len}")));
+    headers.push(("Content-Length", count.to_string()));
+    DvrReply {
+        status: 206,
+        headers,
+        body: bytes,
+    }
+}
+
+fn parse_saved_media_range(value: &str, len: u64) -> Option<(u64, u64)> {
+    let len_end = len.checked_sub(1)?;
+    let (first, last) = value.strip_prefix("bytes=")?.split_once('-')?;
+    let number = |text: &str| {
+        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            None
+        } else {
+            text.parse::<u64>().ok()
+        }
+    };
+    if first.is_empty() {
+        let suffix = number(last)?;
+        return (suffix > 0).then_some((len.saturating_sub(suffix), len_end));
+    }
+    let first = number(first)?;
+    let last = if last.is_empty() {
+        len_end
+    } else {
+        number(last)?.min(len_end)
+    };
+    (first < len && first <= last).then_some((first, last))
 }
 
 pub fn into_response(reply: DvrReply) -> tauri::http::Response<Vec<u8>> {
@@ -3389,6 +3477,17 @@ mod tests {
                 .serve("GET", &format!("/dvr/{}/segment_0.ts", first.id), None, &[])
                 .await;
             assert_eq!(segment.body, b"first-channel segment");
+            assert_eq!(segment.status, 200);
+            let playing_tail = engine
+                .serve(
+                    "GET",
+                    &format!("/dvr/{}/segment_0.ts", first.id),
+                    None,
+                    &["bytes=-7"],
+                )
+                .await;
+            assert_eq!(playing_tail.status, 206);
+            assert_eq!(playing_tail.body, b"segment");
             let segment = engine
                 .serve(
                     "GET",
@@ -3418,6 +3517,45 @@ mod tests {
                 .duration_secs,
             6
         );
+    }
+
+    #[test]
+    fn recorded_media_seeking_reads_small_exact_ranges_and_rejects_invalid_ones() {
+        let temp = TempDir::new("dvr-bounded-seek");
+        let path = temp.path().join("segment.ts");
+        // A disposable sparse file demonstrates metadata-sized offsets without
+        // actually filling or allocating a large file.
+        let total = 512 * 1024 * 1024;
+        let mut file = File::create(&path).unwrap();
+        file.set_len(total).unwrap();
+        file.seek(SeekFrom::Start(total - 8)).unwrap();
+        file.write_all(b"lastbyte").unwrap();
+        drop(file);
+        let reply = serve_saved_media_range(&path, &["bytes=-8"], Vec::new());
+        assert_eq!(reply.status, 206);
+        assert_eq!(reply.body, b"lastbyte");
+        assert!(reply.headers.iter().any(|(name, value)| {
+            *name == "Content-Range"
+                && *value == format!("bytes {}-{}/{total}", total - 8, total - 1)
+        }));
+        assert_eq!(
+            serve_saved_media_range(&path, &[&format!("bytes={}-", total - 4)], Vec::new()).body,
+            b"byte"
+        );
+        let duplicate = serve_saved_media_range(&path, &["bytes=1-3", "bytes=2-4"], Vec::new());
+        assert_eq!(duplicate.status, 416);
+        assert!(duplicate.body.is_empty());
+        for invalid in [
+            "bytes=999999999-",
+            "bytes=1-0",
+            "bytes=-0",
+            "bytes=a-b",
+            "bytes=1-2,5-8",
+        ] {
+            let reply = serve_saved_media_range(&path, &[invalid], Vec::new());
+            assert_eq!(reply.status, 416);
+            assert!(reply.body.is_empty());
+        }
     }
 
     #[test]
