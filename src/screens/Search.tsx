@@ -70,6 +70,7 @@ import './Search.css'
 type SearchScope = 'all' | 'library' | 'guide'
 type SearchSort = 'relevance' | 'newest' | 'title'
 const SEARCH_MIN_YEARS: readonly number[] = [0, 2020, 2010, 2000, 1990]
+const HD_LIVE_FILTER_LABEL = 'HD live TV only'
 
 interface SavedSearch {
   id: string
@@ -118,7 +119,7 @@ function savedSearchDetails(saved: SavedSearch) {
   const refinements = normalizeSavedRefinements(saved)
   return [
     saved.type && groupLabels[saved.type as Group],
-    saved.hdOnly && 'HD only',
+    saved.hdOnly && HD_LIVE_FILTER_LABEL,
     refinements.scope === 'library' ? 'My Library Only' : refinements.scope === 'guide' ? 'Live Guide Only' : null,
     refinements.unwatchedOnly && 'Unwatched',
     refinements.minYear > 0 && `${refinements.minYear}+`,
@@ -162,6 +163,10 @@ export function Search() {
   const requestedType = params.get('type')
   const filter = requestedType && VALID_SAVED_SEARCH_TYPES.includes(requestedType) ? requestedType as Group : 'all'
   const [hdOnly, setHdOnly] = useState(false)
+  const eligibleLiveChannels = useMemo(
+    () => filterKidSafeChannels(channels, store.isKidsMode).filter((channel) => !hdOnly || channel.hd === true),
+    [channels, store.isKidsMode, hdOnly],
+  )
   const [unwatchedOnly, setUnwatchedOnly] = useState(false)
   const [minYearFilter, setMinYearFilter] = useState<number>(0)
   const [scope, setScope] = useState<SearchScope>('all')
@@ -413,9 +418,8 @@ export function Search() {
       badge: <span className="res-provenance-pill">Podcast</span>,
     }))
 
-    const safeChannels = filterKidSafeChannels(channels, store.isKidsMode)
-    groups.channels = safeChannels
-      .filter((c) => (!hdOnly || c.hd) && has(c.name, ...c.categories, String(c.number)))
+    groups.channels = eligibleLiveChannels
+      .filter((c) => has(c.name, ...c.categories, String(c.number)))
       .map((c) => {
       const displayName = cleanChannelTitle(c.name)
       return {
@@ -436,7 +440,7 @@ export function Search() {
       }
     })
     const seen = new Set<string>()
-    groups.tv = safeChannels
+    groups.tv = eligibleLiveChannels
       .flatMap((c) => {
         const schedule = store.schedule(c, startOfDay(now))
         const safeSchedule = store.isKidsMode ? filterKidSafeProgrammes(schedule, store.isKidsMode) : schedule
@@ -1030,8 +1034,7 @@ export function Search() {
       })
       if (suggestions.length >= 2) break
     }
-    const safeSuggestionChannels = filterKidSafeChannels(channels, store.isKidsMode)
-    for (const c of safeSuggestionChannels) {
+    for (const c of eligibleLiveChannels) {
       if (c.name.toLowerCase().includes(needle)) {
         suggestions.push({ title: cleanChannelTitle(c.name), type: 'Channel', to: `/live?channel=${c.id}` })
         if (suggestions.length >= 5) break
@@ -1300,9 +1303,10 @@ export function Search() {
             type="button"
             className="chip"
             aria-pressed={hdOnly}
+            aria-describedby={hdOnly ? 'search-hd-live-scope' : undefined}
             onClick={() => setHdOnly(!hdOnly)}
           >
-            HD Only
+            {HD_LIVE_FILTER_LABEL}
           </button>
           <button
             type="button"
@@ -1314,6 +1318,10 @@ export function Search() {
             {isCurrentSaved ? 'Saved search' : 'Save search'}
           </button>
         </div>
+      )}
+
+      {needle && hdOnly && (
+        <p id="search-hd-live-scope" className="faint search-help">Filters live channels and guide programmes. Other media results are unchanged.</p>
       )}
 
       {needle && matchingGenres.length > 0 && (

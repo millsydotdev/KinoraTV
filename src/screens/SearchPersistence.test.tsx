@@ -117,7 +117,7 @@ describe('saved search persistence feedback', () => {
       expect(input().value).toBe('orbit')
       expect(button('My Library Only').getAttribute('aria-pressed')).toBe('true')
       expect(button('Unwatched').getAttribute('aria-pressed')).toBe('true')
-      expect(button('HD Only').getAttribute('aria-pressed')).toBe('true')
+      expect(button('HD live TV only').getAttribute('aria-pressed')).toBe('true')
       expect(host.querySelector('[aria-label="Filter by release year"]')?.textContent).toContain('2020+')
       expect(host.querySelector('[aria-label="Sort results"]')?.textContent).toContain('Newest')
       expect(saveToggle().getAttribute('aria-pressed')).toBe('true')
@@ -135,7 +135,7 @@ describe('saved search persistence feedback', () => {
       expect(input().value).toBe('legacy')
       expect(button('All Content').getAttribute('aria-pressed')).toBe('true')
       expect(button('Unwatched').getAttribute('aria-pressed')).toBe('false')
-      expect(button('HD Only').getAttribute('aria-pressed')).toBe('false')
+      expect(button('HD live TV only').getAttribute('aria-pressed')).toBe('false')
       expect(host.querySelector('[aria-label="Filter by release year"]')?.textContent).toContain('Any Year')
       expect(host.querySelector('[aria-label="Sort results"]')?.textContent).toContain('Best Match')
 
