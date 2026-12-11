@@ -238,6 +238,7 @@ function Shell() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null)
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
   const [traktModalOpen, setTraktModalOpen] = useState(false)
@@ -661,6 +662,18 @@ function Shell() {
     })
   }, [])
 
+  const closeShortcuts = useCallback(() => {
+    setShortcutsOpen(false)
+    const target = shortcutsReturnFocusRef.current
+    shortcutsReturnFocusRef.current = null
+    if (!target) return
+    window.requestAnimationFrame(() => {
+      if (target.isConnected && !document.querySelector('dialog[open], [aria-modal="true"]')) {
+        target.focus()
+      }
+    })
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target
@@ -741,7 +754,15 @@ function Shell() {
     }
 
     const openPalette = openCommandPalette
-    const openShortcuts = () => setShortcutsOpen(true)
+    const openShortcuts = () => {
+      if (shortcutStateRef.current.shortcutsOpen) return
+      // The palette unmounts before the shortcuts dialog opens. Its active input
+      // cannot be the dialog's focus return target; use the original opener.
+      if (shortcutStateRef.current.paletteOpen) {
+        shortcutsReturnFocusRef.current = paletteReturnFocusRef.current
+      }
+      setShortcutsOpen(true)
+    }
     const onOnline = () => window.dispatchEvent(new CustomEvent('kinora:network-online'))
 
     window.addEventListener('keydown', onKey)
@@ -951,7 +972,7 @@ function Shell() {
         />
       )}
       {paletteOpen && <Suspense fallback={null}><CommandPalette open onClose={closeCommandPalette} /></Suspense>}
-      {shortcutsOpen && <Suspense fallback={null}><ShortcutsModal open onClose={() => setShortcutsOpen(false)} /></Suspense>}
+      {shortcutsOpen && <Suspense fallback={null}><ShortcutsModal open onClose={closeShortcuts} /></Suspense>}
       <WhatsNewModal
         open={whatsNewOpen && !isSetupRoute}
         onClose={() => setWhatsNewOpen(false)}
