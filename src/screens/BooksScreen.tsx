@@ -95,6 +95,7 @@ export function BooksScreen() {
   const [unreadableBookIds, setUnreadableBookIds] = useState<string[]>([])
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
   const openedBookQueryRef = useRef<string | null>(null)
+  const bookshelfOpenGeneration = useRef(0)
 
   const openReader = (book: ParsedBook) => {
     setReaderProfileId(profileId)
@@ -115,6 +116,7 @@ export function BooksScreen() {
   }
 
   useEffect(() => {
+    bookshelfOpenGeneration.current += 1
     setBookshelf(loadBookshelf(profileId))
     setShelfQuery('')
     setShelfLimit(BOOKSHELF_PAGE_SIZE)
@@ -200,20 +202,26 @@ export function BooksScreen() {
 
   const handleReopenBookshelfItem = async (entry: BookshelfEntry) => {
     const requestProfileId = profileId
+    const generation = ++bookshelfOpenGeneration.current
+    const isCurrent = () => generation === bookshelfOpenGeneration.current &&
+      activeProfileIdRef.current === requestProfileId && mountedRef.current
     let parseFailed = false
     try {
       const cachedFile = entry.hasCachedFile ? await loadCachedBookFile(entry.id, requestProfileId) : null
+      if (!isCurrent()) return
       let downloadItem: DownloadItem | null | undefined
       if (!cachedFile && entry.downloadId) {
         try {
           downloadItem = (await getDownloads(true)).find((download) => download.id === entry.downloadId) ?? null
         } catch {
+          if (!isCurrent()) return
           toast(`Could not check the download for "${entry.title}". Open Downloads to try again.`, {
             label: 'View Downloads',
             run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
           })
           return
         }
+        if (!isCurrent()) return
         if (downloadItem && downloadItem.kind === 'book' && downloadItem.status !== 'completed') {
           const status = statusLabel(downloadItem.status).toLowerCase()
           toast(`"${entry.title}" is ${status}. View Downloads to check its progress.`, {
@@ -224,6 +232,7 @@ export function BooksScreen() {
         }
       }
       const downloaded = !cachedFile && entry.downloadId ? await loadDownloadedBookFile(entry.downloadId, downloadItem) : null
+      if (!isCurrent()) return
       const file = cachedFile ?? downloaded?.file ?? null
       if (file) {
         let parsed: ParsedBook
@@ -233,9 +242,10 @@ export function BooksScreen() {
           parseFailed = true
           throw new Error('Saved book file could not be read.')
         }
+        if (!isCurrent()) return
         const hasCachedFile = Boolean(cachedFile) || await cacheBookFile(entry.id, file, requestProfileId)
+        if (!isCurrent()) return
         const saved = saveBookshelfEntry({ ...entry, hasCachedFile, lastOpenedAt: new Date().toISOString() }, requestProfileId)
-        if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
         setBookshelf(saved)
         openReader({ ...parsed, id: entry.id, title: entry.title, author: entry.author })
         setUnavailableBookIds((ids) => ids.filter((id) => id !== entry.id))
@@ -245,7 +255,7 @@ export function BooksScreen() {
     } catch {
       // Keep the shelf entry and its progress available for recovery.
     }
-    if (activeProfileIdRef.current === requestProfileId && mountedRef.current) {
+    if (isCurrent()) {
       if (parseFailed) setUnreadableBookIds((ids) => ids.includes(entry.id) ? ids : [...ids, entry.id])
       recoveryTargetRef.current = { entry, profileId: requestProfileId }
       setUnavailableBookIds((ids) => ids.includes(entry.id) ? ids : [...ids, entry.id])

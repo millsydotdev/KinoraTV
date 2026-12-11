@@ -147,6 +147,38 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('twelve-book-8')
   })
 
+  it.each(['succeeds', 'fails'] as const)('keeps the latest bookshelf selection when the earlier file %s late', async (lateOutcome) => {
+    const savedAt = '2026-12-10T00:00:00Z'
+    const earlier = { id: 'older-txt', title: 'First local book', author: 'Fixture', format: 'txt', addedAt: savedAt, lastOpenedAt: savedAt, hasCachedFile: true }
+    const later = { ...earlier, id: 'newer-txt', title: 'Second local book' }
+    shelf.set('profile-reader', [earlier, later])
+    cachedFiles.set('profile-reader:older-txt', new File(['Old file'], 'first.txt'))
+    cachedFiles.set('profile-reader:newer-txt', new File(['New file'], 'second.txt'))
+    const book = { id: 'parsed-book', title: 'Fixture', author: 'Fixture', format: 'txt', chapters: [{ title: 'One', content: ['Generated text'] }] }
+    let releaseFirst!: () => void
+    parseLocalBookFile.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      releaseFirst = () => lateOutcome === 'succeeds' ? resolve(book) : reject(new Error('Old read failed'))
+    }))
+    parseLocalBookFile.mockResolvedValue(book)
+    await mount()
+    const choose = async (title: string) => {
+      await act(async () => {
+        [...host.querySelectorAll<HTMLButtonElement>('.bookshelf-item button')]
+          .find((button) => button.textContent?.includes(title))!.click()
+      })
+    }
+    await choose(earlier.title)
+    await choose(later.title)
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(later.id)
+    await act(async () => releaseFirst())
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(later.id)
+    expect(shelf.get('profile-reader')?.[0]?.id).toBe(later.id)
+    expect(shelf.get('profile-reader')?.find((entry) => entry.id === earlier.id)).toEqual(earlier)
+    expect(host.textContent).not.toContain('could not be read')
+    await choose(earlier.title)
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(earlier.id)
+  })
+
   it('caches an opened OPDS text book and reopens it with the same progress key after remount', async () => {
     await mount()
     await act(async () => {
