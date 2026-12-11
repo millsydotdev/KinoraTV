@@ -685,11 +685,24 @@ function Shell() {
         )
       )
 
+      const cur = shortcutStateRef.current
+      const hasOpenOverlay = () => Boolean(
+        cur.paletteOpen ||
+        cur.shortcutsOpen ||
+        cur.whatsNewOpen ||
+        cur.remoteModalOpen ||
+        cur.traktModalOpen ||
+        cur.downloadsModalOpen ||
+        cur.screensaverActive ||
+        [...document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop')]
+          .some((element) => !element.closest('[inert], [hidden], [aria-hidden="true"], dialog:not([open])'))
+      )
+
       // Command palette: Ctrl+K or Cmd+K
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K') && !e.shiftKey) {
         e.preventDefault()
-        if (shortcutStateRef.current.paletteOpen) closeCommandPalette()
-        else openCommandPalette()
+        if (cur.paletteOpen) closeCommandPalette()
+        else if (!hasOpenOverlay()) openCommandPalette()
         return
       }
 
@@ -702,19 +715,7 @@ function Shell() {
         return
       }
 
-      const cur = shortcutStateRef.current
-      const hasOpenOverlay = Boolean(
-        cur.paletteOpen ||
-        cur.shortcutsOpen ||
-        cur.whatsNewOpen ||
-        cur.remoteModalOpen ||
-        cur.traktModalOpen ||
-        cur.downloadsModalOpen ||
-        cur.screensaverActive ||
-        document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop')
-      )
-
-      if (typing || hasOpenOverlay) return
+      if (typing || hasOpenOverlay()) return
 
       // Keyboard shortcuts: ?
       if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
