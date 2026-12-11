@@ -83,10 +83,14 @@ export function loadUserPreferences(profileId = 'default'): UserPreferencesData 
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserPreferencesData>
       if (parsed && parsed.version === 1) {
+        const ratings = parsed.ratings ?? {}
+        const dislikeFeedback = Object.fromEntries(
+          Object.entries(parsed.dislikeFeedback ?? {}).filter(([ref]) => ratings[ref] === 'dislike'),
+        )
         return {
           version: 1,
-          ratings: parsed.ratings ?? {},
-          dislikeFeedback: parsed.dislikeFeedback ?? {},
+          ratings,
+          dislikeFeedback,
           hiddenItems: Array.isArray(parsed.hiddenItems) ? parsed.hiddenItems : [],
           homeSectionsConfig: Array.isArray(parsed.homeSectionsConfig) && parsed.homeSectionsConfig.length > 0
             ? parsed.homeSectionsConfig
@@ -154,7 +158,9 @@ export function useUserPreferencesStore(profileId = 'default') {
         } else {
           nextRatings[ref] = val
         }
-        const next = { ...prev, ratings: nextRatings }
+        const dislikeFeedback = { ...prev.dislikeFeedback }
+        if (val !== 'dislike') delete dislikeFeedback[ref]
+        const next = { ...prev, ratings: nextRatings, dislikeFeedback }
         persist(next)
         return next
       })

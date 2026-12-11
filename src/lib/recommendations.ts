@@ -62,24 +62,23 @@ export function computeRecommendations({
   // Build genre affinity map from user ratings and history
   const genreScores: Record<string, number> = {}
 
-  if (dislikeFeedback) {
-    for (const [ref, fb] of Object.entries(dislikeFeedback)) {
-      dislikedSet.add(ref)
-      if (fb.reason === 'not-interested-in-genre' || fb.reason === 'dont-recommend-similar' || fb.reason === 'not-my-type') {
-        if (ref.startsWith('movie:')) {
-          const m = demoMovies.find((item) => item.id === ref.slice(6))
-          if (m) {
-            m.genres.forEach((g) => {
-              genreScores[g.toLowerCase()] = (genreScores[g.toLowerCase()] ?? 0) - 5
-            })
-          }
-        } else if (ref.startsWith('series:')) {
-          const s = demoSeries.find((item) => item.id === ref.slice(7))
-          if (s) {
-            s.genres.forEach((g) => {
-              genreScores[g.toLowerCase()] = (genreScores[g.toLowerCase()] ?? 0) - 5
-            })
-          }
+  for (const [ref, fb] of Object.entries(dislikeFeedback)) {
+    // A legacy restore may still contain feedback from a rating the user changed.
+    if (ratings[ref] !== 'dislike') continue
+    if (fb.reason === 'not-interested-in-genre' || fb.reason === 'dont-recommend-similar' || fb.reason === 'not-my-type') {
+      if (ref.startsWith('movie:')) {
+        const m = demoMovies.find((item) => item.id === ref.slice(6))
+        if (m) {
+          m.genres.forEach((g) => {
+            genreScores[g.toLowerCase()] = (genreScores[g.toLowerCase()] ?? 0) - 5
+          })
+        }
+      } else if (ref.startsWith('series:')) {
+        const s = demoSeries.find((item) => item.id === ref.slice(7))
+        if (s) {
+          s.genres.forEach((g) => {
+            genreScores[g.toLowerCase()] = (genreScores[g.toLowerCase()] ?? 0) - 5
+          })
         }
       }
     }

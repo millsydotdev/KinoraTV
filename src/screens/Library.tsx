@@ -1165,7 +1165,7 @@ function RatingsTab() {
       entries.push({
         ref,
         val: val as RatingValue,
-        reason: dislikeFeedback[ref]?.reason,
+        reason: val === 'dislike' ? dislikeFeedback[ref]?.reason : undefined,
         r,
       })
     }

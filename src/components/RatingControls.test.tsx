@@ -6,6 +6,7 @@ import { ToastProvider } from './Toast'
 import { RatingControls } from './RatingControls'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
+import { loadUserPreferences } from '../state/userPreferences'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -13,6 +14,21 @@ describe('rating undo feedback', () => {
   afterEach(() => {
     localStorage.clear()
     document.body.replaceChildren()
+  })
+
+  it('ignores old dislike reasons when loading saved preferences with newer ratings', () => {
+    const current = { reason: 'not-my-type', timestamp: 101 }
+    const obsolete = { reason: 'dont-recommend-similar', timestamp: 99 }
+    localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
+      version: 1,
+      ratings: { 'movie:liked-now': 'like', 'movie:still-disliked': 'dislike' },
+      dislikeFeedback: { 'movie:liked-now': obsolete, 'movie:cleared': obsolete, 'movie:still-disliked': current },
+      hiddenItems: ['movie:hidden'],
+    }))
+    const saved = loadUserPreferences()
+    expect(saved.dislikeFeedback).toEqual({ 'movie:still-disliked': current })
+    expect(saved.hiddenItems).toEqual(['movie:hidden'])
+    expect(saved.ratings['movie:liked-now']).toBe('like')
   })
 
   it('clears a new rating and restores the previous rating when Undo is pressed', async () => {
