@@ -663,6 +663,18 @@ impl DvrEngine {
         }
     }
 
+    /// A downloaded segment is not a successful recording until it reaches disk.
+    fn store_capture_segment(&self, recording_id: &str, bytes: &[u8], duration: f64) -> bool {
+        if self.append_segment(recording_id, bytes, duration).is_ok() {
+            return true;
+        }
+        self.mark_recording_failed(
+            recording_id,
+            "Could not save the next recording segment. Check DVR storage and free space.",
+        );
+        false
+    }
+
     fn spawn_hls_capture(&self, recording_id: String, stream_url: Url, end_time: i64) {
         let stop_flag = Arc::new(AtomicBool::new(false));
         self.active_captures
@@ -691,6 +703,7 @@ impl DvrEngine {
             Ok(c) => c,
             Err(_) => {
                 self.mark_recording_failed(&recording_id, "Could not initialize stream capture.");
+                self.signal_stop_capture(&recording_id);
                 return;
             }
         };
@@ -792,18 +805,17 @@ impl DvrEngine {
                             stop_flag.store(true, Ordering::Relaxed);
                             break;
                         }
-                        if self
-                            .append_segment(&recording_id, &seg.body, seg_dur)
-                            .is_ok()
-                        {
-                            total_bytes = total_bytes.saturating_add(seg_len);
-                            appended_any = true;
-                            consecutive_errors = 0;
-                            if seen.len() >= MAX_SEEN_SEGMENTS {
-                                seen.pop_front();
-                            }
-                            seen.push_back(seg_key);
+                        if !self.store_capture_segment(&recording_id, &seg.body, seg_dur) {
+                            stop_flag.store(true, Ordering::Relaxed);
+                            break;
                         }
+                        total_bytes = total_bytes.saturating_add(seg_len);
+                        appended_any = true;
+                        consecutive_errors = 0;
+                        if seen.len() >= MAX_SEEN_SEGMENTS {
+                            seen.pop_front();
+                        }
+                        seen.push_back(seg_key);
                     }
                     Err(_) => {
                         consecutive_errors += 1;
@@ -2401,6 +2413,45 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&playlist).unwrap(),
             original_playlist_content
+        );
+    }
+
+    #[test]
+    fn capture_reports_storage_failure_and_preserves_saved_media() {
+        let temp = TempDir::new("capture-storage-failure");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rec = engine
+            .start_manual_recording(
+                "source".into(),
+                "Channel".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                Some(120),
+            )
+            .unwrap();
+        let playlist = PathBuf::from(rec.file_path.as_ref().unwrap());
+        let media_dir = playlist.parent().unwrap();
+        let first = fs::read(media_dir.join("segment_0.ts")).unwrap();
+        let manifest = fs::read(&playlist).unwrap();
+        fs::create_dir(media_dir.join("playlist.m3u8.tmp")).unwrap();
+
+        assert!(!engine.store_capture_segment(&rec.id, b"later segment", 6.0));
+        let failed = engine.get_recordings().remove(0);
+        assert_eq!(failed.status, RecordingStatus::Failed);
+        assert!(failed
+            .error_message
+            .as_deref()
+            .unwrap()
+            .contains("DVR storage"));
+        assert_eq!(failed.file_size_bytes, rec.file_size_bytes);
+        assert_eq!(fs::read(media_dir.join("segment_0.ts")).unwrap(), first);
+        assert_eq!(fs::read(&playlist).unwrap(), manifest);
+        assert!(!media_dir.join("segment_3.ts").exists());
+        assert_eq!(
+            DvrEngine::new(Some(temp.path().to_path_buf())).get_recordings()[0].status,
+            RecordingStatus::Failed
         );
     }
 
