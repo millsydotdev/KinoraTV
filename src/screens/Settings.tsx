@@ -1974,6 +1974,7 @@ function formatBytesHelper(bytes: number | null | undefined): string {
 function StorageSettingsSection() {
   const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
   const toast = useToast()
+  const isNativeStorage = inNativeShell()
   const pickerRequest = useRef<symbol | null>(null)
   const [pickerState, setPickerState] = useState<'idle' | 'opening' | 'failed'>('idle')
   useEffect(() => () => { pickerRequest.current = null }, [])
@@ -2060,9 +2061,21 @@ function StorageSettingsSection() {
               <ul className="settings-local-folder-list" aria-label="Configured media folders">
                 {libraries.flatMap((library) => library.folders.length
                   ? library.folders.map((folder, index) => (
-                    <li key={`${library.id}:${index}`} className="settings-local-folder">
-                      <strong>{library.name}</strong>
-                      <code className="settings-local-folder-path" title={folder}>{folder}</code>
+                    <li key={`${library.id}:${index}`} className={isNativeStorage ? "settings-local-folder settings-local-folder--openable" : "settings-local-folder"}>
+                      <div className="settings-local-folder-location">
+                        <strong>{library.name}</strong>
+                        <code className="settings-local-folder-path" title={folder}>{folder}</code>
+                      </div>
+                      {isNativeStorage && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          aria-label={`Open ${folder} in file manager`}
+                          onClick={async () => {
+                            if (!await openLocalMediaFolder(folder)) toast('This media folder is no longer available.')
+                          }}
+                        >Open folder</button>
+                      )}
                     </li>
                   ))
                   : [<li key={library.id} className="settings-local-folder">

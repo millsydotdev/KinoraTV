@@ -894,6 +894,9 @@
 .settings-local-folders { display: grid; gap: 10px; width: 100%; min-width: 0; }
 .settings-local-folder-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .settings-local-folder { display: grid; gap: 3px; min-width: 0; padding: 8px 10px; border-radius: var(--r-s); background: var(--surface-2); }
+.settings-local-folder--openable { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+.settings-local-folder-location { display: grid; gap: 3px; min-width: 0; }
+.settings-local-folder .btn { min-height: 44px; }
 .settings-local-folder-path { min-width: 0; color: var(--text-2); overflow-wrap: anywhere; }
 .settings-local-folders-empty { margin: 0; }
 .settings-local-folder-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -920,6 +923,8 @@
   }
   .settings-media-volume { grid-template-columns: minmax(0, 1fr); }
   .settings-media-volume-location { grid-column: 1; }
+  .settings-local-folder--openable { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  .settings-local-folder .btn { justify-self: start; }
   .settings-media-volume > .muted { white-space: normal; }
   #set-local-folders .set-control { flex: none; }
 }

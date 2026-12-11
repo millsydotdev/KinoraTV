@@ -299,6 +299,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await renderSettingsLocalMediaFlow('/settings/storage')
     expect(document.querySelector('.settings-local-folder-list')?.textContent).toContain('films')
     expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/disposable/media/films')
+    const openFolder = document.querySelector<HTMLButtonElement>('button[aria-label="Open /disposable/media/films in file manager"]')
+    expect(openFolder).not.toBeNull()
+    await act(async () => openFolder!.click())
+    expect(native.openLocalMediaFolder).toHaveBeenLastCalledWith('/disposable/media/films')
+    vi.mocked(native.openLocalMediaFolder).mockResolvedValueOnce(false)
+    await act(async () => openFolder!.click())
+    expect(document.body.textContent).toContain('This media folder is no longer available.')
   }, 20_000)
 
   it('offers manual folder entry without waiting for a stalled native picker', async () => {
