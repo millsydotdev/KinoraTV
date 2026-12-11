@@ -19,6 +19,7 @@ interface MediaCategoryPageProps {
   customBannerHero?: React.ReactNode
   featuredIds?: string[]
   cardVariant?: ResourceCardVariant
+  linkedDetails?: { resource: MediaResource | null; onClose: () => void }
 }
 
 function isDirectMediaResource(resource: MediaResource): boolean {
@@ -39,7 +40,7 @@ function splitResources(resources: MediaResource[]) {
   return { direct, sources }
 }
 
-export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, cardVariant }: MediaCategoryPageProps) {
+export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, cardVariant, linkedDetails }: MediaCategoryPageProps) {
   const store = useStore()
   const { isKidsMode } = useProfiles()
   const categoryDef = getCategory(categoryId)
@@ -134,7 +135,8 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
 
   const workingCount = categoryResources.filter((r) => r.verificationStatus === 'working').length
   const hasResults = filteredResources.length > 0
-  const selectedIsDirect = selectedResource !== null && isDirectMediaResource(selectedResource)
+  const visibleDetail = linkedDetails ? linkedDetails.resource : selectedResource
+  const selectedIsDirect = visibleDetail !== null && isDirectMediaResource(visibleDetail)
 
   const resetResults = () => {
     setSearchQuery('')
@@ -369,19 +371,23 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
       </div>
 
       {/* Detail Modal */}
-      {selectedResource && (
+      {visibleDetail && (
         <ResourceDetailModal
-          resource={selectedResource}
-          inLibrary={store.mediaLibrary.isInPersonalLibrary(selectedResource.id)}
-          isFavourite={store.mediaLibrary.isResourceFavourite(selectedResource.id)}
-          userNotes={store.mediaLibrary.getResourceNotes(selectedResource.id)}
-          onClose={() => setSelectedResourceId(null)}
-          onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(selectedResource.id) ? store.mediaLibrary.removeFromPersonalLibrary(selectedResource.id) : store.mediaLibrary.addToPersonalLibrary(selectedResource.id)}
-          onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(selectedResource.id)}
-          onSaveNotes={(notes) => store.mediaLibrary.updateResourceNotes(selectedResource.id, notes)}
+          key={visibleDetail.id}
+          resource={visibleDetail}
+          inLibrary={store.mediaLibrary.isInPersonalLibrary(visibleDetail.id)}
+          isFavourite={store.mediaLibrary.isResourceFavourite(visibleDetail.id)}
+          userNotes={store.mediaLibrary.getResourceNotes(visibleDetail.id)}
+          onClose={() => {
+            setSelectedResourceId(null)
+            linkedDetails?.onClose()
+          }}
+          onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(visibleDetail.id) ? store.mediaLibrary.removeFromPersonalLibrary(visibleDetail.id) : store.mediaLibrary.addToPersonalLibrary(visibleDetail.id)}
+          onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(visibleDetail.id)}
+          onSaveNotes={(notes) => store.mediaLibrary.updateResourceNotes(visibleDetail.id, notes)}
           onVerifyNow={(id) => store.mediaLibrary.verifyResourceNow(id)}
           onPlay={selectedIsDirect ? handlePlay : undefined}
-          isPlaying={selectedIsDirect && store.mediaLibrary.currentAudio?.id === selectedResource.id && store.mediaLibrary.isAudioPlaying}
+          isPlaying={selectedIsDirect && store.mediaLibrary.currentAudio?.id === visibleDetail.id && store.mediaLibrary.isAudioPlaying}
         />
       )}
     </>

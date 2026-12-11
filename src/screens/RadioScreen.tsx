@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
@@ -6,14 +6,38 @@ import { useStore } from '../state/store'
 import { useToast } from '../components/Toast'
 import { AudioVisualizer } from '../components/AudioVisualizer'
 import { resolveMotion } from '../lib/motion'
+import { filterKidSafeResources } from '../lib/kidsMode'
+import { canLinkRadioStation, isRadioStationLinkId } from '../lib/radioStationLinks'
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 export function RadioScreen() {
   const store = useStore()
   const { mediaLibrary } = store
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'radio'
+  const stationParams = searchParams.getAll('station')
+  const linkedStationId = stationParams.length === 1 ? stationParams[0] : null
+  const linkedStation = store.restored && linkedStationId && isRadioStationLinkId(linkedStationId)
+    ? filterKidSafeResources(mediaLibrary.allResources, store.isKidsMode).find((item) =>
+      item.id === linkedStationId && canLinkRadioStation(item, mediaLibrary.isSourceEnabled))
+    : undefined
+  const heroHeading = useRef<HTMLHeadingElement>(null)
+  const returnFromStation = useRef(false)
+  const hasStationLink = stationParams.length > 0
+
+  function closeStationLink() {
+    returnFromStation.current = true
+    const next = new URLSearchParams(searchParams)
+    next.delete('station')
+    setSearchParams(next, { replace: true })
+  }
+
+  useEffect(() => {
+    if (hasStationLink || !returnFromStation.current) return
+    returnFromStation.current = false
+    heroHeading.current?.focus({ preventScroll: true })
+  }, [hasStationLink])
   const toast = useToast()
   const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, radioAnalyser, recentlyPlayedStations, playAudio } = mediaLibrary
   const [systemReducedMotion, setSystemReducedMotion] = useState(() =>
@@ -71,7 +95,13 @@ export function RadioScreen() {
       <div className="media-hero-content">
         {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">LIVE AUDIO & BROADCAST</span>
-        <h2 className="media-hero-title">Internet Radio & Broadcasters</h2>
+        <h2 ref={heroHeading} tabIndex={-1} data-preserve-route-focus className="media-hero-title">Internet Radio & Broadcasters</h2>
+        {hasStationLink && store.restored && !linkedStation && (
+          <div>
+            <p role="status">This station is not available in your current profile.</p>
+            <button type="button" className="btn btn-secondary btn-small" onClick={closeStationLink}>Dismiss station link</button>
+          </div>
+        )}
         <p className="media-hero-subtitle">
           Browse station directories, broadcaster sources and community radio. Stream availability and supported formats depend on each source.
         </p>
@@ -190,5 +220,6 @@ export function RadioScreen() {
 
   const featured = ['res-rad-radio-browser', 'res-rad-somafm-groovesalad', 'res-rad-bbc-world-service', 'res-rad-kexp', 'res-rad-somafm-dronezone', 'res-rad-fip']
 
-  return <MediaCategoryPage categoryId="radio" customBannerHero={customHero} featuredIds={featured} />
+  return <MediaCategoryPage categoryId="radio" customBannerHero={customHero} featuredIds={featured}
+    linkedDetails={hasStationLink ? { resource: linkedStation ?? null, onClose: closeStationLink } : undefined} />
 }

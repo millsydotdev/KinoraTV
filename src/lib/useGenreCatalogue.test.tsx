@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { useGenreCatalogue, type GenreCatalogueIndex } from './useGenreCatalogue'
+import { genreEntryHref, useGenreCatalogue, type GenreCatalogueIndex } from './useGenreCatalogue'
 import type { MediaResource } from '../data/personalLibrary'
 
 const { state } = vi.hoisted(() => ({
@@ -10,7 +10,7 @@ const { state } = vi.hoisted(() => ({
     demoTitles: true,
     isKidsMode: false,
     channels: [],
-    mediaLibrary: { allResources: [] as MediaResource[] },
+    mediaLibrary: { allResources: [] as MediaResource[], isSourceEnabled: (id: string) => id !== 'linked-off' },
     xtreamSources: [{ id: 'example', enabled: true, connected: true }],
     xtreamCatalogue: { movies: [] as unknown[], series: [] as unknown[] },
   },
@@ -80,12 +80,17 @@ it('counts an individual genre station, not a directory or feed carrying a sampl
     { ...sample, id: 'feed', resourceType: 'rss', category: 'podcasts' },
     { ...sample, id: 'episode', resourceType: 'web', category: 'podcasts' },
     { ...sample, id: 'book-directory', category: 'books', resourceType: 'opds' },
+    { ...sample, id: 'linked-off' },
+    { ...sample, id: 'linked-unavailable', verificationStatus: 'unavailable' },
+    { ...sample, id: 'https://example.invalid/not-an-id' },
   ]
   try {
     const catalogue = readCatalogue()
     expect(catalogue.allEntries.filter((entry) => entry.ref.startsWith('res:')).map((entry) => entry.ref)).toEqual(['res:station', 'res:episode'])
     const station = catalogue.allEntries.find((entry) => entry.ref === 'res:station')
     expect(station?.mediaType).toBe('audio')
+    expect(genreEntryHref(station!)).toBe('/radio?station=station')
+    expect(genreEntryHref(catalogue.allEntries.find((entry) => entry.ref === 'res:episode')!)).toBe('/podcasts')
   } finally {
     state.mediaLibrary.allResources = []
   }

@@ -24,6 +24,7 @@ import {
 } from './genreClassifier'
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import { browsableXtreamCatalogue } from './browsableXtreamCatalogue'
+import { canLinkRadioStation, radioStationDetailsHref } from './radioStationLinks'
 import {
   filterKidSafeChannels,
   filterKidSafeResources,
@@ -267,6 +268,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
     // 4. Index individual playable audio and book records, not provider directories.
     for (const r of filterKidSafeResources(store.mediaLibrary.allResources, store.isKidsMode)) {
       if (!['music', 'radio', 'podcasts', 'audiobooks', 'books'].includes(r.category) || !hasDirectResourcePlayback(r)) continue
+      if (r.category === 'radio' && !canLinkRadioStation(r, store.mediaLibrary.isSourceEnabled)) continue
       const classified = classifyAudioResource(r, customProviderMappings)
       const canonicalIds = classified.canonicalGenres.map((g) => g.id)
       const subIds = classified.subgenres.map((g) => g.id)
@@ -325,7 +327,7 @@ export function useGenreCatalogue(): GenreCatalogueIndex {
       allEntries: uniqueByMediaRef(allEntries),
       getEntriesForGenre,
     }
-  }, [store.demoTitles, store.isKidsMode, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, store.xtreamSources, store.channels, store.mediaLibrary.allResources, customProviderMappings])
+  }, [store.demoTitles, store.isKidsMode, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, store.xtreamSources, store.channels, store.mediaLibrary.allResources, store.mediaLibrary.isSourceEnabled, customProviderMappings])
 }
 
 export function genreEntryHref(entry: GenreMediaEntry): string {
@@ -334,7 +336,7 @@ export function genreEntryHref(entry: GenreMediaEntry): string {
   if (entry.mediaType === 'live') return `/live?channel=${encodeURIComponent(entry.channelId ?? entry.id)}`
   if (entry.mediaType === 'books') return '/books'
   const cat = entry.resourceCategory
-  if (cat === 'radio') return '/radio'
+  if (cat === 'radio') return radioStationDetailsHref(entry.id)
   if (cat === 'podcasts') return '/podcasts'
   if (cat === 'music') return '/music'
   if (cat === 'audiobooks') return '/audiobooks'

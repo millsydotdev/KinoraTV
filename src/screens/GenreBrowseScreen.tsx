@@ -18,6 +18,7 @@ import {
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import { GENRE_BROWSE_FORMATS, parseGenreBrowseFormat, withGenreBrowseFormat, type GenreBrowseFormat } from '../lib/genreBrowseFormat'
 import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
+import { saveRouteFocus } from '../lib/remoteNav'
 import { useStore } from '../state/store'
 import { PageHeader } from '../components/PageHeader'
 import { GenreCard } from '../components/GenreCard'
@@ -301,6 +302,11 @@ export function GenreBrowseScreen() {
         {/* Real Media Content Grid */}
         {items.length > 0 ? (
           <div
+            onClickCapture={(event) => {
+              if (event.detail !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+              const card = event.target instanceof Element ? event.target.closest('[data-nav-id^="genre-radio-"]') : null
+              if (card === document.activeElement) saveRouteFocus(window.location.pathname)
+            }}
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fill, minmax(clamp(160px, 15vw, 240px), 1fr))',
@@ -333,6 +339,7 @@ export function GenreBrowseScreen() {
                   key={it.ref}
                   to={genreEntryHref(it)}
                   title={it.title}
+                  navigationId={it.resourceCategory === 'radio' ? `genre-radio-${it.id}` : undefined}
                   art={it.posterUrl || undefined}
                   artworkKey={it.artworkKey ?? undefined}
                   line={`${it.year || 'Title'} · ${it.genres[0] || effectiveName}`}
