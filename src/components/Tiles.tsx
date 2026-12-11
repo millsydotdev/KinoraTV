@@ -125,6 +125,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   }
 
   const items: (ContextMenuItem | 'separator')[] = []
+  const auxiliaryItems: (ContextMenuItem | 'separator')[] = []
 
   const resolved = ref ? resolve(ref, Date.now(), store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode) : undefined
   const streamUrl = resolved?.kind === 'channel'
@@ -153,7 +154,8 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
   })
 
   if (ref) {
-    items.push({
+    items.push('separator')
+    auxiliaryItems.push({
       id: 'watched',
       label: isWatched ? 'Mark as Unwatched' : 'Mark as Watched',
       icon: 'check',
@@ -230,8 +232,8 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
     }
   }
 
-  items.push('separator')
-  items.push({
+  if (auxiliaryItems.length) auxiliaryItems.push('separator')
+  auxiliaryItems.push({
     id: 'copy-link',
     label: 'Copy Link',
     icon: 'link',
@@ -241,7 +243,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
       })
     },
   })
-  items.push({
+  auxiliaryItems.push({
     id: 'copy',
     label: 'Copy Title',
     icon: 'edit',
@@ -251,12 +253,14 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
       })
     },
   })
-  items.push({
+  auxiliaryItems.push({
     id: 'diagnostics',
     label: 'Artwork Details and Diagnostics...',
     icon: 'film',
     run: () => setDiagOpen(true),
   })
+
+  items.push('separator', { id: 'more-actions', label: 'More actions', icon: 'more', children: auxiliaryItems })
 
   return {
     onContextMenu,
@@ -277,6 +281,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
             items={items}
             onClose={closeMenu}
             header={<strong>{title}</strong>}
+            mediaCardLabel={`Options for ${title}`}
             portalContainer={menuOwnerRef.current?.closest('dialog[open]') as HTMLElement | null}
           />
         )}

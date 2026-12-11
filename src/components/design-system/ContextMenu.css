@@ -117,3 +117,23 @@
     padding: 8px 12px;
   }
 }
+
+
+.ds-context-menu.is-media-card-menu {
+  width: min(17rem, calc(100vw - 16px));
+  box-sizing: border-box;
+}
+
+.ds-context-menu.is-media-card-menu[aria-hidden='true'] {
+  visibility: hidden;
+}
+
+.is-media-card-menu [data-menu-item-id='open'],
+.is-media-card-menu [data-menu-item-id='play'] {
+  font-weight: 700;
+}
+
+.is-media-card-menu .ds-context-back {
+  color: var(--text-2);
+  border-bottom-color: var(--line);
+}

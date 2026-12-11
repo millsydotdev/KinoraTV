@@ -108,4 +108,32 @@ describe('ContextMenu', () => {
     await act(async () => parent.click())
     expect(document.body.querySelector('.ds-context-submenu [role="menuitem"]')?.textContent).toBe('Saved collection')
   })
+
+  it('keeps the compact media submenu as the only active menu and restores the parent action', async () => {
+    const width = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    try {
+      const items = [{
+        id: 'more-actions',
+        label: 'More actions',
+        children: [{ id: 'copy', label: 'Copy Link', run: vi.fn() }],
+      }]
+      await act(async () => root.render(<ContextMenu open x={350} y={20} items={items}
+        mediaCardLabel="Options for Low Orbit" onClose={() => {}} />))
+      const parent = document.querySelector<HTMLButtonElement>('[data-menu-item-id="more-actions"]')!
+      await act(async () => parent.click())
+      const menu = document.querySelector('[aria-label="Options for Low Orbit"]')!
+      const submenu = document.querySelector('[aria-label="More actions submenu"]')!
+      expect(menu.getAttribute('aria-hidden')).toBe('true')
+      expect(document.activeElement?.textContent).toBe('Copy Link')
+      const back = submenu.querySelector<HTMLButtonElement>('.ds-context-back')!
+      await act(async () => back.click())
+      expect(document.querySelector('[aria-label="More actions submenu"]')).toBeNull()
+      expect(menu.getAttribute('aria-hidden')).toBeNull()
+      expect(document.activeElement).toBe(parent)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    }
+  })
+
 })

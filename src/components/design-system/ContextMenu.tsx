@@ -23,6 +23,7 @@ export function ContextMenu({
   onClose,
   header,
   portalContainer,
+  mediaCardLabel,
 }: {
   open: boolean
   x: number
@@ -31,6 +32,7 @@ export function ContextMenu({
   onClose: () => void
   header?: ReactNode
   portalContainer?: HTMLElement | null
+  mediaCardLabel?: string
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
@@ -38,6 +40,14 @@ export function ContextMenu({
   const onCloseRef = useRef(onClose)
   const openSubmenuIdRef = useRef<string | null>(null)
   const focusSubmenuOnOpenRef = useRef(false)
+  const pendingParentFocusRef = useRef<string | null>(null)
+  const mediaCard = Boolean(mediaCardLabel)
+  const compactMedia = mediaCard && typeof window !== 'undefined' && window.innerWidth < 600
+  const closeSubmenu = (id: string) => {
+    if (mediaCard) pendingParentFocusRef.current = id
+    setOpenSubmenuId(null)
+    if (!mediaCard) menuRef.current?.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+  }
   const [position, setPosition] = useState({ x, y })
   const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null)
   const [submenuPos, setSubmenuPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
@@ -61,20 +71,27 @@ export function ContextMenu({
   }, [open, x, y])
 
   useLayoutEffect(() => {
+    if (openSubmenuId || !pendingParentFocusRef.current) return
+    const id = pendingParentFocusRef.current
+    pendingParentFocusRef.current = null
+    menuRef.current?.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+  }, [openSubmenuId])
+
+  useLayoutEffect(() => {
     if (!openSubmenuId || !menuRef.current || !submenuRef.current) return
     const parentBtn = menuRef.current.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(openSubmenuId)}"]`)
     if (!parentBtn) return
     const anchor = parentBtn.getBoundingClientRect()
     const subRect = submenuRef.current.getBoundingClientRect()
     const fitsRight = anchor.right + subRect.width + 10 <= window.innerWidth
-    const nextX = fitsRight ? anchor.right + 4 : Math.max(8, anchor.left - subRect.width - 4)
-    const nextY = Math.min(Math.max(8, anchor.top - 6), Math.max(8, window.innerHeight - subRect.height - 8))
+    const nextX = compactMedia ? position.x : fitsRight ? anchor.right + 4 : Math.max(8, anchor.left - subRect.width - 4)
+    const nextY = Math.min(Math.max(8, compactMedia ? position.y : anchor.top - 6), Math.max(8, window.innerHeight - subRect.height - 8))
     setSubmenuPos({ x: nextX, y: nextY })
     if (focusSubmenuOnOpenRef.current) {
       focusSubmenuOnOpenRef.current = false
-      submenuRef.current.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
+      submenuRef.current.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
     }
-  }, [openSubmenuId, position.x, position.y])
+  }, [openSubmenuId, position.x, position.y, compactMedia])
 
   useEffect(() => {
     if (!open) {
@@ -99,9 +116,7 @@ export function ContextMenu({
         e.preventDefault()
         e.stopPropagation()
         if (inSubmenu && openSubmenuIdRef.current) {
-          const parentId = openSubmenuIdRef.current
-          setOpenSubmenuId(null)
-          activeRoot.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(parentId)}"]`)?.focus({ preventScroll: true })
+          closeSubmenu(openSubmenuIdRef.current)
           return
         }
         onCloseRef.current()
@@ -128,9 +143,7 @@ export function ContextMenu({
       if (e.key === 'ArrowLeft' && inSubmenu && openSubmenuIdRef.current) {
         e.preventDefault()
         e.stopPropagation()
-        const parentId = openSubmenuIdRef.current
-        setOpenSubmenuId(null)
-        activeRoot.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(parentId)}"]`)?.focus({ preventScroll: true })
+        closeSubmenu(openSubmenuIdRef.current)
         return
       }
 
@@ -178,11 +191,13 @@ export function ContextMenu({
     <>
       <div
         ref={menuRef}
-        className="ds-context-menu material-surface"
+        className={`ds-context-menu material-surface${mediaCard ? ' is-media-card-menu' : ''}`}
         data-material-surface="contextMenu"
         style={{ left: `${position.x}px`, top: `${position.y}px` }}
         role="menu"
-        aria-label="Context Menu"
+        aria-label={mediaCardLabel ?? 'Context Menu'}
+        aria-hidden={compactMedia && activeSubmenuItem ? true : undefined}
+        inert={compactMedia && Boolean(activeSubmenuItem)}
       >
         {header && <div className="ds-context-header">{header}</div>}
         <div className="ds-context-list">
@@ -203,11 +218,15 @@ export function ContextMenu({
                 disabled={item.disabled}
                 className={`ds-context-item ${item.destructive ? 'is-destructive' : ''} ${isSubOpen ? 'is-submenu-open' : ''}`}
                 onMouseEnter={() => {
+                  if (compactMedia) return
                   if (hasChildren && !item.disabled) setOpenSubmenuId(item.id)
                   else if (openSubmenuId) setOpenSubmenuId(null)
                 }}
                 onClick={() => {
                   if (hasChildren) {
+                    if (mediaCard && openSubmenuIdRef.current === item.id) {
+                      submenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
+                    } else if (mediaCard) focusSubmenuOnOpenRef.current = true
                     setOpenSubmenuId(item.id)
                     return
                   }
@@ -228,13 +247,19 @@ export function ContextMenu({
       {activeSubmenuItem?.children && (
         <div
           ref={submenuRef}
-          className="ds-context-menu ds-context-submenu material-surface"
+          className={`ds-context-menu ds-context-submenu material-surface${mediaCard ? ' is-media-card-menu' : ''}`}
           data-material-surface="submenu"
           style={{ left: `${submenuPos.x}px`, top: `${submenuPos.y}px` }}
           role="menu"
           aria-label={`${activeSubmenuItem.label} submenu`}
         >
           <div className="ds-context-list">
+            {compactMedia && (
+              <button type="button" role="menuitem" className="ds-context-item ds-context-back" onClick={() => closeSubmenu(activeSubmenuItem.id)}>
+                <Icon name="chevronLeft" size={14} className="ds-context-icon" />
+                <span className="ds-context-label">Back to card options</span>
+              </button>
+            )}
             {activeSubmenuItem.children.map((sub, idx) => {
               if (sub === 'separator') {
                 return <div key={`sub-sep-${idx}`} className="ds-context-sep" role="separator" />
