@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EpisodeDetailModal } from './EpisodeDetailModal'
 import { artworkEngine } from '../data/artworkEngine'
+import { clearCustomArtworksForTesting, saveCustomArtwork } from '../state/customArtwork'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -40,7 +41,20 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     </MemoryRouter>
   )
 
+  const currentStill = () => mount.querySelector<HTMLImageElement>('.episode-detail-hero img')!
+  const loadStill = () => act(async () => {
+    Object.defineProperties(currentStill(), { naturalWidth: { value: 640, configurable: true }, naturalHeight: { value: 360, configurable: true } })
+    currentStill().dispatchEvent(new Event('load'))
+  })
+
+  const failStill = () => act(async () => {
+    // Happy DOM retains the synthetic dimensions on the reused node. Failed image data should have none.
+    Object.defineProperties(currentStill(), { naturalWidth: { value: 0, configurable: true }, naturalHeight: { value: 0, configurable: true } })
+    currentStill().dispatchEvent(new Event('error'))
+  })
+
   beforeEach(() => {
+    clearCustomArtworksForTesting()
     const host = document.createElement('div')
     opener = document.createElement('button')
     opener.textContent = 'Open episode details'
@@ -161,10 +175,12 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     ))
 
     expect(mount.querySelector<HTMLImageElement>('.episode-detail-hero img')?.getAttribute('src')).toBe('https://images.example.test/target-series-backdrop.jpg')
+    expect(mount.textContent).not.toContain('series backdrop shown')
+    await loadStill()
     expect(mount.textContent).toContain('Episode-specific still unavailable (series backdrop shown)')
   })
 
-  it('shows the verified metadata provider beside the episode still', async () => {
+  it('credits a verified metadata provider only after decoding its still and not its fallback', async () => {
     artworkEngine.registerRecord({
       id: 'episode:still:target-series:1:1',
       contentId: 'episode:still:target-series:1:1',
@@ -186,13 +202,51 @@ describe('EpisodeDetailModal focus lifecycle', () => {
       <MemoryRouter>
         <EpisodeDetailModal
           open onClose={() => {}} seriesId="target-series" seriesTitle="Twin Show"
+          seriesBackdropUrl="https://images.example.test/target-series-backdrop.jpg"
           seasonNumber={1} episodesInSeason={[{ id: 'target-episode', number: 1, title: 'Pilot' }]}
           currentEpisodeId="target-episode" onSelectEpisode={() => {}}
         />
       </MemoryRouter>,
     ))
 
+    expect(mount.textContent).not.toContain('Artwork from TVmaze')
+    await loadStill()
     expect(mount.textContent).toContain('Artwork from TVmaze')
     expect(mount.querySelector('[aria-label="Artwork source"]')?.getAttribute('title')).toContain('provided by TVmaze')
+    await failStill()
+    expect(currentStill().getAttribute('src')).toBe('https://images.example.test/target-series-backdrop.jpg')
+    expect(mount.textContent).not.toContain('Artwork from TVmaze')
+    expect(mount.textContent).not.toContain('series backdrop shown')
+    await loadStill()
+    expect(mount.textContent).toContain('Episode-specific still unavailable (series backdrop shown)')
+    await failStill()
+    expect(mount.textContent).toContain('Episode still unavailable')
+    expect(mount.textContent).not.toContain('series backdrop shown')
+
   })
+
+  it('uses an episode-scoped custom still without borrowing it for another series with the same episode id', async () => {
+    const dataUrl = 'data:image/png;base64,fixture'
+    saveCustomArtwork({
+      contentId: 'episode:fixture-series/episode-1', title: 'Pilot', artworkType: 'episode-still', aspectRatio: '16:9',
+      dataUrl, fileName: 'fixture.png', fileSize: 19, width: 640, height: 360, mimeType: 'image/png',
+    })
+    const show = (seriesId: string) => act(async () => root.render(
+      <MemoryRouter>
+        <EpisodeDetailModal
+          open onClose={() => {}} seriesId={seriesId} seriesTitle="Example Series" seasonNumber={1}
+          episodesInSeason={[{ id: 'episode-1', number: 1, title: 'Pilot', still: '/fixture/episode-still.jpg' }]}
+          currentEpisodeId="episode-1" onSelectEpisode={() => {}}
+        />
+      </MemoryRouter>,
+    ))
+    await show('fixture-series')
+    expect(currentStill().getAttribute('src')).toBe(dataUrl)
+    await loadStill()
+    expect(mount.textContent).toContain('Your episode still')
+    await show('different-series')
+    expect(currentStill().getAttribute('src')).toBe('/fixture/episode-still.jpg')
+    expect(mount.textContent).not.toContain('Your episode still')
+  })
+
 })

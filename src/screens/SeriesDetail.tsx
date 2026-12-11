@@ -421,7 +421,7 @@ function CatalogSeriesDetailView({
                   seasonNumber={e.season}
                   episodeNumber={e.number}
                   stillUrl={e.still}
-                  seriesBackdropUrl={s.backdropUrl || ''}
+                  seriesBackdropUrl={seasonBackdrop}
                   runtimeMin={e.runtime}
                   synopsis={e.synopsis}
                   progress={prog}
@@ -453,7 +453,7 @@ function CatalogSeriesDetailView({
         onClose={() => setSelectedEpisodeId(null)}
         seriesId={s.id}
         seriesTitle={s.title}
-        seriesBackdropUrl={s.backdropUrl || ''}
+        seriesBackdropUrl={seasonBackdrop}
         seriesCertificate={s.certificate}
         seriesGenres={s.genres}
         cast={seriesCast}

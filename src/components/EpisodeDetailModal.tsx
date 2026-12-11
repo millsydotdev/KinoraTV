@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
-import { Art, ProgressBar } from './ui'
+import { Art, ProgressBar, type RenderedArtwork } from './ui'
 import { XtreamArt } from './Tiles'
 import { progressOf, useStore } from '../state/store'
 import { useToast } from './Toast'
@@ -9,6 +9,7 @@ import { AgeRatingBadge } from './AgeRatingBadge'
 import { TechnicalBadge } from './TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { artworkEngine } from '../data/artworkEngine'
+import { getCustomArtwork } from '../state/customArtwork'
 import './EpisodeDetailModal.css'
 
 export interface EpisodeModalItem {
@@ -121,31 +122,13 @@ export function EpisodeDetailModal({
 
   if (!open || !episode) return null
 
-  const isXtream = seriesId.startsWith('xt:')
-  const epRef = isXtream
-    ? `episode:${seriesId}/${episode.id}`
-    : `episode:${seriesId}/${episode.id}`
+  const epRef = `episode:${seriesId}/${episode.id}`
 
   const watched = store.library.watched.includes(epRef)
   const inWatchlist = store.library.watchlist.includes(epRef)
   const prog = progressOf(store.library, epRef)
   const playRoute = `/watch/${encodeURIComponent(epRef)}`
 
-  // Artwork resolution
-  const engineStill = !episode.still && !episode.artworkKey
-    ? artworkEngine.getArtwork(`episode:still:${seriesId}:${seasonNumber}:${episode.number}`, 'episode-still')
-    : null
-  const resolvedStill = episode.still || engineStill?.sourceUrl
-  const artworkSource = engineStill?.sourceProvider === 'tvmaze'
-    ? 'TVmaze'
-    : engineStill?.sourceProvider === 'tmdb'
-      ? 'TMDB'
-      : engineStill?.sourceProvider === 'tvdb'
-        ? 'TheTVDB'
-        : null
-
-  const isFallback = !resolvedStill && !episode.artworkKey && Boolean(seriesBackdropUrl)
-  const displayStill = resolvedStill || seriesBackdropUrl || ''
   const epCode = `S${String(seasonNumber).padStart(2, '0')} E${String(episode.number).padStart(2, '0')}`
 
   return (
@@ -195,32 +178,17 @@ export function EpisodeDetailModal({
               fallbackIcon="series"
             />
           ) : (
-            <Art
-              src={displayStill}
-              alt={episode.title}
-              contentId={`episode:${episode.id}`}
-              artworkType="episode-still"
-              eager
-              fallbackIcon="series"
-              className="episode-detail-hero-media"
+            <EpisodeStill
+              key={epRef}
+              episode={episode}
+              episodeRef={epRef}
+              seriesId={seriesId}
+              seasonNumber={seasonNumber}
+              seriesBackdropUrl={seriesBackdropUrl}
             />
           )}
 
           <div className="episode-detail-hero-scrim" />
-
-          {artworkSource && (
-            <span className="episode-detail-artwork-source" aria-label="Artwork source" title={engineStill?.attribution}>
-              Artwork from {artworkSource}
-            </span>
-          )}
-
-          {/* Fallback indicator */}
-          {isFallback && (
-            <span className="episode-detail-fallback-badge">
-              <Icon name="info" size={14} />
-              <span>Episode-specific still unavailable (series backdrop shown)</span>
-            </span>
-          )}
 
           {/* Episode code badge */}
           <span className="episode-detail-code-badge">{epCode}</span>
@@ -385,5 +353,58 @@ export function EpisodeDetailModal({
         </div>
       </div>
     </div>
+  )
+}
+
+function EpisodeStill({ episode, episodeRef, seriesId, seasonNumber, seriesBackdropUrl }: {
+  episode: EpisodeModalItem
+  episodeRef: string
+  seriesId: string
+  seasonNumber: number
+  seriesBackdropUrl?: string
+}) {
+  const [rendered, setRendered] = useState<RenderedArtwork>({ status: 'loading' })
+  const matchedStill = !episode.still
+    ? artworkEngine.getArtwork(`episode:still:${seriesId}:${seasonNumber}:${episode.number}`, 'episode-still')
+    : null
+  const episodeStill = episode.still || matchedStill?.sourceUrl
+  const customStill = getCustomArtwork(episodeRef, 'episode-still')?.dataUrl
+  const source = rendered.status === 'loaded' ? rendered.sourceUrl : null
+  const providerName = matchedStill?.sourceProvider === 'tvmaze' ? 'TVmaze'
+    : matchedStill?.sourceProvider === 'tmdb' ? 'TMDB'
+    : matchedStill?.sourceProvider === 'tvdb' ? 'TheTVDB'
+    : null
+  const showProvider = Boolean(source && source === matchedStill?.sourceUrl && providerName)
+  const showSeriesBackdrop = Boolean(source && source === seriesBackdropUrl && source !== episodeStill && source !== customStill)
+  const showUnavailable = rendered.status === 'unavailable'
+
+  return (
+    <>
+      <Art
+        src={episodeStill || seriesBackdropUrl || ''}
+        alt={episode.title}
+        contentId={episodeRef}
+        artworkType="episode-still"
+        candidateSrcs={[episodeStill, seriesBackdropUrl].filter((url): url is string => Boolean(url))}
+        eager
+        fallbackIcon="series"
+        className="episode-detail-hero-media"
+        onArtworkState={setRendered}
+      />
+      {source && source === customStill && (
+        <span className="episode-detail-artwork-source" aria-label="Artwork source">Your episode still</span>
+      )}
+      {showProvider && (
+        <span className="episode-detail-artwork-source" aria-label="Artwork source" title={matchedStill?.attribution}>
+          Artwork from {providerName}
+        </span>
+      )}
+      {(showSeriesBackdrop || showUnavailable) && (
+        <span className="episode-detail-fallback-badge">
+          <Icon name="info" size={14} aria-hidden="true" />
+          <span>{showSeriesBackdrop ? 'Episode-specific still unavailable (series backdrop shown)' : 'Episode still unavailable'}</span>
+        </span>
+      )}
+    </>
   )
 }
