@@ -899,6 +899,7 @@ function useStoreValue(
   const demoActive = prefs.demoMode && playlists.length === 0 && xtreamSources.length === 0
   const library = demoActive ? demoLib : realLib
   const setLibrary = demoActive ? setDemoLib : setRealLib
+  const collectionCreateSnapshot = useRef<{ key: string; base: Library; persisted: Library } | null>(null)
   const playlistChannels = useMemo(() => activeChannels(playlists, demoActive ? demoChannels : []), [playlists, demoActive])
   const allChannels = useMemo(() => [...playlistChannels, ...xtreamChannels], [playlistChannels, xtreamChannels])
   const allChannelsById = useMemo(() => new Map(allChannels.map((c) => [c.id, c])), [allChannels])
@@ -1789,10 +1790,27 @@ function useStoreValue(
         return { ...l, history: history.slice(0, 100) }
       }),
     clearHistory: () => setLibrary((l) => ({ ...l, history: [], progress: {} })),
-    createCollection: (name: string, items: Ref[] = [], description = '') => {
-      const id = `c-${Date.now().toString(36)}`
-      setLibrary((l) => ({ ...l, collections: [...l.collections, { id, name, description, items, createdAt: Date.now() }] }))
-      return id
+    createCollection: (name: string, items: Ref[] = [], description = ''): { ok: true; id: string } | { ok: false; reason: 'duplicate' | 'storage' } => {
+      const key = demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
+      const previous = collectionCreateSnapshot.current
+      // A second submit can arrive before React commits the first one. Retain only
+      // the accepted snapshot for this render and profile, never a failed draft.
+      const base = previous?.key === key && previous.base === library ? previous.persisted : library
+      if (base.collections.some((existing) => existing.name.toLowerCase() === name.toLowerCase())) {
+        return { ok: false, reason: 'duplicate' }
+      }
+      const id = `c-${crypto.randomUUID()}`
+      const collection = { id, name, description, items, createdAt: Date.now() }
+      const next = { ...base, collections: [...base.collections, collection] }
+      try {
+        // Creation can promise a saved collection only after storage accepted it.
+        localStorage.setItem(key, JSON.stringify(next))
+      } catch {
+        return { ok: false, reason: 'storage' }
+      }
+      collectionCreateSnapshot.current = { key, base: library, persisted: next }
+      setLibrary((current) => ({ ...current, collections: [...current.collections, collection] }))
+      return { ok: true, id }
     },
     renameCollection: (id: string, name: string, description?: string) =>
       setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, name, ...(description !== undefined ? { description } : {}) } : c)) })),

@@ -873,7 +873,15 @@ function Collections() {
     const n = name.trim()
     if (!n) return setError('Give the collection a name.')
     if (store.library.collections.some((c) => c.name.toLowerCase() === n.toLowerCase() && c.id !== open?.id)) return setError('You already have a collection with that name.')
-    if (dialog === 'new') { const id = store.createCollection(n); setOpen(id); toast(`Created “${n}”`) }
+    if (dialog === 'new') {
+      const result = store.createCollection(n)
+      if (!result.ok) {
+        if (result.reason === 'storage') setError('Could not save this collection. Check storage and try again.')
+        return
+      }
+      setOpen(result.id)
+      toast(`Created “${n}”`)
+    }
     if (dialog === 'rename' && open) { store.renameCollection(open.id, n); toast('Collection renamed') }
     setDialog(null)
   }

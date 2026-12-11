@@ -15,7 +15,11 @@ export function CollectionDialog({ open, onClose, itemRef, itemTitle }: { open: 
     const trimmed = name.trim()
     if (!trimmed) return setError('Give the collection a name.')
     if (store.library.collections.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) return setError('You already have a collection with that name.')
-    store.createCollection(trimmed, [itemRef])
+    const result = store.createCollection(trimmed, [itemRef])
+    if (!result.ok) {
+      if (result.reason === 'storage') setError('Could not save this collection. Check storage and try again.')
+      return
+    }
     toast(`Created “${trimmed}” with ${itemTitle}`)
     setName('')
     setError('')
