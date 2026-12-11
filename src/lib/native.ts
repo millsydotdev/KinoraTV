@@ -622,12 +622,14 @@ export async function disconnectXtream(sourceId: string): Promise<void> {
   await invoke('disconnect_xtream', { sourceId })
 }
 
-export async function isXtreamConnected(sourceId: string): Promise<boolean> {
+/** Returns null if the bridge cannot establish vault availability. */
+export async function isXtreamConnected(sourceId: string): Promise<boolean | null> {
   if (!isTauri()) return false
   try {
-    return Boolean(await invoke('is_xtream_connected', { sourceId }))
+    const connected: unknown = await invoke('is_xtream_connected', { sourceId })
+    return typeof connected === 'boolean' ? connected : null
   } catch {
-    return false
+    return null
   }
 }
 

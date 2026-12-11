@@ -16,6 +16,7 @@ import {
   type XtreamCategory, type XtreamLiveStream, type XtreamUserInfo, type XtreamServerInfo, type XtreamCapabilities, type XtreamEpisode,
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
+import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { scheduledSourceBindings } from './scheduledSources'
 import { createGuideRequestTracker } from './guideRequests'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
@@ -47,6 +48,8 @@ export interface StreamFailure {
 
 export interface XtreamSource extends SavedXtreamSource {
   connected: boolean
+  /** True when the native connection check did not give a reliable answer. */
+  connectionUnknown?: boolean
   /** Kept only in React memory so the form can reconnect during this app session. */
   server: string | null
   capabilities?: XtreamCapabilities | null
@@ -689,6 +692,11 @@ function useStoreValue(
     seriesCategories: initialXtreamCatalogue.seriesCategories ?? [],
   }))
   const [xtreamSeriesDetails, setXtreamSeriesDetails] = useState<Record<string, XtreamSeriesDetails>>({})
+  const [providerConfigKnown, setProviderConfigKnown] = useState(() => !inNativeShell())
+  const [knownProviderCatalogues, setKnownProviderCatalogues] = useState(
+    () => new Set(initialXtreamSources.map((source) => source.id)),
+  )
+  const remoteMediaPublication = useRef(Promise.resolve())
   const mediaLibrary = usePersonalMediaLibrary(profileId)
   const userPreferences = useUserPreferencesStore(profileId)
 
@@ -707,10 +715,11 @@ function useStoreValue(
         const restoredGuides = includePlaylistsInGuides(loaded.guides.map(restoreGuide), list.map((source) => source.id))
         const restoredXtream: XtreamSource[] = await Promise.all(
           (loaded.xtreamSources ?? []).map(async (source) => {
-            const connected = await isXtreamConnected(source.id).catch(() => false)
+            const connected = await isXtreamConnected(source.id).catch(() => null)
             return {
               ...source,
-              connected,
+              connected: connected === true,
+              connectionUnknown: connected === null,
               server: null,
               enabled: source.enabled !== false,
             }
@@ -718,6 +727,7 @@ function useStoreValue(
         )
         preserveLegacyConfiguration(list.length > 0 || restoredGuides.length > 0 || restoredXtream.length > 0)
         canSave.current = loaded.notice !== 'newer-version' && loaded.notice !== 'unreadable'
+        setProviderConfigKnown(canSave.current)
         lastSaved.current = fingerprintJson(JSON.stringify({
           sources: list.map(toSaved), guides: restoredGuides.map(toSavedGuide), mappings: loaded.mappings,
           xtreamSources: restoredXtream.map(({ id, name, addedAt, lastSuccess, movies, series, liveChannels, hasLive, hasVod, hasSeries, hasEpg, hasCatchup, status, expDate, enabled }) => ({
@@ -783,6 +793,7 @@ function useStoreValue(
           const valid = loadedCats.filter((entry): entry is { xs: SavedXtreamSource; cat: XtreamCatalogue } => entry.cat !== null)
           if (valid.length === 0) return
           const loadedIds = new Set(valid.map((v) => v.xs.id))
+          setKnownProviderCatalogues((current) => new Set([...current, ...loadedIds]))
           setXtreamCatalogue((current) => ({
             movies: [
               ...current.movies.filter((item) => !loadedIds.has(item.sourceId)),
@@ -1244,10 +1255,14 @@ function useStoreValue(
   }, [days, today, clientSync.status])
 
   useEffect(() => {
-    if (clientSync.status === 'connected') return
-    if (xtreamCatalogue.movies.length === 0 && xtreamCatalogue.series.length === 0) return
+    if (clientSync.status === 'connected' || !providerConfigKnown || storageNotice === 'unreadable' || storageNotice === 'newer-version') return
+    // This IPC replaces the whole server media list. A missing catalogue is
+    // not a verified empty one; retain the last good snapshot until reads
+    // succeed or the user explicitly disables/removes the uncertain source.
+    if (xtreamSources.some((source) => source.enabled !== false && (source.connectionUnknown || !knownProviderCatalogues.has(source.id)))) return
+    const catalogue = browsableXtreamCatalogue(xtreamCatalogue, xtreamSources)
     const items = [
-      ...xtreamCatalogue.movies.slice(0, 1500).map((m) => ({
+      ...catalogue.movies.slice(0, 1500).map((m) => ({
         id: `${m.sourceId}:${m.id}`,
         kind: 'movie',
         title: m.name,
@@ -1258,7 +1273,7 @@ function useStoreValue(
         artworkKey: m.artworkKey || null,
         sourceId: m.sourceId,
       })),
-      ...xtreamCatalogue.series.slice(0, 1500).map((s) => ({
+      ...catalogue.series.slice(0, 1500).map((s) => ({
         id: `${s.sourceId}:${s.id}`,
         kind: 'series',
         title: s.name,
@@ -1270,8 +1285,12 @@ function useStoreValue(
         sourceId: s.sourceId,
       })),
     ]
-    void updateRemoteMedia(items)
-  }, [xtreamCatalogue.movies, xtreamCatalogue.series, clientSync.status])
+    let current = true
+    remoteMediaPublication.current = remoteMediaPublication.current.catch(() => {}).then(async () => {
+      if (current) await updateRemoteMedia(items)
+    })
+    return () => { current = false }
+  }, [xtreamCatalogue, xtreamSources, clientSync.status, providerConfigKnown, storageNotice, knownProviderCatalogues])
 
   const clientEpgByChannel = useMemo(() => {
     const map = new Map<string, Programme[]>()
@@ -1426,6 +1445,7 @@ function useStoreValue(
   }, [channels, demoActive, matches, playlists, setRealLib])
   const xtreamActions = useMemo(() => {
     const replaceCatalogue = (sourceId: string, catalogue: XtreamCatalogue) => {
+      setKnownProviderCatalogues((current) => current.has(sourceId) ? current : new Set([...current, sourceId]))
       const withSource = (items: XtreamEntry[], kind: XtreamTitle['kind']): XtreamTitle[] => {
         const seen = new Set<string | number>()
         const list: XtreamTitle[] = []
@@ -1455,6 +1475,7 @@ function useStoreValue(
         ? {
             ...source,
             connected: true,
+            connectionUnknown: false,
             lastSuccess: Date.now(),
             movies: catalogue.movies.length,
             series: catalogue.series.length,
