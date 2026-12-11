@@ -92,6 +92,30 @@ describe('Media Category Screens', () => {
     expect(document.body.textContent).toContain('Tune Custom Radio URL')
   })
 
+  it('keeps custom Radio tuning in the live playback state, not notification history', async () => {
+    await mount(<RadioScreen />, '/radio')
+    const toggle = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Tune Custom Radio URL'))
+    expect(toggle).toBeDefined()
+    await act(async () => { toggle?.click() })
+
+    await typeInto('input[placeholder="Station name (optional)"]', 'Owned Radio')
+    await typeInto('input[type="url"]', 'ftp://fixture.invalid/owned.mp3')
+    const form = host.querySelector<HTMLInputElement>('input[type="url"]')?.closest('form')
+    expect(form).not.toBeNull()
+    const submit = async () => act(async () => {
+      form?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+    })
+    await submit()
+    const toasts = host.querySelector('.ds-toast-stack')
+    expect(toasts?.textContent).toContain('Enter a valid http:// or https:// radio stream address.')
+
+    await typeInto('input[type="url"]', 'http://127.0.0.1/owned.mp3')
+    await submit()
+    expect(host.querySelector('.radio-visualizer-stage [role="status"]')?.textContent).toBe('Tuning into: Owned Radio')
+    expect(toasts?.textContent).not.toContain('Tuning into Owned Radio')
+    expect(localStorage.getItem('kinora.notifications.v1')).not.toContain('Tuning into Owned Radio')
+  })
+
   it('renders Music screen with subcategory rail', async () => {
     await mount(<MusicScreen />)
     const text = document.body.textContent ?? ''

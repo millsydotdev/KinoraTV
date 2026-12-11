@@ -87,7 +87,6 @@ export function RadioScreen() {
     setCustomName('')
     setCustomUrl('')
     setCustomOpen(false)
-    toast(`Tuning into ${name}`)
   }
 
   const customHero = (
