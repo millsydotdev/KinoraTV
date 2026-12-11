@@ -994,6 +994,7 @@ function Shell() {
       {downloadsModalOpen && (
         <Suspense fallback={null}>
           <DownloadsModal
+            key={store.activeProfile.id}
             open
             onClose={() => setDownloadsModalOpen(false)}
             onOpenBookItem={(item) => {

@@ -82,6 +82,7 @@ describe('DownloadsModal', () => {
     document.body.appendChild(host)
     root = createRoot(host)
     vi.mocked(nativeModule.getDownloads).mockResolvedValue(mockItems)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
   })
 
   afterEach(() => {
@@ -90,6 +91,7 @@ describe('DownloadsModal', () => {
     })
     host.remove()
     vi.resetAllMocks()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -401,6 +403,64 @@ describe('DownloadsModal', () => {
     })
 
     expect(nativeModule.deleteDownload).toHaveBeenCalledWith('dl-1')
+  })
+
+  it('keeps Downloads open and offers Retry when the native probe confirms a missing movie', async () => {
+    const completed = mockItems[1]!
+    const failed = { ...completed, status: 'failed' as const, errorMessage: 'The saved download is missing or incomplete.' }
+    vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([completed]).mockResolvedValueOnce([failed])
+    vi.mocked(fetch).mockResolvedValueOnce({ ok: false } as Response)
+    const onPlay = vi.fn()
+    await act(async () => root.render(<DownloadsModal open={true} onClose={vi.fn()} onPlayItem={onPlay} />))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Play offline stream"]')!.click())
+    expect(onPlay).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith('kstream://localhost/downloads/dl-2/video.mp4', expect.objectContaining({ method: 'HEAD', cache: 'no-store' }))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Choose Retry')
+    expect(host.querySelector('button[aria-label="Retry download Dune: Part Two"]')).not.toBeNull()
+  })
+
+  it('keeps a completed book intact when its offline probe is inconclusive', async () => {
+    const book = { ...mockItems[1]!, kind: 'book', extension: 'epub', title: 'Saved book' }
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue([book])
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('Storage unavailable'))
+    const openReader = vi.fn()
+    await act(async () => root.render(<DownloadsModal open={true} onClose={vi.fn()} onOpenBookItem={openReader} />))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Open book in Kinora Reader"]')!.click())
+    expect(openReader).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Check that your download storage is connected')
+    expect(host.querySelector('.download-status-badge')?.textContent).toBe('Completed')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Open book in Kinora Reader"]')!.click())
+    expect(openReader).toHaveBeenCalledWith(book)
+  })
+
+  it('does not navigate when an earlier saved-file probe finishes after closing Downloads', async () => {
+    let resolveProbe!: (result: Response) => void
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { resolveProbe = resolve }))
+    const onClose = vi.fn()
+    const onPlay = vi.fn()
+    await act(async () => root.render(<DownloadsModal open={true} onClose={onClose} onPlayItem={onPlay} />))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Play offline stream"]')!.click())
+    expect(host.textContent).toContain('Checking file')
+    await act(async () => root.render(<DownloadsModal open={false} onClose={onClose} onPlayItem={onPlay} />))
+    await act(async () => resolveProbe({ ok: true } as Response))
+    expect(onPlay).not.toHaveBeenCalled()
+    await act(async () => root.render(<DownloadsModal open={true} onClose={onClose} onPlayItem={onPlay} />))
+    expect(host.textContent).not.toContain('Checking file')
+  })
+
+  it('cannot navigate the next profile when an earlier profile’s probe finishes late', async () => {
+    let resolveProbe!: (result: Response) => void
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { resolveProbe = resolve }))
+    const oldPlay = vi.fn()
+    const newPlay = vi.fn()
+    const close = vi.fn()
+    await act(async () => root.render(<DownloadsModal key="profile-a" open onClose={close} onPlayItem={oldPlay} />))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Play offline stream"]')!.click())
+    await act(async () => root.render(<DownloadsModal key="profile-b" open onClose={close} onPlayItem={newPlay} />))
+    await act(async () => resolveProbe({ ok: true } as Response))
+    expect(oldPlay).not.toHaveBeenCalled()
+    expect(newPlay).not.toHaveBeenCalled()
+    expect(host.textContent).not.toContain('Checking file')
   })
 
   it('triggers onPlayItem with offline stream URI on completed item click', async () => {

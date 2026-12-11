@@ -1,7 +1,7 @@
 // DownloadsModal.tsx - Modal interface for managing offline VOD and episode downloads.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { Dialog } from './Dialog'
@@ -43,9 +43,10 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
   const [filter, setFilter] = useState<FilterTab>('all')
   const [loading, setLoading] = useState(open)
   const [loadError, setLoadError] = useState(false)
-  const [actionError, setActionError] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const descriptionId = useId()
   const refreshSequence = useRef(0)
+  const viewGeneration = useRef(0)
   const actionsInFlight = useRef(new Map<string, string>())
   const [pendingActions, setPendingActions] = useState<ReadonlyMap<string, string>>(() => new Map())
 
@@ -60,6 +61,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
       if (sequence !== refreshSequence.current) return
       setItems(list)
       setLoadError(false)
+      return list
     } catch {
       if (sequence !== refreshSequence.current) return
       setLoadError(true)
@@ -68,8 +70,19 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
     }
   }
 
+  useLayoutEffect(() => {
+    if (!open) return
+    // Re-keying the dialog for a profile switch invalidates probes at unmount,
+    // before a promise from the old view can navigate the new one.
+    return () => {
+      viewGeneration.current++
+      actionsInFlight.current.clear()
+    }
+  }, [open])
+
   useEffect(() => {
     if (open) {
+      setPendingActions(new Map())
       void refreshDownloads(true)
       return () => { refreshSequence.current++ }
     }
@@ -137,28 +150,68 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
 
   if (!open) return null
 
-  const runAction = async (id: string, label: string, action: () => Promise<unknown>, requiresItem = false) => {
+  const runAction = async (
+    id: string,
+    label: string,
+    action: () => Promise<unknown>,
+    options: {
+      requiresItem?: boolean
+      skipSuccessRefresh?: boolean
+      failureMessage?: (current: DownloadItem[] | undefined) => string
+    } = {},
+  ) => {
     if (actionsInFlight.current.has(id)) return
+    const generation = viewGeneration.current
     actionsInFlight.current.set(id, label)
     setPendingActions(new Map(actionsInFlight.current))
-    setActionError(false)
+    setActionError(null)
     try {
       const result = await action()
-      if (requiresItem && !result) throw new Error('Download state was not confirmed.')
-      await refreshDownloads()
+      if (options.requiresItem && !result) throw new Error('Download state was not confirmed.')
+      if (!options.skipSuccessRefresh && generation === viewGeneration.current) {
+        await refreshDownloads()
+      }
     } catch {
-      setActionError(true)
-      await refreshDownloads()
+      if (generation === viewGeneration.current) {
+        const current = await refreshDownloads()
+        if (generation === viewGeneration.current) {
+          setActionError(options.failureMessage?.(current) ?? 'Could not update this download. Check its status and try again.')
+        }
+      }
     } finally {
-      actionsInFlight.current.delete(id)
-      setPendingActions(new Map(actionsInFlight.current))
+      if (generation === viewGeneration.current) {
+        actionsInFlight.current.delete(id)
+        setPendingActions(new Map(actionsInFlight.current))
+      }
     }
   }
 
-  const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), true)
-  const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), true)
+  const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), { requiresItem: true })
+  const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), { requiresItem: true })
   const handleCancel = (id: string) => runAction(id, 'Cancelling', () => cancelDownload(id))
   const handleDelete = (id: string) => runAction(id, 'Deleting', () => deleteDownload(id))
+
+  const openOfflineItem = (item: DownloadItem, onReady: (url: string) => void) => {
+    const generation = viewGeneration.current
+    const url = getOfflinePlaybackUrl(item)
+    return runAction(item.id, 'Checking file', async () => {
+      // Native HEAD validates the saved file without reading the media body.
+      const controller = new AbortController()
+      const timeout = window.setTimeout(() => controller.abort(), 4000)
+      try {
+        const response = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw new Error('Saved file could not be opened.')
+        if (generation === viewGeneration.current) onReady(url)
+      } finally {
+        window.clearTimeout(timeout)
+      }
+    }, {
+      skipSuccessRefresh: true,
+      failureMessage: (current) => current?.find((entry) => entry.id === item.id)?.status === 'failed'
+        ? 'This download is no longer available. Choose Retry to restore it.'
+        : 'Could not open this saved file. Check that your download storage is connected, then try again.',
+    })
+  }
 
   const filteredItems = items.filter((item) => {
     if (filter === 'queue') {
@@ -224,7 +277,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
         <div className="downloads-modal-body">
           {actionError && (
             <div className="downloads-load-error" role="alert">
-              <p>Could not update this download. Check its status and try again.</p>
+              <p>{actionError}</p>
             </div>
           )}
           {loadError && (
@@ -341,7 +394,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         <button
                           type="button"
                           className="btn btn-primary btn-small"
-                          onClick={() => { if (!actionsInFlight.current.has(item.id)) onOpenBookItem(item) }}
+                          onClick={() => openOfflineItem(item, () => onOpenBookItem(item))}
                           aria-disabled={Boolean(pendingAction)}
                           title="Open book in Kinora Reader"
                         >
@@ -354,7 +407,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem }: Do
                         <button
                           type="button"
                           className="btn btn-primary btn-small"
-                          onClick={() => { if (!actionsInFlight.current.has(item.id)) onPlayItem(item, getOfflinePlaybackUrl(item)) }}
+                          onClick={() => openOfflineItem(item, (url) => onPlayItem(item, url))}
                           aria-disabled={Boolean(pendingAction)}
                           title="Play offline stream"
                         >
