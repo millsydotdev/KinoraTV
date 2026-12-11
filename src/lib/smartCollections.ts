@@ -261,7 +261,7 @@ export function deleteSmartCollection(id: string, profileId?: string): boolean {
 export function getSmartItemRoute(item: UnifiedMediaItem): string {
   if (item.ref.startsWith('channel:')) return `/watch/${encodeURIComponent(item.ref)}`
   if (item.ref.startsWith('local-movie:')) return `/watch/${encodeURIComponent(item.ref)}`
-  if (item.ref.startsWith('local-series:')) return '/library?tab=local'
+  if (item.ref.startsWith('local-series:')) return `/series/${encodeURIComponent(item.ref)}`
   if (item.ref.startsWith('movie:')) return `/movies/${encodeURIComponent(item.ref.slice('movie:'.length))}`
   if (item.ref.startsWith('series:')) return `/series/${encodeURIComponent(item.ref.slice('series:'.length))}`
   return item.mediaType === 'series' ? `/series/${encodeURIComponent(item.id)}` : `/movies/${encodeURIComponent(item.id)}`

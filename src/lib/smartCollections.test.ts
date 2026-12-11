@@ -201,6 +201,6 @@ describe('smartCollections', () => {
     expect(localMovie?.resolution).toBe('4k')
     expect(getSmartItemRoute(localMovie!)).toBe('/watch/local-movie%3Aloc-m1')
     expect(localSeries?.mediaType).toBe('series')
-    expect(getSmartItemRoute(localSeries!)).toBe('/library?tab=local')
+    expect(getSmartItemRoute(localSeries!)).toBe('/series/local-series%3Aloc-s1')
   })
 })
