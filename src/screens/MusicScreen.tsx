@@ -6,6 +6,7 @@ import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { groupLocalMusic, orderAlbumTracks } from '../lib/localMusicBrowse'
 import { inNativeShell, type LocalMusicTrack } from '../lib/native'
+import { LocalMusicPlaylists } from './LocalMusicPlaylists'
 import { Icon } from '../components/Icon'
 import './LocalMusic.css'
 
@@ -60,9 +61,9 @@ export function MusicScreen() {
           </Link>
         </div>
         {folderId && <p>{folder ? `From ${folder.name}` : 'This music folder is not connected.'} <Link to="/music">Show all local music</Link></p>}
-        {tracks.length > 0 ? (
-          <LocalMusicBrowser key={folderId ?? 'all-folders'} tracks={tracks} />
-        ) : <p>{folderId ? 'No local music tracks indexed in this folder.' : 'No local music tracks indexed yet. Connect a music folder to get started.'}</p>}
+        {tracks.length > 0 || !folderId ? (
+          <LocalMusicBrowser key={JSON.stringify([store.activeProfile.id, folderId])} tracks={tracks} allFolders={!folderId} />
+        ) : <p>No local music tracks indexed in this folder.</p>}
       </section>
     )}
     </>
@@ -71,12 +72,12 @@ export function MusicScreen() {
   return <MediaCategoryPage categoryId="music" customBannerHero={customHero} cardVariant="compact" />
 }
 
-type BrowseMode = 'tracks' | 'artists' | 'albums'
+type BrowseMode = 'tracks' | 'artists' | 'albums' | 'playlists'
 const countLabel = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
-const modeLabels: Record<BrowseMode, string> = { tracks: 'Tracks', artists: 'Artists', albums: 'Albums' }
+const modeLabels: Record<BrowseMode, string> = { tracks: 'Tracks', artists: 'Artists', albums: 'Albums', playlists: 'Playlists' }
 
-function LocalMusicBrowser({ tracks }: { tracks: readonly LocalMusicTrack[] }) {
-  const { mediaLibrary } = useStore()
+function LocalMusicBrowser({ tracks, allFolders }: { tracks: readonly LocalMusicTrack[]; allFolders: boolean }) {
+  const { mediaLibrary, activeProfile } = useStore()
   const filterId = useId()
   const [mode, setMode] = useState<BrowseMode>('tracks')
   const [allArtistTracks, setAllArtistTracks] = useState(false)
@@ -109,73 +110,79 @@ function LocalMusicBrowser({ tracks }: { tracks: readonly LocalMusicTrack[] }) {
 
   return <>
     <div className="local-music-browse" role="group" aria-label="Browse local music">
-      {(Object.keys(modeLabels) as BrowseMode[]).map((view) => (
+      {(Object.keys(modeLabels) as BrowseMode[]).filter((view) => allFolders || view !== 'playlists').map((view) => (
         <button type="button" key={view} className="btn btn-secondary btn-small" aria-pressed={mode === view}
           onClick={() => { setMode(view); setAllArtistTracks(false); setArtistKey(null); setAlbumKey(null); resetList() }}>
           {modeLabels[view]}
         </button>
       ))}
     </div>
-    {(artist || album) && <div className="local-music-browse">
-      <button type="button" className="btn btn-secondary btn-small"
-        onClick={() => { if (album) setAlbumKey(null); else { setArtistKey(null); setAllArtistTracks(false) } resetList(); filterInput.current?.focus() }}>
-        {album && artist ? 'Back to artist' : `Back to ${modeLabels[mode].toLowerCase()}`}
-      </button>
-      <h3 ref={resultHeading} tabIndex={-1}>{album?.name ?? artist?.name}</h3>
-      {album && <button type="button" className="btn btn-secondary btn-small"
-        onClick={() => mediaLibrary.playAudioSequence(orderAlbumTracks(album.tracks).map(localMusicTrack))}>
-        <Icon name="play" size={15} /> Play album
-      </button>}
-      {artist && !album && artistAlbums.length > 0 && <button type="button" className="btn btn-secondary btn-small"
-        onClick={() => { setAllArtistTracks(!allArtistTracks); resetList(); filterInput.current?.focus() }}>
-        {allArtistTracks ? 'Show artist albums' : 'Show all artist tracks'}
-      </button>}
-    </div>}
-    <label htmlFor={filterId}>Filter local {label}</label>
-    <input ref={filterInput} id={filterId} className="input" type="search" value={localFilter}
-      onChange={(event) => { setLocalFilter(event.target.value); setLocalLimit(50) }}
-      placeholder={showTracks ? 'Search track, artist or album' : `Search ${label}`} />
-    {total > 0 ? (
-      <ul className="local-music-tracks">
-        {visibleArtists.slice(0, localLimit).map((item) => (
-          <li key={item.key}>
-            <div className="local-music-track-copy"><strong>{item.name}</strong>
-              <span className="faint">{countLabel(item.tracks.length, 'track')} · {countLabel(item.albums, 'album')}</span>
-            </div>
-            <button type="button" className="btn btn-secondary btn-small" aria-label={`Browse artist ${item.name}`}
-              onClick={() => { setArtistKey(item.key); resetList() }}>Browse artist</button>
-          </li>
-        ))}
-        {visibleAlbums.slice(0, localLimit).map((item) => (
-          <li key={item.key}>
-            <div className="local-music-track-copy"><strong>{item.name}</strong>
-              <span className="faint">{item.artist ?? 'Unknown artist'} · {countLabel(item.tracks.length, 'track')}</span>
-            </div>
-            <button type="button" className="btn btn-secondary btn-small" aria-label={`Browse album ${item.name}${item.artist ? ` by ${item.artist}` : ''}`}
-              onClick={() => { setAlbumKey(item.key); resetList() }}>Browse album</button>
-          </li>
-        ))}
-        {visibleTracks.slice(0, localLimit).map((track) => {
-          const current = mediaLibrary.currentAudio?.id === track.id
-          const active = current && mediaLibrary.isAudioPlaying
-          const info = [track.artist, track.album].filter(Boolean).join(' · ')
-          return (
-            <li key={track.id}>
-              <div className="local-music-track-copy">
-                <strong>{track.trackNumber ? `${track.trackNumber}. ` : ''}{track.title}</strong>
-                <span className="faint">{info || 'No artist or album'}</span>
-              </div>
-              <button type="button" className="btn btn-secondary btn-small" aria-label={`${active ? 'Pause' : 'Play'} ${track.title}`}
-                onClick={() => current ? mediaLibrary.toggleAudioPlay() : mediaLibrary.playAudio(localMusicTrack(track))}>
-                <Icon name={active ? 'pause' : 'play'} size={15} /> {active ? 'Pause' : 'Play'}
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-    ) : <p role="status">{needle ? `No local ${label} match your search.` : `No local ${label} indexed.`}</p>}
-    {total > localLimit && <button type="button" className="btn btn-secondary" onClick={() => setLocalLimit((limit) => limit + 50)}>
-      Show more {label} ({total - localLimit} remaining)
-    </button>}
+    {mode === 'playlists' ? <LocalMusicPlaylists tracks={tracks} profileId={activeProfile.id}
+      onPlay={(sequence) => mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))} />
+      : <>
+      {(artist || album) && <div className="local-music-browse">
+        <button type="button" className="btn btn-secondary btn-small"
+          onClick={() => { if (album) setAlbumKey(null); else { setArtistKey(null); setAllArtistTracks(false) } resetList(); filterInput.current?.focus() }}>
+          {album && artist ? 'Back to artist' : `Back to ${modeLabels[mode].toLowerCase()}`}
+        </button>
+        <h3 ref={resultHeading} tabIndex={-1}>{album?.name ?? artist?.name}</h3>
+        {album && <button type="button" className="btn btn-secondary btn-small"
+          onClick={() => mediaLibrary.playAudioSequence(orderAlbumTracks(album.tracks).map(localMusicTrack))}>
+          <Icon name="play" size={15} /> Play album
+        </button>}
+        {artist && !album && artistAlbums.length > 0 && <button type="button" className="btn btn-secondary btn-small"
+          onClick={() => { setAllArtistTracks(!allArtistTracks); resetList(); filterInput.current?.focus() }}>
+          {allArtistTracks ? 'Show artist albums' : 'Show all artist tracks'}
+        </button>}
+      </div>}
+      {tracks.length === 0 ? <p>No local music tracks indexed yet. Connect a music folder to get started.</p> : <>
+        <label htmlFor={filterId}>Filter local {label}</label>
+        <input ref={filterInput} id={filterId} className="input" type="search" value={localFilter}
+          onChange={(event) => { setLocalFilter(event.target.value); setLocalLimit(50) }}
+          placeholder={showTracks ? 'Search track, artist or album' : `Search ${label}`} />
+        {total > 0 ? (
+          <ul className="local-music-tracks">
+            {visibleArtists.slice(0, localLimit).map((item) => (
+              <li key={item.key}>
+                <div className="local-music-track-copy"><strong>{item.name}</strong>
+                  <span className="faint">{countLabel(item.tracks.length, 'track')} · {countLabel(item.albums, 'album')}</span>
+                </div>
+                <button type="button" className="btn btn-secondary btn-small" aria-label={`Browse artist ${item.name}`}
+                  onClick={() => { setArtistKey(item.key); resetList() }}>Browse artist</button>
+              </li>
+            ))}
+            {visibleAlbums.slice(0, localLimit).map((item) => (
+              <li key={item.key}>
+                <div className="local-music-track-copy"><strong>{item.name}</strong>
+                  <span className="faint">{item.artist ?? 'Unknown artist'} · {countLabel(item.tracks.length, 'track')}</span>
+                </div>
+                <button type="button" className="btn btn-secondary btn-small" aria-label={`Browse album ${item.name}${item.artist ? ` by ${item.artist}` : ''}`}
+                  onClick={() => { setAlbumKey(item.key); resetList() }}>Browse album</button>
+              </li>
+            ))}
+            {visibleTracks.slice(0, localLimit).map((track) => {
+              const current = mediaLibrary.currentAudio?.id === track.id
+              const active = current && mediaLibrary.isAudioPlaying
+              const info = [track.artist, track.album].filter(Boolean).join(' · ')
+              return (
+                <li key={track.id}>
+                  <div className="local-music-track-copy">
+                    <strong>{track.trackNumber ? `${track.trackNumber}. ` : ''}{track.title}</strong>
+                    <span className="faint">{info || 'No artist or album'}</span>
+                  </div>
+                  <button type="button" className="btn btn-secondary btn-small" aria-label={`${active ? 'Pause' : 'Play'} ${track.title}`}
+                    onClick={() => current ? mediaLibrary.toggleAudioPlay() : mediaLibrary.playAudio(localMusicTrack(track))}>
+                    <Icon name={active ? 'pause' : 'play'} size={15} /> {active ? 'Pause' : 'Play'}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : <p role="status">{needle ? `No local ${label} match your search.` : `No local ${label} indexed.`}</p>}
+        {total > localLimit && <button type="button" className="btn btn-secondary" onClick={() => setLocalLimit((limit) => limit + 50)}>
+          Show more {label} ({total - localLimit} remaining)
+        </button>}
+        </>}
+    </>}
   </>
 }

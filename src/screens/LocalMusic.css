@@ -59,3 +59,31 @@
   border-color: currentColor;
   font-weight: 700;
 }
+
+.local-music-playlist-form,
+.local-music-playlist-actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.local-music-playlist-form > div {
+  display: grid;
+  min-width: 0;
+  max-width: 28rem;
+  flex: 1 1 13rem;
+}
+
+.local-music-playlist-form small {
+  margin-top: 0.35rem;
+}
+
+.local-music-panel select {
+  width: min(100%, 28rem);
+  min-width: 0;
+}
+
+.local-music-playlist-status:empty {
+  margin: 0;
+}
