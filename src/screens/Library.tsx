@@ -832,6 +832,47 @@ function Collections() {
     : undefined
   const [smartPage, setSmartPage] = useState(0)
   const smartPageStatus = useRef<HTMLParagraphElement>(null)
+  const smartDetailHeading = useRef<HTMLHeadingElement>(null)
+  const smartCards = useRef<HTMLUListElement>(null)
+  const smartListAction = useRef<HTMLButtonElement>(null)
+  const smartCardOrigin = useRef<{ profileId: string; id: string; scrollY: number } | null>(null)
+  const returningToSmartCards = useRef(false)
+
+  useLayoutEffect(() => {
+    const origin = smartCardOrigin.current
+    if (!origin || origin.profileId !== profileId) {
+      smartCardOrigin.current = null
+      returningToSmartCards.current = false
+      return
+    }
+    if (openSmart?.id === origin.id) {
+      // The in-place detail can be much longer than the list. Open at its
+      // header, not at the scroll offset of the card that launched it.
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      smartDetailHeading.current?.focus({ preventScroll: true })
+    } else if (!openSmart && returningToSmartCards.current) {
+      returningToSmartCards.current = false
+      smartCardOrigin.current = null
+      const card = Array.from(smartCards.current?.querySelectorAll<HTMLButtonElement>('[data-smart-collection-card]') ?? [])
+        .find(candidate => candidate.dataset.smartCollectionCard === origin.id)
+      window.scrollTo({ top: origin.scrollY, behavior: 'instant' })
+      const target = card ?? smartListAction.current
+      const bounds = target?.getBoundingClientRect()
+      target?.focus({ preventScroll: true })
+      if (bounds && (bounds.bottom <= 0 || bounds.top >= window.innerHeight)) {
+        target?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+      }
+    }
+  }, [openSmart?.id, profileId])
+
+  const openSmartCard = (id: string) => {
+    smartCardOrigin.current = { profileId, id, scrollY: window.scrollY }
+    selectSmart(id)
+  }
+  const returnToSmartCards = () => {
+    returningToSmartCards.current = true
+    setOpenSmartKey(null)
+  }
   const selectSmart = (id: string) => {
     setSmartPage(0)
     setOpenSmartKey({ profileId, id })
@@ -1026,8 +1067,8 @@ function Collections() {
     return (
       <>
         <div className="collection-head">
-          <button type="button" className="text-link" onClick={() => setOpenSmartKey(null)}><Icon name="back" size={16} />All collections</button>
-          <h2 className="title-l">{openSmart.name}</h2>
+          <button type="button" className="text-link" onClick={returnToSmartCards}><Icon name="back" size={16} />All collections</button>
+          <h2 ref={smartDetailHeading} tabIndex={-1} data-preserve-route-focus className="title-l">{openSmart.name}</h2>
           <p className="faint tnum">{matched.length} matching {matched.length === 1 ? 'item' : 'items'} · {openSmart.rules.length} {openSmart.rules.length === 1 ? 'rule' : 'rules'} ({openSmart.matchMode.toUpperCase()})</p>
           <div className="title-actions">
             <button type="button" className="btn btn-secondary btn-small" onClick={() => setSmartModalOpen(true)}>
@@ -1087,7 +1128,7 @@ function Collections() {
         <p className="faint">{store.library.collections.length} collections{isSmartCollectionsEnabled ? ` · ${smartCollections.length} smart` : ''}</p>
         <div style={{ display: 'flex', gap: 8 }}>
           {isSmartCollectionsEnabled && (
-            <button type="button" className="btn btn-secondary btn-small" onClick={() => setSmartModalOpen(true)}>
+            <button type="button" ref={smartListAction} data-preserve-route-focus className="btn btn-secondary btn-small" onClick={() => setSmartModalOpen(true)}>
               <Icon name="sparkles" size={16} />Smart Collections
             </button>
           )}
@@ -1099,12 +1140,12 @@ function Collections() {
           <div className="section-head">
             <h2 className="section-title"><Icon name="sparkles" size={18} />Dynamic Smart Collections</h2>
           </div>
-          <ul className="collection-cards">
+          <ul ref={smartCards} className="collection-cards">
             {smartCollections.map((sc) => {
               const count = evaluateSmartCollection(sc, unifiedCatalog).length
               return (
                 <li key={sc.id}>
-                  <button type="button" className="card collection-card" onClick={() => selectSmart(sc.id)}>
+                  <button type="button" className="card collection-card" data-smart-collection-card={sc.id} data-preserve-route-focus onClick={() => openSmartCard(sc.id)}>
                     <div style={{ display: 'grid', placeItems: 'center', aspectRatio: '16 / 9', background: 'var(--surface-2)', borderRadius: 'var(--r-s)', marginBottom: 8 }}>
                       <Icon name={(sc.icon || 'sparkles') as IconName} size={28} />
                     </div>
