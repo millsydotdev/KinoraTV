@@ -39,6 +39,9 @@ import { playChannelSwitchSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
 import { getStalkerEpg, inNativeShell } from '../lib/native'
 import { mapStalkerEpgToProgrammes } from '../lib/stalker'
+import { getLastInputSource, type InputSourceKind } from '../lib/inputManager'
+import { getTopOverlay } from '../lib/overlayFocus'
+import { focusAndReveal } from '../lib/remoteNav'
 import './LiveTV.css'
 
 // Guide row height per density setting (px), mirrored by --guide-row in global.css.
@@ -1023,49 +1026,89 @@ export function LiveTV() {
     return prog?.id ?? anchorRow.programmes[0]?.id ?? null
   }, [focusId, renderedRows, playing?.id, now, dayStart])
 
-  const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) || !effectiveFocus) return
-    const r = renderedRows.findIndex((row) => row.programmes.some((p) => p.id === effectiveFocus))
-    const row = renderedRows[r]
-    if (!row) return
-    const i = row.programmes.findIndex((p) => p.id === effectiveFocus)
-    const cur = row.programmes[i] as Programme
+  const pendingProgrammeFocus = useRef<{ id: string; origin: HTMLElement; source: InputSourceKind } | null>(null)
+  const moveProgrammeFocus = (key: string, origin: HTMLElement, source: InputSourceKind): boolean => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return false
+    const activeId = origin.dataset.pid
+    if (!activeId || !scroller.current?.contains(origin) || getTopOverlay()) return false
+    const row = renderedRows.find((item) => item.programmes.some((p) => p.id === activeId))
+    if (!row) return false
+    const i = row.programmes.findIndex((p) => p.id === activeId)
+    const current = row.programmes[i]
+    if (!current) return false
     let target: Programme | undefined
-    if (e.key === 'ArrowLeft') target = row.programmes[i - 1]
-    if (e.key === 'ArrowRight') target = row.programmes[i + 1]
-    if (e.key === 'Home') target = row.programmes[0]
-    if (e.key === 'End') target = row.programmes[row.programmes.length - 1]
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    if (key === 'ArrowLeft') target = row.programmes[i - 1]
+    if (key === 'ArrowRight') target = row.programmes[i + 1]
+    if (key === 'Home') target = row.programmes[0]
+    if (key === 'End') target = row.programmes[row.programmes.length - 1]
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
       const channelIdx = guideChannels.findIndex((c) => c.id === row.channel.id)
-      const nextChannelIdx = channelIdx + (e.key === 'ArrowUp' ? -1 : 1)
-      if (nextChannelIdx >= 0 && nextChannelIdx < guideChannels.length) {
-        const nextChannel = guideChannels[nextChannelIdx]
-        if (nextChannel) {
-          const nextProgs = filterKidSafeProgrammes(store.schedule(nextChannel, dayStart), isKidsMode)
-          const anchor = Math.max(cur.start, dayStart) + 60_000
-          target = nextProgs.find((p) => p.start <= anchor && anchor < p.stop) ?? nextProgs[0]
-          if (target) {
-            setFocusChannelId(nextChannel.id)
-            if (isVirtualised) {
-              const targetTop = nextChannelIdx * rowH
-              if (targetTop < scrollState.top || targetTop > scrollState.top + scrollState.clientHeight - rowH) {
-                scroller.current?.scrollTo({ top: Math.max(0, targetTop - scrollState.clientHeight / 2 + rowH / 2), behavior: 'auto' })
-              }
-            }
+      if (channelIdx < 0) return false
+      const nextIndex = channelIdx + (key === 'ArrowUp' ? -1 : 1)
+      const nextChannel = guideChannels[nextIndex]
+      if (nextChannel) {
+        const programmes = filterKidSafeProgrammes(store.schedule(nextChannel, dayStart), isKidsMode)
+        const anchor = Math.max(current.start, dayStart) + MIN
+        target = programmes.find((p) => p.start <= anchor && anchor < p.stop) ?? programmes[0]
+        if (target && isVirtualised) {
+          const targetTop = nextIndex * rowH
+          if (targetTop < scrollState.top || targetTop > scrollState.top + scrollState.clientHeight - rowH) {
+            scroller.current?.scrollTo({ top: Math.max(0, targetTop - scrollState.clientHeight / 2 + rowH / 2), behavior: 'auto' })
           }
         }
       }
     }
-    if (target) {
-      e.preventDefault()
-      setFocusId(target.id)
-      setFocusChannelId(target.channelId)
+    if (!target) return false
+    if (target.id === activeId) return true
+    pendingProgrammeFocus.current = { id: target.id, origin, source }
+    setFocusId(target.id)
+    setFocusChannelId(target.channelId)
+    // A jump can land outside the currently mounted horizontal window.
+    if (!scroller.current.querySelector(`[data-pid="${CSS.escape(target.id)}"]`)) {
+      scrollToTime(Math.max(target.start, dayStart), false)
     }
+    return true
   }
+
+  const onGridKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || !(event.target instanceof HTMLElement)) return
+    const origin = event.target.closest<HTMLElement>('button.prog[data-pid]')
+    if (origin && moveProgrammeFocus(event.key, origin, 'keyboard')) event.preventDefault()
+  }
+
+  useEffect(() => {
+    const directions = { left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown' } as const
+    const onDirection = (event: Event) => {
+      if (event.defaultPrevented) return
+      const detail = (event as CustomEvent<{ action?: keyof typeof directions; source?: InputSourceKind }>).detail
+      if (!detail?.action || !(detail.source === 'remote' || detail.source === 'gamepad')) return
+      const key = directions[detail.action]
+      const active = document.activeElement
+      if (!key || !(active instanceof HTMLElement) || !active.matches('button.prog[data-pid]')) return
+      const source = getLastInputSource() === detail.source ? detail.source : 'keyboard'
+      if (moveProgrammeFocus(key, active, source)) event.preventDefault()
+    }
+    window.addEventListener('kinora:input-action', onDirection)
+    return () => window.removeEventListener('kinora:input-action', onDirection)
+  })
+
+  useLayoutEffect(() => {
+    const pending = pendingProgrammeFocus.current
+    if (!pending) return
+    const active = document.activeElement
+    if (getTopOverlay() || (active !== pending.origin && (active !== document.body || pending.origin.isConnected))) {
+      pendingProgrammeFocus.current = null
+      return
+    }
+    const destination = scroller.current?.querySelector<HTMLElement>(`[data-pid="${CSS.escape(pending.id)}"]`)
+    if (!destination) return
+    pendingProgrammeFocus.current = null
+    focusAndReveal(destination, true, pending.source)
+  })
 
   const gridHasFocusRef = useRef(false)
   useEffect(() => {
-    if (!gridHasFocusRef.current) return
+    if (!gridHasFocusRef.current || pendingProgrammeFocus.current) return
     const inGrid = scroller.current?.contains(document.activeElement)
     if (inGrid) return
 

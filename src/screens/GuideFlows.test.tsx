@@ -15,6 +15,8 @@ import {
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
 import { StoreProvider, useStore } from '../state/store'
+import { executeInputAction } from '../lib/remoteNav'
+import { resetInputModality } from '../lib/inputManager'
 import * as guideMatching from '../state/guides'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
@@ -179,6 +181,7 @@ beforeEach(() => {
 afterEach(async () => {
   await unmount()
   document.body.replaceChildren()
+  resetInputModality()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -341,6 +344,48 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  it('moves real programme focus before keyboard activation without claiming toolbar keys', async () => {
+    await mount('/live')
+    const nextProgramme = Array.from(row('Channel One').querySelectorAll<HTMLButtonElement>('.prog')).find((item) => item.textContent?.includes('Next Show'))!
+    const current = Array.from(row('Channel One').querySelectorAll<HTMLButtonElement>('.prog')).find((item) => item.textContent?.includes('Current Show'))!
+    const arrow = (target: HTMLElement) => act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    await act(async () => current.focus())
+    expect(document.activeElement).toBe(current)
+    await arrow(current)
+    expect(document.activeElement).toBe(nextProgramme)
+    expect(nextProgramme.tabIndex).toBe(0)
+    expect(current.tabIndex).toBe(-1)
+    expect(nextProgramme.hasAttribute('data-tv-focused')).toBe(false)
+    // The DOM fixture does not simulate Enter's default button click; activate the actual focused button.
+    await click(document.activeElement!)
+    expect(new URLSearchParams(locationKey.split('?')[1]).get('programme')).toBe(nextProgramme.dataset.pid)
+    await click(button('Back to guide'))
+    const filter = document.querySelector<HTMLInputElement>('[aria-label="Filter channels or programmes"]')!
+    await act(async () => filter.focus())
+    await arrow(filter)
+    expect(document.activeElement).toBe(filter)
+  })
+
+  it.each(['remote', 'gamepad'] as const)('routes the mapped %s D-pad and Select to the next Guide programme', async (source) => {
+    await mount('/live')
+    const cells = Array.from(row('Channel One').querySelectorAll<HTMLButtonElement>('.prog'))
+    const current = cells.find((item) => item.textContent?.includes('Current Show'))!
+    const nextProgramme = cells.find((item) => item.textContent?.includes('Next Show'))!
+    await act(async () => current.focus())
+    await act(async () => {
+      expect(executeInputAction('right', { source, trusted: true })).toBe(true)
+    })
+    expect(document.activeElement).toBe(nextProgramme)
+    expect(nextProgramme.getAttribute('data-tv-focused')).toBe('true')
+    await act(async () => {
+      expect(executeInputAction('select', { source, trusted: true })).toBe(true)
+    })
+    await settle()
+    expect(new URLSearchParams(locationKey.split('?')[1]).get('programme')).toBe(nextProgramme.dataset.pid)
+  })
+
   it('keeps the deep Guide Source Order viewport anchored when listings arrive', async () => {
     const total = 1010
     const channels = Array.from({ length: total }, (_, i) => ({
