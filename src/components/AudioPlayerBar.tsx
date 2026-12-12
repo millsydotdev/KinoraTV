@@ -86,6 +86,8 @@ export function getEqPresetGains(preset: EqualizerPreset): EqGains {
   }
 }
 
+type AttachedAudio = { profileId: string; id: string; streamUrl: string; element: HTMLAudioElement }
+
 interface AudioPlayerBarProps {
   profileId?: string
   tvMode?: boolean
@@ -147,7 +149,8 @@ export function AudioPlayerBar({
   stopVideoRef.current = stopPlayback
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const sourceReadyRef = useRef<{ profileId: string; id: string; streamUrl: string; element: HTMLAudioElement } | null>(null)
+  const sourceReadyRef = useRef<AttachedAudio | null>(null)
+  const startedAudioRef = useRef<{ ready: AttachedAudio; occurrence: QueuedMusicReplay | null } | null>(null)
   const barRef = useRef<HTMLElement | null>(null)
   const sessionRef = useRef<number | null>(null)
   const engineCleanupRef = useRef<(() => void) | null>(null)
@@ -260,7 +263,7 @@ export function AudioPlayerBar({
   const transportToggleRef = useRef(handleTogglePlay)
   transportToggleRef.current = handleTogglePlay
 
-  const clearFailedPlayIntent = useCallback(() => {
+  const clearPlaybackIntent = useCallback(() => {
     if (!playIntentRef.current) return
     playIntentRef.current = false
     togglePlayRef.current()
@@ -272,9 +275,9 @@ export function AudioPlayerBar({
     setPlaybackPhase(null)
     if (playIntentRef.current) {
       setError(message)
-      clearFailedPlayIntent()
+      clearPlaybackIntent()
     }
-  }, [clearFailedPlayIntent])
+  }, [clearPlaybackIntent])
 
   const podcastResumeKey = track?.mediaType === 'podcast' ? `${profileId}:podcast:${track.id}` : null
   const audiobookResumeKey = track?.mediaType === 'audiobook' ? `${profileId}:audiobook:${track.id}` : null
@@ -685,6 +688,7 @@ export function AudioPlayerBar({
   // Load audio track and enforce audio/video mutual exclusion
   useEffect(() => {
     sourceReadyRef.current = null
+    startedAudioRef.current = null
     setConfirmedAudio(null)
     if (!track) {
       releaseActiveSession()
@@ -744,7 +748,7 @@ export function AudioPlayerBar({
       setLoading(false)
       setPlaybackPhase(null)
       setError(message)
-      clearFailedPlayIntent()
+      clearPlaybackIntent()
       releaseActiveSession()
     }
 
@@ -791,7 +795,7 @@ export function AudioPlayerBar({
               setLoading(false)
               setPlaybackPhase(null)
               setError(msg)
-              clearFailedPlayIntent()
+              clearPlaybackIntent()
             }
           })
           if (!active) {
@@ -845,7 +849,7 @@ export function AudioPlayerBar({
       sourceReadyRef.current = null
       releaseActiveSession()
     }
-  }, [profileId, track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearFailedPlayIntent, retryAttempt])
+  }, [profileId, track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearPlaybackIntent, retryAttempt])
 
   useEffect(() => {
     if (acknowledgedQueueReplay.current === queuedMusicReplay) return
@@ -992,6 +996,7 @@ export function AudioPlayerBar({
   }, [track, registerWidget, unregisterWidget])
 
   const handleStop = () => {
+    startedAudioRef.current = null
     releaseActiveSession()
     setPlaybackPhase(null)
     if (audioRef.current) {
@@ -1174,7 +1179,10 @@ export function AudioPlayerBar({
             const ready = sourceReadyRef.current
             if (!ready || ready.element !== event.currentTarget || ready.profileId !== profileId ||
                 ready.id !== track.id || ready.streamUrl !== track.streamUrl) return
-            if (playIntentRef.current) setConfirmedAudio(track)
+            if (playIntentRef.current) {
+              startedAudioRef.current = { ready, occurrence: queuedMusicReplay }
+              setConfirmedAudio(track)
+            }
             setLoading(false)
             setPlaybackPhase(null)
             setError(null)
@@ -1183,20 +1191,33 @@ export function AudioPlayerBar({
           onError={() => {
             // DASH owns its own safe decoder and manifest error messages.
             if (dashPlaybackRef.current) return
+            startedAudioRef.current = null
             setConfirmedAudio(null)
             sourceReadyRef.current = null
             setLoading(false)
             setPlaybackPhase(null)
             setError('Unable to connect to audio stream.')
-            clearFailedPlayIntent()
+            clearPlaybackIntent()
           }}
           onPause={(event) => {
+            const el = event.currentTarget
+            const ready = sourceReadyRef.current
+            if (!el.paused || !ready || ready.element !== el || ready.profileId !== profileId ||
+                ready.id !== track.id || ready.streamUrl !== track.streamUrl) return
+
+            const started = startedAudioRef.current
+            startedAudioRef.current = null
             setConfirmedAudio(null)
-            if (!playIntentRef.current) {
-              savePausedAudiobookPosition(event.currentTarget)
-              savePausedPodcastPosition(event.currentTarget)
-              setPlaybackPhase(null)
+            if (playIntentRef.current) {
+              // An already playing decoder can pause without a Kinora action. Don't mistake an
+              // old occurrence, an opening stream, or the pause before natural completion for it.
+              if (!started || started.ready !== ready || started.occurrence !== queuedMusicReplay || el.ended || el.error) return
+              setLoading(false)
+              clearPlaybackIntent()
             }
+            savePausedAudiobookPosition(el)
+            savePausedPodcastPosition(el)
+            setPlaybackPhase(null)
           }}
           onTimeUpdate={() => {
             if (audioRef.current) {
@@ -1234,6 +1255,7 @@ export function AudioPlayerBar({
           }}
           onEnded={(event) => {
             if (podcastResumeKey && !isCurrentPodcastSource(event.currentTarget)) return
+            startedAudioRef.current = null
             setConfirmedAudio(null)
             if (repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0

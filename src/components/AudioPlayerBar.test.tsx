@@ -227,6 +227,122 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(status()?.textContent).toBe('Unavailable')
   })
 
+  it('reconciles a paused confirmed decoder, saves its checkpoint, and resumes once without reopening', async () => {
+    const track: AudioTrackState = { ...sampleTrack, id: 'interrupted-podcast', mediaType: 'podcast' }
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      setActionHandler: (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        if (handler) handlers.set(action, handler)
+        else handlers.delete(action)
+      },
+      playbackState: 'none',
+    }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    const toggle = vi.fn()
+    const next = vi.fn()
+    function Harness() {
+      const [playing, setPlaying] = useState(true)
+      return <AudioPlayerBar track={track} isPlaying={playing} profileId="listener" volume={0.8}
+        queue={[sampleTrack]} onPlayNext={next} onTogglePlay={() => { toggle(); setPlaying((value) => !value) }}
+        onStop={() => {}} onVolumeChange={() => {}} />
+    }
+    try {
+      await act(async () => root.render(<Harness />))
+      await settle()
+      const audio = host.querySelector('audio')!
+      const emit = (name: string) => act(async () => { audio.dispatchEvent(new Event(name)) })
+      let paused = false
+      let ended = false
+      Object.defineProperty(audio, 'paused', { get: () => paused, configurable: true })
+      Object.defineProperty(audio, 'ended', { get: () => ended, configurable: true })
+      Object.defineProperty(audio, 'duration', { value: 60, configurable: true })
+      const play = vi.mocked(audio.play).mockImplementation(async () => { paused = false })
+      await emit('loadedmetadata')
+      await emit('playing')
+      await act(async () => { host.querySelector<HTMLButtonElement>('.audio-player-info')!.click() })
+      const status = () => document.querySelector('.anp-play-state')?.textContent
+      expect(status()).toBe('Playing')
+
+      audio.currentTime = 12.5
+      paused = true
+      await emit('pause')
+      expect(status()).toBe('Paused')
+      expect(session.playbackState).toBe('paused')
+      expect(toggle).toHaveBeenCalledTimes(1)
+      expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 12500, false, 'listener')
+      expect(next).not.toHaveBeenCalled()
+
+      const playCount = play.mock.calls.length
+      await act(async () => { handlers.get('play')!({ action: 'play' }) })
+      expect(play).toHaveBeenCalledTimes(playCount + 1)
+      expect(audio.currentTime).toBe(12.5)
+      expect(native.openStream).toHaveBeenCalledTimes(1)
+      await emit('playing')
+      expect(status()).toBe('Playing')
+      await emit('waiting')
+      await emit('pause') // An event without a paused decoder must not cancel genuine buffering.
+      expect(status()).toBe('Buffering')
+      expect(session.playbackState).toBe('playing')
+      expect(toggle).toHaveBeenCalledTimes(2)
+
+      await emit('playing')
+      paused = true
+      ended = true
+      audio.currentTime = 60
+      await emit('pause') // Natural completion can emit pause just before ended.
+      expect(toggle).toHaveBeenCalledTimes(2)
+      expect(next).not.toHaveBeenCalled()
+      await emit('ended')
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 0, true, 'listener')
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
+  it('ignores paused events before confirming a repeated occurrence or a replacement profile source', async () => {
+    const track: AudioTrackState = { ...sampleTrack, id: 'interrupted-music', mediaType: 'music' }
+    const toggle = vi.fn()
+    const render = (active: AudioTrackState | null, profileId: string, occurrence: QueuedMusicReplay | null = null) =>
+      act(async () => root.render(<AudioPlayerBar track={active} isPlaying profileId={profileId} volume={0.8}
+        queuedMusicReplay={occurrence} onTogglePlay={toggle} onStop={() => {}} onVolumeChange={() => {}} />))
+
+    await render(track, 'listener')
+    await settle()
+    const audio = host.querySelector('audio')!
+    const emit = (name: string) => act(async () => { audio.dispatchEvent(new Event(name)) })
+    let paused = false
+    Object.defineProperty(audio, 'paused', { get: () => paused, configurable: true })
+    await emit('playing')
+
+    paused = true
+    const occurrence: QueuedMusicReplay = { profileId: 'listener', trackId: track.id, streamUrl: track.streamUrl }
+    await render(track, 'listener', occurrence)
+    await emit('pause')
+    expect(toggle).not.toHaveBeenCalled()
+
+    let finishReplacement!: (opened: { url: string; session: number; format: 'direct' }) => void
+    native.openStream.mockReturnValueOnce(new Promise((resolve) => { finishReplacement = resolve }))
+    const replacement = { ...track, streamUrl: 'https://audio.example.test/replacement.mp3' }
+    await render(replacement, 'other-listener')
+    await emit('pause')
+    expect(toggle).not.toHaveBeenCalled()
+    await act(async () => { finishReplacement({ url: 'kstream://localhost/audio-handle-2', session: 43, format: 'direct' }) })
+    await settle()
+    await emit('pause')
+    expect(toggle).not.toHaveBeenCalled()
+    paused = false
+    await emit('playing')
+    paused = true
+    await emit('pause')
+    expect(toggle).toHaveBeenCalledTimes(1)
+    await render(null, 'other-listener')
+    await emit('pause')
+    expect(toggle).toHaveBeenCalledTimes(1)
+  })
+
   it('restarts an explicitly selected duplicate Music occurrence using only its attached decoder', async () => {
     const track: AudioTrackState = { ...sampleTrack, id: 'repeated-music', mediaType: 'music' }
     const replay: QueuedMusicReplay = { profileId: 'default', trackId: track.id, streamUrl: track.streamUrl }
