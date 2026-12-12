@@ -1432,6 +1432,26 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(input?.value).toBe('')
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
 
+    const settingCases = [
+      ['restore', 'Restore from backup', 'data', 'set-restore-from-backup'],
+      ['diagnostic report', 'Diagnostic report', 'data', 'set-diagnostic-report'],
+      ['default start padding', 'Default start padding', 'dvr', 'set-default-start-padding'],
+      ['default end padding', 'Default end padding', 'dvr', 'set-default-end-padding'],
+    ]
+    for (const [query, label, section, rowId] of settingCases) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+        input!.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const result = document.querySelector<HTMLButtonElement>('.settings-search-result')
+      expect(result?.getAttribute('aria-label')).toBe(label)
+      expect(result?.getAttribute('aria-description')).toBeTruthy()
+      await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      await settle()
+      expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${rowId}`)
+      expect(document.activeElement?.id).toBe(rowId)
+    }
+
     const mobileSection = document.querySelector<HTMLSelectElement>('select[aria-label="Settings category"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(mobileSection, 'storage')

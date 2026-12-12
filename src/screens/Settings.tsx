@@ -171,7 +171,8 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
   </div>
 }
 
-const SETTING_DIRECT_LINKS = [
+type SettingDirectLink = { label: string; section: string; rowId: string; keywords: string; description?: string }
+const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look' },
   { label: 'Glass material controls', section: 'appearance', rowId: 'appearance-studio-stage-title', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth' },
   { label: 'Saved appearance looks', section: 'appearance', rowId: 'set-save-this-preview', keywords: 'my looks preset export import duplicate preview apply revert' },
@@ -186,7 +187,10 @@ const SETTING_DIRECT_LINKS = [
   { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption color colour opacity box style shadow' },
   { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
   { label: 'TV Guide time format', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv timezone 24h clock zoom prime time channels' },
-  { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention padding timeshift' },
+  { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention disk directory' },
+  { label: 'Default start padding', section: 'dvr', rowId: 'set-default-start-padding', keywords: 'dvr recording early beginning pre-roll minutes', description: 'Start a scheduled recording before the programme starts.' },
+  { label: 'Default end padding', section: 'dvr', rowId: 'set-default-end-padding', keywords: 'dvr recording after late overtime overrun minutes', description: 'Keep recording after the programme is scheduled to end.' },
+  { label: 'Timeshift buffer window', section: 'dvr', rowId: 'set-timeshift-buffer-window', keywords: 'dvr live tv time shift rewind catch-up hls back buffer', description: 'Set the rewind limit for compatible live sources.' },
   { label: 'Refresh sources', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds discovery refresh' },
   { label: 'Film layout and history', section: 'library', rowId: 'set-film-layout', keywords: 'library history watched films layout watchlist favourites' },
   { label: 'Local media folders', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan' },
@@ -196,7 +200,11 @@ const SETTING_DIRECT_LINKS = [
   { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone' },
   { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
   { label: 'Privacy controls', section: 'privacy', rowId: 'set-privacy', keywords: 'privacy security telemetry permissions policy pin encryption' },
-  { label: 'Backup and restore', section: 'data', rowId: 'set-export-a-backup', keywords: 'backup export import restore data json portable server client standalone reset cache performance' },
+  { label: 'Export a backup', section: 'data', rowId: 'set-export-a-backup', keywords: 'backup export data json portable', description: 'Export a JSON copy of settings and library data.' },
+  { label: 'Restore from backup', section: 'data', rowId: 'set-restore-from-backup', keywords: 'backup import restore data json portable', description: 'Import settings and library data from a valid JSON backup.' },
+  { label: 'Encrypted Vault Backup', section: 'data', rowId: 'set-encrypted-vault-backup', keywords: 'backup export encrypted vault password kinorabackup', description: 'Create a password-protected copy of your existing configuration.' },
+  { label: 'Restore Encrypted Vault', section: 'data', rowId: 'set-restore-encrypted-vault', keywords: 'backup restore import encrypted vault password kinorabackup', description: 'Inspect a password-protected backup before restoring selected data.' },
+  { label: 'Diagnostic report', section: 'data', rowId: 'set-diagnostic-report', keywords: 'diagnostics export support troubleshoot logs version source counts', description: 'Download technical information in a local diagnostic report.' },
   { label: 'Feature flags', section: 'labs', rowId: 'set-feature-flags', keywords: 'labs feature flag beta experimental mosaic rollout' },
   { label: 'Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour' },
 ]
@@ -227,7 +235,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
   const matches = words.length
     ? SETTING_DIRECT_LINKS.filter((item) => {
         const section = sections.find((candidate) => candidate.id === item.section)
-        const text = `${item.label} ${item.keywords} ${section?.label ?? ''}`.toLowerCase()
+        const text = `${item.label} ${item.description ?? ''} ${item.keywords} ${section?.label ?? ''}`.toLowerCase()
         return words.every((word) => text.includes(word))
       })
     : []
@@ -329,6 +337,8 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
                     tabIndex={-1}
                     aria-selected={index === activeIndex}
                     className="settings-search-result"
+                    aria-label={match.label}
+                    aria-description={match.description}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => openMatch(index)}
