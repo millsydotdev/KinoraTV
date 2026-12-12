@@ -632,6 +632,40 @@ describe('Live TV with a guide', () => {
     }
   })
 
+  it('requests today and tomorrow for every shown Channel card, including the paged tail', async () => {
+    const channels = Array.from({ length: 245 }, (_, i) => ({
+      ...entry(`tvg:cards-${i}`, `cards-${i}`, `Schedule Channel ${String(i).padStart(3, '0')}`), chno: i + 1,
+    }))
+    native.loadSources.mockResolvedValue({ ...loaded(), sources: [{ ...playlist, channels }] })
+    native.fetchPlaylist.mockResolvedValue({ ...fresh, channels })
+    listings = Object.fromEntries(channels.map((c, i) => [c.tvgId!, { id: c.tvgId!, programmes: [
+      show(`Current Schedule ${i}`, -10, 10),
+      show(`Next Schedule ${i}`, 10, 20),
+    ] }]))
+    await mount('/live?view=channels&guideDay=2')
+    const card = (index: number) => [...document.querySelectorAll('.channel-card')].find((el) =>
+      el.querySelector('.channel-wordmark')?.textContent === `Schedule Channel ${String(index).padStart(3, '0')}`)
+    const calls = () => native.guideProgrammes.mock.calls as [GuideQuery[], number, number][]
+    const queried = (id: string) => calls().some(([queries]) => queries.some(q => q.ids.includes(id)))
+    expect(document.querySelectorAll('.channel-card')).toHaveLength(120)
+    expect(card(119)?.textContent).toContain('Current Schedule 119')
+    expect(card(119)?.textContent).toContain('Next Schedule 119')
+    expect(queried('cards-120')).toBe(false)
+    await click(document.querySelector('.live-more')!)
+    expect(document.querySelectorAll('.channel-card')).toHaveLength(240)
+    expect(card(239)?.textContent).toContain('Current Schedule 239')
+    expect(card(239)?.textContent).toContain('Next Schedule 239')
+    expect(queried('cards-244')).toBe(false)
+    await click(document.querySelector('.live-more')!)
+    expect(card(244)?.textContent).toContain('Current Schedule 244')
+    expect(card(244)?.textContent).toContain('Next Schedule 244')
+    expect(native.openStream).not.toHaveBeenCalled()
+    for (const [queries, from] of calls()) {
+      expect(queries.flatMap(q => q.ids).length).toBeLessThanOrEqual(100)
+      expect([new Date(now).setHours(0, 0, 0, 0), new Date(now).setHours(24, 0, 0, 0)]).toContain(from)
+    }
+  })
+
   it('lists real programmes for matched channels, marks only the one airing now, and labels the rest honestly', async () => {
     await mount('/live')
     const one = row('Channel One')
