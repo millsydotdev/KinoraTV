@@ -82,7 +82,7 @@ The full tracked current-code file ledger is appended below. It is a file index,
 
 `src/main.tsx` imports fonts and global styles, waits for podcast-profile storage initialization, then renders `App` under React Strict Mode. The provider stack in `src/App.tsx` is `ProfileProvider` → `UIStateProvider` → `StoreProvider` → `LocalMediaProvider` → `NotificationProvider` → `BackgroundTaskProvider` → `ToastProvider` → `UpdaterProvider`. The restored Store mounts the shared PlaybackProvider before the routed UI; screen ownership remains separate from router aliases. The shared shell owns sidebar, page region, notifications, guide/remote hints, persistent audio transport, guided tour, updater and global overlays. Setup and video-player routes have shell exceptions. Route contents use Suspense and an error boundary.
 
-The current route table is parsed from `src/App.tsx` in the appended source index. `/guide` redirects to `/live`; `/dev/material-lab` is registered only in development; `*` is the fallback. Routes are not equivalent to screens because aliases can share components and conditional surfaces can mount inside a route.
+The [frontend route and state census](#frontend-route-and-state-census-c02) and route table in the appended source index give exact frontend bindings and distinguish routes from conditional mounts. `/guide` redirects to `/live`; `/dev/material-lab` is registered only in development; `*` is the fallback. Routes are not equivalent to screens because aliases can share components and conditional surfaces can mount inside a route.
 
 ## Frontend ownership
 
@@ -162,56 +162,132 @@ The full current command list is available in the generated appendix. The comple
 
 **CONFIRMED (source)** means extracted from immutable `git show SHA:path`, `git ls-tree`, graph ancestry and tracked manifest declarations, not the working directory, a live service, a package build or a UI test. This snapshot uses Python 3.11+ standard-library Git/JSON/TOML parsing. Counts serve the listed scopes only. A single path or command can still have multiple states and prerequisites; these inventories do not prove implementation of every mode. For visual, security, compatibility and platform scope use the dedicated programme reports linked above.
 
+### Frontend route and state census (C02)
+
+**Frontend source snapshot:** `2635462c4dfb4023a7a927ceba4560ab7c08f567`. This subsection and the route index below refresh the frontend bindings only; other inventories retain the baseline stated at the top. Scope: [Create TV App Blueprint, C02](https://chatgpt.com/g/g-p-6ad968fe18988191bba9a4ac0137b15a/c/6aff76c3-8420-83ed-8b3a-0b8efbc43a70) as recovered in the programme backlog: actual startup/router/providers/state hooks, public routes/subroutes, reusable and conditional mount families and their events; not screenshots or hardware proof.
+
+| State family | Ownership, conditions and event flow | Exact source |
+|---|---|---|
+| Cold startup | Root exists; wait for podcast initialization to settle; StrictMode then mounts React. Store restoration shows status, then mounts PlaybackProvider around routed children. | [src/main.tsx#L12](../src/main.tsx#L12); [src/state/store.tsx#L2440](../src/state/store.tsx#L2440) |
+| Provider chain | BrowserRouter → Profile → UIState → Store → restored Playback → LocalMedia → Notification → BackgroundTask → Toast → Updater → Shell. Hooks do not introduce second routes. | [src/App.tsx#L1124](../src/App.tsx#L1124); [src/state/playbackContext.tsx#L1250](../src/state/playbackContext.tsx#L1250) |
+| First run / previous session | Active eligible profile on Home can be offered Setup once per launch. Completed Setup can restore an ordinary last route; neither Setup nor Player gets saved as last route. | [src/App.tsx#L650](../src/App.tsx#L650); [src/lib/onboarding.ts#L173](../src/lib/onboarding.ts#L173) |
+| Responsive global chrome | Sidebar receives open/onClose and mounts outside Setup/full Player. Desktop collapse, mobile drawer, and TV data-mode are app states, not routes. | [src/components/Sidebar.tsx#L435](../src/components/Sidebar.tsx#L435); [src/styles/global.css#L1220](../src/styles/global.css#L1220) |
+| Layout and user input | Shell theme, density and mode come from prefs; remote hints require TV or the configured relevant input, and no competing full-window/overlay state. | [src/App.tsx#L940](../src/App.tsx#L940); [src/state/uiState.tsx#L334](../src/state/uiState.tsx#L334) |
+| Route loading/error/empty | Path-keyed ErrorBoundary and Suspense RouteSkeleton wrap registered routes. Route fallback and local StateBlock empty branches are not interchangeable. | [src/App.tsx#L959](../src/App.tsx#L959); [src/components/design-system/Feedback.tsx#L199](../src/components/design-system/Feedback.tsx#L199) |
+| Navigation and sidebar overlays | Palette, shortcut modal and paired Remote have independent state, owner onClose and saved focus; an ambient idle mode is feature/playing gated. | [src/App.tsx#L1052](../src/App.tsx#L1052); [src/App.tsx#L1100](../src/App.tsx#L1100) |
+| Notifications and tours | What’s New is keyed to profile; automatic release notice must be safe, support quiet return and stay out of Setup. GuidedTourHost renders controlled help independently. | [src/App.tsx#L295](../src/App.tsx#L295); [src/App.tsx#L1070](../src/App.tsx#L1070) |
+| Downloads / persistent transport | Downloads modal is profile-keyed; Kids Mode blocks offline start. Books go to Books, audio to media library after video stops, and supported video goes to /watch. Persistent audio’s track/transport callbacks mount outside Setup and full video. | [src/App.tsx#L1078](../src/App.tsx#L1078); [src/App.tsx#L1031](../src/App.tsx#L1031) |
+| Runtime input callbacks | Input source/config events update hints. Tune events resolve ID/number/name then choose /watch or /live; this table documents wiring, not capture or physical input acceptance. | [src/App.tsx#L479](../src/App.tsx#L479); [src/App.tsx#L564](../src/App.tsx#L564) |
+| Settings presentation bindings | Preference/media query changes supply semantic theme/material/geometry/type/motion values and CSS data attributes, not duplicate routes. | [src/App.tsx#L399](../src/App.tsx#L399); [src/lib/material.ts#L197](../src/lib/material.ts#L197) |
+
+The next table groups route registrations by actual rendered owner/state family; aliases are kept individually in the exact route index. It describes the named source and boundaries, not exhaustive acceptance of every branch inside each owner.
+
+| Route/state family | Routes | Owner and state | Navigation / action boundary | Representative current binding |
+|---|---|---|---|---|
+| Home companion, preference and entry routing | `/` | Authored/configured/sample content remain distinct; Home hosts scoped companion controls rather than another URL. | Closing Home panel is owned by Home; shell session restoration is a separate startup action. | [src/screens/Home.tsx#L1233](../src/screens/Home.tsx#L1233) |
+| Discovery | `/discover`, `/genres` | Shares DiscoverScreen; URL search params and local search state own the browsing result. | Use route query state; genre paths go to their own route family. | [src/screens/DiscoverScreen.tsx#L35](../src/screens/DiscoverScreen.tsx#L35) |
+| Genre browsing | `/genres/:genreId`, `/genres/:genreId/:subgenreId` | Genre/subgenre are mounted by the same component; sort and URL query move within the family. | Changing sort and search changes the projection, not playback. | [src/screens/GenreBrowseScreen.tsx#L47](../src/screens/GenreBrowseScreen.tsx#L47) |
+| Guide and alias | `/live`, `/guide` | Guide owns live/list/grid, separate drawer and selection state, with category, catch-up, mapping and status surfaces. Alias replaces history with /live. | Group change is Guide state; tuning/playback routes through explicit action, not the status queried by the programme. | [src/screens/LiveTV.tsx#L892](../src/screens/LiveTV.tsx#L892) |
+| Guide agenda | `/live/whats-on`, `/live/now-next` | One WhatsOn component; explicit nowNext prop changes agenda mode. Scope uses URL query; source coverage can be incomplete and is not equivalent to no programmes. | Changing scope stays in the agenda; programme details use existing programme UI. | [src/screens/WhatsOn.tsx#L132](../src/screens/WhatsOn.tsx#L132) |
+| DVR | `/recordings` | Readback independently supplies scheduled/active/saved and failure states; confirmation owns pending removal. | Playback clicks resolve recording refs; stop/cancel/protect/delete are separate actions, not route mounts. | [src/screens/Recordings.tsx#L260](../src/screens/Recordings.tsx#L260) |
+| Film browse | `/movies` | BrowseTabs and empty-title handling consume profile/source catalogue state. | Browse filters in URL do not mount a film detail or start playback. | [src/screens/Movies.tsx#L112](../src/screens/Movies.tsx#L112) |
+| Film detail | `/movies/:id` | Uses route ID to choose applicable provider/local/sample branches; details and trailer have distinct pending and overlay states. | Detail tab, trailer, collection or download act on resolved item; not a universal movie stream. | [src/screens/MovieDetail.tsx#L41](../src/screens/MovieDetail.tsx#L41) |
+| TV series browse | `/series`, `/tv-shows` | Two browse routes share one component and use URL filter state. | Browse routes link to matching detail and episode paths. | [src/screens/SeriesBrowse.tsx#L104](../src/screens/SeriesBrowse.tsx#L104) |
+| TV series detail and episode aliases | `/series/:id`, `/series/:id/episode/:epId`, `/tv-shows/:id`, `/tv-shows/:id/episode/:epId` | ID and optional episode params feed one owner; local and server branches have their own season/episode/loading states. | Episode modal/selection and explicit play are not route aliases to the Player. | [src/screens/SeriesDetail.tsx#L37](../src/screens/SeriesDetail.tsx#L37) |
+| Radio | `/radio` | MediaCategoryPage is specialized by station handling and optional custom input. | Custom station form and explicit Play own tuning. | [src/screens/RadioScreen.tsx#L48](../src/screens/RadioScreen.tsx#L48) |
+| Music | `/music` | Music wraps shared category projection and scopes its own library/deep-link state. | URL query and compact cards render music UI; supported playback is separate. | [src/screens/MusicScreen.tsx#L75](../src/screens/MusicScreen.tsx#L75) |
+| Podcasts | `/podcasts` | Subscribed feed library and optional discovery share the surface; feed/input states are local, subscription storage uses the active profile. | Subscribe, OPML import/export and episode playback are distinct actions. | [src/screens/PodcastsScreen.tsx#L79](../src/screens/PodcastsScreen.tsx#L79) |
+| Audiobooks | `/audiobooks` | MediaCategoryPage composes AudiobookFeedShelf; book query is passed as requestedBookId. | Book deep-link is shelf selection, not proof of available playback. | [src/screens/AudiobooksScreen.tsx#L41](../src/screens/AudiobooksScreen.tsx#L41) |
+| Documentaries | `/documentaries` | Owned film/series shelves, not an interchangeable static directory. | Local query filters shelf projections; separate stable film/series keys. | [src/screens/DocumentariesScreen.tsx#L79](../src/screens/DocumentariesScreen.tsx#L79) |
+| Shared specialist category structure | `/education`, `/culture`, `/gaming`, `/nature-science`, `/language`, `/archives` | Each route binds a separate wrapper/category and optional hero/featured data; MediaCategoryPage distinguishes direct media from discovery. | Cards, filters and conditionals are shared; no assumption that listed sources are playable. | [src/components/MediaCategoryPage.tsx#L36](../src/components/MediaCategoryPage.tsx#L36) |
+| News | `/news` | Shared category projection also embeds NewsFeedPanel. | Feed panel is inside the route, not a different outlet. | [src/screens/NewsScreen.tsx#L34](../src/screens/NewsScreen.tsx#L34) |
+| Sports | `/sports` | Shared category projection embeds the feed panel in sports mode. | The sports prop controls that panel, not global shell or a dedicated player. | [src/screens/SportsScreen.tsx#L19](../src/screens/SportsScreen.tsx#L19) |
+| Books | `/books` | Bookshelf, downloaded item, local import/reader and OPDS catalogue states coexist; reader is conditional and not a top-level route. | Local open, edition acquisition and OPDS pagination have different handlers. | [src/screens/BooksScreen.tsx#L144](../src/screens/BooksScreen.tsx#L144) |
+| Search | `/search` | URL query and route state own multiple actual result types. | Input/result keyboard handlers act on current query/result without proving provider availability. | [src/screens/Search.tsx#L1111](../src/screens/Search.tsx#L1111) |
+| Library and collections | `/library` | One route holds filters/tabs, detail sheet and nested collection dialogs. | Changing the open collection/sort/select mode is local/URL state; media actions can leave the route. | [src/screens/Library.tsx#L819](../src/screens/Library.tsx#L819) |
+| Artwork aliases | `/artwork`, `/manage/artwork` | Two route entries use one ArtworkLibraryScreen; Library can also embed it on its Artwork tab, default false. | Replace/removal use artwork-owned actions, not another URL. | [src/screens/ArtworkLibraryScreen.tsx#L160](../src/screens/ArtworkLibraryScreen.tsx#L160) |
+| Sources | `/sources` | Sources UI uses URL params plus source-owned playlist/detail and refresh state. | Open a source or change source category without claiming a connection. Separate AddSource is under /sources/add. | [src/screens/Sources.tsx#L529](../src/screens/Sources.tsx#L529) |
+| Sources add | `/sources/add` | AddSource is a distinct export in the same module and route; setup & provider inputs stay in their assigned workflow. | Route entry renders the actual add owner; it is not an alias to Sources. | [src/screens/Sources.tsx#L1159](../src/screens/Sources.tsx#L1159) |
+| Settings and section aliases | `/settings`, `/settings/:section` | Optional section param and search query select current settings view/highlight; the reusable Settings region has its own label. | Open a settings subsection via router; settings mutations remain in component/state owners. | [src/screens/Settings.tsx#L360](../src/screens/Settings.tsx#L360) |
+| Full player | `/watch/:ref` | Opaque route ref admits item resolution; drawer and modal state are separate, and the Shell suppresses regular sidebar. | QuickChannelDrawer, SubtitleSearchModal, SyncPlayModal and CastModal are conditional playback peripherals. | [src/screens/Player.tsx#L4074](../src/screens/Player.tsx#L4074) |
+| Setup | `/setup` | Active profile, saved workflow path, completed steps and compact welcome query select scope; recovery is explicit. | Easy/Advanced/checkpoint actions live in Setup; sample action routes separately. | [src/screens/Setup.tsx#L212](../src/screens/Setup.tsx#L212) |
+| Help and guided recovery | `/help` | Help owns links and standalone progress; Shell hosts the always-mounted guided tour controller. | Leaving through guide link is separate from completed/skipped tour status. | [src/screens/HelpCentre.tsx#L102](../src/screens/HelpCentre.tsx#L102) |
+| Dev-only Material Lab | `/dev/material-lab` | Source registration and lazy import are gated by DEV; it is not a production diagnostics surface. | Lab owns imported configuration validation. | [src/screens/MaterialLab.tsx#L89](../src/screens/MaterialLab.tsx#L89) |
+| Unmatched route | `*` | User-readable fallback, distinct from route error safety and loading. | Back to Home is explicit navigation. | [src/App.tsx#L1113](../src/App.tsx#L1113) |
+
+```mermaid
+flowchart TD
+    Root["main.tsx: wait for podcast storage to settle"] --> Providers["StrictMode and App providers: Router, Profile, UIState, Store"]
+    Providers --> Restore{"Store restored"}
+    Restore -->|No| Status["Restore status"]
+    Status --> Restore
+    Restore -->|Yes| Playback["Shared PlaybackProvider; remaining providers and Shell"]
+    Playback --> Entry{"Opening an ordinary route"}
+    Entry -->|Eligible first-run Home| Setup["Setup: workflow by active profile"]
+    Entry -->|Completed setup at Home with prior ordinary route| Last["Restore last eligible route"]
+    Entry -->|Explicit route or no eligible redirect| Region["Route region"]
+    Last --> Region
+    Playback --> Chrome["Sidebar / persistent audio except Setup and full Player"]
+    Region -->|Pending| Pending["Path-owned RouteSkeleton"]
+    Region -->|Thrown error| Error["Path-owned ErrorBoundary"]
+    Region -->|Matched / not found| Actual["Registered view or fallback"]
+    Actual --> Action{"User action"}
+    Action -->|Local UI| Local["Owned modal, drawer, popover or preference"]
+    Action -->|Navigation| Region
+    Action -->|Explicit playback reference| Player["Player or persistent transport; capability still checked"]
+```
+
 ### Route index
 
-| Route | Mounted element or redirect | Classification | Exact source |
-|---|---|---|---|
-| `/` | `Home` | Production | [src/App.tsx#L962](../src/App.tsx#L962) |
-| `/discover` | `DiscoverScreen` | Production | [src/App.tsx#L963](../src/App.tsx#L963) |
-| `/genres` | `DiscoverScreen` | Production | [src/App.tsx#L964](../src/App.tsx#L964) |
-| `/genres/:genreId` | `GenreBrowseScreen` | Production | [src/App.tsx#L965](../src/App.tsx#L965) |
-| `/genres/:genreId/:subgenreId` | `GenreBrowseScreen` | Production | [src/App.tsx#L966](../src/App.tsx#L966) |
-| `/live` | `LiveTV` | Production | [src/App.tsx#L967](../src/App.tsx#L967) |
-| `/live/whats-on` | `WhatsOn` | Production | [src/App.tsx#L968](../src/App.tsx#L968) |
-| `/guide` | `Navigate → /live` | Redirect | [src/App.tsx#L969](../src/App.tsx#L969) |
-| `/recordings` | `Recordings` | Production | [src/App.tsx#L970](../src/App.tsx#L970) |
-| `/movies` | `Movies` | Production | [src/App.tsx#L971](../src/App.tsx#L971) |
-| `/movies/:id` | `MovieDetail` | Production | [src/App.tsx#L972](../src/App.tsx#L972) |
-| `/series` | `SeriesBrowse` | Production | [src/App.tsx#L973](../src/App.tsx#L973) |
-| `/series/:id` | `SeriesDetail` | Production | [src/App.tsx#L974](../src/App.tsx#L974) |
-| `/series/:id/episode/:epId` | `SeriesDetail` | Production | [src/App.tsx#L975](../src/App.tsx#L975) |
-| `/tv-shows` | `SeriesBrowse` | Production | [src/App.tsx#L976](../src/App.tsx#L976) |
-| `/tv-shows/:id` | `SeriesDetail` | Production | [src/App.tsx#L977](../src/App.tsx#L977) |
-| `/tv-shows/:id/episode/:epId` | `SeriesDetail` | Production | [src/App.tsx#L978](../src/App.tsx#L978) |
-| `/radio` | `RadioScreen` | Production | [src/App.tsx#L979](../src/App.tsx#L979) |
-| `/music` | `MusicScreen` | Production | [src/App.tsx#L980](../src/App.tsx#L980) |
-| `/podcasts` | `PodcastsScreen` | Production | [src/App.tsx#L981](../src/App.tsx#L981) |
-| `/audiobooks` | `AudiobooksScreen` | Production | [src/App.tsx#L982](../src/App.tsx#L982) |
-| `/documentaries` | `DocumentariesScreen` | Production | [src/App.tsx#L983](../src/App.tsx#L983) |
-| `/education` | `EducationScreen` | Production | [src/App.tsx#L984](../src/App.tsx#L984) |
-| `/news` | `NewsScreen` | Production | [src/App.tsx#L985](../src/App.tsx#L985) |
-| `/sports` | `SportsScreen` | Production | [src/App.tsx#L986](../src/App.tsx#L986) |
-| `/books` | `BooksScreen` | Production | [src/App.tsx#L987](../src/App.tsx#L987) |
-| `/culture` | `CultureScreen` | Production | [src/App.tsx#L988](../src/App.tsx#L988) |
-| `/gaming` | `GamingScreen` | Production | [src/App.tsx#L989](../src/App.tsx#L989) |
-| `/nature-science` | `NatureScienceScreen` | Production | [src/App.tsx#L990](../src/App.tsx#L990) |
-| `/language` | `LanguageScreen` | Production | [src/App.tsx#L991](../src/App.tsx#L991) |
-| `/archives` | `ArchivesScreen` | Production | [src/App.tsx#L992](../src/App.tsx#L992) |
-| `/search` | `Search` | Production | [src/App.tsx#L993](../src/App.tsx#L993) |
-| `/library` | `Library` | Production | [src/App.tsx#L994](../src/App.tsx#L994) |
-| `/artwork` | `ArtworkLibraryScreen` | Production | [src/App.tsx#L995](../src/App.tsx#L995) |
-| `/manage/artwork` | `ArtworkLibraryScreen` | Production | [src/App.tsx#L996](../src/App.tsx#L996) |
-| `/sources` | `Sources` | Production | [src/App.tsx#L997](../src/App.tsx#L997) |
-| `/sources/add` | `AddSource` | Production | [src/App.tsx#L998](../src/App.tsx#L998) |
-| `/settings` | `Settings` | Production | [src/App.tsx#L999](../src/App.tsx#L999) |
-| `/settings/:section` | `Settings` | Production | [src/App.tsx#L1000](../src/App.tsx#L1000) |
-| `/watch/:ref` | `Player` | Production | [src/App.tsx#L1001](../src/App.tsx#L1001) |
-| `/setup` | `Setup` | Production | [src/App.tsx#L1002](../src/App.tsx#L1002) |
-| `/help` | `HelpCentre` | Production | [src/App.tsx#L1003](../src/App.tsx#L1003) |
-| `/dev/material-lab` | `MaterialLab` | Development only | [src/App.tsx#L1004](../src/App.tsx#L1004) |
-| `*` | `NotFound` | Fallback | [src/App.tsx#L1005](../src/App.tsx#L1005) |
+| Route | Mounted element / explicit props | Source module | Classification | Route binding |
+|---|---|---|---|---|
+| `/` | `Home` | [src/screens/Home.tsx#L685](../src/screens/Home.tsx#L685) | Production | [src/App.tsx#L962](../src/App.tsx#L962) |
+| `/discover` | `DiscoverScreen` | [src/screens/DiscoverScreen.tsx#L34](../src/screens/DiscoverScreen.tsx#L34) | Production | [src/App.tsx#L963](../src/App.tsx#L963) |
+| `/genres` | `DiscoverScreen` | [src/screens/DiscoverScreen.tsx#L34](../src/screens/DiscoverScreen.tsx#L34) | Production | [src/App.tsx#L964](../src/App.tsx#L964) |
+| `/genres/:genreId` | `GenreBrowseScreen` | [src/screens/GenreBrowseScreen.tsx#L31](../src/screens/GenreBrowseScreen.tsx#L31) | Production | [src/App.tsx#L965](../src/App.tsx#L965) |
+| `/genres/:genreId/:subgenreId` | `GenreBrowseScreen` | [src/screens/GenreBrowseScreen.tsx#L31](../src/screens/GenreBrowseScreen.tsx#L31) | Production | [src/App.tsx#L966](../src/App.tsx#L966) |
+| `/live` | `LiveTV` | [src/screens/LiveTV.tsx#L91](../src/screens/LiveTV.tsx#L91) | Production | [src/App.tsx#L967](../src/App.tsx#L967) |
+| `/live/whats-on` | `WhatsOn` | [src/screens/WhatsOn.tsx#L32](../src/screens/WhatsOn.tsx#L32) | Production | [src/App.tsx#L968](../src/App.tsx#L968) |
+| `/live/now-next` | `WhatsOn nowNext` | [src/screens/WhatsOn.tsx#L32](../src/screens/WhatsOn.tsx#L32) | Production | [src/App.tsx#L969](../src/App.tsx#L969) |
+| `/guide` | `Navigate to="/live" replace` | [src/App.tsx#L970](../src/App.tsx#L970) | Redirect | [src/App.tsx#L970](../src/App.tsx#L970) |
+| `/recordings` | `Recordings` | [src/screens/Recordings.tsx#L85](../src/screens/Recordings.tsx#L85) | Production | [src/App.tsx#L971](../src/App.tsx#L971) |
+| `/movies` | `Movies` | [src/screens/Movies.tsx#L101](../src/screens/Movies.tsx#L101) | Production | [src/App.tsx#L972](../src/App.tsx#L972) |
+| `/movies/:id` | `MovieDetail` | [src/screens/MovieDetail.tsx#L35](../src/screens/MovieDetail.tsx#L35) | Production | [src/App.tsx#L973](../src/App.tsx#L973) |
+| `/series` | `SeriesBrowse` | [src/screens/SeriesBrowse.tsx#L87](../src/screens/SeriesBrowse.tsx#L87) | Production | [src/App.tsx#L974](../src/App.tsx#L974) |
+| `/series/:id` | `SeriesDetail` | [src/screens/SeriesDetail.tsx#L36](../src/screens/SeriesDetail.tsx#L36) | Production | [src/App.tsx#L975](../src/App.tsx#L975) |
+| `/series/:id/episode/:epId` | `SeriesDetail` | [src/screens/SeriesDetail.tsx#L36](../src/screens/SeriesDetail.tsx#L36) | Production | [src/App.tsx#L976](../src/App.tsx#L976) |
+| `/tv-shows` | `SeriesBrowse` | [src/screens/SeriesBrowse.tsx#L87](../src/screens/SeriesBrowse.tsx#L87) | Production | [src/App.tsx#L977](../src/App.tsx#L977) |
+| `/tv-shows/:id` | `SeriesDetail` | [src/screens/SeriesDetail.tsx#L36](../src/screens/SeriesDetail.tsx#L36) | Production | [src/App.tsx#L978](../src/App.tsx#L978) |
+| `/tv-shows/:id/episode/:epId` | `SeriesDetail` | [src/screens/SeriesDetail.tsx#L36](../src/screens/SeriesDetail.tsx#L36) | Production | [src/App.tsx#L979](../src/App.tsx#L979) |
+| `/radio` | `RadioScreen` | [src/screens/RadioScreen.tsx#L12](../src/screens/RadioScreen.tsx#L12) | Production | [src/App.tsx#L980](../src/App.tsx#L980) |
+| `/music` | `MusicScreen` | [src/screens/MusicScreen.tsx#L14](../src/screens/MusicScreen.tsx#L14) | Production | [src/App.tsx#L981](../src/App.tsx#L981) |
+| `/podcasts` | `PodcastsScreen` | [src/screens/PodcastsScreen.tsx#L23](../src/screens/PodcastsScreen.tsx#L23) | Production | [src/App.tsx#L982](../src/App.tsx#L982) |
+| `/audiobooks` | `AudiobooksScreen` | [src/screens/AudiobooksScreen.tsx#L8](../src/screens/AudiobooksScreen.tsx#L8) | Production | [src/App.tsx#L983](../src/App.tsx#L983) |
+| `/documentaries` | `DocumentariesScreen` | [src/screens/DocumentariesScreen.tsx#L38](../src/screens/DocumentariesScreen.tsx#L38) | Production | [src/App.tsx#L984](../src/App.tsx#L984) |
+| `/education` | `EducationScreen` | [src/screens/EducationScreen.tsx#L9](../src/screens/EducationScreen.tsx#L9) | Production | [src/App.tsx#L985](../src/App.tsx#L985) |
+| `/news` | `NewsScreen` | [src/screens/NewsScreen.tsx#L5](../src/screens/NewsScreen.tsx#L5) | Production | [src/App.tsx#L986](../src/App.tsx#L986) |
+| `/sports` | `SportsScreen` | [src/screens/SportsScreen.tsx#L4](../src/screens/SportsScreen.tsx#L4) | Production | [src/App.tsx#L987](../src/App.tsx#L987) |
+| `/books` | `BooksScreen` | [src/screens/BooksScreen.tsx#L33](../src/screens/BooksScreen.tsx#L33) | Production | [src/App.tsx#L988](../src/App.tsx#L988) |
+| `/culture` | `CultureScreen` | [src/screens/CultureScreen.tsx#L4](../src/screens/CultureScreen.tsx#L4) | Production | [src/App.tsx#L989](../src/App.tsx#L989) |
+| `/gaming` | `GamingScreen` | [src/screens/GamingScreen.tsx#L4](../src/screens/GamingScreen.tsx#L4) | Production | [src/App.tsx#L990](../src/App.tsx#L990) |
+| `/nature-science` | `NatureScienceScreen` | [src/screens/NatureScienceScreen.tsx#L4](../src/screens/NatureScienceScreen.tsx#L4) | Production | [src/App.tsx#L991](../src/App.tsx#L991) |
+| `/language` | `LanguageScreen` | [src/screens/LanguageScreen.tsx#L4](../src/screens/LanguageScreen.tsx#L4) | Production | [src/App.tsx#L992](../src/App.tsx#L992) |
+| `/archives` | `ArchivesScreen` | [src/screens/ArchivesScreen.tsx#L4](../src/screens/ArchivesScreen.tsx#L4) | Production | [src/App.tsx#L993](../src/App.tsx#L993) |
+| `/search` | `Search` | [src/screens/Search.tsx#L142](../src/screens/Search.tsx#L142) | Production | [src/App.tsx#L994](../src/App.tsx#L994) |
+| `/library` | `Library` | [src/screens/Library.tsx#L71](../src/screens/Library.tsx#L71) | Production | [src/App.tsx#L995](../src/App.tsx#L995) |
+| `/artwork` | `ArtworkLibraryScreen` | [src/screens/ArtworkLibraryScreen.tsx#L95](../src/screens/ArtworkLibraryScreen.tsx#L95) | Production | [src/App.tsx#L996](../src/App.tsx#L996) |
+| `/manage/artwork` | `ArtworkLibraryScreen` | [src/screens/ArtworkLibraryScreen.tsx#L95](../src/screens/ArtworkLibraryScreen.tsx#L95) | Production | [src/App.tsx#L997](../src/App.tsx#L997) |
+| `/sources` | `Sources` | [src/screens/Sources.tsx#L70](../src/screens/Sources.tsx#L70) | Production | [src/App.tsx#L998](../src/App.tsx#L998) |
+| `/sources/add` | `AddSource` | [src/screens/Sources.tsx#L1159](../src/screens/Sources.tsx#L1159) | Production | [src/App.tsx#L999](../src/App.tsx#L999) |
+| `/settings` | `Settings` | [src/screens/Settings.tsx#L359](../src/screens/Settings.tsx#L359) | Production | [src/App.tsx#L1000](../src/App.tsx#L1000) |
+| `/settings/:section` | `Settings` | [src/screens/Settings.tsx#L359](../src/screens/Settings.tsx#L359) | Production | [src/App.tsx#L1001](../src/App.tsx#L1001) |
+| `/watch/:ref` | `Player` | [src/screens/Player.tsx#L174](../src/screens/Player.tsx#L174) | Production | [src/App.tsx#L1002](../src/App.tsx#L1002) |
+| `/setup` | `Setup` | [src/screens/Setup.tsx#L66](../src/screens/Setup.tsx#L66) | Production | [src/App.tsx#L1003](../src/App.tsx#L1003) |
+| `/help` | `HelpCentre` | [src/screens/HelpCentre.tsx#L75](../src/screens/HelpCentre.tsx#L75) | Production | [src/App.tsx#L1004](../src/App.tsx#L1004) |
+| `/dev/material-lab` | `MaterialLab` | [src/screens/MaterialLab.tsx#L135](../src/screens/MaterialLab.tsx#L135) | Development only | [src/App.tsx#L1005](../src/App.tsx#L1005) |
+| `*` | `NotFound` | [src/App.tsx#L1113](../src/App.tsx#L1113) | Fallback | [src/App.tsx#L1006](../src/App.tsx#L1006) |
 
-44 route declarations: 1 development only, 1 fallback, 41 production, 1 redirect. Conditional modal/state rendering is outside this route count.
+45 route declarations: 1 development only, 1 fallback, 42 production, 1 redirect. Conditional modal/state rendering is outside this route count.
 
 ### Rust command and permission index
 

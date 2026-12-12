@@ -121,6 +121,19 @@ The entry choices remain available to every persona. A journey starts from Easy 
 | Speaker/display configuration | Native capability report and verified effective output | No | Hide unsupported controls or link to an informational explanation. |
 | Restore | Valid backup and compatibility inspection | Only restore path | Cancel without mutation; keep current Kinora data. |
 
+### Current first-run journey readback
+
+This readback supersedes implementation descriptions only where the named build or source supports the change. Keep the earlier proposals above as planning history. The six entries below are alternatives, not sequential wizard steps.
+
+| Person | Entry and state | Conditional dependencies | Intended observable outcome | Recovery and evidence limit |
+|---|---|---|---|---|
+| Casual | On Welcome choose Easy TV or explicitly enter sample mode. | A live source needs a valid playlist; guide and artwork are optional. | Review shows ready, deferred and incomplete items; Home reflects the active profile. | Refused saves remain retryable, and sample content is separate. `c60bb2f`, `6614cce` and original 132 show the live route and summary, not external source availability. |
+| Enthusiast | Choose Advanced to enter the structured Studio with a saved checklist. | Choose relevant sources and Appearance; delegated Settings are available without requiring every module. | Resume the active checkpoint and deliberately review before completing. | Interrupted requests remain reviewable and unsaved fields never persist as completed. `faf3ab76`, `dbec00da` and `9c2bb1bd` document bounded Studio and draft paths. Local Music indexing and native audiobook feed configuration are now implemented; real external-service acceptance is separate. |
+| Returning or migrating | Open Setup from Settings or deliberately choose Restore on Welcome. | The encrypted route needs the user’s own backup and explicit section confirmation. | The intended result is a restored chosen profile, with owned preferences and media preserved; release notes are separate. | Cancel before restore and retry validation errors; Setup ownership of a restore is still tracked by original 129. Original 186 is separate, verified What's New behavior, not migration proof. |
+| Household | Use the existing active profile or choose an optional local/child profile. | The owner has to deliberately configure any parental restrictions; profiles are not mandatory online accounts. | Setup checkpoints and Home shortcuts reflect the active profile. | Rejected storage or PIN changes must not silently overwrite another role. Original 132 is active-profile Home proof; full native account and vault acceptance is separate. |
+| Remote-first | Choose the TV layout and use the high-level Welcome actions or Advanced Devices. | Pairing, permissions and device capability are optional and explicit. | The intended result is an available large-screen focus path without automatic pairing or playback. | In browser checks unsupported device or microphone paths say unavailable. Original 112 and the device scope at `438feb20` are layout and stored choice proof, not a physical remote test. |
+| Constrained access | Start with the same alternatives and adjust appearance or accessibility when needed. | No source network action or optional glass effect is mandatory. | The setup remains navigable with compact focus targets, safe insets, reduced motion/transparency and a recoverable checkpoint. | Unavailable inputs can stay deferred; don't count them as active. Originals 088, 113 and 119 capture actual scoped browser behavior, not universal assistive-device coverage. |
+
 ## Unified Add Media design
 
 Start from “Where is it?” and “What do you want to add?” rather than protocol. Show only source types that can satisfy the selected family. Explain the next operation before the user confirms it.
