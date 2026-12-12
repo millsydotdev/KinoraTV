@@ -49,6 +49,7 @@ import { TraktSettingsModal } from '../components/TraktSettingsModal'
 import { loadBingeSettings, saveBingeSettings } from '../lib/bingeMode'
 import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
 import { Group, Row } from './settings/SettingsPrimitives'
+import { SettingsThemeChoices } from './settings/SettingsThemeChoices'
 import { CastingSettings } from './settings/SettingsCastingSection'
 import { About, LabsSection, NotificationsSection, PrivacySection, ShortcutsSection } from './settings/SettingsSystemSections'
 import type { GlassLayerOptions } from '../vendor/liquid-glass/glass-layer'
@@ -719,6 +720,11 @@ function AppearanceSection({
   const savedAppearanceKey = JSON.stringify(appearanceLookSettings(savedPrefs))
   const dirty = draftKey !== savedAppearanceKey
   const { textSize, reduceMotion, animatedTransitions, reduceTransparency } = savedPrefs
+  const chooseThemeMode = useCallback((themeMode: NonNullable<Prefs['themeMode']>) => {
+    setDraft((previous) => previous.themeMode === themeMode && (themeMode === 'system' || previous.theme === themeMode)
+      ? previous
+      : { ...previous, themeMode, ...(themeMode === 'system' ? {} : { theme: themeMode }) })
+  }, [])
   const [materialSurface, setMaterialSurface] = useState<MaterialSurface>('sidebar')
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
   const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -1163,132 +1169,7 @@ function AppearanceSection({
       {/* Theme */}
       <div className="settings-section-card material-surface" data-material-surface="settings" id="set-curated-visual-presets">
         <h3 className="settings-card-title">Theme</h3>
-        <div className="settings-theme-cards-grid" role="radiogroup" aria-label="Theme mode" data-tour="appearance-theme">
-          <button
-            type="button"
-            className={`settings-theme-option-card ${currentThemeMode === 'dark' ? 'is-active' : ''}`}
-            onClick={() => {
-              setPref('themeMode', 'dark')
-              setPref('theme', 'dark')
-            }}
-            aria-checked={currentThemeMode === 'dark'}
-            role="radio"
-          >
-            {currentThemeMode === 'dark' && (
-              <span className="settings-theme-badge"><Icon name="check" size={11} /></span>
-            )}
-            <Icon name="moon" size={24} />
-            <span className="settings-theme-name">Dark</span>
-            <span className="settings-theme-sub">Kinora Deep Black</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-theme-option-card ${currentThemeMode === 'midnight' ? 'is-active' : ''}`}
-            onClick={() => {
-              setPref('themeMode', 'midnight')
-              setPref('theme', 'midnight')
-            }}
-            aria-checked={currentThemeMode === 'midnight'}
-            role="radio"
-          >
-            {currentThemeMode === 'midnight' && (
-              <span className="settings-theme-badge"><Icon name="check" size={11} /></span>
-            )}
-            <Icon name="star" size={24} />
-            <span className="settings-theme-name">Midnight</span>
-            <span className="settings-theme-sub">Deep Nocturnal Navy</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-theme-option-card ${currentThemeMode === 'dim' ? 'is-active' : ''}`}
-            onClick={() => {
-              setPref('themeMode', 'dim')
-              setPref('theme', 'dim')
-            }}
-            aria-checked={currentThemeMode === 'dim'}
-            role="radio"
-          >
-            {currentThemeMode === 'dim' && (
-              <span className="settings-theme-badge"><Icon name="check" size={11} /></span>
-            )}
-            <Icon name="desktop" size={24} />
-            <span className="settings-theme-name">Dim</span>
-            <span className="settings-theme-sub">Warm Muted Graphite</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-theme-option-card ${currentThemeMode === 'slate' ? 'is-active' : ''}`}
-            onClick={() => {
-              setPref('themeMode', 'slate')
-              setPref('theme', 'slate')
-            }}
-            aria-checked={currentThemeMode === 'slate'}
-            role="radio"
-          >
-            {currentThemeMode === 'slate' && (
-              <span className="settings-theme-badge"><Icon name="check" size={11} /></span>
-            )}
-            <Icon name="film" size={24} />
-            <span className="settings-theme-name">Slate</span>
-            <span className="settings-theme-sub">Mineral Cold Grey</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-theme-option-card ${currentThemeMode === 'oled' ? 'is-active' : ''}`}
-            onClick={() => {
-              setPref('themeMode', 'oled')
-              setPref('theme', 'oled')
-            }}
-            aria-checked={currentThemeMode === 'oled'}
-            role="radio"
-          >
-            {currentThemeMode === 'oled' && (
-              <span className="settings-theme-badge"><Icon name="check" size={11} /></span>
-            )}
-            <Icon name="sparkles" size={24} />
-            <span className="settings-theme-name">OLED</span>
-            <span className="settings-theme-sub">Absolute Pure Black</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-theme-option-card ${currentThemeMode === 'light' ? 'is-active' : ''}`}
-            onClick={() => {
-              setPref('themeMode', 'light')
-              setPref('theme', 'light')
-            }}
-            aria-checked={currentThemeMode === 'light'}
-            role="radio"
-          >
-            {currentThemeMode === 'light' && (
-              <span className="settings-theme-badge"><Icon name="check" size={11} /></span>
-            )}
-            <Icon name="sun" size={24} />
-            <span className="settings-theme-name">Light</span>
-            <span className="settings-theme-sub">Daylight High Contrast</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-theme-option-card ${currentThemeMode === 'system' ? 'is-active' : ''}`}
-            onClick={() => {
-              setPref('themeMode', 'system')
-            }}
-            aria-checked={currentThemeMode === 'system'}
-            role="radio"
-          >
-            {currentThemeMode === 'system' && (
-              <span className="settings-theme-badge"><Icon name="desktop" size={11} /></span>
-            )}
-            <Icon name="desktop" size={24} />
-            <span className="settings-theme-name">System</span>
-            <span className="settings-theme-sub">Follow your OS setting</span>
-          </button>
-        </div>
+        <SettingsThemeChoices selected={currentThemeMode} onChoose={chooseThemeMode} />
       </div>
 
       {/* Accent Colour */}
