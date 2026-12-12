@@ -1069,6 +1069,8 @@ describe('a new user', () => {
     await mount('/setup')
 
     expect(text()).toContain('Setup needs attention')
+    expect(document.querySelector('.setup-recovery .setup-actions button')?.textContent).toBe('Continue this session')
+    expect(document.querySelector('#setup-reset-scope')?.textContent).toContain('does not delete media')
     await click('Continue this session')
 
     expect(text()).not.toContain('Setup needs attention')

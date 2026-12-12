@@ -218,13 +218,16 @@ export function Setup() {
         : issue === 'storage_unavailable'
           ? 'Kinora cannot access setup storage right now. Your existing media and profile data have not been reset.'
           : 'Kinora could not confirm that setup progress was saved. Your changes are still available in this session.'
+    const canRetry = issue === 'persistence_failed'
+    const canReset = issue === 'corrupt_record' || issue === 'unsupported_version' || canRetry
     return <div className="setup setup--flow"><header className="setup-head"><Logo /></header><div className="setup-body" ref={setupBodyRef}><section className="setup-card setup-recovery" role="alert" aria-labelledby="setup-recovery-title">
       <h1 id="setup-recovery-title">Setup needs attention</h1><p>{message}</p>
       <div className="setup-actions">
-        {issue === 'persistence_failed' && <button type="button" className="btn btn-primary" onClick={store.retrySetupPersistence}>Retry saving progress</button>}
-        {(issue === 'corrupt_record' || issue === 'unsupported_version' || issue === 'persistence_failed') && <button type="button" className="btn btn-secondary" onClick={store.resetSetup}>Reset setup progress</button>}
-        <button type="button" className="btn btn-ghost" onClick={() => { store.continueSetupRecovery(); navigate('/', { replace: true }) }}>Continue this session</button>
+        {canRetry && <button type="button" className="btn btn-primary" onClick={store.retrySetupPersistence}>Retry saving progress</button>}
+        <button type="button" className={`btn ${canRetry ? 'btn-secondary' : 'btn-primary'}`} onClick={() => { store.continueSetupRecovery(); navigate('/', { replace: true }) }}>Continue this session</button>
+        {canReset && <button type="button" className="btn btn-ghost" aria-describedby="setup-reset-scope" onClick={store.resetSetup}>Reset setup progress</button>}
       </div>
+      {canReset && <p id="setup-reset-scope" className="muted">Reset clears this profile’s setup checklist. It does not delete media, sources, or appearance settings.</p>}
     </section></div></div>
   }
 
