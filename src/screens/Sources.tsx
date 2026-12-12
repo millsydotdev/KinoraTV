@@ -301,7 +301,7 @@ export function Sources() {
             <div className="sources-refresh-bar" role="region" aria-label="Sources refresh controls">
               <div className="sources-refresh-status">
                 <span className="faint">
-                  Last updated: {store.lastRefreshedAt ? relative(store.lastRefreshedAt, now) : 'Never'}
+                  Last refresh attempt: {store.lastRefreshedAt ? relative(store.lastRefreshedAt, now) : 'Never'}
                 </span>
                 <span className="faint">·</span>
                 <span className="faint">
@@ -878,14 +878,16 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
     return [`${c?.id ?? m.channel}:${m.xmltvId}`, { m, c }] as const
   })).values()]
   const togglePlaylist = (id: string, on: boolean) => store.setGuidePlaylists(g.id, on ? [...g.playlists, id] : g.playlists.filter((p) => p !== id))
-  const { startTask, completeTask, failTask } = useBackgroundTasks()
+  const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
   const handleRefreshGuide = async () => {
     const taskId = startTask(`Updating ${g.name}`, 'Fetching XMLTV guide…')
     try {
-      await store.refreshGuide(g)
-      completeTask(taskId)
-    } catch (err) {
-      failTask(taskId, err instanceof Error ? err.message : 'Guide update failed.')
+      const result = await store.refreshGuide(g)
+      if (result.kind === 'applied') completeTask(taskId)
+      else if (result.kind === 'failed') failTask(taskId, result.error)
+      else cancelTask(taskId)
+    } catch {
+      failTask(taskId, 'Guide update failed.')
     }
   }
   return (

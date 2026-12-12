@@ -98,24 +98,47 @@ export function toSavedGuide(g: GuideSource): SavedGuide {
 
 type Update = (fn: (list: GuideSource[]) => GuideSource[]) => void
 
+export type GuideImportOutcome =
+  | { kind: 'applied' }
+  | { kind: 'failed'; error: string }
+  | { kind: 'ignored' }
+  | { kind: 'superseded' }
+
 /**
- * Fetches or reads a guide and applies the result, unless a newer operation on the same guide started
- * meanwhile or it was removed. A failure keeps the programmes Rust already holds.
+ * A failed import retains the last good summary. The caller's synchronous ownership
+ * guard distinguishes a genuine result from an operation replaced or removed in flight.
  */
-export async function runGuideImport(update: Update, id: string, op: number, load: () => Promise<GuideSummary | null>, now: () => number = Date.now): Promise<void> {
+export async function runGuideImport(
+  update: Update,
+  id: string,
+  op: number,
+  load: () => Promise<GuideSummary | null>,
+  now: () => number = Date.now,
+  isCurrent: () => boolean = () => true,
+): Promise<GuideImportOutcome> {
+  if (!isCurrent()) return { kind: 'superseded' }
   update((l) => l.map((g) => (g.id === id ? { ...g, status: 'importing', op } : g)))
-  let summary: GuideSummary | null
+
+  let result: { summary: GuideSummary } | { error: string }
   try {
-    summary = await load()
-  } catch (e) {
-    const error = guideMessage(e)
-    update((l) => l.map((g) => (g.id === id && g.op === op ? { ...g, status: 'failed', error } : g)))
-    return
+    const summary = await load()
+    result = summary ? { summary } : { error: DESKTOP_ONLY }
+  } catch (cause) {
+    result = { error: guideMessage(cause) }
   }
+  if (!isCurrent()) return { kind: 'superseded' }
+
+  if ('error' in result) {
+    const { error } = result
+    update((l) => l.map((g) => (g.id === id && g.op === op ? { ...g, status: 'failed', error } : g)))
+    return { kind: 'failed', error }
+  }
+  const { summary } = result
   const t = now()
-  update((l) => l.map((g) => (g.id !== id || g.op !== op ? g : summary
+  update((l) => l.map((g) => (g.id === id && g.op === op
     ? { ...g, status: 'ready', summary, error: null, lastSuccess: t }
-    : { ...g, status: 'failed', error: DESKTOP_ONLY })))
+    : g)))
+  return { kind: 'applied' }
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`

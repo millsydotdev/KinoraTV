@@ -107,6 +107,25 @@ describe('refreshing a guide', () => {
     expect(h.get()).toEqual([])
   })
 
+  it('distinguishes authoritative failures, valid zero listings, and superseded work', async () => {
+    const h = harness([guide('gd-a', [], { lastSuccess: 10, summary: summary({ programmes: 3 }) })])
+    const failed = await runGuideImport(h.update, 'gd-a', 1, async () => {
+      throw new IngestError('network', 'Fixture guide unavailable.')
+    })
+    expect(failed).toEqual({ kind: 'failed', error: 'Fixture guide unavailable.' })
+    expect(h.get()[0]).toMatchObject({ lastSuccess: 10, summary: { programmes: 3 }, status: 'failed' })
+
+    let current = true
+    let release!: (value: GuideSummary) => void
+    const older = runGuideImport(h.update, 'gd-a', 2, () => new Promise((resolve) => { release = resolve }), () => 20, () => current)
+    current = false
+    const newer = await runGuideImport(h.update, 'gd-a', 3, async () => summary({ programmes: 0 }), () => 30)
+    release(summary({ programmes: 12 }))
+    expect(newer).toEqual({ kind: 'applied' })
+    expect(await older).toEqual({ kind: 'superseded' })
+    expect(h.get()[0]).toMatchObject({ lastSuccess: 30, summary: { programmes: 0 }, status: 'ready' })
+  })
+
   it('outside the desktop app says so', async () => {
     const h = harness([guide('gd-a', [])])
     await runGuideImport(h.update, 'gd-a', 1, async () => null)

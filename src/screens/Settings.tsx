@@ -1884,7 +1884,7 @@ function Section({ id }: { id: string }) {
               <option value="manual">Manual only</option>
             </select>
           </Row>
-          <Row title="Last refresh" hint="When sources and guide data were last refreshed.">
+          <Row title="Last refresh attempt" hint="When Kinora last tried to refresh sources and guide data.">
             <span className="muted">{store.lastRefreshedAt ? new Date(store.lastRefreshedAt).toLocaleString() : 'Never'}</span>
           </Row>
           <Row title="Stream health & failures" hint="Kinora marks channels that fail playback with an offline status badge and provides retry buttons. Streams are never probed in the background.">

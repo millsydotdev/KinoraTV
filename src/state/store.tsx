@@ -19,7 +19,7 @@ import {
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { scheduledSourceBindings } from './scheduledSources'
 import { createGuideRequestTracker } from './guideRequests'
-import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideMatch, type GuideSource, type Mapping } from './guides'
+import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideImportOutcome, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
@@ -697,6 +697,23 @@ function useStoreValue(
   }, [restored])
   // XMLTV guides (definitions and hand-picked matches); their programmes are held by Rust.
   const [guides, setGuides] = useState<GuideSource[]>(initialGuides)
+  const guideImportOwners = useRef(new Map<string, { op: number; running: boolean }>(initialGuides.map((g) => [g.id, { op: 0, running: false }])))
+  const runOwnedGuideImport = useCallback(async (
+    id: string,
+    load: () => Promise<GuideSummary | null>,
+    onlyUntouched = false,
+  ): Promise<GuideImportOutcome> => {
+    const previous = guideImportOwners.current.get(id)
+    if (!previous || previous.running || (onlyUntouched && previous.op !== 0)) return { kind: 'ignored' }
+    const owner = { op: ++lastOp.current, running: true }
+    guideImportOwners.current.set(id, owner)
+    const isCurrent = () => guideImportOwners.current.get(id) === owner
+    try {
+      return await runGuideImport(setGuides, id, owner.op, load, Date.now, isCurrent)
+    } finally {
+      if (isCurrent()) guideImportOwners.current.set(id, { op: owner.op, running: false })
+    }
+  }, [])
   const [mappings, setMappings] = useState<Mapping[]>(initialMappings)
   const [xtreamSources, setXtreamSources] = useState<XtreamSource[]>(initialXtreamSources)
   const [xtreamCatalogue, setXtreamCatalogue] = useState<XtreamCatalogueState>(() => ({
@@ -760,6 +777,9 @@ function useStoreValue(
           })),
         }))
         setPlaylists((current) => (current.length > 0 ? current : list))
+        for (const { id } of restoredGuides) {
+          if (!guideImportOwners.current.has(id)) guideImportOwners.current.set(id, { op: 0, running: false })
+        }
         setGuides((current) => (current.length > 0 ? current : restoredGuides))
         setMappings((current) => (current.length > 0 ? current : loaded.mappings))
         setXtreamSources((current) => current.length > 0 ? current : restoredXtream)
@@ -793,7 +813,7 @@ function useStoreValue(
             if (!live) return
             await Promise.all(
               staleGuides.slice(i, i + 2).map((g) =>
-                runGuideImport(setGuides, g.id, ++lastOp.current, () => fetchGuide(g.id, g.url!)),
+                runOwnedGuideImport(g.id, () => fetchGuide(g.id, g.url!), true),
               ),
             )
           }
@@ -864,7 +884,7 @@ function useStoreValue(
         if (live) setRestored(true)
       })
     return () => { live = false }
-  }, [preserveLegacyConfiguration])
+  }, [preserveLegacyConfiguration, runOwnedGuideImport])
 
   // Save whenever what is saved changes (status changes alone do not). Never while read-only.
   useEffect(() => {
@@ -910,6 +930,7 @@ function useStoreValue(
         if (sourceRemoval.kind === 'playlist') {
           applyPlaylistRemoval.current(id, sourceRemoval.actorId)
         } else {
+          guideImportOwners.current.delete(id)
           setGuides((current) => current.filter((guide) => guide.id !== id))
           setMappings((current) => current.filter((mapping) => mapping.guide !== id))
           // Only forget programmes once the owning definition is durably gone.
@@ -1659,23 +1680,25 @@ function useStoreValue(
   }, [])
 
   const guideActions = useMemo(() => {
-    const run = (id: string, load: () => Promise<GuideSummary | null>) => runGuideImport(setGuides, id, ++lastOp.current, load)
     return {
       /** `id` is the one the guide was read under in Add Source, so Rust already holds its programmes. */
-      addGuide: (id: string, input: { name: string; origin: GuideSource['origin']; url: string | null; label: string; playlists: string[] }, summary: GuideSummary) =>
-        setGuides((l) => [...l, createGuide(id, input, summary, Date.now())]),
+      addGuide: (id: string, input: { name: string; origin: GuideSource['origin']; url: string | null; label: string; playlists: string[] }, summary: GuideSummary) => {
+        guideImportOwners.current.set(id, { op: 0, running: false })
+        setGuides((l) => [...l, createGuide(id, input, summary, Date.now())])
+      },
       /** Ignored while the guide is already updating, so refreshes never pile up. */
-      refreshGuide: (g: GuideSource) => {
+      refreshGuide: (g: GuideSource): Promise<GuideImportOutcome> => {
         const url = g.url
-        return g.status === 'importing' || !url ? Promise.resolve() : run(g.id, () => fetchGuide(g.id, url))
+        return !url ? Promise.resolve({ kind: 'ignored' }) : runOwnedGuideImport(g.id, () => fetchGuide(g.id, url))
       },
-      reimportGuide: (id: string, file: File) => {
+      reimportGuide: (id: string, file: File) => runOwnedGuideImport(id, () => {
         setGuides((l) => l.map((g) => (g.id === id ? { ...g, label: fileLabel(file.name) } : g)))
-        return run(id, () => readGuideFile(id, file))
-      },
+        return readGuideFile(id, file)
+      }),
       removeGuide: (id: string): Promise<SourceRemovalResult> => {
         if (!guides.some((guide) => guide.id === id) || pendingSourceRemoval.current) return Promise.resolve('failed')
         if (!inNativeShell()) {
+          guideImportOwners.current.delete(id)
           setGuides((current) => current.filter((guide) => guide.id !== id))
           setMappings((current) => current.filter((mapping) => mapping.guide !== id))
           return Promise.resolve('session')
@@ -1697,7 +1720,7 @@ function useStoreValue(
         setMappings((l) => l.filter((m) => !members.includes(m.channel)))
       },
     }
-  }, [findChannel, guides, queueSourceRemoval])
+  }, [findChannel, guides, queueSourceRemoval, runOwnedGuideImport])
 
   // Scheduled source & guide refresh with backoff (Finding 18).
   const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(() => {
@@ -1713,17 +1736,20 @@ function useStoreValue(
   const [backoffAttempt, setBackoffAttempt] = useState(0)
   const refreshTimerRef = useRef<number>(0)
   const isRefreshingRef = useRef(false)
-  const cancelRefreshRef = useRef(false)
+  const refreshGeneration = useRef(0)
 
   const cancelRefreshAll = useCallback(() => {
     if (refreshTimerRef.current) {
       window.clearTimeout(refreshTimerRef.current)
       refreshTimerRef.current = 0
     }
-    cancelRefreshRef.current = true
-    lastOp.current++
-    setPlaylists((l) => l.map((s) => s.status === 'importing' ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: lastOp.current, error: 'Refresh cancelled' } : s))
-    setGuides((l) => l.map((g) => g.status === 'importing' ? { ...g, status: g.lastSuccess ? 'ready' : 'failed', op: lastOp.current, error: 'Refresh cancelled' } : g))
+    refreshGeneration.current++
+    const cancelledOp = ++lastOp.current
+    for (const [id, owner] of guideImportOwners.current) {
+      if (owner.running) guideImportOwners.current.set(id, { op: cancelledOp, running: false })
+    }
+    setPlaylists((l) => l.map((s) => s.status === 'importing' ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: cancelledOp, error: 'Refresh cancelled' } : s))
+    setGuides((l) => l.map((g) => g.status === 'importing' ? { ...g, status: g.lastSuccess ? 'ready' : 'failed', op: cancelledOp, error: 'Refresh cancelled' } : g))
     setIsRefreshingAll(false)
     isRefreshingRef.current = false
   }, [])
@@ -1731,13 +1757,14 @@ function useStoreValue(
   const refreshAllSources = useCallback(async () => {
     if (isRefreshingRef.current) return
     isRefreshingRef.current = true
-    cancelRefreshRef.current = false
+    const generation = ++refreshGeneration.current
+    const isCurrent = () => refreshGeneration.current === generation
     setIsRefreshingAll(true)
 
     let anyErrors = false
     try {
       for (const p of playlists) {
-        if (cancelRefreshRef.current) break
+        if (!isCurrent()) break
         if (p.origin === 'url' && p.url) {
           try {
             const result = await playlistActions.refreshPlaylist(p)
@@ -1749,10 +1776,11 @@ function useStoreValue(
       }
 
       for (const g of guides) {
-        if (cancelRefreshRef.current) break
+        if (!isCurrent()) break
         if (g.origin === 'url' && g.url) {
           try {
-            await guideActions.refreshGuide(g)
+            const result = await guideActions.refreshGuide(g)
+            if (result.kind === 'failed') anyErrors = true
           } catch {
             anyErrors = true
           }
@@ -1760,7 +1788,7 @@ function useStoreValue(
       }
 
       for (const x of xtreamSources) {
-        if (cancelRefreshRef.current) break
+        if (!isCurrent()) break
         if (x.connected) {
           try {
             await xtreamActions.refreshXtreamSource(x.id)
@@ -1770,7 +1798,7 @@ function useStoreValue(
         }
       }
 
-      if (!cancelRefreshRef.current) {
+      if (isCurrent()) {
         const now = Date.now()
         setLastRefreshedAt(now)
         try {
@@ -1784,8 +1812,10 @@ function useStoreValue(
         }
       }
     } finally {
-      isRefreshingRef.current = false
-      setIsRefreshingAll(false)
+      if (isCurrent()) {
+        isRefreshingRef.current = false
+        setIsRefreshingAll(false)
+      }
     }
   }, [playlists, guides, xtreamSources, playlistActions, guideActions, xtreamActions])
 

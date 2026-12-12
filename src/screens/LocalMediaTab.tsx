@@ -191,15 +191,16 @@ export function LocalMediaTab() {
         completeTask(taskId)
         toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
       } else {
-        updateTask(taskId, { progress: 100, stage: 'Scan complete' })
-        completeTask(taskId)
-        toast(`Scan completed for "${lib.name}".`)
+        failTask(taskId, 'Kinora received no scan result. Previously indexed files were kept.')
+        toast(`Could not scan "${lib.name}". Try Scan Now again.`)
+        return
       }
-      await refreshStorage()
     } catch (err) {
       failTask(taskId, err instanceof Error ? err.message : 'Scan failed')
       toast(`Could not scan "${lib.name}".`)
+      return
     }
+    await refreshStorage()
   }
 
   const handleRemove = (lib: LocalLibrary) => {
