@@ -20,6 +20,12 @@ The Broadcast Hub channel-number badge remains a precision sub-surface with a 94
 
 Interaction state remains component-owned. The shared material rule composes state color through `--material-state-fill`; components can set `--material-border-width: 0` or `--material-shadow: none` where framing is not wanted. Focus outlines stay outside that material paint layer. These CSS precedence changes need per-surface composited browser verification.
 
+## Current role and token contract
+
+On revision `039d0b47`, the 35 typed surface IDs in `MATERIAL_SURFACES` match the 35 exact entries in the [role register](MATERIAL-ROLE-REGISTER.json). All 35 have the shared CSS selector and effective filter alias. The Settings editor offers a 31-role subset; it exposes resolver results rather than defining a separate resolver. This is the source contract, not a count of mounted surfaces or permission to extend the editor.
+
+A dense role's guidance avoids blur on repeated items. A bounded parent panel can still have sampling within the effective tier; the role name alone does not disable the backdrop. Component-specific tint and overlay/precision constraints stay contextual and do not recalculate the platform cap. The independent mounted adoption, native measurements and Workgroup approvals remain separately tracked.
+
 ## Verification scope
 
 Resolver tests cover preset/tier constraints, per-surface values, legibility limits and effective tokens. Production Chromium computed styles are recorded in the Stage 02B evidence. Native WebKitGTK, WebView2, macOS WebKit, Android WebView and television hardware are not claimed as verified in that report.
