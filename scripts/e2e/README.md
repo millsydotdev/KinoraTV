@@ -44,3 +44,13 @@ KINORA_E2E_ORIGIN=http://127.0.0.1:4173 node scripts/e2e/audio-rotation.browser.
 ```
 
 The audio check plays locally authored podcast audio. It changes the browser viewport during playback and exercises queue, sleep timer and Guest profile behavior. This is not a physical rotation or a native media-session test.
+
+## Guided tour overlay ownership
+
+With the exact built app preview bound to loopback, run:
+
+```sh
+KINORA_E2E_ORIGIN=http://127.0.0.1:4173 node scripts/e2e/tour-overlay-escape.browser.mjs
+```
+
+The runner opens the real Appearance tour and Live Interface Preview. It checks that the first Escape closes the preview and restores its opener without changing the saved tour step, and that a second Escape pauses the tour.

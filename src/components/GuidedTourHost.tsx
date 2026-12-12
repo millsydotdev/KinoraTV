@@ -283,7 +283,11 @@ export function GuidedTourHost() {
   useEffect(() => {
     if (!tourId) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); pause() }
+      // The active overlay gets first refusal, just as it does for mapped
+      // remote Back. Otherwise capture cancels the native dialog dismissal.
+      if (event.key !== 'Escape' || event.defaultPrevented || getTopOverlay()) return
+      event.preventDefault()
+      pause()
     }
     const onDirectional = (event: Event) => {
       if (event.defaultPrevented || !calloutRef.current || getTopOverlay()) return
