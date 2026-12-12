@@ -95,6 +95,7 @@ export interface Prefs {
   density: 'compact' | 'comfortable' | 'spacious'
   textSize: 'standard' | 'large'
   reduceMotion: boolean
+  contextualGuidance?: boolean
   reduceTransparency: boolean
   movieLayout: 'poster' | 'landscape'
   hideWatched: boolean
@@ -176,7 +177,7 @@ type RemovedPrefs = {
 const DAY = 86_400_000
 
 export const defaultPrefs: Prefs = {
-  theme: 'slate', accent: 'teal', customAccent: '#0b7d74', density: 'comfortable', textSize: 'standard', reduceMotion: false, reduceTransparency: false, movieLayout: 'poster', hideWatched: false, keepHistory: true,
+  theme: 'slate', accent: 'teal', customAccent: '#0b7d74', density: 'comfortable', textSize: 'standard', reduceMotion: false, contextualGuidance: true, reduceTransparency: false, movieLayout: 'poster', hideWatched: false, keepHistory: true,
   autoplayNext: true, resume: 'resume', quality: 'auto',
   audioLanguage: 'English',
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
@@ -287,6 +288,7 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     accent: pick('accent', [...(Object.keys(ACCENTS) as AccentName[]), 'custom']),
     customAccent: safeHex(p.customAccent) ?? defaultPrefs.customAccent,
     density: pick('density', ['compact', 'comfortable', 'spacious']),
+    contextualGuidance: p.contextualGuidance !== false,
     reduceTransparency: p.reduceTransparency === true,
     sidebarCollapsed: Boolean(p.sidebarCollapsed),
     homeHubCollapsed: Boolean(p.homeHubCollapsed),

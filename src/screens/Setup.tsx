@@ -291,7 +291,7 @@ export function Setup() {
                     <legend>What do you want to use Kinora for?</legend>
                     <InterestOptions />
                   </fieldset>
-                  <p className="setup-welcome-note">Optional paths. You can choose one, several, or none and change this later.<br />No Kinora account is required.</p>
+                  <p className="setup-welcome-note">Choose any interests, or none. They customise your setup, not your sources.<br />No Kinora account is required.</p>
                 </Fragment>
               ) : (
                 <Fragment key="actions">
@@ -530,7 +530,7 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
               <Icon name="sparkles" size={24} /><span><strong>Easy Setup</strong><small>Get started quickly with recommended settings.</small></span><span className="setup-studio-choice" aria-hidden="true" />
             </button>
             <button type="button" aria-pressed={store.setupPath !== 'easy'} onClick={() => store.setSetupPath('advanced')}>
-              <Icon name="adjustments" size={24} /><span><strong>Advanced Setup</strong><small>Configure every detail, including appearance, playback, sources and more.</small></span><span className="setup-studio-choice" aria-hidden="true" />
+              <Icon name="adjustments" size={24} /><span><strong>Advanced Setup</strong><small>Review the appearance, playback, sources and devices supported by this build.</small></span><span className="setup-studio-choice" aria-hidden="true" />
             </button>
             <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={24} /><span><strong>Restore a backup</strong><small>Inspect and restore a password-protected Kinora backup.</small></span><Icon name="right" size={18} /></Link>
             <button type="button" onClick={onExploreSample}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
@@ -539,7 +539,7 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
           <div className="setup-studio-lower">
             <fieldset className="setup-studio-interests">
               <legend>Optional activities</legend>
-              <p>Add the media experiences you are interested in. You can change this at any time.</p>
+              <p>Pick what you want to use. This changes the suggested steps, not your library or accounts.</p>
               <InterestOptions variant="rows" />
             </fieldset>
             <section className="setup-studio-next" aria-label="What happens next">
@@ -578,7 +578,7 @@ function SetupPlan({ steps, unresolvedRequirements, interruptedOperations }: { s
           <small>{hasInterruptedOnboardingStep(step.id, interruptedOperations) ? 'Review needed' : step.completed ? 'Complete' : unresolvedRequirements.includes(step.id) ? 'Optional' : 'In this path'}</small>
         </li>)}
       </ul> : <p className="setup-preview-plan-empty">Choose one or more media areas to preview their setup steps.</p>}
-      <p className="setup-preview-plan-note">Checklist progress does not verify service connectivity or playback.</p>
+      <p className="setup-preview-plan-note">The checklist tracks setup. Connecting or signing in can make a catalogue available; neither confirms that an item will play.</p>
     </section>
   )
 }
@@ -689,10 +689,10 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
     <section className="setup-card setup-wide" aria-labelledby="setup-title">
       <h1 id="setup-title" className="title-l">Add your channel source</h1>
       <p className="muted">
-        Kinora ships with no built-in TV providers or playlists. Paste any M3U/M3U8 playlist address, or load a
-        GitHub repository, Markdown index, or JSON manifest of your choice. Only add sources you are allowed to use.
+        A TV provider supplies your channels. Enter the M3U or M3U8 playlist address it gives you, or browse an index to find a playlist.
+        An index lists sources; it does not supply channels by itself. Only add sources you are allowed to use.
       </p>
-      <p className="muted">Unsubmitted addresses stay in memory while Kinora is open. Add a source to save it securely.</p>
+      <p className="muted">Addresses you have not submitted stay in this session. A saved playlist tells Kinora where to find channels; open a channel in Live TV to check that it plays.</p>
 
       {!inNativeShell() ? (
         <StateBlock icon="warning" title="This needs the desktop app">
@@ -918,10 +918,10 @@ function GuideStep({
     <section className="setup-card setup-wide" aria-labelledby="setup-title">
       <h1 id="setup-title" className="title-l">Electronic Programme Guide (EPG)</h1>
       <p className="muted">
-        An XMLTV guide supplies broadcast schedules, programme titles, and start/stop times for your Live TV channels.
-        Paste any `.xml` or `.xml.gz` guide address you have; Kinora retrieves it directly without intermediate tracking.
+        An XMLTV guide lists programmes and times. It does not add channels or play video.
+        Add your guide's .xml or .xml.gz address separately from your channel playlist.
       </p>
-      <p className="muted">Unsubmitted addresses stay in memory while Kinora is open. Add a guide to save it securely.</p>
+      <p className="muted">Addresses you have not submitted stay in this session. A saved guide can be matched to channels; it does not verify their streams.</p>
 
       {existingGuides.length > 0 && (
         <div className="setup-card-box">

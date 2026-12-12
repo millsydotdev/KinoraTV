@@ -26,7 +26,7 @@ const televisionSteps: OnboardingWorkflowStep[] = [
 const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
   films: {
     id: 'films', title: 'Films and series',
-    description: 'Connect a local folder to complete this step automatically, or configure a media server in Sources and use Back to confirm it.',
+    description: 'A local folder is a source on this device. A media server supplies its own catalogue and may ask you to sign into that server. Neither adding a folder nor signing in checks which formats will play here. Return to this step after opening your chosen source.',
     destinations: [{ label: 'Connect a local media folder', to: '/library?tab=local&onboarding=films' }, { label: 'Connect a media server', to: '/sources' }],
   },
   music: { id: 'music', title: 'Music', description: 'Save a catalogue or archive to My Sources, then return to confirm. Saving adds a profile-scoped reference; it does not confirm that the source is connected or playable.', destinations: [{ label: 'Choose a music catalogue or archive', to: '/music?onboarding=music' }] },

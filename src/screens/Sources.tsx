@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
 import { Dialog } from '../components/Dialog'
+import { ContextualTip } from '../components/ContextualTip'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
@@ -288,9 +289,12 @@ export function Sources() {
         ) : tab === 'discovery' ? (
           <Discovery />
         ) : store.sources.length + store.playlists.length + store.guides.length + store.xtreamSources.length === 0 ? (
+          <>
           <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary" data-tour="source-add"><Icon name="plus" size={18} />Add Source</Link>}>
             Add an M3U playlist you are allowed to use, such as your own tuner's channel lineup, or an XMLTV guide feed.
           </StateBlock>
+            <ContextualTip>Start with channels if you want to watch Live TV. A programme guide supplies schedule information, not channels.</ContextualTip>
+          </>
         ) : (
           <>
             {store.playlists.length > 0 && (
@@ -605,9 +609,12 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
       </div>
 
       {s.status === 'failed' && s.error && !cancelled && (
-        <p className="playlist-detail-error field-error" role="alert">
-          {s.error}{s.lastSuccess ? ' The channels from the last successful import are still shown.' : ''}
-        </p>
+        <>
+          <p className="playlist-detail-error field-error" role="alert">
+            {s.error}{s.lastSuccess ? ' The channels from the last successful import are still shown.' : ''}
+          </p>
+          <ContextualTip>Check whether this playlist still opens at its original location before refreshing it again.</ContextualTip>
+        </>
       )}
 
       <section className="playlist-detail-section">

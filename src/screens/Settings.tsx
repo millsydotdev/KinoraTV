@@ -137,7 +137,7 @@ const sectionGroups = [
   { label: 'System', ids: ['data', 'labs', 'about'] },
 ] as const
 
-type BoolPref = { [K in keyof Prefs]: Prefs[K] extends boolean ? K : never }[keyof Prefs]
+type BoolPref = { [K in keyof Prefs]-?: Prefs[K] extends boolean ? K : never }[keyof Prefs]
 
 type MaterialSetter = <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
 

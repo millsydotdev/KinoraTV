@@ -73,13 +73,13 @@ function GuideRow({ article, setupDone, profileId, setupInterests, onLeaveViaGui
 }
 
 export function HelpCentre() {
-  const { activeProfile, setupDone, setupInterests } = useStore()
+  const { activeProfile, setupDone, setupInterests, prefs, setPref } = useStore()
   const { key } = useLocation()
   const entryKey = `${activeProfile.id}:${key}`
-  return <HelpCentreEntry key={entryKey} entryKey={entryKey} profileId={activeProfile.id} setupDone={setupDone} setupInterests={setupInterests} />
+  return <HelpCentreEntry key={entryKey} entryKey={entryKey} profileId={activeProfile.id} setupDone={setupDone} setupInterests={setupInterests} contextualGuidance={prefs.contextualGuidance !== false} setContextualGuidance={(next) => setPref('contextualGuidance', next)} />
 }
 
-function HelpCentreEntry({ entryKey, profileId, setupDone, setupInterests }: { entryKey: string; profileId: string; setupDone: boolean; setupInterests: OnboardingInterest[] }) {
+function HelpCentreEntry({ entryKey, profileId, setupDone, setupInterests, contextualGuidance, setContextualGuidance }: { entryKey: string; profileId: string; setupDone: boolean; setupInterests: OnboardingInterest[]; contextualGuidance: boolean; setContextualGuidance: (next: boolean) => void }) {
   const [, refreshTourStatus] = useState(0)
   useEffect(() => {
     const onProgress = (event: Event) => {
@@ -123,6 +123,11 @@ function HelpCentreEntry({ entryKey, profileId, setupDone, setupInterests }: { e
         <section className="help-search-zone" aria-labelledby="help-centre-heading">
           <h2 id="help-centre-heading">Find a guide</h2>
           <p>Look up a feature or find help with something that isn’t working.</p>
+          <label className="help-contextual-guidance">
+            <input type="checkbox" checked={contextualGuidance} onChange={(event) => setContextualGuidance(event.currentTarget.checked)} />
+            Show contextual tips
+          </label>
+          <p>Turning tips off does not remove this Help Centre or stop you starting a guide.</p>
           <form className="help-search-form" role="search" aria-label="Help guides" onSubmit={(event) => event.preventDefault()}>
             <label htmlFor="help-centre-search" className="sr-only">Search Help and Learning</label>
             <div className="help-search-field">

@@ -4,6 +4,7 @@ import { DropdownSelect } from '../components/design-system'
 import { localEpisodeRef, localMovieRef, localSeriesRef, resolve, type Resolved } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
+import { ContextualTip } from '../components/ContextualTip'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, Section, WideCard, XtreamArt } from '../components/Tiles'
@@ -340,6 +341,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
           <div>
             <h2 id="library-starter-title">Your library is empty</h2>
             <p>Save titles to your watchlist or connect a folder with your own movies and series. You can pick up where you left off here.</p>
+            <ContextualTip>If you’re browsing first, save one title to your watchlist. There is no need to connect a folder to use the watchlist.</ContextualTip>
             <div className="library-starter-actions">
               <Link to="/movies" className="btn btn-primary"><Icon name="film" size={16} /> Browse movies</Link>
               <button type="button" className="btn btn-secondary" onClick={() => go('local')}><Icon name="folder" size={16} /> Manage local folders</button>
