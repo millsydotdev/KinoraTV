@@ -53,6 +53,14 @@ The source-to-route closure is now recorded in `SOURCE-ROUTE-MOUNT-MAP.json`: 43
 | Accessibility and input | New `ACCESSIBILITY-REGISTER.json`; per-screen scope remains `UI-STATE-CHECKLIST.json` | Cross-surface criteria are now listed with stable IDs and explicit verification limits. Current dispositions are 8 partial and 5 unverified, not a conformance claim. |
 | Production verification | `UI-STATE-CHECKLIST.json`, stage evidence, `NATIVE-SMOKE-RESULTS.md` | Browser and native evidence are kept separate; native smoke was skipped when its isolated fixture was offline. |
 
+## Source identity and historical separation
+
+- [Original-row disposition](../../release/v0.6.2-275-row-disposition.md): validated the complete, unique 001–275 local ordinal set. Preserve the conversation and exact local ID together; repeated local labels alone are not durable identities. For example, Design streaming app UI S07 is the historical gated updater job, while Sidebar redesign plan S07.3 is audio transport and seekability. A passing result for one cannot satisfy the other.
+- [Historical issue checklist](../../release/v0.6.2-issue-checklist.md): validated 114 distinct KIN identifiers and matching repository links for issues 6–119; issue 4 and PR 130 are tracked outside the set. This is a historical source mapping, not current hosted status.
+- [Programme crosswalk](MASTER-REQUIREMENTS-REGISTER.json): verified 45 unique requirement groups and 11 conversation-scope entries. These groups, the 275 original ordinals, and the 114 historical issue links are distinct records, not additive completion counts.
+- [Current defect register](DEFECT-REGISTER.json): keep product findings and their source evidence as recorded. The original independent 66 are machine-marked not available and unclassified, and they remain unavailable. Do not map them to the 114 issues, reconstruct them from screenshots or count them accepted.
+- Build or runtime evidence may supersede a historical implementation observation only for the exact source, revision and exercised states recorded. Preserve unresolved dependencies and release approval boundaries; this reconciliation changes no issue, source, acceptance status or release.
+
 ## Independent review targets reconciled
 
 | Review target | Current source evidence | Disposition |

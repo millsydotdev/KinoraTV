@@ -64,3 +64,13 @@ KINORA_E2E_ORIGIN=http://127.0.0.1:4173 node scripts/e2e/home-persistent-audio.b
 ```
 
 The runner starts a decoded authored podcast and uses actual navigation to reach Home. It checks the hero, all four Live & Library quick destinations, focus while the panel is open, correct keyboard or touch return, and the same continuing decoder at desktop and phone widths. Set `KINORA_E2E_EVIDENCE_DIR` for captures.
+
+## Local Reader format and profile matrix
+
+With a current production build, run:
+
+```sh
+node scripts/e2e/reader-local-format-matrix.browser.mjs
+```
+
+The runner hosts the built app locally and uses authored, temporary EPUB, TXT, Markdown, HTML and CBZ files. It checks exact editions, chapter and paragraph progress, bookmarks, profile isolation, and decoded image page state at desktop and phone widths. This complements the separate PDF evidence.
