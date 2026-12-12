@@ -942,6 +942,11 @@
   border-color: color-mix(in oklab, var(--accent) 60%, transparent);
 }
 
+.bh-list-row.is-previewed:not(.is-watching) {
+  border-color: color-mix(in oklab, var(--accent) 42%, transparent);
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+}
+
 .bh-list-row-main {
   width: 100%;
   display: grid;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { startOfDay } from '../data/channels'
 import { cleanChannelTitle } from '../lib/cleanTitle'
@@ -184,25 +184,15 @@ export function BroadcastHub({
     }
   }
 
-  // Keyboard navigation inside the hub: Left/Right browse channels without tuning; Enter confirms tune
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        stepPreview(-1)
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        stepPreview(1)
-      } else if (e.key === 'Enter' && isPreviewingOther) {
-        e.preventDefault()
-        onTuneChannel(previewChannel)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+  const onPreviewKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const target = event.target instanceof HTMLElement ? event.target : null
+    if (!target?.closest('[data-bh-preview-navigation]')) return
+    event.preventDefault()
+    event.stopPropagation()
+    stepPreview(event.key === 'ArrowLeft' ? -1 : 1)
+  }
 
   const displayName = previewChannel.cleanName || cleanChannelTitle(previewChannel.name)
   const isFav = favouriteIds.includes(`channel:${previewChannel.id}`)
@@ -275,6 +265,7 @@ export function BroadcastHub({
       aria-label="Now and Next Programme Mini Guide"
       data-testid="broadcast-hub"
       data-hub-level={level}
+      onKeyDown={onPreviewKeyDown}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Level 1: Content-Aware Compact Channel Capsule */}
@@ -321,7 +312,7 @@ export function BroadcastHub({
                 <span>Tune</span>
               </button>
             )}
-            <div className="bh-seg-stepper" role="group" aria-label="Preview channels">
+            <div className="bh-seg-stepper" role="group" aria-label="Preview channels" data-bh-preview-navigation>
               <button
                 type="button"
                 className="bh-seg-btn"
@@ -857,18 +848,19 @@ export function BroadcastHub({
                           : resolvedStatus === 'failed' ? 'Playback unavailable'
                             : `Playback ${resolvedStatus}`
                     return (
-                      <div key={ch.id} className={`bh-list-row${isWatching ? ' is-watching' : ''}`}>
+                      <div key={ch.id} className={`bh-list-row${isWatching ? ' is-watching' : ''}${ch.id === previewChannel.id ? ' is-previewed' : ''}`}>
                         <button
                           type="button"
                           className="bh-list-row-main"
+                          aria-pressed={ch.id === previewChannel.id}
                           onClick={() => {
                             setPreviewChannelId(ch.id)
-                            if (!isWatching) onTuneChannel(ch)
+                            setSelectedProgIndex(0)
                           }}
                         >
                           <ChannelMark channel={ch} size={26} />
                           <div className="bh-list-row-id">
-                            <strong>{ch.cleanName || cleanChannelTitle(ch.name)}</strong>
+                            <strong><span className="sr-only">Preview </span>{ch.cleanName || cleanChannelTitle(ch.name)}</strong>
                             <span>{ch.group || 'Broadcast'}</span>
                           </div>
                           <div className="bh-list-row-now">
@@ -939,7 +931,7 @@ export function BroadcastHub({
           {/* Contextual Action Footer */}
           <div className="bh-footer">
             <div className="bh-footer-left">
-              <div className="bh-seg-stepper" role="group" aria-label="Browse adjacent channels">
+              <div className="bh-seg-stepper" role="group" aria-label="Browse adjacent channels" data-bh-preview-navigation>
                 <button
                   type="button"
                   className="bh-seg-btn"

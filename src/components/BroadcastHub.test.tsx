@@ -455,6 +455,43 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(host.querySelector('.bh-list-row-main')?.textContent?.toLowerCase()).toContain(streamStatus)
   })
 
+  it('previews a channel from List without tuning or intercepting Enter on another action', async () => {
+    const now = Date.now()
+    const [active, second] = demoChannels
+    const tune = vi.fn()
+    const levels = vi.fn()
+    await act(async () => root.render(<BroadcastHub level="mini-grid" activeChannel={active!}
+      channels={[active!, second!]} recentChannelIds={[]} favouriteIds={[]}
+      now={now} timeFormat="24h" programmeAt={() => undefined} nextProgramme={() => undefined}
+      scheduleFor={() => []} onTuneChannel={tune} onOpenFullGuide={vi.fn()}
+      onOpenSources={vi.fn()} onSetLevel={levels} onClose={vi.fn()} />))
+    const tab = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!
+    await act(async () => tab('bh-guide-mode-list').click())
+    const rows = host.querySelectorAll<HTMLButtonElement>('.bh-list-row-main')
+    await act(async () => rows[1]!.click())
+    expect(rows[1]!.getAttribute('aria-pressed')).toBe('true')
+    expect(rows[0]!.closest('.bh-list-row')?.classList).toContain('is-watching')
+    expect(tune).not.toHaveBeenCalled()
+
+    const nowNext = tab('bh-mode-now-next')
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    await act(async () => {
+      nowNext.dispatchEvent(enter)
+      if (!enter.defaultPrevented) nowNext.click()
+    })
+    expect(enter.defaultPrevented).toBe(false)
+    expect(levels).toHaveBeenCalledWith('now-next')
+    expect(tune).not.toHaveBeenCalled()
+
+    const prev = host.querySelector<HTMLButtonElement>('[aria-label="Preview previous channel"]')!
+    await act(async () => prev.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+    expect(rows[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(tune).not.toHaveBeenCalled()
+    await act(async () => rows[1]!.click())
+    await act(async () => tab('bh-tune-btn').click())
+    expect(tune).toHaveBeenCalledExactlyOnceWith(second)
+  })
+
   it('keeps the clicked Mini Guide programme when opening its synopsis', async () => {
     const now = Date.UTC(2026, 0, 1, 12, 20)
     const channel = demoChannels[0]!
