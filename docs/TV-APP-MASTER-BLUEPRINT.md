@@ -1,11 +1,29 @@
 # Kinora TV App Master Blueprint
 
-**Current source baseline:** `c878176bae44658aceedd9fa7ed133f1e91264a2` (built on `origin/v0.6.2` base `eeff957d8de54267409ddbdc0c44daeef49cf10a`)  
-**Current checkout reviewed:** `51d4bfc2d7267979f205688ad013f0854648f3f6` (2026-12-09)  
-**Source delta after the baseline:** 8 commits, 25 files, +797/-66. Source changes: live seek honesty in `src/state/playbackContext.tsx`, `src/state/playbackContext.test.tsx` and `src/screens/Player.tsx`; the visible Settings group label in `src/screens/Settings.tsx` and `Settings.css`; new Settings and sidebar regressions; sources streaming and native smoke changes in `src-tauri/src/sources.rs`, `guides.rs`, `lib.rs` and `scripts/native-smoke/`.  
-**Application version:** `0.6.2`  
-**Prepared:** 2026-12-09  
-**Evidence type:** source reconstruction and local artifact inspection. This document does not claim owner approval, independent acceptance, live-provider availability, native runtime acceptance, or physical-device support.
+**Current source baseline and reviewed snapshot:** `fe07ea9bcf95f306819b50b3dc82f7c636b4a9c5` (2026-12-12)
+
+**Application version:** `0.6.2`
+
+**Historical master:** `61149967e8d7bdffdb1f8678fb2426a49759cbab`:`TV_APP_MASTER_BLUEPRINT.md`, 151,603 bytes; SHA-256 `df329e95fbd4f1291002b2be13a564c94bf9bdd0b3664f0e9d0f2f61397ec920`.
+
+**Change from the former appendix snapshot `c878176bae44658aceedd9fa7ed133f1e91264a2`:** 396 commits, 592 changed tracked paths, +48,421/−8,589 text lines. Binary items are included in the path count, not line totals.
+
+**Evidence type:** immutable Git reconstruction and source declaration checks, not browser/native, installed, measured performance, owner visual approval or provider acceptance.
+
+## Contents
+
+1. [Purpose and authority](#purpose-and-authority)
+2. [System summary](#system-summary)
+3. [Repository map](#repository-map)
+4. [Startup, providers and routing](#startup-providers-and-routing)
+5. [Frontend ownership](#frontend-ownership)
+6. [Native boundary, network and playback](#native-boundary-network-and-playback)
+7. [Native service index](#native-service-index)
+8. [Persistent data and privacy boundaries](#persistent-data-and-privacy-boundaries)
+9. [Media and integration boundaries](#media-and-integration-boundaries)
+10. [Build, test, CI and release](#build-test-ci-and-release)
+11. [Current gates and unresolved evidence](#current-gates-and-unresolved-evidence)
+12. [Source indexes and reproducibility](#source-indexes)
 
 ## Purpose and authority
 
@@ -17,10 +35,10 @@ The historical `TV_APP_MASTER_BLUEPRINT.md` exists at Git commit `61149967e8d7bd
 
 ### Evidence labels
 
-- **Source confirmed:** present in the current source or configuration at the baseline above.
-- **Locally exercised:** a repository test or local fixture exercises the named behavior. The scope is the named test only.
-- **Recorded, not current acceptance:** an existing report or test record predates this source baseline or covers a different build.
-- **Not verified:** live service, account, signing key, remote policy, native runtime, accessibility technology, or physical device evidence is absent.
+- **CONFIRMED (source):** present at the immutable snapshot above; registration/configuration is not a runtime result.
+- **INFERRED (architecture):** documented responsibility or dependency inferred from cited wiring, not an observed user/device state.
+- **HISTORICAL:** a test/report covers the named earlier build and fixture only; this refresh did not rerun it.
+- **UNKNOWN:** live accounts, remote policy, signing, platform behavior, accessibility and hardware without scoped current observations.
 
 ## System summary
 
@@ -62,7 +80,7 @@ The full tracked current-code file ledger is appended below. It is a file index,
 
 ## Startup, providers and routing
 
-`src/main.tsx` imports fonts and global styles, waits for podcast-profile storage initialization, then renders `App` under React Strict Mode. The provider stack in `src/App.tsx` is `ProfileProvider`, `StoreProvider`, `LocalMediaProvider`, and `UpdaterProvider`, with router/shell behavior inside the application. The shared shell owns sidebar, page region, notifications, guide/remote hints, persistent audio transport, guided tour, updater and global overlays. Setup and video-player routes have shell exceptions. Route contents use Suspense and an error boundary.
+`src/main.tsx` imports fonts and global styles, waits for podcast-profile storage initialization, then renders `App` under React Strict Mode. The provider stack in `src/App.tsx` is `ProfileProvider` → `UIStateProvider` → `StoreProvider` → `LocalMediaProvider` → `NotificationProvider` → `BackgroundTaskProvider` → `ToastProvider` → `UpdaterProvider`. The restored Store mounts the shared PlaybackProvider before the routed UI; screen ownership remains separate from router aliases. The shared shell owns sidebar, page region, notifications, guide/remote hints, persistent audio transport, guided tour, updater and global overlays. Setup and video-player routes have shell exceptions. Route contents use Suspense and an error boundary.
 
 The current route table is parsed from `src/App.tsx` in the appended source index. `/guide` redirects to `/live`; `/dev/material-lab` is registered only in development; `*` is the fallback. Routes are not equivalent to screens because aliases can share components and conditional surfaces can mount inside a route.
 
@@ -79,7 +97,7 @@ This ownership map is descriptive. A specialized store or provider remains autho
 
 ## Native boundary, network and playback
 
-`src/lib/native.ts` is the only supported React-to-Rust bridge. It validates command responses and returns browser-safe fallbacks when Tauri is absent. Rust command declarations are maintained in `src-tauri/build.rs`; permission grants are explicit in `src-tauri/capabilities/default.json`. Current read-only comparison finds 133 declared commands, 133 invoke handlers and 133 explicit allow permissions with no name differences across those lists.
+`src/lib/native.ts` is the only supported React-to-Rust bridge. It validates command responses and returns browser-safe fallbacks when Tauri is absent. Rust command declarations are maintained in `src-tauri/build.rs`; permission grants are explicit in `src-tauri/capabilities/default.json`. The exact current source compares 135 declarations, 135 handlers and 135 explicit main-capability grants; there is no name difference in these three lists.
 
 All outbound provider/source requests go through `src-tauri/src/fetch.rs`. It disables proxies, checks destinations and redirects, applies per-policy bounds, and avoids surfacing full URLs in errors. Parsers own format-specific validation: `m3u.rs`, `xmltv.rs`, `source_index.rs`, `xtream.rs`, `stalker.rs`, `opds` and podcast parser code. Source addresses and credentials are sensitive and must not move into generic exports, logs or webview-readable state.
 
@@ -98,7 +116,7 @@ The webview does not receive upstream video stream addresses. Rust opens a bound
 | Optional platform speech | `linux_speech.rs` |
 | Desktop registration | `lib.rs`, `main.rs`, `build.rs` |
 
-The 133-command index and exact explicit grant names are generated from the current command list and appended below. The three source declarations agree at this SHA; this is a read-only inventory, not a substitute for `npm run guard` or hosted CI.
+The exact command index and explicit grant names are appended below with disagreements if present. This is a read-only inventory, not a substitute for `npm run guard` or hosted CI.
 
 ## Persistent data and privacy boundaries
 
@@ -121,7 +139,7 @@ Profile deletion, migration, damaged-state recovery and backups have separate ru
 
 The current local integration assessment is `docs/INTEGRATION-CAPABILITY-MATRIX.md`, checked against source on 2026-12-05. Its scope is local code/tests and it explicitly distinguishes implementations from verified providers. Recent commits after that date require a current-source reconciliation before using the table as a complete current verdict. Existing code includes user-supplied M3U/XMLTV, Xtream and Stalker sources, user-submitted source indexes, metadata adapters, media-server adapters, RSS/Atom, OPDS, Trakt, subtitles, local media and partial Cast/DLNA/client-server flows. The matrix identifies unsupported or unverified capabilities separately.
 
-No provider credential, third-party URL, real stream, TV receiver, microphone, store, or account was used to prepare this blueprint. These are not service-availability claims. Regional official rating/icon work deferred to v0.7.0 remains outside the v0.6.2 work scope.
+No provider credential, third-party URL, real stream, TV receiver, microphone, store, or account was used to prepare this blueprint. These are not service-availability claims. Unlicensed official icons are not available to ship without rights. Honest source-declared labels are not equivalent to officially licensed assets or certified playback.
 
 ## Build, test, CI and release
 
@@ -136,924 +154,1325 @@ The full current command list is available in the generated appendix. The comple
 - The 45 requirement records remain in `MASTER-REQUIREMENTS-REGISTER.json`; implementation status and acceptance status are distinct.
 - The original 66 visual findings remain unavailable, unreconstructed, blocked and unaccepted. Do not substitute the 30 open local visual findings, 22 source observations or 114 KIN release issues.
 - Workgroup 04 remains open pending owner and native acceptance. Release-profile measurements and any separate packaged-RPM profiles must always be tracked against their exact binary hashes without relaxing `scripts/native-smoke/performance-budget.json`. Do not start Workgroup 05 until Workgroup 04 is accepted.
-- Native, browser and visual windows remain ordered Guide, QA, Visual, Media. Do not run concurrent heavy work; confirm the prior process is stopped before the next slot.
+- Record native, browser and hardware checks against their own exact candidate and fixture; passing historical evidence is not current runtime approval.
 - The saved issue worksheet is dated 2026-12-02, not a live issue tracker read. The original-chat file notes that oldest pages from three conversations were not verified.
 - Current code review, test output, generated screenshots, browser evidence, native evidence, owner approval and independent acceptance are separate evidence classes.
 
 ## Source indexes
 
-The appendices below are generated from checked-out source at the baseline SHA. They are snapshots, not generated-at-build APIs. The delta line above lists source changes after the baseline, so the appendices are an index, not a complete current inventory. Re-run the census before treating them as complete. Update this document only after checking current ownership and preserving unrelated edits.
+**CONFIRMED (source)** means extracted from immutable `git show SHA:path`, `git ls-tree`, graph ancestry and tracked manifest declarations, not the working directory, a live service, a package build or a UI test. This snapshot uses Python 3.11+ standard-library Git/JSON/TOML parsing. Counts serve the listed scopes only. A single path or command can still have multiple states and prerequisites; these inventories do not prove implementation of every mode. For visual, security, compatibility and platform scope use the dedicated programme reports linked above.
 
 ### Route index
 
-| Path | Element | Classification |
-|---|---|---|
-| `/` | `Home` | Production |
-| `/discover` | `DiscoverScreen` | Production |
-| `/genres` | `DiscoverScreen` | Production |
-| `/genres/:genreId` | `GenreBrowseScreen` | Production |
-| `/genres/:genreId/:subgenreId` | `GenreBrowseScreen` | Production |
-| `/live` | `LiveTV` | Production |
-| `/guide` | `Navigate` | Redirect |
-| `/recordings` | `Recordings` | Production |
-| `/movies` | `Movies` | Production |
-| `/movies/:id` | `MovieDetail` | Production |
-| `/series` | `SeriesBrowse` | Production |
-| `/series/:id` | `SeriesDetail` | Production |
-| `/series/:id/episode/:epId` | `SeriesDetail` | Production |
-| `/tv-shows` | `SeriesBrowse` | Production |
-| `/tv-shows/:id` | `SeriesDetail` | Production |
-| `/tv-shows/:id/episode/:epId` | `SeriesDetail` | Production |
-| `/radio` | `RadioScreen` | Production |
-| `/music` | `MusicScreen` | Production |
-| `/podcasts` | `PodcastsScreen` | Production |
-| `/audiobooks` | `AudiobooksScreen` | Production |
-| `/documentaries` | `DocumentariesScreen` | Production |
-| `/education` | `EducationScreen` | Production |
-| `/news` | `NewsScreen` | Production |
-| `/sports` | `SportsScreen` | Production |
-| `/books` | `BooksScreen` | Production |
-| `/culture` | `CultureScreen` | Production |
-| `/gaming` | `GamingScreen` | Production |
-| `/nature-science` | `NatureScienceScreen` | Production |
-| `/language` | `LanguageScreen` | Production |
-| `/archives` | `ArchivesScreen` | Production |
-| `/search` | `Search` | Production |
-| `/library` | `Library` | Production |
-| `/artwork` | `ArtworkLibraryScreen` | Production |
-| `/manage/artwork` | `ArtworkLibraryScreen` | Production |
-| `/sources` | `Sources` | Production |
-| `/sources/add` | `AddSource` | Production |
-| `/settings` | `Settings` | Production |
-| `/settings/:section` | `Settings` | Production |
-| `/watch/:ref` | `Player` | Production |
-| `/setup` | `Setup` | Production |
-| `/help` | `HelpCentre` | Production |
-| `/dev/material-lab` | `MaterialLab` | Development only |
-| `*` | `NotFound` | Fallback |
+| Route | Mounted element or redirect | Classification | Exact source |
+|---|---|---|---|
+| `/` | `Home` | Production | [src/App.tsx#L962](../src/App.tsx#L962) |
+| `/discover` | `DiscoverScreen` | Production | [src/App.tsx#L963](../src/App.tsx#L963) |
+| `/genres` | `DiscoverScreen` | Production | [src/App.tsx#L964](../src/App.tsx#L964) |
+| `/genres/:genreId` | `GenreBrowseScreen` | Production | [src/App.tsx#L965](../src/App.tsx#L965) |
+| `/genres/:genreId/:subgenreId` | `GenreBrowseScreen` | Production | [src/App.tsx#L966](../src/App.tsx#L966) |
+| `/live` | `LiveTV` | Production | [src/App.tsx#L967](../src/App.tsx#L967) |
+| `/live/whats-on` | `WhatsOn` | Production | [src/App.tsx#L968](../src/App.tsx#L968) |
+| `/guide` | `Navigate → /live` | Redirect | [src/App.tsx#L969](../src/App.tsx#L969) |
+| `/recordings` | `Recordings` | Production | [src/App.tsx#L970](../src/App.tsx#L970) |
+| `/movies` | `Movies` | Production | [src/App.tsx#L971](../src/App.tsx#L971) |
+| `/movies/:id` | `MovieDetail` | Production | [src/App.tsx#L972](../src/App.tsx#L972) |
+| `/series` | `SeriesBrowse` | Production | [src/App.tsx#L973](../src/App.tsx#L973) |
+| `/series/:id` | `SeriesDetail` | Production | [src/App.tsx#L974](../src/App.tsx#L974) |
+| `/series/:id/episode/:epId` | `SeriesDetail` | Production | [src/App.tsx#L975](../src/App.tsx#L975) |
+| `/tv-shows` | `SeriesBrowse` | Production | [src/App.tsx#L976](../src/App.tsx#L976) |
+| `/tv-shows/:id` | `SeriesDetail` | Production | [src/App.tsx#L977](../src/App.tsx#L977) |
+| `/tv-shows/:id/episode/:epId` | `SeriesDetail` | Production | [src/App.tsx#L978](../src/App.tsx#L978) |
+| `/radio` | `RadioScreen` | Production | [src/App.tsx#L979](../src/App.tsx#L979) |
+| `/music` | `MusicScreen` | Production | [src/App.tsx#L980](../src/App.tsx#L980) |
+| `/podcasts` | `PodcastsScreen` | Production | [src/App.tsx#L981](../src/App.tsx#L981) |
+| `/audiobooks` | `AudiobooksScreen` | Production | [src/App.tsx#L982](../src/App.tsx#L982) |
+| `/documentaries` | `DocumentariesScreen` | Production | [src/App.tsx#L983](../src/App.tsx#L983) |
+| `/education` | `EducationScreen` | Production | [src/App.tsx#L984](../src/App.tsx#L984) |
+| `/news` | `NewsScreen` | Production | [src/App.tsx#L985](../src/App.tsx#L985) |
+| `/sports` | `SportsScreen` | Production | [src/App.tsx#L986](../src/App.tsx#L986) |
+| `/books` | `BooksScreen` | Production | [src/App.tsx#L987](../src/App.tsx#L987) |
+| `/culture` | `CultureScreen` | Production | [src/App.tsx#L988](../src/App.tsx#L988) |
+| `/gaming` | `GamingScreen` | Production | [src/App.tsx#L989](../src/App.tsx#L989) |
+| `/nature-science` | `NatureScienceScreen` | Production | [src/App.tsx#L990](../src/App.tsx#L990) |
+| `/language` | `LanguageScreen` | Production | [src/App.tsx#L991](../src/App.tsx#L991) |
+| `/archives` | `ArchivesScreen` | Production | [src/App.tsx#L992](../src/App.tsx#L992) |
+| `/search` | `Search` | Production | [src/App.tsx#L993](../src/App.tsx#L993) |
+| `/library` | `Library` | Production | [src/App.tsx#L994](../src/App.tsx#L994) |
+| `/artwork` | `ArtworkLibraryScreen` | Production | [src/App.tsx#L995](../src/App.tsx#L995) |
+| `/manage/artwork` | `ArtworkLibraryScreen` | Production | [src/App.tsx#L996](../src/App.tsx#L996) |
+| `/sources` | `Sources` | Production | [src/App.tsx#L997](../src/App.tsx#L997) |
+| `/sources/add` | `AddSource` | Production | [src/App.tsx#L998](../src/App.tsx#L998) |
+| `/settings` | `Settings` | Production | [src/App.tsx#L999](../src/App.tsx#L999) |
+| `/settings/:section` | `Settings` | Production | [src/App.tsx#L1000](../src/App.tsx#L1000) |
+| `/watch/:ref` | `Player` | Production | [src/App.tsx#L1001](../src/App.tsx#L1001) |
+| `/setup` | `Setup` | Production | [src/App.tsx#L1002](../src/App.tsx#L1002) |
+| `/help` | `HelpCentre` | Production | [src/App.tsx#L1003](../src/App.tsx#L1003) |
+| `/dev/material-lab` | `MaterialLab` | Development only | [src/App.tsx#L1004](../src/App.tsx#L1004) |
+| `*` | `NotFound` | Fallback | [src/App.tsx#L1005](../src/App.tsx#L1005) |
 
-Count: 43 route elements, including one redirect, one development-only route and one fallback. There are 41 explicit non-development route paths.
+44 route declarations: 1 development only, 1 fallback, 41 production, 1 redirect. Conditional modal/state rendering is outside this route count.
 
 ### Rust command and permission index
 
-Registered command count: 133. The command declaration, invoke handler and explicit grant names were compared from source.
+[Manifest declarations](../src-tauri/build.rs), [invoke handler](../src-tauri/src/lib.rs) and [main capability grant](../src-tauri/capabilities/default.json). Schema and plugin/default event grants are not counted as application commands.
 
-| Rust command | Capability grant | Present |
+| Application command | Manifest | Handler | Explicit main-capability grant |
+|---|---|---|---|
+| `app_info` | declared | registered | `allow-app-info` |
+| `artwork_cache_stats` | declared | registered | `allow-artwork-cache-stats` |
+| `cancel_download` | declared | registered | `allow-cancel-download` |
+| `cancel_linux_speech` | declared | registered | `allow-cancel-linux-speech` |
+| `cancel_setup_fetch` | declared | registered | `allow-cancel-setup-fetch` |
+| `cast_dlna_media` | declared | registered | `allow-cast-dlna-media` |
+| `check_for_updates` | declared | registered | `allow-check-for-updates` |
+| `check_local_media_changes` | declared | registered | `allow-check-local-media-changes` |
+| `check_local_paths_exist` | declared | registered | `allow-check-local-paths-exist` |
+| `clear_artwork_cache` | declared | registered | `allow-clear-artwork-cache` |
+| `clear_metadata_credentials` | declared | registered | `allow-clear-metadata-credentials` |
+| `clear_podcast_profile` | declared | registered | `allow-clear-podcast-profile` |
+| `clear_trakt_credentials` | declared | registered | `allow-clear-trakt-credentials` |
+| `client_server_request` | declared | registered | `allow-client-server-request` |
+| `client_server_sse_connect` | declared | registered | `allow-client-server-sse-connect` |
+| `client_server_sse_disconnect` | declared | registered | `allow-client-server-sse-disconnect` |
+| `close_client_server_stream` | declared | registered | `allow-close-client-server-stream` |
+| `close_stream` | declared | registered | `allow-close-stream` |
+| `connect_stalker` | declared | registered | `allow-connect-stalker` |
+| `connect_xtream` | declared | registered | `allow-connect-xtream` |
+| `control_dlna_playback` | declared | registered | `allow-control-dlna-playback` |
+| `control_google_cast` | declared | registered | `allow-control-google-cast` |
+| `delete_download` | declared | registered | `allow-delete-download` |
+| `delete_local_library` | declared | registered | `allow-delete-local-library` |
+| `disconnect_stalker` | declared | registered | `allow-disconnect-stalker` |
+| `disconnect_xtream` | declared | registered | `allow-disconnect-xtream` |
+| `discover_dlna_renderers` | declared | registered | `allow-discover-dlna-renderers` |
+| `discover_google_cast` | declared | registered | `allow-discover-google-cast` |
+| `discover_kinora_servers` | declared | registered | `allow-discover-kinora-servers` |
+| `download_opensubtitles_file` | declared | registered | `allow-download-opensubtitles-file` |
+| `dvr_bind_scheduled_sources` | declared | registered | `allow-dvr-bind-scheduled-sources` |
+| `dvr_cancel_recording` | declared | registered | `allow-dvr-cancel-recording` |
+| `dvr_delete_recording` | declared | registered | `allow-dvr-delete-recording` |
+| `dvr_delete_rule` | declared | registered | `allow-dvr-delete-rule` |
+| `dvr_evaluate_series_rules` | declared | registered | `allow-dvr-evaluate-series-rules` |
+| `dvr_get_config` | declared | registered | `allow-dvr-get-config` |
+| `dvr_get_recordings` | declared | registered | `allow-dvr-get-recordings` |
+| `dvr_get_rules` | declared | registered | `allow-dvr-get-rules` |
+| `dvr_get_storage_info` | declared | registered | `allow-dvr-get-storage-info` |
+| `dvr_open_recording` | declared | registered | `allow-dvr-open-recording` |
+| `dvr_protect_recording` | declared | registered | `allow-dvr-protect-recording` |
+| `dvr_save_config` | declared | registered | `allow-dvr-save-config` |
+| `dvr_save_rule` | declared | registered | `allow-dvr-save-rule` |
+| `dvr_schedule_recording` | declared | registered | `allow-dvr-schedule-recording` |
+| `dvr_start_recording` | declared | registered | `allow-dvr-start-recording` |
+| `dvr_stop_recording` | declared | registered | `allow-dvr-stop-recording` |
+| `fetch_artwork` | declared | registered | `allow-fetch-artwork` |
+| `fetch_channel_logo` | declared | registered | `allow-fetch-channel-logo` |
+| `fetch_client_server_artwork` | declared | registered | `allow-fetch-client-server-artwork` |
+| `fetch_feed_xml` | declared | registered | `allow-fetch-feed-xml` |
+| `fetch_guide` | declared | registered | `allow-fetch-guide` |
+| `fetch_metadata` | declared | registered | `allow-fetch-metadata` |
+| `fetch_playlist` | declared | registered | `allow-fetch-playlist` |
+| `fetch_programme_artwork` | declared | registered | `allow-fetch-programme-artwork` |
+| `fetch_source_index` | declared | registered | `allow-fetch-source-index` |
+| `fetch_subtitle` | declared | registered | `allow-fetch-subtitle` |
+| `fetch_trakt` | declared | registered | `allow-fetch-trakt` |
+| `get_audit_log` | declared | registered | `allow-get-audit-log` |
+| `get_download_storage_capacity` | declared | registered | `allow-get-download-storage-capacity` |
+| `get_downloads` | declared | registered | `allow-get-downloads` |
+| `get_local_libraries` | declared | registered | `allow-get-local-libraries` |
+| `get_local_media_catalogue` | declared | registered | `allow-get-local-media-catalogue` |
+| `get_platform_mode` | declared | registered | `allow-get-platform-mode` |
+| `get_remote_server_status` | declared | registered | `allow-get-remote-server-status` |
+| `get_stalker_capabilities` | declared | registered | `allow-get-stalker-capabilities` |
+| `get_stalker_epg` | declared | registered | `allow-get-stalker-epg` |
+| `get_storage_volumes_info` | declared | registered | `allow-get-storage-volumes-info` |
+| `get_trusted_devices` | declared | registered | `allow-get-trusted-devices` |
+| `guide_channels` | declared | registered | `allow-guide-channels` |
+| `guide_programmes` | declared | registered | `allow-guide-programmes` |
+| `hash_parental_pin` | declared | registered | `allow-hash-parental-pin` |
+| `import_guide_file` | declared | registered | `allow-import-guide-file` |
+| `install_discovered_update` | declared | registered | `allow-install-discovered-update` |
+| `is_stalker_connected` | declared | registered | `allow-is-stalker-connected` |
+| `is_xtream_connected` | declared | registered | `allow-is-xtream-connected` |
+| `linux_speech_available` | declared | registered | `allow-linux-speech-available` |
+| `load_guide` | declared | registered | `allow-load-guide` |
+| `load_local_media_artwork` | declared | registered | `allow-load-local-media-artwork` |
+| `load_media_server_tokens` | declared | registered | `allow-load-media-server-tokens` |
+| `load_metadata_credentials` | declared | registered | `allow-load-metadata-credentials` |
+| `load_podcast_profile` | declared | registered | `allow-load-podcast-profile` |
+| `load_source_indexes` | declared | registered | `allow-load-source-indexes` |
+| `load_sources` | declared | registered | `allow-load-sources` |
+| `load_stalker_catalogue` | declared | registered | `allow-load-stalker-catalogue` |
+| `load_trakt_credentials` | declared | registered | `allow-load-trakt-credentials` |
+| `load_xtream_catalogue` | declared | registered | `allow-load-xtream-catalogue` |
+| `media_server_request` | declared | registered | `allow-media-server-request` |
+| `open_client_server_stream` | declared | registered | `allow-open-client-server-stream` |
+| `open_local_media_folder` | declared | registered | `allow-open-local-media-folder` |
+| `open_local_media_stream` | declared | registered | `allow-open-local-media-stream` |
+| `open_m3u_catchup` | declared | registered | `allow-open-m3u-catchup` |
+| `open_stalker_catchup` | declared | registered | `allow-open-stalker-catchup` |
+| `open_stalker_stream` | declared | registered | `allow-open-stalker-stream` |
+| `open_stalker_vod_stream` | declared | registered | `allow-open-stalker-vod-stream` |
+| `open_stream` | declared | registered | `allow-open-stream` |
+| `open_xtream_catchup` | declared | registered | `allow-open-xtream-catchup` |
+| `open_xtream_stream` | declared | registered | `allow-open-xtream-stream` |
+| `parse_playlist_text` | declared | registered | `allow-parse-playlist-text` |
+| `pause_download` | declared | registered | `allow-pause-download` |
+| `post_metadata` | declared | registered | `allow-post-metadata` |
+| `refresh_xtream` | declared | registered | `allow-refresh-xtream` |
+| `remove_guide` | declared | registered | `allow-remove-guide` |
+| `rename_trusted_device` | declared | registered | `allow-rename-trusted-device` |
+| `restart_app` | declared | registered | `allow-restart-app` |
+| `resume_download` | declared | registered | `allow-resume-download` |
+| `retry_failed_artwork` | declared | registered | `allow-retry-failed-artwork` |
+| `revoke_trusted_device` | declared | registered | `allow-revoke-trusted-device` |
+| `save_local_library` | declared | registered | `allow-save-local-library` |
+| `save_media_server_tokens` | declared | registered | `allow-save-media-server-tokens` |
+| `save_metadata_credentials` | declared | registered | `allow-save-metadata-credentials` |
+| `save_podcast_profile` | declared | registered | `allow-save-podcast-profile` |
+| `save_source_indexes` | declared | registered | `allow-save-source-indexes` |
+| `save_sources` | declared | registered | `allow-save-sources` |
+| `save_trakt_credentials` | declared | registered | `allow-save-trakt-credentials` |
+| `scan_local_library` | declared | registered | `allow-scan-local-library` |
+| `select_local_media_folder` | declared | registered | `allow-select-local-media-folder` |
+| `set_platform_mode` | declared | registered | `allow-set-platform-mode` |
+| `start_download` | declared | registered | `allow-start-download` |
+| `start_google_cast` | declared | registered | `allow-start-google-cast` |
+| `start_remote_server` | declared | registered | `allow-start-remote-server` |
+| `stop_remote_server` | declared | registered | `allow-stop-remote-server` |
+| `test_source_connection` | declared | registered | `allow-test-source-connection` |
+| `test_xtream_connection` | declared | registered | `allow-test-xtream-connection` |
+| `transcribe_linux_speech` | declared | registered | `allow-transcribe-linux-speech` |
+| `update_remote_channels` | declared | registered | `allow-update-remote-channels` |
+| `update_remote_epg` | declared | registered | `allow-update-remote-epg` |
+| `update_remote_library` | declared | registered | `allow-update-remote-library` |
+| `update_remote_media` | declared | registered | `allow-update-remote-media` |
+| `update_remote_playback_state` | declared | registered | `allow-update-remote-playback-state` |
+| `update_remote_sources` | declared | registered | `allow-update-remote-sources` |
+| `verify_parental_pin` | declared | registered | `allow-verify-parental-pin` |
+| `xtream_artwork` | declared | registered | `allow-xtream-artwork` |
+| `xtream_epg` | declared | registered | `allow-xtream-epg` |
+| `xtream_series_details` | declared | registered | `allow-xtream-series-details` |
+| `xtream_vod_details` | declared | registered | `allow-xtream-vod-details` |
+
+### Dependencies and build configuration
+
+Frontend declared Node/npm requirements: `>=22.0.0` / `>=10.0.0`. Rust minimum: `1.92`; edition `2021`. npm/Cargo lockfiles and all application manifest versions are pin-read from tracked files; no installation or dependency resolution ran. Tauri, Cargo and npm lock/app declarations agree on `0.6.2`.
+
+Desktop build mode definitions: `src-tauri/tauri.conf.json`, `src-tauri/tauri.linux-speech.conf.json`, `src-tauri/tauri.staging.conf.json`. Android generated app/Remote, container/packaging, CI definitions are present in the path index; this is not install/launch certification.
+
+Checked workflow files: `.github/workflows/ci.yml`, `.github/workflows/docker.yml`, `.github/workflows/promote.yml`, `.github/workflows/release.yml`, `.github/workflows/security.yml`, `.github/workflows/staging.yml`, `.github/workflows/store-publish.yml`. Listing these definitions does not approve execution, publish, authorize credentials, or certify settings on GitHub.
+
+| npm dependency | Kind | Declared | Locked root package |
+|---|---|---|---|
+| `@fontsource-variable/hanken-grotesk` | runtime | `^5.3.0` | `5.3.0` |
+| `@fontsource-variable/outfit` | runtime | `^5.3.0` | `5.3.0` |
+| `@radix-ui/react-accordion` | runtime | `^1.3.1` | `1.3.1` |
+| `@radix-ui/react-context-menu` | runtime | `^2.4.1` | `2.4.1` |
+| `@radix-ui/react-dialog` | runtime | `^1.3.1` | `1.3.1` |
+| `@radix-ui/react-dropdown-menu` | runtime | `^2.2.1` | `2.2.1` |
+| `@radix-ui/react-popover` | runtime | `^1.3.1` | `1.3.1` |
+| `@radix-ui/react-select` | runtime | `^2.4.1` | `2.4.1` |
+| `@radix-ui/react-switch` | runtime | `^1.4.1` | `1.4.1` |
+| `@radix-ui/react-tabs` | runtime | `^1.2.1` | `1.2.1` |
+| `@radix-ui/react-tooltip` | runtime | `^1.4.1` | `1.4.1` |
+| `@tabler/icons-react` | runtime | `^3.53.0` | `3.55.0` |
+| `@tanstack/react-virtual` | runtime | `^3.14.28` | `3.14.31` |
+| `@tauri-apps/api` | runtime | `2.13.0` | `2.13.0` |
+| `@tauri-apps/plugin-updater` | runtime | `^2.14.1` | `2.14.1` |
+| `@ui-sdk/core` | runtime | `0.1.0-beta.13` | `0.1.0-beta.13` |
+| `@ui-sdk/react` | runtime | `0.1.0-beta.13` | `0.1.0-beta.13` |
+| `cmdk` | runtime | `^1.1.1` | `1.1.1` |
+| `dashjs` | runtime | `5.3.0` | `5.3.0` |
+| `hls.js` | runtime | `1.7.4` | `1.7.4` |
+| `motion` | runtime | `^14.14.0` | `14.14.0` |
+| `pdfjs-dist` | runtime | `^6.5.438` | `6.5.438` |
+| `react` | runtime | `^19.3.1` | `19.3.1` |
+| `react-dom` | runtime | `^19.3.1` | `19.3.1` |
+| `react-router-dom` | runtime | `^7.18.7` | `7.18.7` |
+| `@tauri-apps/cli` | development | `2.13.0` | `2.13.0` |
+| `@types/react` | development | `^19.3.3` | `19.3.3` |
+| `@types/react-dom` | development | `^19.3.0` | `19.3.0` |
+| `@vitejs/plugin-react` | development | `^6.3.0` | `6.3.0` |
+| `happy-dom` | development | `21.0.4` | `21.0.4` |
+| `markdownlint-cli2` | development | `^0.24.2` | `0.24.2` |
+| `typescript` | development | `^7.0.2` | `7.0.2` |
+| `vite` | development | `^8.4.0` | `8.4.1` |
+| `vitest` | development | `^5.1.2` | `5.1.2` |
+
+| npm command | Exact declared script |
+|---|---|
+| `build` | `tsc -b && vite build` |
+| `build:staging` | `tsc -b && vite build --mode staging` |
+| `changelog:generate` | `node scripts/generate-changelog.cjs` |
+| `changelog:validate` | `node scripts/generate-changelog.cjs --check` |
+| `check:color-review` | `node scripts/colour-review-guard.mjs` |
+| `check:colors` | `node scripts/colour-inventory.mjs --check && node scripts/colour-review-guard.mjs` |
+| `ci` | `bash scripts/ci-local.sh` |
+| `dev` | `vite` |
+| `docker:down` | `docker compose down` |
+| `docker:test` | `docker compose run --rm test` |
+| `docker:up` | `docker compose up -d fixtures` |
+| `docker:web` | `docker compose up web` |
+| `doctor` | `node scripts/dev-doctor.mjs` |
+| `guard` | `node scripts/repo-guard.mjs --all` |
+| `guard:staged` | `node scripts/repo-guard.mjs --staged --check-untracked` |
+| `hooks:install` | `node scripts/install-hooks.cjs` |
+| `lint:markdown` | `markdownlint-cli2 "**/*.md" "#node_modules/**" "#**/node_modules/**" "#.local/**" "#.playwright-mcp/**" "#**/target/**" "#CHANGELOG.md"` |
+| `prepare` | `node scripts/install-hooks.cjs` |
+| `preview` | `vite preview` |
+| `sbom` | `node scripts/generate-sbom.cjs` |
+| `setup` | `bash scripts/onboarding.sh` |
+| `tauri` | `tauri` |
+| `tauri:build` | `node scripts/tauri-command.mjs build` |
+| `tauri:build:staging` | `node scripts/tauri-command.mjs build:staging` |
+| `tauri:dev` | `node scripts/tauri-command.mjs dev` |
+| `tauri:dev:staging` | `node scripts/tauri-command.mjs dev:staging` |
+| `test` | `vitest run --maxWorkers=4 && node --test scripts/material-role-register.node-test.mjs` |
+| `test:gate` | `bash scripts/quality-gate.sh` |
+| `test:perf-budget` | `node --test scripts/native-smoke/performance-budget.test.mjs` |
+| `test:rust` | `cargo test --manifest-path src-tauri/Cargo.toml` |
+| `typecheck` | `tsc -b` |
+| `version:check` | `node scripts/validate-version.cjs` |
+| `version:sync` | `node scripts/sync-version.cjs` |
+
+| Cargo dependency scope | Package | Declared requirement |
 |---|---|---|
-| `app_info` | `allow-app-info` | present |
-| `fetch_channel_logo` | `allow-fetch-channel-logo` | present |
-| `fetch_programme_artwork` | `allow-fetch-programme-artwork` | present |
-| `fetch_artwork` | `allow-fetch-artwork` | present |
-| `artwork_cache_stats` | `allow-artwork-cache-stats` | present |
-| `clear_artwork_cache` | `allow-clear-artwork-cache` | present |
-| `retry_failed_artwork` | `allow-retry-failed-artwork` | present |
-| `load_local_media_artwork` | `allow-load-local-media-artwork` | present |
-| `post_metadata` | `allow-post-metadata` | present |
-| `save_metadata_credentials` | `allow-save-metadata-credentials` | present |
-| `load_metadata_credentials` | `allow-load-metadata-credentials` | present |
-| `load_podcast_profile` | `allow-load-podcast-profile` | present |
-| `save_podcast_profile` | `allow-save-podcast-profile` | present |
-| `clear_podcast_profile` | `allow-clear-podcast-profile` | present |
-| `load_media_server_tokens` | `allow-load-media-server-tokens` | present |
-| `save_media_server_tokens` | `allow-save-media-server-tokens` | present |
-| `clear_metadata_credentials` | `allow-clear-metadata-credentials` | present |
-| `connect_xtream` | `allow-connect-xtream` | present |
-| `refresh_xtream` | `allow-refresh-xtream` | present |
-| `load_xtream_catalogue` | `allow-load-xtream-catalogue` | present |
-| `xtream_series_details` | `allow-xtream-series-details` | present |
-| `xtream_artwork` | `allow-xtream-artwork` | present |
-| `disconnect_xtream` | `allow-disconnect-xtream` | present |
-| `is_xtream_connected` | `allow-is-xtream-connected` | present |
-| `open_xtream_stream` | `allow-open-xtream-stream` | present |
-| `open_xtream_catchup` | `allow-open-xtream-catchup` | present |
-| `open_m3u_catchup` | `allow-open-m3u-catchup` | present |
-| `dvr_get_recordings` | `allow-dvr-get-recordings` | present |
-| `dvr_start_recording` | `allow-dvr-start-recording` | present |
-| `dvr_stop_recording` | `allow-dvr-stop-recording` | present |
-| `dvr_schedule_recording` | `allow-dvr-schedule-recording` | present |
-| `dvr_cancel_recording` | `allow-dvr-cancel-recording` | present |
-| `dvr_delete_recording` | `allow-dvr-delete-recording` | present |
-| `dvr_protect_recording` | `allow-dvr-protect-recording` | present |
-| `dvr_open_recording` | `allow-dvr-open-recording` | present |
-| `dvr_get_rules` | `allow-dvr-get-rules` | present |
-| `dvr_save_rule` | `allow-dvr-save-rule` | present |
-| `dvr_delete_rule` | `allow-dvr-delete-rule` | present |
-| `dvr_get_config` | `allow-dvr-get-config` | present |
-| `dvr_save_config` | `allow-dvr-save-config` | present |
-| `dvr_get_storage_info` | `allow-dvr-get-storage-info` | present |
-| `dvr_evaluate_series_rules` | `allow-dvr-evaluate-series-rules` | present |
-| `test_xtream_connection` | `allow-test-xtream-connection` | present |
-| `xtream_vod_details` | `allow-xtream-vod-details` | present |
-| `xtream_epg` | `allow-xtream-epg` | present |
-| `fetch_playlist` | `allow-fetch-playlist` | present |
-| `parse_playlist_text` | `allow-parse-playlist-text` | present |
-| `open_stream` | `allow-open-stream` | present |
-| `close_stream` | `allow-close-stream` | present |
-| `open_client_server_stream` | `allow-open-client-server-stream` | present |
-| `close_client_server_stream` | `allow-close-client-server-stream` | present |
-| `load_sources` | `allow-load-sources` | present |
-| `save_sources` | `allow-save-sources` | present |
-| `fetch_guide` | `allow-fetch-guide` | present |
-| `import_guide_file` | `allow-import-guide-file` | present |
-| `load_guide` | `allow-load-guide` | present |
-| `guide_channels` | `allow-guide-channels` | present |
-| `guide_programmes` | `allow-guide-programmes` | present |
-| `remove_guide` | `allow-remove-guide` | present |
-| `fetch_source_index` | `allow-fetch-source-index` | present |
-| `load_source_indexes` | `allow-load-source-indexes` | present |
-| `save_source_indexes` | `allow-save-source-indexes` | present |
-| `test_source_connection` | `allow-test-source-connection` | present |
-| `hash_parental_pin` | `allow-hash-parental-pin` | present |
-| `verify_parental_pin` | `allow-verify-parental-pin` | present |
-| `fetch_metadata` | `allow-fetch-metadata` | present |
-| `fetch_subtitle` | `allow-fetch-subtitle` | present |
-| `download_opensubtitles_file` | `allow-download-opensubtitles-file` | present |
-| `fetch_feed_xml` | `allow-fetch-feed-xml` | present |
-| `media_server_request` | `allow-media-server-request` | present |
-| `fetch_trakt` | `allow-fetch-trakt` | present |
-| `load_trakt_credentials` | `allow-load-trakt-credentials` | present |
-| `save_trakt_credentials` | `allow-save-trakt-credentials` | present |
-| `clear_trakt_credentials` | `allow-clear-trakt-credentials` | present |
-| `check_for_updates` | `allow-check-for-updates` | present |
-| `install_discovered_update` | `allow-install-discovered-update` | present |
-| `restart_app` | `allow-restart-app` | present |
-| `get_local_libraries` | `allow-get-local-libraries` | present |
-| `save_local_library` | `allow-save-local-library` | present |
-| `delete_local_library` | `allow-delete-local-library` | present |
-| `scan_local_library` | `allow-scan-local-library` | present |
-| `check_local_media_changes` | `allow-check-local-media-changes` | present |
-| `get_local_media_catalogue` | `allow-get-local-media-catalogue` | present |
-| `get_storage_volumes_info` | `allow-get-storage-volumes-info` | present |
-| `select_local_media_folder` | `allow-select-local-media-folder` | present |
-| `open_local_media_folder` | `allow-open-local-media-folder` | present |
-| `open_local_media_stream` | `allow-open-local-media-stream` | present |
-| `start_remote_server` | `allow-start-remote-server` | present |
-| `stop_remote_server` | `allow-stop-remote-server` | present |
-| `get_remote_server_status` | `allow-get-remote-server-status` | present |
-| `update_remote_playback_state` | `allow-update-remote-playback-state` | present |
-| `connect_stalker` | `allow-connect-stalker` | present |
-| `load_stalker_catalogue` | `allow-load-stalker-catalogue` | present |
-| `open_stalker_stream` | `allow-open-stalker-stream` | present |
-| `open_stalker_vod_stream` | `allow-open-stalker-vod-stream` | present |
-| `open_stalker_catchup` | `allow-open-stalker-catchup` | present |
-| `get_stalker_capabilities` | `allow-get-stalker-capabilities` | present |
-| `get_stalker_epg` | `allow-get-stalker-epg` | present |
-| `disconnect_stalker` | `allow-disconnect-stalker` | present |
-| `is_stalker_connected` | `allow-is-stalker-connected` | present |
-| `start_download` | `allow-start-download` | present |
-| `pause_download` | `allow-pause-download` | present |
-| `resume_download` | `allow-resume-download` | present |
-| `cancel_download` | `allow-cancel-download` | present |
-| `delete_download` | `allow-delete-download` | present |
-| `get_downloads` | `allow-get-downloads` | present |
-| `discover_dlna_renderers` | `allow-discover-dlna-renderers` | present |
-| `discover_google_cast` | `allow-discover-google-cast` | present |
-| `start_google_cast` | `allow-start-google-cast` | present |
-| `control_google_cast` | `allow-control-google-cast` | present |
-| `linux_speech_available` | `allow-linux-speech-available` | present |
-| `transcribe_linux_speech` | `allow-transcribe-linux-speech` | present |
-| `cancel_linux_speech` | `allow-cancel-linux-speech` | present |
-| `cast_dlna_media` | `allow-cast-dlna-media` | present |
-| `control_dlna_playback` | `allow-control-dlna-playback` | present |
-| `get_trusted_devices` | `allow-get-trusted-devices` | present |
-| `revoke_trusted_device` | `allow-revoke-trusted-device` | present |
-| `rename_trusted_device` | `allow-rename-trusted-device` | present |
-| `get_platform_mode` | `allow-get-platform-mode` | present |
-| `set_platform_mode` | `allow-set-platform-mode` | present |
-| `get_audit_log` | `allow-get-audit-log` | present |
-| `update_remote_channels` | `allow-update-remote-channels` | present |
-| `update_remote_sources` | `allow-update-remote-sources` | present |
-| `update_remote_library` | `allow-update-remote-library` | present |
-| `update_remote_epg` | `allow-update-remote-epg` | present |
-| `update_remote_media` | `allow-update-remote-media` | present |
-| `fetch_client_server_artwork` | `allow-fetch-client-server-artwork` | present |
-| `client_server_request` | `allow-client-server-request` | present |
-| `client_server_sse_connect` | `allow-client-server-sse-connect` | present |
-| `client_server_sse_disconnect` | `allow-client-server-sse-disconnect` | present |
-| `check_local_paths_exist` | `allow-check-local-paths-exist` | present |
-| `discover_kinora_servers` | `allow-discover-kinora-servers` | present |
-| `cancel_setup_fetch` | `allow-cancel-setup-fetch` | present |
+| `dependencies` | `base64` | `0.22.1` |
+| `dependencies` | `flate2` | `1` |
+| `dependencies` | `getrandom` | `0.4` |
+| `dependencies` | `minisign-verify` | `0.3.0` |
+| `dependencies` | `oxicast` | `=0.0.5` |
+| `dependencies` | `quick-xml` | `0.42` |
+| `dependencies` | `reqwest` | `0.13.5` |
+| `dependencies` | `resvg` | `0.50.0` |
+| `dependencies` | `serde` | `1` |
+| `dependencies` | `serde_json` | `1` |
+| `dependencies` | `tauri` | `2.13.0` |
+| `dependencies` | `tauri-plugin-updater` | `2` |
+| `dependencies` | `tokio` | `1` |
+| `dependencies` | `tokio-openssl` | `0.6` |
+| `build-dependencies` | `tauri-build` | `2.8.0` |
+| `target cfg(any(windows, target_os = "macos"))` | `openssl` | `0.10` |
+| `target cfg(target_os = "android")` | `openssl` | `0.10` |
+| `target cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))` | `openssl` | `0.10` |
+| `target cfg(not(windows))` | `libc` | `0.2` |
 
 ### Tracked application code, build, workflow and test file index
 
-Tracked indexed file count: 717 (source, native services, scripts, tests, and workflows).
+1,012 paths in these explicit scopes: .githooks (3), .github/workflows (7), apps (21), deploy (1), docker (2), packaging (7), root/build (10), scripts (68), src (744), src-tauri (149). Top-level product/design docs and bundled media/art use their own authoritative registries. No untracked/local settings, private files, credentials, or source/provider addresses were read.
 
-| Current tracked path |
-|---|
-| `.github/workflows/ci.yml` |
-| `.github/workflows/docker.yml` |
-| `.github/workflows/promote.yml` |
-| `.github/workflows/release.yml` |
-| `.github/workflows/security.yml` |
-| `.github/workflows/staging.yml` |
-| `.github/workflows/store-publish.yml` |
-| `scripts/ci-local.sh` |
-| `scripts/colour-inventory.mjs` |
-| `scripts/colour-review-guard.mjs` |
-| `scripts/dev-doctor.mjs` |
-| `scripts/e2e/README.md` |
-| `scripts/e2e/guided-tour.browser.mjs` |
-| `scripts/e2e/home-hero.browser.mjs` |
-| `scripts/e2e/local-book-reader.browser.mjs` |
-| `scripts/e2e/material-lab.browser.mjs` |
-| `scripts/e2e/setup-studio.browser.mjs` |
-| `scripts/generate-changelog.cjs` |
-| `scripts/generate-sbom.cjs` |
-| `scripts/generate-store-manifests.mjs` |
-| `scripts/generate-store-manifests.test.mjs` |
-| `scripts/generate-updater-manifest.cjs` |
-| `scripts/geometry-inventory.mjs` |
-| `scripts/install-hooks.cjs` |
-| `scripts/material-inventory.mjs` |
-| `scripts/material-role-register.mjs` |
-| `scripts/material-role-register.node-test.mjs` |
-| `scripts/measure-native-scroll-frames.mjs` |
-| `scripts/native-smoke/README.md` |
-| `scripts/native-smoke/cli.test.mjs` |
-| `scripts/native-smoke/make-fixtures.sh` |
-| `scripts/native-smoke/performance-budget.json` |
-| `scripts/native-smoke/performance-budget.mjs` |
-| `scripts/native-smoke/performance-budget.test.mjs` |
-| `scripts/native-smoke/run.sh` |
-| `scripts/native-smoke/server.py` |
-| `scripts/native-smoke/smoke.mjs` |
-| `scripts/onboarding.sh` |
-| `scripts/prepare-linux-speech.sh` |
-| `scripts/quality-gate.sh` |
-| `scripts/repo-guard.mjs` |
-| `scripts/sync-version.cjs` |
-| `scripts/tauri-command.mjs` |
-| `scripts/third-party-notices.py` |
-| `scripts/validate-version.cjs` |
-| `scripts/verify-native-datasets.mjs` |
-| `scripts/verify-native-gate-d9.mjs` |
-| `scripts/verify-native-journey.mjs` |
-| `scripts/verify-release-assets.cjs` |
-| `scripts/verify-server-ecosystem.py` |
-| `src-tauri/src/artwork.rs` |
-| `src-tauri/src/bin/kinora_server.rs` |
-| `src-tauri/src/bin/verify_updater_signature.rs` |
-| `src-tauri/src/dash.rs` |
-| `src-tauri/src/dlna.rs` |
-| `src-tauri/src/downloader.rs` |
-| `src-tauri/src/dvr.rs` |
-| `src-tauri/src/fetch.rs` |
-| `src-tauri/src/google_cast.rs` |
-| `src-tauri/src/guides.rs` |
-| `src-tauri/src/headless.rs` |
-| `src-tauri/src/hls.rs` |
-| `src-tauri/src/ingest.rs` |
-| `src-tauri/src/lan_proxy.rs` |
-| `src-tauri/src/lib.rs` |
-| `src-tauri/src/linux_speech.rs` |
-| `src-tauri/src/local_media.rs` |
-| `src-tauri/src/m3u.rs` |
-| `src-tauri/src/main.rs` |
-| `src-tauri/src/metadata_vault.rs` |
-| `src-tauri/src/parking.rs` |
-| `src-tauri/src/pin.rs` |
-| `src-tauri/src/receiver_relay.rs` |
-| `src-tauri/src/remote_mcp.rs` |
-| `src-tauri/src/remote_server.rs` |
-| `src-tauri/src/source_index.rs` |
-| `src-tauri/src/source_index_store.rs` |
-| `src-tauri/src/sources.rs` |
-| `src-tauri/src/stalker.rs` |
-| `src-tauri/src/stream.rs` |
-| `src-tauri/src/updater.rs` |
-| `src-tauri/src/xmltv.rs` |
-| `src-tauri/src/xtream.rs` |
-| `src/App.tsx` |
-| `src/components/AgeRatingBadge.css` |
-| `src/components/AgeRatingBadge.test.tsx` |
-| `src/components/AgeRatingBadge.tsx` |
-| `src/components/AmbientScreensaver.css` |
-| `src/components/AmbientScreensaver.test.tsx` |
-| `src/components/AmbientScreensaver.tsx` |
-| `src/components/Art.test.tsx` |
-| `src/components/ArtworkDiagnosticsModal.css` |
-| `src/components/ArtworkDiagnosticsModal.test.tsx` |
-| `src/components/ArtworkDiagnosticsModal.tsx` |
-| `src/components/ArtworkLightboxModal.css` |
-| `src/components/ArtworkLightboxModal.tsx` |
-| `src/components/AudioEqualizer.test.tsx` |
-| `src/components/AudioNowPlayingModal.css` |
-| `src/components/AudioNowPlayingModal.tsx` |
-| `src/components/AudioPlayerBar.css` |
-| `src/components/AudioPlayerBar.test.tsx` |
-| `src/components/AudioPlayerBar.tsx` |
-| `src/components/AudioVisualizer.css` |
-| `src/components/AudioVisualizer.test.tsx` |
-| `src/components/AudioVisualizer.tsx` |
-| `src/components/BackgroundTaskCenter.css` |
-| `src/components/BackgroundTaskCenter.tsx` |
-| `src/components/BingeCountdownOverlay.css` |
-| `src/components/BingeCountdownOverlay.test.tsx` |
-| `src/components/BingeCountdownOverlay.tsx` |
-| `src/components/BookReaderAppearancePersistence.test.tsx` |
-| `src/components/BookReaderModal.css` |
-| `src/components/BookReaderModal.test.tsx` |
-| `src/components/BookReaderModal.tsx` |
-| `src/components/BouquetManagerModal.css` |
-| `src/components/BouquetManagerModal.test.tsx` |
-| `src/components/BouquetManagerModal.tsx` |
-| `src/components/Breadcrumbs.css` |
-| `src/components/Breadcrumbs.tsx` |
-| `src/components/BroadcastHub.css` |
-| `src/components/BroadcastHub.test.tsx` |
-| `src/components/BroadcastHub.tsx` |
-| `src/components/CastModal.css` |
-| `src/components/CastModal.test.tsx` |
-| `src/components/CastModal.tsx` |
-| `src/components/CatchupBrowserModal.css` |
-| `src/components/CatchupBrowserModal.test.tsx` |
-| `src/components/CatchupBrowserModal.tsx` |
-| `src/components/CategoryDrawer.css` |
-| `src/components/CategoryDrawer.test.tsx` |
-| `src/components/CategoryDrawer.tsx` |
-| `src/components/ChapterTicks.css` |
-| `src/components/ChapterTicks.test.tsx` |
-| `src/components/ChapterTicks.tsx` |
-| `src/components/CollapsibleSection.css` |
-| `src/components/CollapsibleSection.tsx` |
-| `src/components/CollectionCoverMontage.css` |
-| `src/components/CollectionCoverMontage.tsx` |
-| `src/components/CollectionDialog.tsx` |
-| `src/components/ContentRail.css` |
-| `src/components/ContentRail.test.tsx` |
-| `src/components/ContentRail.tsx` |
-| `src/components/Dialog.tsx` |
-| `src/components/DislikeModal.css` |
-| `src/components/DislikeModal.tsx` |
-| `src/components/DownloadsModal.css` |
-| `src/components/DownloadsModal.test.tsx` |
-| `src/components/DownloadsModal.tsx` |
-| `src/components/EncryptedBackupModal.css` |
-| `src/components/EncryptedBackupModal.test.tsx` |
-| `src/components/EncryptedBackupModal.tsx` |
-| `src/components/EpgMappingModal.css` |
-| `src/components/EpgMappingModal.test.tsx` |
-| `src/components/EpgMappingModal.tsx` |
-| `src/components/EpgStatusModal.css` |
-| `src/components/EpgStatusModal.test.tsx` |
-| `src/components/EpgStatusModal.tsx` |
-| `src/components/EpisodeDetailModal.css` |
-| `src/components/EpisodeDetailModal.test.tsx` |
-| `src/components/EpisodeDetailModal.tsx` |
-| `src/components/ErrorBoundary.test.tsx` |
-| `src/components/ErrorBoundary.tsx` |
-| `src/components/FrontendExpansionFeatures.test.tsx` |
-| `src/components/GenreArtworkSettings.css` |
-| `src/components/GenreArtworkSettings.tsx` |
-| `src/components/GenreCard.css` |
-| `src/components/GenreCard.test.tsx` |
-| `src/components/GenreCard.tsx` |
-| `src/components/GuidedTourHost.css` |
-| `src/components/GuidedTourHost.test.tsx` |
-| `src/components/GuidedTourHost.tsx` |
-| `src/components/HomeCustomizeModal.css` |
-| `src/components/HomeCustomizeModal.tsx` |
-| `src/components/Icon.tsx` |
-| `src/components/InactivityPromptOverlay.css` |
-| `src/components/InactivityPromptOverlay.test.tsx` |
-| `src/components/InactivityPromptOverlay.tsx` |
-| `src/components/InputControllerSettings.css` |
-| `src/components/InputControllerSettings.test.tsx` |
-| `src/components/InputControllerSettings.tsx` |
-| `src/components/KPlayMark.tsx` |
-| `src/components/LiveMosaicGrid.css` |
-| `src/components/LiveMosaicGrid.test.tsx` |
-| `src/components/LiveMosaicGrid.tsx` |
-| `src/components/LyricsViewer.css` |
-| `src/components/LyricsViewer.test.tsx` |
-| `src/components/LyricsViewer.tsx` |
-| `src/components/MediaCategoryPage.css` |
-| `src/components/MediaCategoryPage.test.tsx` |
-| `src/components/MediaCategoryPage.tsx` |
-| `src/components/MediaContextMenu.tsx` |
-| `src/components/MediaServerModal.css` |
-| `src/components/MediaServerModal.test.tsx` |
-| `src/components/MediaServerModal.tsx` |
-| `src/components/Notifications.css` |
-| `src/components/Notifications.test.tsx` |
-| `src/components/Notifications.tsx` |
-| `src/components/NumericZapHUD.css` |
-| `src/components/NumericZapHUD.test.tsx` |
-| `src/components/NumericZapHUD.tsx` |
-| `src/components/OfflineBanner.css` |
-| `src/components/OfflineBanner.tsx` |
-| `src/components/OpdsCatalogModal.css` |
-| `src/components/OpdsCatalogModal.tsx` |
-| `src/components/PageHeader.css` |
-| `src/components/PageHeader.tsx` |
-| `src/components/PageHeaderSearch.test.tsx` |
-| `src/components/PdfCanvasViewer.tsx` |
-| `src/components/PersistentPlayerDock.css` |
-| `src/components/PersistentPlayerDock.test.tsx` |
-| `src/components/PersistentPlayerDock.tsx` |
-| `src/components/PlayerControlHub.css` |
-| `src/components/PlayerControlHub.test.tsx` |
-| `src/components/PlayerControlHub.tsx` |
-| `src/components/PlayerNowNextBar.css` |
-| `src/components/PlayerNowNextBar.test.tsx` |
-| `src/components/PlayerNowNextBar.tsx` |
-| `src/components/PlayerRecoveryStage.css` |
-| `src/components/PlayerRecoveryStage.test.tsx` |
-| `src/components/PlayerRecoveryStage.tsx` |
-| `src/components/PodcastFeedModal.css` |
-| `src/components/PodcastFeedModal.test.tsx` |
-| `src/components/PodcastFeedModal.tsx` |
-| `src/components/ProgrammeArt.test.tsx` |
-| `src/components/QuickChannelDrawer.css` |
-| `src/components/QuickChannelDrawer.test.tsx` |
-| `src/components/QuickChannelDrawer.tsx` |
-| `src/components/QuickSearchModal.css` |
-| `src/components/QuickSearchModal.test.tsx` |
-| `src/components/QuickSearchModal.tsx` |
-| `src/components/RatingControls.css` |
-| `src/components/RatingControls.tsx` |
-| `src/components/RemoteControlModal.css` |
-| `src/components/RemoteControlModal.test.tsx` |
-| `src/components/RemoteControlModal.tsx` |
-| `src/components/RemoteHintBar.css` |
-| `src/components/RemoteHintBar.test.tsx` |
-| `src/components/RemoteHintBar.tsx` |
-| `src/components/ResourceCard.css` |
-| `src/components/ResourceCard.test.tsx` |
-| `src/components/ResourceCard.tsx` |
-| `src/components/ResourceDetailModal.css` |
-| `src/components/ResourceDetailModal.test.tsx` |
-| `src/components/ResourceDetailModal.tsx` |
-| `src/components/ResourceLicenceLabel.test.tsx` |
-| `src/components/SetupChecklist.css` |
-| `src/components/SetupChecklist.tsx` |
-| `src/components/ShareModal.css` |
-| `src/components/ShareModal.test.tsx` |
-| `src/components/ShareModal.tsx` |
-| `src/components/Sidebar.css` |
-| `src/components/Sidebar.test.tsx` |
-| `src/components/Sidebar.tsx` |
-| `src/components/SmartCollectionModal.css` |
-| `src/components/SmartCollectionModal.test.tsx` |
-| `src/components/SmartCollectionModal.tsx` |
-| `src/components/SourceIndexDiscovery.tsx` |
-| `src/components/StalkerServerModal.css` |
-| `src/components/StalkerServerModal.test.tsx` |
-| `src/components/StalkerServerModal.tsx` |
-| `src/components/StreamCheckerModal.css` |
-| `src/components/StreamCheckerModal.test.tsx` |
-| `src/components/StreamCheckerModal.tsx` |
-| `src/components/StreamTelemetry.css` |
-| `src/components/StreamTelemetry.test.tsx` |
-| `src/components/StreamTelemetry.tsx` |
-| `src/components/StreamingComponents.tsx` |
-| `src/components/SubtitleSearchModal.css` |
-| `src/components/SubtitleSearchModal.test.tsx` |
-| `src/components/SubtitleSearchModal.tsx` |
-| `src/components/SyncPlayModal.css` |
-| `src/components/SyncPlayModal.test.tsx` |
-| `src/components/SyncPlayModal.tsx` |
-| `src/components/TechnicalBadges.css` |
-| `src/components/TechnicalBadges.tsx` |
-| `src/components/Tiles.test.tsx` |
-| `src/components/Tiles.tsx` |
-| `src/components/TitleActions.tsx` |
-| `src/components/Toast.tsx` |
-| `src/components/TrailerPlayerModal.css` |
-| `src/components/TrailerPlayerModal.tsx` |
-| `src/components/TraktSettingsModal.css` |
-| `src/components/TraktSettingsModal.test.tsx` |
-| `src/components/TraktSettingsModal.tsx` |
-| `src/components/UpdateNotificationBanner.css` |
-| `src/components/UpdateNotificationBanner.tsx` |
-| `src/components/VirtualKeyboard.css` |
-| `src/components/VirtualKeyboard.test.tsx` |
-| `src/components/VirtualKeyboard.tsx` |
-| `src/components/VoiceSearchButton.css` |
-| `src/components/VoiceSearchButton.test.tsx` |
-| `src/components/VoiceSearchButton.tsx` |
-| `src/components/WhatsNewModal.css` |
-| `src/components/WhatsNewModal.tsx` |
-| `src/components/XtreamServerModal.css` |
-| `src/components/XtreamServerModal.test.tsx` |
-| `src/components/XtreamServerModal.tsx` |
-| `src/components/ZappingOverlay.css` |
-| `src/components/ZappingOverlay.test.tsx` |
-| `src/components/ZappingOverlay.tsx` |
-| `src/components/design-system/Badge.tsx` |
-| `src/components/design-system/Button.tsx` |
-| `src/components/design-system/Card.tsx` |
-| `src/components/design-system/Checkbox.tsx` |
-| `src/components/design-system/CommandPalette.css` |
-| `src/components/design-system/CommandPalette.test.tsx` |
-| `src/components/design-system/CommandPalette.tsx` |
-| `src/components/design-system/ContextMenu.css` |
-| `src/components/design-system/ContextMenu.test.tsx` |
-| `src/components/design-system/ContextMenu.tsx` |
-| `src/components/design-system/DropdownSelect.test.tsx` |
-| `src/components/design-system/DropdownSelect.tsx` |
-| `src/components/design-system/Feedback.test.tsx` |
-| `src/components/design-system/Feedback.tsx` |
-| `src/components/design-system/Input.tsx` |
-| `src/components/design-system/Modal.tsx` |
-| `src/components/design-system/Primitives.tsx` |
-| `src/components/design-system/Select.tsx` |
-| `src/components/design-system/ShortcutsModal.css` |
-| `src/components/design-system/ShortcutsModal.tsx` |
-| `src/components/design-system/Tabs.tsx` |
-| `src/components/design-system/Tooltip.tsx` |
-| `src/components/design-system/design-system.css` |
-| `src/components/design-system/design-system.test.tsx` |
-| `src/components/design-system/index.ts` |
-| `src/components/ui.tsx` |
-| `src/data/artworkEngine.test.ts` |
-| `src/data/artworkEngine.ts` |
-| `src/data/catalog.ts` |
-| `src/data/changelog.json` |
-| `src/data/channelCategories.test.ts` |
-| `src/data/channelCategories.ts` |
-| `src/data/channels.ts` |
-| `src/data/days.test.ts` |
-| `src/data/discoveredResources.test.ts` |
-| `src/data/discoveredResources.ts` |
-| `src/data/genre-art.test.ts` |
-| `src/data/genre-art.ts` |
-| `src/data/genreArtwork.ts` |
-| `src/data/genreTaxonomy.ts` |
-| `src/data/lifecycle.test.ts` |
-| `src/data/lifecycle.ts` |
-| `src/data/mediaAssetModel.ts` |
-| `src/data/mediaTaxonomy.ts` |
-| `src/data/metadataProviders.test.ts` |
-| `src/data/metadataProviders.ts` |
-| `src/data/openCatalogue.ts` |
-| `src/data/personalLibrary.ts` |
-| `src/data/provenance.ts` |
-| `src/data/refs.test.ts` |
-| `src/data/refs.ts` |
-| `src/data/sourceCompatibility.ts` |
-| `src/data/sources.ts` |
-| `src/data/types.ts` |
-| `src/hls-light.d.ts` |
-| `src/lib/analytics.test.ts` |
-| `src/lib/analytics.ts` |
-| `src/lib/artworkGenreRegression.test.tsx` |
-| `src/lib/artworkIntegration.test.tsx` |
-| `src/lib/artworkResolver.ts` |
-| `src/lib/artworkSuitability.ts` |
-| `src/lib/audioEnhancer.test.ts` |
-| `src/lib/audioEnhancer.ts` |
-| `src/lib/bingeMode.test.ts` |
-| `src/lib/bingeMode.ts` |
-| `src/lib/bookParser.test.ts` |
-| `src/lib/bookParser.ts` |
-| `src/lib/bouquetManager.test.ts` |
-| `src/lib/bouquetManager.ts` |
-| `src/lib/capabilities.test.ts` |
-| `src/lib/capabilities.ts` |
-| `src/lib/casting/manager.ts` |
-| `src/lib/casting/types.ts` |
-| `src/lib/changelog.test.ts` |
-| `src/lib/changelog.ts` |
-| `src/lib/channelRecall.test.ts` |
-| `src/lib/channelRecall.ts` |
-| `src/lib/channelSorting.test.ts` |
-| `src/lib/channelSorting.ts` |
-| `src/lib/chapters.test.ts` |
-| `src/lib/chapters.ts` |
-| `src/lib/cleanTitle.test.ts` |
-| `src/lib/cleanTitle.ts` |
-| `src/lib/clientSync.test.ts` |
-| `src/lib/clientSync.ts` |
-| `src/lib/clipboard.test.ts` |
-| `src/lib/clipboard.ts` |
-| `src/lib/commands.test.ts` |
-| `src/lib/commands.ts` |
-| `src/lib/crypto.ts` |
-| `src/lib/dlna.test.ts` |
-| `src/lib/downloader.test.ts` |
-| `src/lib/downloader.ts` |
-| `src/lib/edlParser.test.ts` |
-| `src/lib/edlParser.ts` |
-| `src/lib/encryptedBackup.test.ts` |
-| `src/lib/encryptedBackup.ts` |
-| `src/lib/epgFuzzy.test.ts` |
-| `src/lib/epgFuzzy.ts` |
-| `src/lib/featureFlags.test.ts` |
-| `src/lib/featureFlags.ts` |
-| `src/lib/featuredSelection.test.ts` |
-| `src/lib/featuredSelection.ts` |
-| `src/lib/gamepadNav.test.ts` |
-| `src/lib/gamepadNav.ts` |
-| `src/lib/genreClassifier.ts` |
-| `src/lib/genreTaxonomy.test.ts` |
-| `src/lib/geometry.test.ts` |
-| `src/lib/geometry.ts` |
-| `src/lib/gestures.test.ts` |
-| `src/lib/gestures.ts` |
-| `src/lib/globalSearchMatrix.test.ts` |
-| `src/lib/globalSearchMatrix.ts` |
-| `src/lib/homeFeed.test.ts` |
-| `src/lib/homeFeed.ts` |
-| `src/lib/htmlText.test.ts` |
-| `src/lib/htmlText.ts` |
-| `src/lib/inactivityGuard.test.ts` |
-| `src/lib/inactivityGuard.ts` |
-| `src/lib/inputManager.test.ts` |
-| `src/lib/inputManager.ts` |
-| `src/lib/kidsMode.test.ts` |
-| `src/lib/kidsMode.ts` |
-| `src/lib/languageNames.test.ts` |
-| `src/lib/languageNames.ts` |
-| `src/lib/library.ts` |
-| `src/lib/lyrics.test.ts` |
-| `src/lib/lyrics.ts` |
-| `src/lib/material.test.ts` |
-| `src/lib/material.ts` |
-| `src/lib/mediaInteroperability.test.ts` |
-| `src/lib/mediaServer/emby.ts` |
-| `src/lib/mediaServer/index.ts` |
-| `src/lib/mediaServer/jellyfin.ts` |
-| `src/lib/mediaServer/manager.ts` |
-| `src/lib/mediaServer/mediaServer.test.ts` |
-| `src/lib/mediaServer/plex.ts` |
-| `src/lib/mediaServer/transport.ts` |
-| `src/lib/mediaServer/types.ts` |
-| `src/lib/mediaSession.test.ts` |
-| `src/lib/mediaSession.ts` |
-| `src/lib/mediaUrl.test.ts` |
-| `src/lib/mediaUrl.ts` |
-| `src/lib/migrate.test.ts` |
-| `src/lib/migrate.ts` |
-| `src/lib/motion.test.ts` |
-| `src/lib/motion.ts` |
-| `src/lib/native.test.ts` |
-| `src/lib/native.ts` |
-| `src/lib/onboarding.test.ts` |
-| `src/lib/onboarding.ts` |
-| `src/lib/onboardingLearning.test.ts` |
-| `src/lib/onboardingLearning.ts` |
-| `src/lib/onboardingWorkflow.test.ts` |
-| `src/lib/onboardingWorkflow.ts` |
-| `src/lib/opds/client.test.ts` |
-| `src/lib/opds/client.ts` |
-| `src/lib/opds/index.ts` |
-| `src/lib/opds/opds.test.ts` |
-| `src/lib/opds/parser.ts` |
-| `src/lib/opds/types.ts` |
-| `src/lib/openSubtitles.test.ts` |
-| `src/lib/openSubtitles.ts` |
-| `src/lib/opml.test.ts` |
-| `src/lib/opml.ts` |
-| `src/lib/overhaulPerf.test.ts` |
-| `src/lib/overlayFocus.ts` |
-| `src/lib/playback.ts` |
-| `src/lib/playerOverlayController.test.ts` |
-| `src/lib/playerOverlayController.ts` |
-| `src/lib/podcast/client.test.ts` |
-| `src/lib/podcast/client.ts` |
-| `src/lib/podcast/index.ts` |
-| `src/lib/podcast/parser.ts` |
-| `src/lib/podcast/podcast.test.ts` |
-| `src/lib/podcast/storage.ts` |
-| `src/lib/podcast/types.ts` |
-| `src/lib/qrCode.test.ts` |
-| `src/lib/qrCode.ts` |
-| `src/lib/qualityBadges.test.ts` |
-| `src/lib/qualityBadges.ts` |
-| `src/lib/readerPreferences.test.ts` |
-| `src/lib/readerPreferences.ts` |
-| `src/lib/recommendations.ts` |
-| `src/lib/reconnectController.test.ts` |
-| `src/lib/reconnectController.ts` |
-| `src/lib/release-pipeline.test.ts` |
-| `src/lib/remoteNav.test.ts` |
-| `src/lib/remoteNav.ts` |
-| `src/lib/remoteServerSync.test.ts` |
-| `src/lib/remoteServerSync.ts` |
-| `src/lib/screenshot.test.ts` |
-| `src/lib/screenshot.ts` |
-| `src/lib/skipEngine.test.ts` |
-| `src/lib/skipEngine.ts` |
-| `src/lib/smartCollections.test.ts` |
-| `src/lib/smartCollections.ts` |
-| `src/lib/soundEffects.test.ts` |
-| `src/lib/soundEffects.ts` |
-| `src/lib/sourceCompatibility.test.ts` |
-| `src/lib/sourceIndex.test.ts` |
-| `src/lib/sourceIndex.ts` |
-| `src/lib/stalker.test.ts` |
-| `src/lib/stalker.ts` |
-| `src/lib/streamChecker.test.ts` |
-| `src/lib/streamChecker.ts` |
-| `src/lib/streamTesting.ts` |
-| `src/lib/subtitles.test.ts` |
-| `src/lib/subtitles.ts` |
-| `src/lib/syncPlay.test.ts` |
-| `src/lib/syncPlay.ts` |
-| `src/lib/theme.test.ts` |
-| `src/lib/theme.ts` |
-| `src/lib/time.test.ts` |
-| `src/lib/time.ts` |
-| `src/lib/trakt.test.ts` |
-| `src/lib/trakt.ts` |
-| `src/lib/trickplay.test.ts` |
-| `src/lib/trickplay.ts` |
-| `src/lib/typography.test.ts` |
-| `src/lib/typography.ts` |
-| `src/lib/updater-upgrade.test.ts` |
-| `src/lib/updaterState.ts` |
-| `src/lib/useArtwork.test.tsx` |
-| `src/lib/useArtwork.ts` |
-| `src/lib/useFocusTrap.test.tsx` |
-| `src/lib/useFocusTrap.ts` |
-| `src/lib/useGenreCatalogue.ts` |
-| `src/lib/versioning.test.ts` |
-| `src/lib/videoGeometry.test.ts` |
-| `src/lib/videoGeometry.ts` |
-| `src/lib/vodAggregation.test.ts` |
-| `src/lib/vodAggregation.ts` |
-| `src/lib/voiceAndAgent.test.ts` |
-| `src/lib/voiceAndAgent.ts` |
-| `src/lib/voiceCommand.test.ts` |
-| `src/lib/voiceCommand.ts` |
-| `src/lib/wave4Features.test.ts` |
-| `src/lib/workflowSecurity.test.ts` |
-| `src/lib/xtreamCatchup.test.ts` |
-| `src/lib/xtreamCatchup.ts` |
-| `src/lib/xtreamFallback.test.ts` |
-| `src/lib/xtreamFallback.ts` |
-| `src/logic.test.ts` |
-| `src/main.tsx` |
-| `src/screens/AddPersonalSource.test.tsx` |
-| `src/screens/ArchivesScreen.tsx` |
-| `src/screens/ArtworkAndShare.test.tsx` |
-| `src/screens/ArtworkLibraryScreen.css` |
-| `src/screens/ArtworkLibraryScreen.tsx` |
-| `src/screens/AudiobooksScreen.tsx` |
-| `src/screens/BooksScreen.tsx` |
-| `src/screens/Browse.css` |
-| `src/screens/CodecSupport.test.tsx` |
-| `src/screens/CollectionMontage.test.tsx` |
-| `src/screens/CultureScreen.tsx` |
-| `src/screens/D91Regression.test.tsx` |
-| `src/screens/DeadStreamTracking.test.tsx` |
-| `src/screens/Detail.css` |
-| `src/screens/DiscoverScreen.tsx` |
-| `src/screens/DiscoveryFlows.test.tsx` |
-| `src/screens/DocumentariesScreen.tsx` |
-| `src/screens/DvrCatchup.test.tsx` |
-| `src/screens/EducationScreen.tsx` |
-| `src/screens/GamingScreen.tsx` |
-| `src/screens/GateD9Virtualization.test.tsx` |
-| `src/screens/GenreBrowseScreen.tsx` |
-| `src/screens/GenreDiscovery.test.tsx` |
-| `src/screens/GenreScreens.test.tsx` |
-| `src/screens/GuideFlows.test.tsx` |
-| `src/screens/HelpCentre.css` |
-| `src/screens/HelpCentre.tsx` |
-| `src/screens/Home.css` |
-| `src/screens/Home.tsx` |
-| `src/screens/HomeAcceptanceFunctional.test.tsx` |
-| `src/screens/HomeColdLoad.test.tsx` |
-| `src/screens/HomeRedesignLayout.test.tsx` |
-| `src/screens/HomeTvLauncher.test.tsx` |
-| `src/screens/InternationalDiscovery.test.tsx` |
-| `src/screens/LanguageScreen.tsx` |
-| `src/screens/Library.css` |
-| `src/screens/Library.tsx` |
-| `src/screens/LiveScale.test.tsx` |
-| `src/screens/LiveScaleBenchmark.test.tsx` |
-| `src/screens/LiveTV.css` |
-| `src/screens/LiveTV.tsx` |
-| `src/screens/LiveTvServerSwitching.test.tsx` |
-| `src/screens/LocalMediaOnboarding.test.tsx` |
-| `src/screens/LocalMediaTab.css` |
-| `src/screens/LocalMediaTab.tsx` |
-| `src/screens/MaterialLab.css` |
-| `src/screens/MaterialLab.test.tsx` |
-| `src/screens/MaterialLab.tsx` |
-| `src/screens/MediaCategoryScreens.test.tsx` |
-| `src/screens/MediaStreaming.css` |
-| `src/screens/MovieDetail.tsx` |
-| `src/screens/Movies.tsx` |
-| `src/screens/MusicScreen.tsx` |
-| `src/screens/NatureScienceScreen.tsx` |
-| `src/screens/NewsScreen.tsx` |
-| `src/screens/Persistence.test.tsx` |
-| `src/screens/Player.css` |
-| `src/screens/Player.tsx` |
-| `src/screens/PlayerOverlayAndShortcuts.test.tsx` |
-| `src/screens/PlayerPlayback.test.tsx` |
-| `src/screens/PlayerSleepHud.test.tsx` |
-| `src/screens/PlaylistScreens.test.tsx` |
-| `src/screens/PodcastsScreen.tsx` |
-| `src/screens/RadioScreen.tsx` |
-| `src/screens/RealOnly.test.tsx` |
-| `src/screens/Recordings.css` |
-| `src/screens/Recordings.tsx` |
-| `src/screens/RemindersNotify.test.tsx` |
-| `src/screens/SavedSourcePlayback.test.tsx` |
-| `src/screens/ScheduledRefresh.test.tsx` |
-| `src/screens/Search.css` |
-| `src/screens/Search.tsx` |
-| `src/screens/SeriesBrowse.tsx` |
-| `src/screens/SeriesDetail.tsx` |
-| `src/screens/Settings.css` |
-| `src/screens/Settings.tsx` |
-| `src/screens/SettingsHonesty.test.tsx` |
-| `src/screens/SettingsReset.test.tsx` |
-| `src/screens/Setup.css` |
-| `src/screens/Setup.test.tsx` |
-| `src/screens/Setup.tsx` |
-| `src/screens/SmartTvCorrectionsRegression.test.tsx` |
-| `src/screens/SourceFlows.test.tsx` |
-| `src/screens/Sources.css` |
-| `src/screens/Sources.test.tsx` |
-| `src/screens/Sources.tsx` |
-| `src/screens/SourcesDeepLink.test.tsx` |
-| `src/screens/SourcesMasterDiscovery.tsx` |
-| `src/screens/SourcesPersonalTab.tsx` |
-| `src/screens/SourcesTechnicalTab.tsx` |
-| `src/screens/SportsScreen.tsx` |
-| `src/screens/Stage4Verification.test.tsx` |
-| `src/screens/StreamingCorrectionRegression.test.tsx` |
-| `src/screens/ViewingHabitsTab.css` |
-| `src/screens/ViewingHabitsTab.test.tsx` |
-| `src/screens/ViewingHabitsTab.tsx` |
-| `src/screens/VisualRegressionRecovery.test.tsx` |
-| `src/screens/XtreamIntegration.test.tsx` |
-| `src/screens/XtreamMoviesSeries.test.tsx` |
-| `src/screens/material-lab-assets/amber-room.jpg` |
-| `src/screens/material-lab-assets/blue-hour-room.jpg` |
-| `src/screens/material-lab-assets/harbour-lights.jpg` |
-| `src/state/bookshelf.test.ts` |
-| `src/state/bookshelf.ts` |
-| `src/state/channel-matching.test.ts` |
-| `src/state/channel-matching.ts` |
-| `src/state/customArtwork.ts` |
-| `src/state/genreCustomizations.ts` |
-| `src/state/guideRequests.test.ts` |
-| `src/state/guideRequests.ts` |
-| `src/state/guides.test.ts` |
-| `src/state/guides.ts` |
-| `src/state/localMedia.test.tsx` |
-| `src/state/localMedia.tsx` |
-| `src/state/mediaLibrary.test.tsx` |
-| `src/state/mediaLibrary.ts` |
-| `src/state/mediaServers.ts` |
-| `src/state/opdsCatalogs.ts` |
-| `src/state/playbackContext.test.tsx` |
-| `src/state/playbackContext.tsx` |
-| `src/state/playlists.test.ts` |
-| `src/state/playlists.ts` |
-| `src/state/podcastSubscriptions.native.test.ts` |
-| `src/state/podcastSubscriptions.ts` |
-| `src/state/profileStoreIsolation.test.tsx` |
-| `src/state/profiles.test.tsx` |
-| `src/state/profiles.tsx` |
-| `src/state/store.test.ts` |
-| `src/state/store.tsx` |
-| `src/state/storePrivacy.test.tsx` |
-| `src/state/updater.test.tsx` |
-| `src/state/updater.tsx` |
-| `src/state/userPreferences.ts` |
-| `src/styles/global.css` |
-| `src/styles/presentation.css` |
-| `src/vite-env.d.ts` |
-| `scripts/e2e/appearance-studio.browser.mjs` |
-| `scripts/e2e/first-css-background-layer.mjs` |
-| `scripts/e2e/first-css-background-layer.test.mjs` |
-| `scripts/e2e/guide-media-books.browser.mjs` |
-| `scripts/e2e/ui-widget-system.browser.mjs` |
-| `scripts/native-smoke/profile-fixture.test.mjs` |
-| `src-tauri/src/setup_fetch.rs` |
-| `src/components/ArtworkDiagnosticsModalEnrichment.test.tsx` |
-| `src/components/AudioNowPlayingModal.test.tsx` |
-| `src/components/EpisodeCardArtwork.test.tsx` |
-| `src/components/HomeCustomizeModal.test.tsx` |
-| `src/components/OpdsCatalogModal.test.tsx` |
-| `src/components/PdfCanvasViewer.test.tsx` |
-| `src/components/RatingControls.test.tsx` |
-| `src/lib/appearanceLooks.test.ts` |
-| `src/lib/appearanceLooks.ts` |
-| `src/lib/bookLimits.ts` |
-| `src/screens/ArtworkLibraryScreen.test.tsx` |
-| `src/screens/BooksOpdsFlow.test.tsx` |
-| `src/screens/BooksScreen.test.tsx` |
-| `src/screens/HelpCentre.test.tsx` |
-| `src/screens/LibraryXtreamProgress.test.tsx` |
-| `src/screens/RecordingsActions.test.tsx` |
-| `src/screens/SearchAudiobooks.test.tsx` |
-| `src/screens/SearchBookshelf.test.tsx` |
-| `src/screens/SearchLocalEpisodes.test.tsx` |
-| `src/screens/SearchMusicQueue.test.tsx` |
-| `src/screens/SearchPersistence.test.tsx` |
-| `src/screens/SearchPodcastEpisodes.test.tsx` |
-| `src/screens/SeriesDetailLoading.test.tsx` |
-| `src/screens/SourcesPersonalTab.test.tsx` |
-| `src/screens/settings/SettingsCastingSection.tsx` |
-| `src/screens/settings/SettingsPrimitives.tsx` |
-| `src/screens/settings/SettingsSystemSections.tsx` |
-| `src/state/uiState.test.tsx` |
-| `src/state/uiState.tsx` |
+| Tracked path | Source scope |
+|---|---|
+| `.env.example` | `root/build` |
+| `.githooks/commit-msg` | `.githooks` |
+| `.githooks/pre-commit` | `.githooks` |
+| `.githooks/pre-push` | `.githooks` |
+| `.github/workflows/ci.yml` | `.github/workflows` |
+| `.github/workflows/docker.yml` | `.github/workflows` |
+| `.github/workflows/promote.yml` | `.github/workflows` |
+| `.github/workflows/release.yml` | `.github/workflows` |
+| `.github/workflows/security.yml` | `.github/workflows` |
+| `.github/workflows/staging.yml` | `.github/workflows` |
+| `.github/workflows/store-publish.yml` | `.github/workflows` |
+| `.nvmrc` | `root/build` |
+| `Dockerfile` | `root/build` |
+| `Makefile` | `root/build` |
+| `apps/kinora-remote/README.md` | `apps` |
+| `apps/kinora-remote/app/build.gradle.kts` | `apps` |
+| `apps/kinora-remote/app/src/main/AndroidManifest.xml` | `apps` |
+| `apps/kinora-remote/app/src/main/java/io/github/millsydotdev/kinora/remote/MainActivity.kt` | `apps` |
+| `apps/kinora-remote/app/src/main/java/io/github/millsydotdev/kinora/remote/PairingQr.kt` | `apps` |
+| `apps/kinora-remote/app/src/main/java/io/github/millsydotdev/kinora/remote/ReleaseUpdateChecker.kt` | `apps` |
+| `apps/kinora-remote/app/src/main/java/io/github/millsydotdev/kinora/remote/RemoteRequestGate.kt` | `apps` |
+| `apps/kinora-remote/app/src/main/java/io/github/millsydotdev/kinora/remote/RemoteTransport.kt` | `apps` |
+| `apps/kinora-remote/app/src/main/java/io/github/millsydotdev/kinora/remote/TokenStore.kt` | `apps` |
+| `apps/kinora-remote/app/src/main/res/values/styles.xml` | `apps` |
+| `apps/kinora-remote/app/src/main/res/xml/update_file_paths.xml` | `apps` |
+| `apps/kinora-remote/app/src/test/java/io/github/millsydotdev/kinora/remote/PairingQrTest.kt` | `apps` |
+| `apps/kinora-remote/app/src/test/java/io/github/millsydotdev/kinora/remote/ReleaseUpdateCheckerTest.kt` | `apps` |
+| `apps/kinora-remote/app/src/test/java/io/github/millsydotdev/kinora/remote/RemoteRequestGateTest.kt` | `apps` |
+| `apps/kinora-remote/app/src/test/java/io/github/millsydotdev/kinora/remote/RemoteTransportTest.kt` | `apps` |
+| `apps/kinora-remote/build.gradle.kts` | `apps` |
+| `apps/kinora-remote/gradle.properties` | `apps` |
+| `apps/kinora-remote/gradle/wrapper/gradle-wrapper.jar` | `apps` |
+| `apps/kinora-remote/gradle/wrapper/gradle-wrapper.properties` | `apps` |
+| `apps/kinora-remote/gradlew` | `apps` |
+| `apps/kinora-remote/settings.gradle.kts` | `apps` |
+| `deploy/kinora-server.service` | `deploy` |
+| `docker-compose.yml` | `root/build` |
+| `docker/fixtures/Dockerfile` | `docker` |
+| `docker/fixtures/server.py` | `docker` |
+| `index.html` | `root/build` |
+| `package-lock.json` | `root/build` |
+| `package.json` | `root/build` |
+| `packaging/README.md` | `packaging` |
+| `packaging/aur/.SRCINFO` | `packaging` |
+| `packaging/aur/PKGBUILD` | `packaging` |
+| `packaging/flathub/flathub.json` | `packaging` |
+| `packaging/flathub/io.github.millsydotdev.kinora.desktop` | `packaging` |
+| `packaging/flathub/io.github.millsydotdev.kinora.metainfo.xml` | `packaging` |
+| `packaging/flathub/io.github.millsydotdev.kinora.yml` | `packaging` |
+| `scripts/art-provenance.mjs` | `scripts` |
+| `scripts/ci-local.sh` | `scripts` |
+| `scripts/colour-inventory.mjs` | `scripts` |
+| `scripts/colour-review-guard.mjs` | `scripts` |
+| `scripts/dev-doctor.mjs` | `scripts` |
+| `scripts/e2e/README.md` | `scripts` |
+| `scripts/e2e/appearance-studio.browser.mjs` | `scripts` |
+| `scripts/e2e/artwork-identity.cdp.mjs` | `scripts` |
+| `scripts/e2e/audio-books.cdp.mjs` | `scripts` |
+| `scripts/e2e/browse-screens.cdp.mjs` | `scripts` |
+| `scripts/e2e/collections-surface.cdp.mjs` | `scripts` |
+| `scripts/e2e/discover-genres.cdp.mjs` | `scripts` |
+| `scripts/e2e/first-css-background-layer.mjs` | `scripts` |
+| `scripts/e2e/first-css-background-layer.test.mjs` | `scripts` |
+| `scripts/e2e/guide-media-books.browser.mjs` | `scripts` |
+| `scripts/e2e/guided-tour.browser.mjs` | `scripts` |
+| `scripts/e2e/help-tour.cdp.mjs` | `scripts` |
+| `scripts/e2e/home-hero.browser.mjs` | `scripts` |
+| `scripts/e2e/library-surface.cdp.mjs` | `scripts` |
+| `scripts/e2e/library-tabs.cdp.mjs` | `scripts` |
+| `scripts/e2e/live-guide.cdp.mjs` | `scripts` |
+| `scripts/e2e/local-book-reader.browser.mjs` | `scripts` |
+| `scripts/e2e/material-appearance.cdp.mjs` | `scripts` |
+| `scripts/e2e/material-lab.browser.mjs` | `scripts` |
+| `scripts/e2e/player-control-hub.cdp.mjs` | `scripts` |
+| `scripts/e2e/reader-surface.cdp.mjs` | `scripts` |
+| `scripts/e2e/search-surface.cdp.mjs` | `scripts` |
+| `scripts/e2e/setup-flow.cdp.mjs` | `scripts` |
+| `scripts/e2e/setup-matrix.cdp.mjs` | `scripts` |
+| `scripts/e2e/setup-studio.browser.mjs` | `scripts` |
+| `scripts/e2e/shell-settings.cdp.mjs` | `scripts` |
+| `scripts/e2e/sound-opt-out.cdp.mjs` | `scripts` |
+| `scripts/e2e/ui-widget-system.browser.mjs` | `scripts` |
+| `scripts/e2e/visual-acceptance.cdp.mjs` | `scripts` |
+| `scripts/generate-changelog.cjs` | `scripts` |
+| `scripts/generate-sbom.cjs` | `scripts` |
+| `scripts/generate-store-manifests.mjs` | `scripts` |
+| `scripts/generate-store-manifests.test.mjs` | `scripts` |
+| `scripts/generate-updater-manifest.cjs` | `scripts` |
+| `scripts/geometry-inventory.mjs` | `scripts` |
+| `scripts/install-hooks.cjs` | `scripts` |
+| `scripts/material-inventory.mjs` | `scripts` |
+| `scripts/material-role-register.mjs` | `scripts` |
+| `scripts/material-role-register.node-test.mjs` | `scripts` |
+| `scripts/measure-native-scroll-frames.mjs` | `scripts` |
+| `scripts/native-smoke/README.md` | `scripts` |
+| `scripts/native-smoke/cli.test.mjs` | `scripts` |
+| `scripts/native-smoke/make-fixtures.sh` | `scripts` |
+| `scripts/native-smoke/performance-budget.json` | `scripts` |
+| `scripts/native-smoke/performance-budget.mjs` | `scripts` |
+| `scripts/native-smoke/performance-budget.test.mjs` | `scripts` |
+| `scripts/native-smoke/profile-fixture.test.mjs` | `scripts` |
+| `scripts/native-smoke/run.sh` | `scripts` |
+| `scripts/native-smoke/server.py` | `scripts` |
+| `scripts/native-smoke/smoke.mjs` | `scripts` |
+| `scripts/onboarding.sh` | `scripts` |
+| `scripts/prepare-linux-speech.sh` | `scripts` |
+| `scripts/quality-gate.sh` | `scripts` |
+| `scripts/repo-guard.mjs` | `scripts` |
+| `scripts/sync-version.cjs` | `scripts` |
+| `scripts/tauri-command.mjs` | `scripts` |
+| `scripts/third-party-notices.py` | `scripts` |
+| `scripts/validate-version.cjs` | `scripts` |
+| `scripts/verify-native-datasets.mjs` | `scripts` |
+| `scripts/verify-native-gate-d9.mjs` | `scripts` |
+| `scripts/verify-native-journey.mjs` | `scripts` |
+| `scripts/verify-release-assets.cjs` | `scripts` |
+| `scripts/verify-server-ecosystem.py` | `scripts` |
+| `src-tauri/Cargo.lock` | `src-tauri` |
+| `src-tauri/Cargo.toml` | `src-tauri` |
+| `src-tauri/app-icon.svg` | `src-tauri` |
+| `src-tauri/build.rs` | `src-tauri` |
+| `src-tauri/capabilities/default.json` | `src-tauri` |
+| `src-tauri/deny.toml` | `src-tauri` |
+| `src-tauri/entitlements.plist` | `src-tauri` |
+| `src-tauri/gen/android/.editorconfig` | `src-tauri` |
+| `src-tauri/gen/android/.gitignore` | `src-tauri` |
+| `src-tauri/gen/android/app/.gitignore` | `src-tauri` |
+| `src-tauri/gen/android/app/build.gradle.kts` | `src-tauri` |
+| `src-tauri/gen/android/app/proguard-rules.pro` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/AndroidManifest.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/java/io/github/millsydotdev/kinora/MainActivity.kt` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/drawable-xhdpi/tv_banner.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/layout/activity_main.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-hdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-mdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/values-night/themes.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/values/colors.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/values/strings.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/values/themes.xml` | `src-tauri` |
+| `src-tauri/gen/android/app/src/main/res/xml/file_paths.xml` | `src-tauri` |
+| `src-tauri/gen/android/build.gradle.kts` | `src-tauri` |
+| `src-tauri/gen/android/buildSrc/build.gradle.kts` | `src-tauri` |
+| `src-tauri/gen/android/buildSrc/src/main/java/io/github/millsydotdev/kinora/kotlin/BuildTask.kt` | `src-tauri` |
+| `src-tauri/gen/android/buildSrc/src/main/java/io/github/millsydotdev/kinora/kotlin/RustPlugin.kt` | `src-tauri` |
+| `src-tauri/gen/android/gradle.properties` | `src-tauri` |
+| `src-tauri/gen/android/gradle/wrapper/gradle-wrapper.jar` | `src-tauri` |
+| `src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties` | `src-tauri` |
+| `src-tauri/gen/android/gradlew` | `src-tauri` |
+| `src-tauri/gen/android/gradlew.bat` | `src-tauri` |
+| `src-tauri/gen/android/settings.gradle` | `src-tauri` |
+| `src-tauri/icons/1024x1024.png` | `src-tauri` |
+| `src-tauri/icons/128x128.png` | `src-tauri` |
+| `src-tauri/icons/128x128@2x.png` | `src-tauri` |
+| `src-tauri/icons/16x16.png` | `src-tauri` |
+| `src-tauri/icons/24x24.png` | `src-tauri` |
+| `src-tauri/icons/256x256.png` | `src-tauri` |
+| `src-tauri/icons/32x32.png` | `src-tauri` |
+| `src-tauri/icons/48x48.png` | `src-tauri` |
+| `src-tauri/icons/512x512.png` | `src-tauri` |
+| `src-tauri/icons/64x64.png` | `src-tauri` |
+| `src-tauri/icons/Square107x107Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square142x142Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square150x150Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square284x284Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square30x30Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square310x310Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square44x44Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square71x71Logo.png` | `src-tauri` |
+| `src-tauri/icons/Square89x89Logo.png` | `src-tauri` |
+| `src-tauri/icons/StoreLogo.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-hdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-hdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-hdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-mdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-mdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-mdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xhdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xhdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xhdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png` | `src-tauri` |
+| `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_round.png` | `src-tauri` |
+| `src-tauri/icons/android/values/ic_launcher_background.xml` | `src-tauri` |
+| `src-tauri/icons/icon.icns` | `src-tauri` |
+| `src-tauri/icons/icon.ico` | `src-tauri` |
+| `src-tauri/icons/icon.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-20x20@1x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-20x20@2x-1.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-20x20@2x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-20x20@3x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-29x29@1x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-29x29@2x-1.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-29x29@2x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-29x29@3x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-40x40@1x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-40x40@2x-1.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-40x40@2x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-40x40@3x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-512@2x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-60x60@2x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-60x60@3x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-76x76@1x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-76x76@2x.png` | `src-tauri` |
+| `src-tauri/icons/ios/AppIcon-83.5x83.5@2x.png` | `src-tauri` |
+| `src-tauri/speech-helper/CMakeLists.txt` | `src-tauri` |
+| `src-tauri/speech-helper/THIRD-PARTY-LICENSES.txt` | `src-tauri` |
+| `src-tauri/speech-helper/main.cpp` | `src-tauri` |
+| `src-tauri/src/artwork.rs` | `src-tauri` |
+| `src-tauri/src/bin/kinora_server.rs` | `src-tauri` |
+| `src-tauri/src/bin/verify_updater_signature.rs` | `src-tauri` |
+| `src-tauri/src/dash.rs` | `src-tauri` |
+| `src-tauri/src/dlna.rs` | `src-tauri` |
+| `src-tauri/src/downloader.rs` | `src-tauri` |
+| `src-tauri/src/dvr.rs` | `src-tauri` |
+| `src-tauri/src/fetch.rs` | `src-tauri` |
+| `src-tauri/src/google_cast.rs` | `src-tauri` |
+| `src-tauri/src/guides.rs` | `src-tauri` |
+| `src-tauri/src/headless.rs` | `src-tauri` |
+| `src-tauri/src/hls.rs` | `src-tauri` |
+| `src-tauri/src/ingest.rs` | `src-tauri` |
+| `src-tauri/src/lan_proxy.rs` | `src-tauri` |
+| `src-tauri/src/lib.rs` | `src-tauri` |
+| `src-tauri/src/linux_speech.rs` | `src-tauri` |
+| `src-tauri/src/local_audio.rs` | `src-tauri` |
+| `src-tauri/src/local_media.rs` | `src-tauri` |
+| `src-tauri/src/m3u.rs` | `src-tauri` |
+| `src-tauri/src/main.rs` | `src-tauri` |
+| `src-tauri/src/metadata_vault.rs` | `src-tauri` |
+| `src-tauri/src/parking.rs` | `src-tauri` |
+| `src-tauri/src/pin.rs` | `src-tauri` |
+| `src-tauri/src/receiver_relay.rs` | `src-tauri` |
+| `src-tauri/src/remote_mcp.rs` | `src-tauri` |
+| `src-tauri/src/remote_server.rs` | `src-tauri` |
+| `src-tauri/src/setup_fetch.rs` | `src-tauri` |
+| `src-tauri/src/source_index.rs` | `src-tauri` |
+| `src-tauri/src/source_index_store.rs` | `src-tauri` |
+| `src-tauri/src/sources.rs` | `src-tauri` |
+| `src-tauri/src/stalker.rs` | `src-tauri` |
+| `src-tauri/src/stream.rs` | `src-tauri` |
+| `src-tauri/src/updater.rs` | `src-tauri` |
+| `src-tauri/src/xmltv.rs` | `src-tauri` |
+| `src-tauri/src/xtream.rs` | `src-tauri` |
+| `src-tauri/tauri.conf.json` | `src-tauri` |
+| `src-tauri/tauri.linux-speech.conf.json` | `src-tauri` |
+| `src-tauri/tauri.staging.conf.json` | `src-tauri` |
+| `src-tauri/tests/fixtures/updater-test.bin` | `src-tauri` |
+| `src-tauri/tests/fixtures/updater-test.bin.sig` | `src-tauri` |
+| `src/App.tsx` | `src` |
+| `src/components/AgeRatingBadge.css` | `src` |
+| `src/components/AgeRatingBadge.test.tsx` | `src` |
+| `src/components/AgeRatingBadge.tsx` | `src` |
+| `src/components/AmbientScreensaver.css` | `src` |
+| `src/components/AmbientScreensaver.test.tsx` | `src` |
+| `src/components/AmbientScreensaver.tsx` | `src` |
+| `src/components/Art.test.tsx` | `src` |
+| `src/components/ArtworkDiagnosticsModal.css` | `src` |
+| `src/components/ArtworkDiagnosticsModal.test.tsx` | `src` |
+| `src/components/ArtworkDiagnosticsModal.tsx` | `src` |
+| `src/components/ArtworkDiagnosticsModalEnrichment.test.tsx` | `src` |
+| `src/components/ArtworkLightboxModal.css` | `src` |
+| `src/components/ArtworkLightboxModal.tsx` | `src` |
+| `src/components/AudioEqualizer.test.tsx` | `src` |
+| `src/components/AudioNowPlayingModal.css` | `src` |
+| `src/components/AudioNowPlayingModal.test.tsx` | `src` |
+| `src/components/AudioNowPlayingModal.tsx` | `src` |
+| `src/components/AudioPlayerBar.css` | `src` |
+| `src/components/AudioPlayerBar.test.tsx` | `src` |
+| `src/components/AudioPlayerBar.tsx` | `src` |
+| `src/components/AudioVisualizer.css` | `src` |
+| `src/components/AudioVisualizer.test.tsx` | `src` |
+| `src/components/AudioVisualizer.tsx` | `src` |
+| `src/components/AudiobookBookmarkPanel.css` | `src` |
+| `src/components/AudiobookBookmarkPanel.tsx` | `src` |
+| `src/components/BackgroundTaskCenter.css` | `src` |
+| `src/components/BackgroundTaskCenter.test.tsx` | `src` |
+| `src/components/BackgroundTaskCenter.tsx` | `src` |
+| `src/components/BingeCountdownOverlay.css` | `src` |
+| `src/components/BingeCountdownOverlay.test.tsx` | `src` |
+| `src/components/BingeCountdownOverlay.tsx` | `src` |
+| `src/components/BookReaderAppearancePersistence.test.tsx` | `src` |
+| `src/components/BookReaderModal.css` | `src` |
+| `src/components/BookReaderModal.test.tsx` | `src` |
+| `src/components/BookReaderModal.tsx` | `src` |
+| `src/components/BouquetManagerModal.css` | `src` |
+| `src/components/BouquetManagerModal.test.tsx` | `src` |
+| `src/components/BouquetManagerModal.tsx` | `src` |
+| `src/components/Breadcrumbs.css` | `src` |
+| `src/components/Breadcrumbs.tsx` | `src` |
+| `src/components/BroadcastHub.css` | `src` |
+| `src/components/BroadcastHub.test.tsx` | `src` |
+| `src/components/BroadcastHub.tsx` | `src` |
+| `src/components/CastModal.css` | `src` |
+| `src/components/CastModal.test.tsx` | `src` |
+| `src/components/CastModal.tsx` | `src` |
+| `src/components/CatchupBrowserModal.css` | `src` |
+| `src/components/CatchupBrowserModal.test.tsx` | `src` |
+| `src/components/CatchupBrowserModal.tsx` | `src` |
+| `src/components/CategoryDrawer.css` | `src` |
+| `src/components/CategoryDrawer.test.tsx` | `src` |
+| `src/components/CategoryDrawer.tsx` | `src` |
+| `src/components/ChapterTicks.css` | `src` |
+| `src/components/ChapterTicks.test.tsx` | `src` |
+| `src/components/ChapterTicks.tsx` | `src` |
+| `src/components/CollapsibleSection.css` | `src` |
+| `src/components/CollapsibleSection.tsx` | `src` |
+| `src/components/CollectionCoverMontage.css` | `src` |
+| `src/components/CollectionCoverMontage.tsx` | `src` |
+| `src/components/CollectionDialog.test.tsx` | `src` |
+| `src/components/CollectionDialog.tsx` | `src` |
+| `src/components/ContentRail.css` | `src` |
+| `src/components/ContentRail.test.tsx` | `src` |
+| `src/components/ContentRail.tsx` | `src` |
+| `src/components/Dialog.tsx` | `src` |
+| `src/components/DislikeModal.css` | `src` |
+| `src/components/DislikeModal.tsx` | `src` |
+| `src/components/DownloadsModal.css` | `src` |
+| `src/components/DownloadsModal.test.tsx` | `src` |
+| `src/components/DownloadsModal.tsx` | `src` |
+| `src/components/EncryptedBackupModal.css` | `src` |
+| `src/components/EncryptedBackupModal.test.tsx` | `src` |
+| `src/components/EncryptedBackupModal.tsx` | `src` |
+| `src/components/EpgMappingModal.css` | `src` |
+| `src/components/EpgMappingModal.test.tsx` | `src` |
+| `src/components/EpgMappingModal.tsx` | `src` |
+| `src/components/EpgStatusModal.css` | `src` |
+| `src/components/EpgStatusModal.test.tsx` | `src` |
+| `src/components/EpgStatusModal.tsx` | `src` |
+| `src/components/EpisodeCardArtwork.test.tsx` | `src` |
+| `src/components/EpisodeDetailModal.css` | `src` |
+| `src/components/EpisodeDetailModal.test.tsx` | `src` |
+| `src/components/EpisodeDetailModal.tsx` | `src` |
+| `src/components/ErrorBoundary.test.tsx` | `src` |
+| `src/components/ErrorBoundary.tsx` | `src` |
+| `src/components/FrontendExpansionFeatures.test.tsx` | `src` |
+| `src/components/GenreArtworkSettings.css` | `src` |
+| `src/components/GenreArtworkSettings.tsx` | `src` |
+| `src/components/GenreCard.css` | `src` |
+| `src/components/GenreCard.test.tsx` | `src` |
+| `src/components/GenreCard.tsx` | `src` |
+| `src/components/GlassActionButton.css` | `src` |
+| `src/components/GlassActionButton.tsx` | `src` |
+| `src/components/GuidedTourHost.css` | `src` |
+| `src/components/GuidedTourHost.test.tsx` | `src` |
+| `src/components/GuidedTourHost.tsx` | `src` |
+| `src/components/HomeCustomizeModal.css` | `src` |
+| `src/components/HomeCustomizeModal.test.tsx` | `src` |
+| `src/components/HomeCustomizeModal.tsx` | `src` |
+| `src/components/HomeSampleStatus.css` | `src` |
+| `src/components/HomeSampleStatus.test.tsx` | `src` |
+| `src/components/HomeSampleStatus.tsx` | `src` |
+| `src/components/Icon.tsx` | `src` |
+| `src/components/InactivityPromptOverlay.css` | `src` |
+| `src/components/InactivityPromptOverlay.test.tsx` | `src` |
+| `src/components/InactivityPromptOverlay.tsx` | `src` |
+| `src/components/InputControllerSettings.css` | `src` |
+| `src/components/InputControllerSettings.test.tsx` | `src` |
+| `src/components/InputControllerSettings.tsx` | `src` |
+| `src/components/KPlayMark.tsx` | `src` |
+| `src/components/LiveMosaicGrid.css` | `src` |
+| `src/components/LiveMosaicGrid.test.tsx` | `src` |
+| `src/components/LiveMosaicGrid.tsx` | `src` |
+| `src/components/LyricsViewer.css` | `src` |
+| `src/components/LyricsViewer.test.tsx` | `src` |
+| `src/components/LyricsViewer.tsx` | `src` |
+| `src/components/MediaCategoryPage.css` | `src` |
+| `src/components/MediaCategoryPage.test.tsx` | `src` |
+| `src/components/MediaCategoryPage.tsx` | `src` |
+| `src/components/MediaContextMenu.tsx` | `src` |
+| `src/components/MediaServerModal.css` | `src` |
+| `src/components/MediaServerModal.test.tsx` | `src` |
+| `src/components/MediaServerModal.tsx` | `src` |
+| `src/components/Notifications.css` | `src` |
+| `src/components/Notifications.test.tsx` | `src` |
+| `src/components/Notifications.tsx` | `src` |
+| `src/components/NumericZapHUD.css` | `src` |
+| `src/components/NumericZapHUD.test.tsx` | `src` |
+| `src/components/NumericZapHUD.tsx` | `src` |
+| `src/components/OfflineBanner.css` | `src` |
+| `src/components/OfflineBanner.tsx` | `src` |
+| `src/components/OpdsCatalogModal.css` | `src` |
+| `src/components/OpdsCatalogModal.test.tsx` | `src` |
+| `src/components/OpdsCatalogModal.tsx` | `src` |
+| `src/components/OpticalNotificationLayer.tsx` | `src` |
+| `src/components/OpticalSearchLayer.tsx` | `src` |
+| `src/components/PageHeader.css` | `src` |
+| `src/components/PageHeader.tsx` | `src` |
+| `src/components/PageHeaderSearch.test.tsx` | `src` |
+| `src/components/PdfCanvasViewer.test.tsx` | `src` |
+| `src/components/PdfCanvasViewer.tsx` | `src` |
+| `src/components/PersistentPlayerDock.css` | `src` |
+| `src/components/PersistentPlayerDock.test.tsx` | `src` |
+| `src/components/PersistentPlayerDock.tsx` | `src` |
+| `src/components/PersonalPhotos.css` | `src` |
+| `src/components/PersonalPhotos.test.tsx` | `src` |
+| `src/components/PersonalPhotos.tsx` | `src` |
+| `src/components/PlayerControlHub.css` | `src` |
+| `src/components/PlayerControlHub.test.tsx` | `src` |
+| `src/components/PlayerControlHub.tsx` | `src` |
+| `src/components/PlayerNowNextBar.css` | `src` |
+| `src/components/PlayerNowNextBar.test.tsx` | `src` |
+| `src/components/PlayerNowNextBar.tsx` | `src` |
+| `src/components/PlayerRecoveryStage.css` | `src` |
+| `src/components/PlayerRecoveryStage.test.tsx` | `src` |
+| `src/components/PlayerRecoveryStage.tsx` | `src` |
+| `src/components/PodcastFeedModal.css` | `src` |
+| `src/components/PodcastFeedModal.test.tsx` | `src` |
+| `src/components/PodcastFeedModal.tsx` | `src` |
+| `src/components/ProgrammeArt.test.tsx` | `src` |
+| `src/components/QuickChannelDrawer.css` | `src` |
+| `src/components/QuickChannelDrawer.test.tsx` | `src` |
+| `src/components/QuickChannelDrawer.tsx` | `src` |
+| `src/components/QuickSearchModal.css` | `src` |
+| `src/components/QuickSearchModal.test.tsx` | `src` |
+| `src/components/QuickSearchModal.tsx` | `src` |
+| `src/components/RadioStationSchedule.tsx` | `src` |
+| `src/components/RatingControls.css` | `src` |
+| `src/components/RatingControls.test.tsx` | `src` |
+| `src/components/RatingControls.tsx` | `src` |
+| `src/components/RemoteControlModal.css` | `src` |
+| `src/components/RemoteControlModal.test.tsx` | `src` |
+| `src/components/RemoteControlModal.tsx` | `src` |
+| `src/components/RemoteHintBar.css` | `src` |
+| `src/components/RemoteHintBar.test.tsx` | `src` |
+| `src/components/RemoteHintBar.tsx` | `src` |
+| `src/components/ResourceCard.css` | `src` |
+| `src/components/ResourceCard.test.tsx` | `src` |
+| `src/components/ResourceCard.tsx` | `src` |
+| `src/components/ResourceDetailModal.css` | `src` |
+| `src/components/ResourceDetailModal.test.tsx` | `src` |
+| `src/components/ResourceDetailModal.tsx` | `src` |
+| `src/components/ResourceLicenceLabel.test.tsx` | `src` |
+| `src/components/ResourceSportsDetails.test.tsx` | `src` |
+| `src/components/SetupChecklist.css` | `src` |
+| `src/components/SetupChecklist.tsx` | `src` |
+| `src/components/ShareModal.css` | `src` |
+| `src/components/ShareModal.test.tsx` | `src` |
+| `src/components/ShareModal.tsx` | `src` |
+| `src/components/Sidebar.css` | `src` |
+| `src/components/Sidebar.test.tsx` | `src` |
+| `src/components/Sidebar.tsx` | `src` |
+| `src/components/SmartCollectionModal.css` | `src` |
+| `src/components/SmartCollectionModal.test.tsx` | `src` |
+| `src/components/SmartCollectionModal.tsx` | `src` |
+| `src/components/SourceIndexDiscovery.tsx` | `src` |
+| `src/components/StalkerServerModal.css` | `src` |
+| `src/components/StalkerServerModal.test.tsx` | `src` |
+| `src/components/StalkerServerModal.tsx` | `src` |
+| `src/components/StoryboardFrame.test.tsx` | `src` |
+| `src/components/StoryboardFrame.tsx` | `src` |
+| `src/components/StreamCheckerModal.css` | `src` |
+| `src/components/StreamCheckerModal.test.tsx` | `src` |
+| `src/components/StreamCheckerModal.tsx` | `src` |
+| `src/components/StreamTelemetry.css` | `src` |
+| `src/components/StreamTelemetry.test.tsx` | `src` |
+| `src/components/StreamTelemetry.tsx` | `src` |
+| `src/components/StreamingComponents.tsx` | `src` |
+| `src/components/SubtitleSearchModal.css` | `src` |
+| `src/components/SubtitleSearchModal.test.tsx` | `src` |
+| `src/components/SubtitleSearchModal.tsx` | `src` |
+| `src/components/SyncPlayModal.css` | `src` |
+| `src/components/SyncPlayModal.test.tsx` | `src` |
+| `src/components/SyncPlayModal.tsx` | `src` |
+| `src/components/TechnicalBadges.css` | `src` |
+| `src/components/TechnicalBadges.tsx` | `src` |
+| `src/components/Tiles.test.tsx` | `src` |
+| `src/components/Tiles.tsx` | `src` |
+| `src/components/TitleActions.tsx` | `src` |
+| `src/components/Toast.tsx` | `src` |
+| `src/components/TrailerPlayerModal.css` | `src` |
+| `src/components/TrailerPlayerModal.tsx` | `src` |
+| `src/components/TraktSettingsModal.css` | `src` |
+| `src/components/TraktSettingsModal.test.tsx` | `src` |
+| `src/components/TraktSettingsModal.tsx` | `src` |
+| `src/components/UpdateNotificationBanner.css` | `src` |
+| `src/components/UpdateNotificationBanner.tsx` | `src` |
+| `src/components/VirtualKeyboard.css` | `src` |
+| `src/components/VirtualKeyboard.test.tsx` | `src` |
+| `src/components/VirtualKeyboard.tsx` | `src` |
+| `src/components/VoiceSearchButton.css` | `src` |
+| `src/components/VoiceSearchButton.test.tsx` | `src` |
+| `src/components/VoiceSearchButton.tsx` | `src` |
+| `src/components/WhatsNewModal.css` | `src` |
+| `src/components/WhatsNewModal.tsx` | `src` |
+| `src/components/XtreamServerModal.css` | `src` |
+| `src/components/XtreamServerModal.test.tsx` | `src` |
+| `src/components/XtreamServerModal.tsx` | `src` |
+| `src/components/ZappingOverlay.css` | `src` |
+| `src/components/ZappingOverlay.test.tsx` | `src` |
+| `src/components/ZappingOverlay.tsx` | `src` |
+| `src/components/design-system/Badge.tsx` | `src` |
+| `src/components/design-system/Button.tsx` | `src` |
+| `src/components/design-system/Card.tsx` | `src` |
+| `src/components/design-system/Checkbox.tsx` | `src` |
+| `src/components/design-system/CommandPalette.css` | `src` |
+| `src/components/design-system/CommandPalette.test.tsx` | `src` |
+| `src/components/design-system/CommandPalette.tsx` | `src` |
+| `src/components/design-system/ContextMenu.css` | `src` |
+| `src/components/design-system/ContextMenu.test.tsx` | `src` |
+| `src/components/design-system/ContextMenu.tsx` | `src` |
+| `src/components/design-system/DropdownSelect.test.tsx` | `src` |
+| `src/components/design-system/DropdownSelect.tsx` | `src` |
+| `src/components/design-system/Feedback.test.tsx` | `src` |
+| `src/components/design-system/Feedback.tsx` | `src` |
+| `src/components/design-system/Input.tsx` | `src` |
+| `src/components/design-system/Modal.tsx` | `src` |
+| `src/components/design-system/Primitives.tsx` | `src` |
+| `src/components/design-system/Select.tsx` | `src` |
+| `src/components/design-system/ShortcutsModal.css` | `src` |
+| `src/components/design-system/ShortcutsModal.tsx` | `src` |
+| `src/components/design-system/Tabs.tsx` | `src` |
+| `src/components/design-system/Tooltip.tsx` | `src` |
+| `src/components/design-system/design-system.css` | `src` |
+| `src/components/design-system/design-system.test.tsx` | `src` |
+| `src/components/design-system/index.ts` | `src` |
+| `src/components/ui.tsx` | `src` |
+| `src/data/artworkEngine.test.ts` | `src` |
+| `src/data/artworkEngine.ts` | `src` |
+| `src/data/catalog.ts` | `src` |
+| `src/data/changelog.json` | `src` |
+| `src/data/channelCategories.test.ts` | `src` |
+| `src/data/channelCategories.ts` | `src` |
+| `src/data/channels.ts` | `src` |
+| `src/data/days.test.ts` | `src` |
+| `src/data/discoveredResources.test.ts` | `src` |
+| `src/data/discoveredResources.ts` | `src` |
+| `src/data/genre-art.test.ts` | `src` |
+| `src/data/genre-art.ts` | `src` |
+| `src/data/genreArtwork.ts` | `src` |
+| `src/data/genreTaxonomy.ts` | `src` |
+| `src/data/lifecycle.test.ts` | `src` |
+| `src/data/lifecycle.ts` | `src` |
+| `src/data/mediaAssetModel.ts` | `src` |
+| `src/data/mediaTaxonomy.ts` | `src` |
+| `src/data/metadataProviders.test.ts` | `src` |
+| `src/data/metadataProviders.ts` | `src` |
+| `src/data/openCatalogue.ts` | `src` |
+| `src/data/personalLibrary.ts` | `src` |
+| `src/data/provenance.ts` | `src` |
+| `src/data/refs.test.ts` | `src` |
+| `src/data/refs.ts` | `src` |
+| `src/data/sourceCompatibility.ts` | `src` |
+| `src/data/sources.ts` | `src` |
+| `src/data/types.ts` | `src` |
+| `src/hls-light.d.ts` | `src` |
+| `src/lib/analytics.test.ts` | `src` |
+| `src/lib/analytics.ts` | `src` |
+| `src/lib/appearanceLooks.test.ts` | `src` |
+| `src/lib/appearanceLooks.ts` | `src` |
+| `src/lib/artworkGenreRegression.test.tsx` | `src` |
+| `src/lib/artworkIntegration.test.tsx` | `src` |
+| `src/lib/artworkResolver.ts` | `src` |
+| `src/lib/artworkSuitability.ts` | `src` |
+| `src/lib/audioCatalogue.test.ts` | `src` |
+| `src/lib/audioCatalogue.ts` | `src` |
+| `src/lib/audioEnhancer.test.ts` | `src` |
+| `src/lib/audioEnhancer.ts` | `src` |
+| `src/lib/audioNowPlaying.ts` | `src` |
+| `src/lib/audioQueueOrder.test.ts` | `src` |
+| `src/lib/audioQueueOrder.ts` | `src` |
+| `src/lib/audioTrackArtwork.ts` | `src` |
+| `src/lib/audiobookBookmarks.test.ts` | `src` |
+| `src/lib/audiobookBookmarks.ts` | `src` |
+| `src/lib/audiobookFeed.test.ts` | `src` |
+| `src/lib/audiobookFeed.ts` | `src` |
+| `src/lib/audiobookOffline.test.ts` | `src` |
+| `src/lib/audiobookOffline.ts` | `src` |
+| `src/lib/backupLibraryRestore.test.ts` | `src` |
+| `src/lib/backupLibraryRestore.ts` | `src` |
+| `src/lib/bingeMode.test.ts` | `src` |
+| `src/lib/bingeMode.ts` | `src` |
+| `src/lib/bookLimits.ts` | `src` |
+| `src/lib/bookParser.test.ts` | `src` |
+| `src/lib/bookParser.ts` | `src` |
+| `src/lib/bouquetManager.test.ts` | `src` |
+| `src/lib/bouquetManager.ts` | `src` |
+| `src/lib/browsableXtreamCatalogue.ts` | `src` |
+| `src/lib/bundledEditorialStill.test.ts` | `src` |
+| `src/lib/bundledEditorialStill.ts` | `src` |
+| `src/lib/capabilities.test.ts` | `src` |
+| `src/lib/capabilities.ts` | `src` |
+| `src/lib/casting/manager.ts` | `src` |
+| `src/lib/casting/types.ts` | `src` |
+| `src/lib/changelog.test.ts` | `src` |
+| `src/lib/changelog.ts` | `src` |
+| `src/lib/channelRecall.test.ts` | `src` |
+| `src/lib/channelRecall.ts` | `src` |
+| `src/lib/channelSorting.test.ts` | `src` |
+| `src/lib/channelSorting.ts` | `src` |
+| `src/lib/chapters.test.ts` | `src` |
+| `src/lib/chapters.ts` | `src` |
+| `src/lib/cleanTitle.test.ts` | `src` |
+| `src/lib/cleanTitle.ts` | `src` |
+| `src/lib/clientSync.test.ts` | `src` |
+| `src/lib/clientSync.ts` | `src` |
+| `src/lib/clipboard.test.ts` | `src` |
+| `src/lib/clipboard.ts` | `src` |
+| `src/lib/collectionExport.test.ts` | `src` |
+| `src/lib/collectionExport.ts` | `src` |
+| `src/lib/comicRaster.ts` | `src` |
+| `src/lib/commands.test.ts` | `src` |
+| `src/lib/commands.ts` | `src` |
+| `src/lib/crypto.ts` | `src` |
+| `src/lib/dashAudio.test.ts` | `src` |
+| `src/lib/dashAudio.ts` | `src` |
+| `src/lib/dlna.test.ts` | `src` |
+| `src/lib/downloadPlayback.test.ts` | `src` |
+| `src/lib/downloadPlayback.ts` | `src` |
+| `src/lib/downloader.test.ts` | `src` |
+| `src/lib/downloader.ts` | `src` |
+| `src/lib/edlParser.test.ts` | `src` |
+| `src/lib/edlParser.ts` | `src` |
+| `src/lib/educationLessons.test.ts` | `src` |
+| `src/lib/educationLessons.ts` | `src` |
+| `src/lib/encryptedBackup.test.ts` | `src` |
+| `src/lib/encryptedBackup.ts` | `src` |
+| `src/lib/epgFuzzy.test.ts` | `src` |
+| `src/lib/epgFuzzy.ts` | `src` |
+| `src/lib/featureFlags.test.ts` | `src` |
+| `src/lib/featureFlags.ts` | `src` |
+| `src/lib/featuredSelection.test.ts` | `src` |
+| `src/lib/featuredSelection.ts` | `src` |
+| `src/lib/gamepadNav.test.ts` | `src` |
+| `src/lib/gamepadNav.ts` | `src` |
+| `src/lib/genreBrowseFormat.ts` | `src` |
+| `src/lib/genreClassifier.ts` | `src` |
+| `src/lib/genreTaxonomy.test.ts` | `src` |
+| `src/lib/geometry.test.ts` | `src` |
+| `src/lib/geometry.ts` | `src` |
+| `src/lib/gestures.test.ts` | `src` |
+| `src/lib/gestures.ts` | `src` |
+| `src/lib/globalSearchMatrix.test.ts` | `src` |
+| `src/lib/globalSearchMatrix.ts` | `src` |
+| `src/lib/homeFeed.test.ts` | `src` |
+| `src/lib/homeFeed.ts` | `src` |
+| `src/lib/htmlText.test.ts` | `src` |
+| `src/lib/htmlText.ts` | `src` |
+| `src/lib/inactivityGuard.test.ts` | `src` |
+| `src/lib/inactivityGuard.ts` | `src` |
+| `src/lib/inputManager.test.ts` | `src` |
+| `src/lib/inputManager.ts` | `src` |
+| `src/lib/kidsMode.test.ts` | `src` |
+| `src/lib/kidsMode.ts` | `src` |
+| `src/lib/languageNames.test.ts` | `src` |
+| `src/lib/languageNames.ts` | `src` |
+| `src/lib/library.ts` | `src` |
+| `src/lib/liveRetainedTimeline.test.ts` | `src` |
+| `src/lib/liveRetainedTimeline.ts` | `src` |
+| `src/lib/localMusicBrowse.test.ts` | `src` |
+| `src/lib/localMusicBrowse.ts` | `src` |
+| `src/lib/localMusicFavourites.ts` | `src` |
+| `src/lib/localMusicPlaylists.test.ts` | `src` |
+| `src/lib/localMusicPlaylists.ts` | `src` |
+| `src/lib/lyrics.test.ts` | `src` |
+| `src/lib/lyrics.ts` | `src` |
+| `src/lib/material.test.ts` | `src` |
+| `src/lib/material.ts` | `src` |
+| `src/lib/mediaInteroperability.test.ts` | `src` |
+| `src/lib/mediaServer/emby.ts` | `src` |
+| `src/lib/mediaServer/index.ts` | `src` |
+| `src/lib/mediaServer/jellyfin.ts` | `src` |
+| `src/lib/mediaServer/manager.ts` | `src` |
+| `src/lib/mediaServer/mediaServer.test.ts` | `src` |
+| `src/lib/mediaServer/plex.ts` | `src` |
+| `src/lib/mediaServer/transport.ts` | `src` |
+| `src/lib/mediaServer/types.ts` | `src` |
+| `src/lib/mediaSession.test.ts` | `src` |
+| `src/lib/mediaSession.ts` | `src` |
+| `src/lib/mediaUrl.test.ts` | `src` |
+| `src/lib/mediaUrl.ts` | `src` |
+| `src/lib/migrate.test.ts` | `src` |
+| `src/lib/migrate.ts` | `src` |
+| `src/lib/motion.test.ts` | `src` |
+| `src/lib/motion.ts` | `src` |
+| `src/lib/native.test.ts` | `src` |
+| `src/lib/native.ts` | `src` |
+| `src/lib/newsFeeds.test.ts` | `src` |
+| `src/lib/newsFeeds.ts` | `src` |
+| `src/lib/onboarding.test.ts` | `src` |
+| `src/lib/onboarding.ts` | `src` |
+| `src/lib/onboardingLearning.test.ts` | `src` |
+| `src/lib/onboardingLearning.ts` | `src` |
+| `src/lib/onboardingWorkflow.test.ts` | `src` |
+| `src/lib/onboardingWorkflow.ts` | `src` |
+| `src/lib/opds/client.test.ts` | `src` |
+| `src/lib/opds/client.ts` | `src` |
+| `src/lib/opds/index.ts` | `src` |
+| `src/lib/opds/opds.test.ts` | `src` |
+| `src/lib/opds/parser.ts` | `src` |
+| `src/lib/opds/textEdition.test.ts` | `src` |
+| `src/lib/opds/textEdition.ts` | `src` |
+| `src/lib/opds/types.ts` | `src` |
+| `src/lib/openSubtitles.test.ts` | `src` |
+| `src/lib/openSubtitles.ts` | `src` |
+| `src/lib/opml.test.ts` | `src` |
+| `src/lib/opml.ts` | `src` |
+| `src/lib/overhaulPerf.test.ts` | `src` |
+| `src/lib/overlayFocus.ts` | `src` |
+| `src/lib/playback.ts` | `src` |
+| `src/lib/playerOverlayController.test.ts` | `src` |
+| `src/lib/playerOverlayController.ts` | `src` |
+| `src/lib/podcast/client.test.ts` | `src` |
+| `src/lib/podcast/client.ts` | `src` |
+| `src/lib/podcast/index.ts` | `src` |
+| `src/lib/podcast/parser.ts` | `src` |
+| `src/lib/podcast/podcast.test.ts` | `src` |
+| `src/lib/podcast/storage.ts` | `src` |
+| `src/lib/podcast/types.ts` | `src` |
+| `src/lib/portableBackupTransaction.test.ts` | `src` |
+| `src/lib/portableBackupTransaction.ts` | `src` |
+| `src/lib/publisherFeeds.test.tsx` | `src` |
+| `src/lib/publisherFeeds.ts` | `src` |
+| `src/lib/qrCode.test.ts` | `src` |
+| `src/lib/qrCode.ts` | `src` |
+| `src/lib/qualityBadges.test.ts` | `src` |
+| `src/lib/qualityBadges.ts` | `src` |
+| `src/lib/radioSchedule.test.tsx` | `src` |
+| `src/lib/radioSchedule.ts` | `src` |
+| `src/lib/radioStationLinks.ts` | `src` |
+| `src/lib/readerPreferences.test.ts` | `src` |
+| `src/lib/readerPreferences.ts` | `src` |
+| `src/lib/recommendations.test.ts` | `src` |
+| `src/lib/recommendations.ts` | `src` |
+| `src/lib/reconnectController.test.ts` | `src` |
+| `src/lib/reconnectController.ts` | `src` |
+| `src/lib/release-pipeline.test.ts` | `src` |
+| `src/lib/remoteNav.test.ts` | `src` |
+| `src/lib/remoteNav.ts` | `src` |
+| `src/lib/remoteServerSync.test.ts` | `src` |
+| `src/lib/remoteServerSync.ts` | `src` |
+| `src/lib/screenshot.test.ts` | `src` |
+| `src/lib/screenshot.ts` | `src` |
+| `src/lib/skipEngine.test.ts` | `src` |
+| `src/lib/skipEngine.ts` | `src` |
+| `src/lib/smartCollections.test.ts` | `src` |
+| `src/lib/smartCollections.ts` | `src` |
+| `src/lib/soundEffects.test.ts` | `src` |
+| `src/lib/soundEffects.ts` | `src` |
+| `src/lib/sourceCompatibility.test.ts` | `src` |
+| `src/lib/sourceIndex.test.ts` | `src` |
+| `src/lib/sourceIndex.ts` | `src` |
+| `src/lib/stalker.test.ts` | `src` |
+| `src/lib/stalker.ts` | `src` |
+| `src/lib/streamChecker.test.ts` | `src` |
+| `src/lib/streamChecker.ts` | `src` |
+| `src/lib/streamTesting.ts` | `src` |
+| `src/lib/subtitles.test.ts` | `src` |
+| `src/lib/subtitles.ts` | `src` |
+| `src/lib/syncPlay.test.ts` | `src` |
+| `src/lib/syncPlay.ts` | `src` |
+| `src/lib/theme.test.ts` | `src` |
+| `src/lib/theme.ts` | `src` |
+| `src/lib/time.test.ts` | `src` |
+| `src/lib/time.ts` | `src` |
+| `src/lib/trakt.test.ts` | `src` |
+| `src/lib/trakt.ts` | `src` |
+| `src/lib/trickplay.test.ts` | `src` |
+| `src/lib/trickplay.ts` | `src` |
+| `src/lib/typography.test.ts` | `src` |
+| `src/lib/typography.ts` | `src` |
+| `src/lib/updater-upgrade.test.ts` | `src` |
+| `src/lib/updaterState.ts` | `src` |
+| `src/lib/useArtwork.test.tsx` | `src` |
+| `src/lib/useArtwork.ts` | `src` |
+| `src/lib/useFocusTrap.test.tsx` | `src` |
+| `src/lib/useFocusTrap.ts` | `src` |
+| `src/lib/useGenreCatalogue.test.tsx` | `src` |
+| `src/lib/useGenreCatalogue.ts` | `src` |
+| `src/lib/useReorderFocus.ts` | `src` |
+| `src/lib/versioning.test.ts` | `src` |
+| `src/lib/videoGeometry.test.ts` | `src` |
+| `src/lib/videoGeometry.ts` | `src` |
+| `src/lib/vodAggregation.test.ts` | `src` |
+| `src/lib/vodAggregation.ts` | `src` |
+| `src/lib/voiceAndAgent.test.ts` | `src` |
+| `src/lib/voiceAndAgent.ts` | `src` |
+| `src/lib/voiceCommand.test.ts` | `src` |
+| `src/lib/voiceCommand.ts` | `src` |
+| `src/lib/wave4Features.test.ts` | `src` |
+| `src/lib/workflowSecurity.test.ts` | `src` |
+| `src/lib/xtreamCatchup.test.ts` | `src` |
+| `src/lib/xtreamCatchup.ts` | `src` |
+| `src/lib/xtreamFallback.test.ts` | `src` |
+| `src/lib/xtreamFallback.ts` | `src` |
+| `src/logic.test.ts` | `src` |
+| `src/main.tsx` | `src` |
+| `src/screens/AddPersonalSource.test.tsx` | `src` |
+| `src/screens/ArchivesScreen.tsx` | `src` |
+| `src/screens/ArtworkAndShare.test.tsx` | `src` |
+| `src/screens/ArtworkLibraryScreen.css` | `src` |
+| `src/screens/ArtworkLibraryScreen.test.tsx` | `src` |
+| `src/screens/ArtworkLibraryScreen.tsx` | `src` |
+| `src/screens/AudiobookFeedShelf.css` | `src` |
+| `src/screens/AudiobookFeedShelf.tsx` | `src` |
+| `src/screens/AudiobooksScreen.tsx` | `src` |
+| `src/screens/BooksOpdsFlow.test.tsx` | `src` |
+| `src/screens/BooksScreen.test.tsx` | `src` |
+| `src/screens/BooksScreen.tsx` | `src` |
+| `src/screens/Bookshelf.css` | `src` |
+| `src/screens/Browse.css` | `src` |
+| `src/screens/CodecSupport.test.tsx` | `src` |
+| `src/screens/CollectionMontage.test.tsx` | `src` |
+| `src/screens/CultureScreen.tsx` | `src` |
+| `src/screens/D91Regression.test.tsx` | `src` |
+| `src/screens/DeadStreamTracking.test.tsx` | `src` |
+| `src/screens/Detail.css` | `src` |
+| `src/screens/DiscoverScreen.tsx` | `src` |
+| `src/screens/DiscoveryFlows.test.tsx` | `src` |
+| `src/screens/DisplayOptionsSwitch.test.tsx` | `src` |
+| `src/screens/DocumentariesScreen.css` | `src` |
+| `src/screens/DocumentariesScreen.tsx` | `src` |
+| `src/screens/DvrCatchup.test.tsx` | `src` |
+| `src/screens/EducationScreen.css` | `src` |
+| `src/screens/EducationScreen.tsx` | `src` |
+| `src/screens/GamingScreen.tsx` | `src` |
+| `src/screens/GateD9Virtualization.test.tsx` | `src` |
+| `src/screens/GenreBrowseScreen.tsx` | `src` |
+| `src/screens/GenreDiscovery.test.tsx` | `src` |
+| `src/screens/GenreScreens.test.tsx` | `src` |
+| `src/screens/GuideFlows.test.tsx` | `src` |
+| `src/screens/HelpCentre.css` | `src` |
+| `src/screens/HelpCentre.test.tsx` | `src` |
+| `src/screens/HelpCentre.tsx` | `src` |
+| `src/screens/Home.css` | `src` |
+| `src/screens/Home.tsx` | `src` |
+| `src/screens/HomeAcceptanceFunctional.test.tsx` | `src` |
+| `src/screens/HomeColdLoad.test.tsx` | `src` |
+| `src/screens/HomeRedesignLayout.test.tsx` | `src` |
+| `src/screens/HomeTvLauncher.test.tsx` | `src` |
+| `src/screens/HomeXtreamVisibility.test.tsx` | `src` |
+| `src/screens/InternationalDiscovery.test.tsx` | `src` |
+| `src/screens/LanguageScreen.tsx` | `src` |
+| `src/screens/Library.css` | `src` |
+| `src/screens/Library.tsx` | `src` |
+| `src/screens/LibraryXtreamProgress.test.tsx` | `src` |
+| `src/screens/LiveScale.test.tsx` | `src` |
+| `src/screens/LiveScaleBenchmark.test.tsx` | `src` |
+| `src/screens/LiveTV.css` | `src` |
+| `src/screens/LiveTV.tsx` | `src` |
+| `src/screens/LiveTvServerSwitching.test.tsx` | `src` |
+| `src/screens/LocalMediaOnboarding.test.tsx` | `src` |
+| `src/screens/LocalMediaTab.css` | `src` |
+| `src/screens/LocalMediaTab.tsx` | `src` |
+| `src/screens/LocalMusic.css` | `src` |
+| `src/screens/LocalMusicPlaylists.tsx` | `src` |
+| `src/screens/MaterialLab.css` | `src` |
+| `src/screens/MaterialLab.test.tsx` | `src` |
+| `src/screens/MaterialLab.tsx` | `src` |
+| `src/screens/MediaCategoryScreens.test.tsx` | `src` |
+| `src/screens/MediaStreaming.css` | `src` |
+| `src/screens/MovieDetail.tsx` | `src` |
+| `src/screens/Movies.tsx` | `src` |
+| `src/screens/MoviesProviderVisibility.test.tsx` | `src` |
+| `src/screens/MusicScreen.tsx` | `src` |
+| `src/screens/NatureScienceScreen.tsx` | `src` |
+| `src/screens/NewsFeedPanel.css` | `src` |
+| `src/screens/NewsFeedPanel.tsx` | `src` |
+| `src/screens/NewsScreen.tsx` | `src` |
+| `src/screens/PairedMoviePlayback.test.tsx` | `src` |
+| `src/screens/Persistence.test.tsx` | `src` |
+| `src/screens/Player.css` | `src` |
+| `src/screens/Player.tsx` | `src` |
+| `src/screens/PlayerOverlayAndShortcuts.test.tsx` | `src` |
+| `src/screens/PlayerPlayback.test.tsx` | `src` |
+| `src/screens/PlayerSleepHud.test.tsx` | `src` |
+| `src/screens/PlaylistScreens.test.tsx` | `src` |
+| `src/screens/PodcastSources.tsx` | `src` |
+| `src/screens/PodcastsScreen.tsx` | `src` |
+| `src/screens/PublishProviderCatalogue.test.tsx` | `src` |
+| `src/screens/RadioScreen.css` | `src` |
+| `src/screens/RadioScreen.tsx` | `src` |
+| `src/screens/RealOnly.test.tsx` | `src` |
+| `src/screens/Recordings.css` | `src` |
+| `src/screens/Recordings.tsx` | `src` |
+| `src/screens/RecordingsActions.test.tsx` | `src` |
+| `src/screens/RemindersNotify.test.tsx` | `src` |
+| `src/screens/SavedSourcePlayback.test.tsx` | `src` |
+| `src/screens/ScheduledRefresh.test.tsx` | `src` |
+| `src/screens/Search.css` | `src` |
+| `src/screens/Search.tsx` | `src` |
+| `src/screens/SearchAudiobooks.test.tsx` | `src` |
+| `src/screens/SearchBookshelf.test.tsx` | `src` |
+| `src/screens/SearchLocalEpisodes.test.tsx` | `src` |
+| `src/screens/SearchMusicQueue.test.tsx` | `src` |
+| `src/screens/SearchPersistence.test.tsx` | `src` |
+| `src/screens/SearchPodcastEpisodes.test.tsx` | `src` |
+| `src/screens/SearchSuggestions.test.tsx` | `src` |
+| `src/screens/SearchXtreamVisibility.test.tsx` | `src` |
+| `src/screens/SeriesBrowse.tsx` | `src` |
+| `src/screens/SeriesDetail.tsx` | `src` |
+| `src/screens/SeriesDetailLoading.test.tsx` | `src` |
+| `src/screens/Settings.css` | `src` |
+| `src/screens/Settings.tsx` | `src` |
+| `src/screens/SettingsHonesty.test.tsx` | `src` |
+| `src/screens/SettingsReset.test.tsx` | `src` |
+| `src/screens/Setup.css` | `src` |
+| `src/screens/Setup.test.tsx` | `src` |
+| `src/screens/Setup.tsx` | `src` |
+| `src/screens/SmartTvCorrectionsRegression.test.tsx` | `src` |
+| `src/screens/SourceFlows.test.tsx` | `src` |
+| `src/screens/Sources.css` | `src` |
+| `src/screens/Sources.test.tsx` | `src` |
+| `src/screens/Sources.tsx` | `src` |
+| `src/screens/SourcesDeepLink.test.tsx` | `src` |
+| `src/screens/SourcesMasterDiscovery.tsx` | `src` |
+| `src/screens/SourcesPersonalTab.test.tsx` | `src` |
+| `src/screens/SourcesPersonalTab.tsx` | `src` |
+| `src/screens/SourcesTechnicalTab.tsx` | `src` |
+| `src/screens/SportsScreen.tsx` | `src` |
+| `src/screens/Stage4Verification.test.tsx` | `src` |
+| `src/screens/StreamingCorrectionRegression.test.tsx` | `src` |
+| `src/screens/ViewingHabitsTab.css` | `src` |
+| `src/screens/ViewingHabitsTab.test.tsx` | `src` |
+| `src/screens/ViewingHabitsTab.tsx` | `src` |
+| `src/screens/VisualRegressionRecovery.test.tsx` | `src` |
+| `src/screens/WhatsOn.css` | `src` |
+| `src/screens/WhatsOn.tsx` | `src` |
+| `src/screens/XtreamIntegration.test.tsx` | `src` |
+| `src/screens/XtreamMoviesSeries.test.tsx` | `src` |
+| `src/screens/material-lab-assets/amber-room.jpg` | `src` |
+| `src/screens/material-lab-assets/blue-hour-room.jpg` | `src` |
+| `src/screens/material-lab-assets/harbour-lights.jpg` | `src` |
+| `src/screens/settings/SettingsCastingSection.tsx` | `src` |
+| `src/screens/settings/SettingsPrimitives.tsx` | `src` |
+| `src/screens/settings/SettingsSystemSections.tsx` | `src` |
+| `src/screens/settings/SettingsThemeChoices.test.tsx` | `src` |
+| `src/screens/settings/SettingsThemeChoices.tsx` | `src` |
+| `src/screens/useAudiobookOfflineDownloads.ts` | `src` |
+| `src/state/bookshelf.test.ts` | `src` |
+| `src/state/bookshelf.ts` | `src` |
+| `src/state/channel-matching.test.ts` | `src` |
+| `src/state/channel-matching.ts` | `src` |
+| `src/state/customArtwork.ts` | `src` |
+| `src/state/genreCustomizations.ts` | `src` |
+| `src/state/guideRequests.test.ts` | `src` |
+| `src/state/guideRequests.ts` | `src` |
+| `src/state/guideScope.test.ts` | `src` |
+| `src/state/guideScope.ts` | `src` |
+| `src/state/guides.test.ts` | `src` |
+| `src/state/guides.ts` | `src` |
+| `src/state/localMedia.test.tsx` | `src` |
+| `src/state/localMedia.tsx` | `src` |
+| `src/state/localMusicFavourites.test.tsx` | `src` |
+| `src/state/mediaLibrary.test.tsx` | `src` |
+| `src/state/mediaLibrary.ts` | `src` |
+| `src/state/mediaServers.ts` | `src` |
+| `src/state/opdsCatalogs.ts` | `src` |
+| `src/state/playbackContext.test.tsx` | `src` |
+| `src/state/playbackContext.tsx` | `src` |
+| `src/state/playlists.test.ts` | `src` |
+| `src/state/playlists.ts` | `src` |
+| `src/state/podcastSubscriptions.native.test.ts` | `src` |
+| `src/state/podcastSubscriptions.ts` | `src` |
+| `src/state/profileStoreIsolation.test.tsx` | `src` |
+| `src/state/profiles.test.tsx` | `src` |
+| `src/state/profiles.tsx` | `src` |
+| `src/state/scheduledSources.test.ts` | `src` |
+| `src/state/scheduledSources.ts` | `src` |
+| `src/state/store.test.ts` | `src` |
+| `src/state/store.tsx` | `src` |
+| `src/state/storePrivacy.test.tsx` | `src` |
+| `src/state/uiState.test.tsx` | `src` |
+| `src/state/uiState.tsx` | `src` |
+| `src/state/updater.test.tsx` | `src` |
+| `src/state/updater.tsx` | `src` |
+| `src/state/useSavedVideo.test.tsx` | `src` |
+| `src/state/useSavedVideo.ts` | `src` |
+| `src/state/userPreferences.ts` | `src` |
+| `src/styles/global.css` | `src` |
+| `src/styles/presentation.css` | `src` |
+| `src/vendor/liquid-glass/LICENSE` | `src` |
+| `src/vendor/liquid-glass/UPSTREAM.md` | `src` |
+| `src/vendor/liquid-glass/controls/glass/draw.js` | `src` |
+| `src/vendor/liquid-glass/controls/glass/physics.js` | `src` |
+| `src/vendor/liquid-glass/controls/glass/refractionMap.js` | `src` |
+| `src/vendor/liquid-glass/controls/glass/runtime.js` | `src` |
+| `src/vendor/liquid-glass/controls/glass/tokens.js` | `src` |
+| `src/vendor/liquid-glass/controls/glass/useGlassCanvas.js` | `src` |
+| `src/vendor/liquid-glass/controls/native-glass-switch.d.ts` | `src` |
+| `src/vendor/liquid-glass/controls/native-glass-switch.js` | `src` |
+| `src/vendor/liquid-glass/dom-snapshot.js` | `src` |
+| `src/vendor/liquid-glass/engine.js` | `src` |
+| `src/vendor/liquid-glass/glass-badge.d.ts` | `src` |
+| `src/vendor/liquid-glass/glass-badge.js` | `src` |
+| `src/vendor/liquid-glass/glass-button.d.ts` | `src` |
+| `src/vendor/liquid-glass/glass-button.js` | `src` |
+| `src/vendor/liquid-glass/glass-card.d.ts` | `src` |
+| `src/vendor/liquid-glass/glass-card.js` | `src` |
+| `src/vendor/liquid-glass/glass-layer.css` | `src` |
+| `src/vendor/liquid-glass/glass-layer.d.ts` | `src` |
+| `src/vendor/liquid-glass/glass-layer.js` | `src` |
+| `src/vite-env.d.ts` | `src` |
+| `tsconfig.json` | `root/build` |
+| `vite.config.ts` | `root/build` |
