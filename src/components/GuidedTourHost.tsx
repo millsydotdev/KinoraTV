@@ -4,10 +4,12 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { getGuidedTour, GUIDED_TOURS, HELP_ARTICLES, isGuidedTourTerminal, loadGuidedTourProgress, saveGuidedTourProgress, type GuidedTourTerminal } from '../lib/onboardingLearning'
 import { useStore } from '../state/store'
 import type { OnboardingInterest } from '../lib/onboarding'
+import { getTopOverlay } from '../lib/overlayFocus'
+import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
 import './GuidedTourHost.css'
 
 type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number }
-type Position = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
+type Position = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
 
 const rectOf = (element: HTMLElement): TargetRect => {
   const rect = element.getBoundingClientRect()
@@ -175,6 +177,9 @@ export function GuidedTourHost() {
       }
     }
     document.addEventListener('transitionend', drawerSettled)
+    const visual = window.visualViewport
+    visual?.addEventListener('resize', resize)
+    visual?.addEventListener('scroll', scroll)
     window.addEventListener('resize', resize)
     window.addEventListener('scroll', scroll, true)
     return () => {
@@ -183,6 +188,8 @@ export function GuidedTourHost() {
       cancelAnimationFrame(focusFrame)
       observer.disconnect()
       document.removeEventListener('transitionend', drawerSettled)
+      visual?.removeEventListener('resize', resize)
+      visual?.removeEventListener('scroll', scroll)
       window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', scroll, true)
     }
@@ -225,51 +232,103 @@ export function GuidedTourHost() {
     if (!tourId || !calloutRef.current) return
     const place = (next: Position) => setPosition((previous) =>
       previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset &&
-      previous.placement === next.placement && previous.sideWidth === next.sideWidth && previous.maxHeight === next.maxHeight
+      previous.placement === next.placement && previous.sideWidth === next.sideWidth &&
+      previous.maxHeight === next.maxHeight && previous.safeWidth === next.safeWidth
         ? previous : next)
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const width = viewportWidth <= 600 ? viewportWidth - 24 : Math.min(380, viewportWidth - 24)
-    const sideWidth = Math.min(320, viewportWidth - 24)
+    const visual = window.visualViewport
+    const currentStyle = window.getComputedStyle(calloutRef.current)
+    const inset = (edge: string) => Math.max(0, parseFloat(currentStyle.getPropertyValue('--guided-tour-safe-' + edge)) || 0)
+    const tv = store.prefs.viewMode === 'tv' || store.prefs.layoutMode === 'tv'
+    const edge = tv ? 28 : 12
+    const viewLeft = (visual?.offsetLeft ?? 0) + edge + inset('left')
+    const viewTop = (visual?.offsetTop ?? 0) + edge + inset('top')
+    const viewRight = (visual?.offsetLeft ?? 0) + (visual?.width ?? window.innerWidth) - edge - inset('right')
+    const viewBottom = (visual?.offsetTop ?? 0) + (visual?.height ?? window.innerHeight) - edge - inset('bottom')
+    const safeWidth = Math.max(1, viewRight - viewLeft)
+    const safeHeight = Math.max(1, viewBottom - viewTop)
+    const width = window.innerWidth <= 600 ? safeWidth : Math.min(tv ? 520 : 380, safeWidth)
+    const sideWidth = Math.min(tv ? 440 : 320, safeWidth)
     const calloutRect = calloutRef.current.getBoundingClientRect()
     const body = calloutRef.current.firstElementChild
     const height = body ? calloutRect.height - body.clientHeight + body.scrollHeight : calloutRect.height || 220
-    const visibleHeight = Math.min(height, viewportHeight - 24)
+    const visibleHeight = Math.min(height, safeHeight)
     const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
-    if (!targetRect) {
-      place({ left: 12, top: clamp((viewportHeight - visibleHeight) / 2, 12, viewportHeight - visibleHeight - 12), arrowOffset: 0, placement: 'center' })
+    if (!targetRect || targetRect.bottom <= viewTop || targetRect.top >= viewBottom || targetRect.right <= viewLeft || targetRect.left >= viewRight) {
+      place({ left: viewLeft + (safeWidth - width) / 2, top: viewTop + (safeHeight - visibleHeight) / 2,
+        safeWidth: width, maxHeight: safeHeight, arrowOffset: 0, placement: 'center' })
       return
     }
-
-    const rightSpace = viewportWidth - targetRect.right - 28
-    const leftSpace = targetRect.left - 28
-    const belowSpace = viewportHeight - targetRect.bottom - 26
-    const aboveSpace = targetRect.top - 26
-    const verticalTop = clamp(targetRect.top + (targetRect.height - visibleHeight) / 2, 12, viewportHeight - visibleHeight - 12)
-    const minimumSideWidth = Math.max(aboveSpace, belowSpace) < height ? Math.min(256, sideWidth) : sideWidth
+    const rightSpace = viewRight - targetRect.right - 16
+    const leftSpace = targetRect.left - viewLeft - 16
+    const belowSpace = viewBottom - targetRect.bottom - 14
+    const aboveSpace = targetRect.top - viewTop - 14
+    const verticalTop = clamp(targetRect.top + (targetRect.height - visibleHeight) / 2, viewTop, viewBottom - visibleHeight)
+    const minimumSideWidth = Math.max(aboveSpace, belowSpace) < height ? Math.min(tv ? 380 : 256, sideWidth) : sideWidth
     const sideArrow = clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, visibleHeight - 18)
-    if (targetRect.left < viewportWidth * 0.42 && rightSpace >= minimumSideWidth) {
-      place({ left: targetRect.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), placement: 'right' })
-    } else if (targetRect.right > viewportWidth * 0.58 && leftSpace >= minimumSideWidth) {
+    if (targetRect.left < viewLeft + safeWidth * 0.42 && rightSpace >= minimumSideWidth) {
+      place({ left: targetRect.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: safeHeight, placement: 'right' })
+    } else if (targetRect.right > viewLeft + safeWidth * 0.58 && leftSpace >= minimumSideWidth) {
       const available = Math.min(sideWidth, leftSpace)
-      place({ left: targetRect.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, placement: 'left' })
+      place({ left: targetRect.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: safeHeight, placement: 'left' })
     } else {
       const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
-      const maxHeight = Math.max(42, below ? belowSpace : aboveSpace)
+      const maxHeight = Math.min(safeHeight, Math.max(64, below ? belowSpace : aboveSpace))
       const top = below ? targetRect.bottom + 14 : targetRect.top - Math.min(height, maxHeight) - 14
-      const left = clamp(targetRect.left + (targetRect.width - width) / 2, 12, viewportWidth - width - 12)
-      place({ left, top: clamp(top, 12, viewportHeight - Math.min(height, maxHeight) - 12), arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, width - 18), maxHeight, placement: below ? 'below' : 'above' })
+      const left = clamp(targetRect.left + (targetRect.width - width) / 2, viewLeft, viewRight - width)
+      place({ left, top: clamp(top, viewTop, viewBottom - Math.min(height, maxHeight)),
+        safeWidth: width, arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, width - 18), maxHeight, placement: below ? 'below' : 'above' })
     }
-  }, [targetRect, target, tourId, tourStep, viewport, calloutSize])
+  }, [targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); pause() }
     }
+    const onDirectional = (event: Event) => {
+      if (event.defaultPrevented || !calloutRef.current || getTopOverlay()) return
+      const { action, source } = (event as CustomEvent<{ action?: string; source?: string }>).detail ?? {}
+      if (source !== 'remote' && source !== 'gamepad' && store.prefs.viewMode !== 'tv' && store.prefs.layoutMode !== 'tv') return
+      if (action === 'back') {
+        event.preventDefault()
+        pause()
+        return
+      }
+      const active = document.activeElement
+      const callout = calloutRef.current
+      const target = targetRef.current
+      if (action === 'select' && active instanceof HTMLElement && callout.contains(active)) {
+        if (source !== 'keyboard') {
+          event.preventDefault()
+          active.click()
+        }
+        return
+      }
+      if (action !== 'left' && action !== 'right' && action !== 'up' && action !== 'down') return
+      if (active?.matches('input, textarea, select, [contenteditable="true"]')) return
+      const actions = getFocusableCandidates(callout)
+      const choices = target && target.tabIndex >= 0 && target.isConnected ? [target, ...actions] : actions
+      if (!choices.length) return
+      const from = active instanceof HTMLElement && choices.includes(active) ? active : null
+      const direction: NavDirection = action
+      const directional = from && choices.filter((candidate) => candidate !== from)
+        .map((candidate) => ({ candidate, score: calculateSpatialScore(from.getBoundingClientRect(), candidate.getBoundingClientRect(), direction) }))
+        .filter((item) => item.score !== null)
+        .sort((left, right) => (left.score ?? Infinity) - (right.score ?? Infinity))[0]
+      const next = directional ? directional.candidate : from === target || !from ? actions[0] : null
+      event.preventDefault()
+      if (next) {
+        next.focus({ preventScroll: true })
+        next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+    }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [tourId, tourStep, ownerProfileId, replayOf])
+    window.addEventListener('kinora:input-action', onDirectional)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('kinora:input-action', onDirectional)
+    }
+  }, [tourId, tourStep, ownerProfileId, replayOf, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId || ownerProfileId === store.activeProfile.id) return
@@ -332,7 +391,7 @@ export function GuidedTourHost() {
       data-interaction={currentStep.interaction}
       data-placement={position.placement}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
-      style={{ left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
+      style={{ left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
     >
       <div className="guided-tour-callout-body">
         <div className="guided-tour-topline">

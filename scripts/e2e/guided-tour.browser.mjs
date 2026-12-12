@@ -89,12 +89,19 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   // Minimum first-run fixture: this profile has already completed onboarding.
-  await page.addInitScript(() => localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' })))
+  await page.addInitScript(() => {
+    if (localStorage.getItem('kinora.tour.replay-seeded')) return
+    localStorage.setItem('kinora.tour.replay-seeded', 'yes')
+    localStorage.setItem('kinora.version.v1', '0.6.2')
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'completed', path: 'easy', step: 'done', interests: [], completedSteps: [], unresolvedRequirements: [],
+      pendingOperations: [], startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
+    }))
+  })
 
   const startFromHelp = async () => {
     await page.goto(`${baseUrl}/help`, { waitUntil: 'domcontentloaded' })
-    const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Guided tour: getting started', exact: true }) })
-    const startButton = article.getByRole('button', { name: 'Start or resume the tour' })
+    const startButton = page.getByRole('button', { name: /^(?:Guided tour: getting started|Resume getting started tour)$/i })
     await startButton.press('Enter')
   }
 
