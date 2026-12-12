@@ -1107,8 +1107,11 @@ function AppearanceStep({
       root.dataset.geometryPreset = geometry.config.preset
       root.dataset.typographyDensity = typography.config.density
       root.dataset.motion = motion.reduced ? 'reduce' : motion.intensity
+      root.dataset.motionSource = systemReducedMotion ? 'system' : reduceMotion || !savedPrefs.animatedTransitions ? 'application' : 'preference'
+      root.dataset.transparency = environment.reducedTransparency ? 'reduced' : 'full'
       root.dataset.materialStyle = material.requested.blur > 0 && material.requested.tier !== 'solid' ? 'optical' : 'solid'
       root.dataset.materialTier = material.effective.tier
+      root.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
       root.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
       setTokens(geometry.tokens)
       setTokens(typography.tokens)
@@ -1121,6 +1124,7 @@ function AppearanceStep({
 
   const chooseLook = (profile: 'spatial' | 'classic') => {
     const preset = THEME_PRESETS.find((item) => item.profile === profile)!
+    const material = profile === 'spatial' ? defaultSpatialMaterial : classicMaterial
     setDraft((current) => ({
       ...current,
       theme: preset.theme,
@@ -1130,7 +1134,7 @@ function AppearanceStep({
       appearance: profile === 'spatial'
         ? defaultPrefs.appearance
         : { accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccentMode: 'inherited', secondaryAccent: null, environmentTint: null, roleOverrides: {} },
-      material: profile === 'spatial' ? defaultSpatialMaterial : classicMaterial,
+      material: { ...material, values: { ...material.values, tier: current.material.values.tier } },
       geometry: defaultGeometry,
       typography: current.typography,
       motion: defaultMotion,
