@@ -6,9 +6,18 @@ import { PdfCanvasViewer } from './PdfCanvasViewer'
 
 vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: {},
-  getDocument: () => ({
+  getDocument: ({ data }: { data: Uint8Array }) => ({
     promise: Promise.resolve({
       numPages: 3,
+      getOutline: async () => data[0] === 2 ? [
+        { title: 'First local section', dest: [{ num: 12, gen: 0 }, 'Fit'] },
+        { title: 'Named local section', dest: 'named-second' },
+        { title: 'An unrelated external link', url: 'https://outside.example.invalid/', dest: null },
+        { title: 'An invalid local page', dest: [15, 'Fit'] },
+        { title: 'An unavailable named section', dest: 'unknown' },
+      ] : null,
+      getDestination: async (name: string) => name === 'named-second' ? [{ num: 14, gen: 0 }, 'Fit'] : null,
+      getPageIndex: async ({ num }: { num: number; gen: number }) => num === 12 ? 0 : 1,
       getPage: async (pageNumber: number) => ({
         getViewport: ({ scale }: { scale: number }) => ({ width: 100 * scale, height: 140 * scale }),
         render: () => ({ promise: Promise.resolve() }),
@@ -61,6 +70,20 @@ describe('PDF viewer keyboard navigation', () => {
     expect(pageNumber()).toBe('Page 2 of 3')
   })
 
+  it('keeps page zoom geometry instead of applying a second CSS width limit', async () => {
+    await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([1]), title: 'Test PDF' })))
+    const canvas = container.querySelector<HTMLCanvasElement>('canvas')!
+    const viewport = canvas.closest<HTMLElement>('[aria-label="PDF page view"]')
+    expect(viewport?.getAttribute('role')).toBe('region')
+    expect(canvas.style.width).toBe('125px')
+    expect(canvas.style.height).toBe('175px')
+    expect(canvas.style.maxWidth).toBe('')
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in PDF"]')?.click())
+    expect(canvas.style.width).toBe('150px')
+    expect(canvas.style.height).toBe('210px')
+    expect(canvas.style.flexShrink).toBe('0')
+  })
+
   it('starts at and follows the profile-restored PDF page', async () => {
     await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([1]), title: 'Test PDF', pageIndex: 1 })))
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
@@ -68,6 +91,26 @@ describe('PDF viewer keyboard navigation', () => {
 
     await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([1]), title: 'Test PDF', pageIndex: 2 })))
     expect(container.querySelector('[data-testid="pdf-page-indicator"]')?.textContent).toBe('Page 3 of 3')
+  })
+
+  it('lists only in-range local outline destinations and navigates the resolved named page', async () => {
+    await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([2]), title: 'Outlined PDF' })))
+    const toggle = () => Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'PDF contents')
+    await vi.waitFor(() => expect(toggle()).toBeDefined())
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => toggle()?.click())
+    const links = () => [...container.querySelectorAll<HTMLButtonElement>('nav button')]
+    expect(links().map((button) => button.textContent?.trim())).toEqual([
+      'First local section · Page 1', 'Named local section · Page 2',
+    ])
+    expect(links()[0]?.getAttribute('aria-current')).toBe('page')
+    await act(async () => links()[1]?.click())
+    expect(container.querySelector('[data-testid="pdf-page-indicator"]')?.textContent).toBe('Page 2 of 3')
+    expect(links()[1]?.getAttribute('aria-current')).toBe('page')
+
+    await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([1]), title: 'No outline PDF' })))
+    expect(toggle()).toBeUndefined()
+    expect(container.querySelector('nav')).toBeNull()
   })
 
   it('searches PDF text across pages and navigates matching pages', async () => {

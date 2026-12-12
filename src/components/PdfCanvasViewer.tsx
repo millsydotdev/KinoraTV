@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Icon } from './Icon'
 
 export interface PdfCanvasViewerProps {
@@ -9,8 +9,23 @@ export interface PdfCanvasViewerProps {
   onPageChange?: (pageIndex: number, totalPages: number) => void
 }
 
+interface PdfOutlineNode {
+  title?: string
+  dest?: string | unknown[] | null
+  items?: PdfOutlineNode[]
+}
+
+interface PdfOutlineEntry {
+  title: string
+  page: number
+  depth: number
+}
+
 interface PdfDocumentLike {
   numPages: number
+  getOutline: () => Promise<PdfOutlineNode[] | null>
+  getDestination: (name: string) => Promise<unknown[] | null>
+  getPageIndex: (reference: { num: number; gen: number }) => Promise<number>
   getPage: (pageNumber: number) => Promise<{
     getViewport: (opts: { scale: number; rotation?: number }) => { width: number; height: number }
     getTextContent: () => Promise<{ items: Array<{ str?: string }> }>
@@ -21,6 +36,44 @@ interface PdfDocumentLike {
     }) => { promise: Promise<void>; cancel?: () => void }
   }>
   destroy?: () => Promise<void> | void
+}
+
+// Read only same-document destinations. OPDS/web links and PDF actions are never followed here.
+async function readLocalOutline(doc: PdfDocumentLike, stillCurrent: () => boolean): Promise<PdfOutlineEntry[]> {
+  const entries: PdfOutlineEntry[] = []
+  let remaining = 160
+  const visit = async (nodes: PdfOutlineNode[], depth: number) => {
+    if (depth > 5) return
+    for (const node of nodes) {
+      if (remaining-- <= 0 || !stillCurrent()) return
+      if (!node || typeof node !== 'object') continue
+      const title = typeof node.title === 'string' ? node.title.trim().slice(0, 200) : ''
+      if (title && node.dest) {
+        try {
+          const destination = typeof node.dest === 'string' ? await doc.getDestination(node.dest) : node.dest
+          if (!stillCurrent()) return
+          const location = Array.isArray(destination) ? destination[0] : null
+          let index = -1
+          if (typeof location === 'number') {
+            index = location
+          } else if (location && typeof location === 'object' && 'num' in location && 'gen' in location &&
+              typeof location.num === 'number' && Number.isSafeInteger(location.num) && location.num > 0 &&
+              typeof location.gen === 'number' && Number.isSafeInteger(location.gen) && location.gen >= 0) {
+            index = await doc.getPageIndex({ num: location.num, gen: location.gen })
+          }
+          if (stillCurrent() && Number.isSafeInteger(index) && index >= 0 && index < doc.numPages) {
+            entries.push({ title, page: index + 1, depth })
+          }
+        } catch {
+          // A malformed local destination must not block reading or the other entries.
+        }
+      }
+      if (Array.isArray(node.items)) await visit(node.items, depth + 1)
+    }
+  }
+  const outline = await doc.getOutline()
+  if (Array.isArray(outline)) await visit(outline, 0)
+  return entries
 }
 
 /**
@@ -35,6 +88,7 @@ export function PdfCanvasViewer({
   onPageChange,
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const outlineId = useId()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const docRef = useRef<PdfDocumentLike | null>(null)
   const searchGeneration = useRef(0)
@@ -46,6 +100,7 @@ export function PdfCanvasViewer({
   const [fitWidth, setFitWidth] = useState(false)
   const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0)
   const [containerWidth, setContainerWidth] = useState(0)
+  const [renderedWidth, setRenderedWidth] = useState(0)
   const [loading, setLoading] = useState(true)
   const [rendering, setRendering] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -54,6 +109,8 @@ export function PdfCanvasViewer({
   const [selectedMatch, setSelectedMatch] = useState(0)
   const [searchStatus, setSearchStatus] = useState('')
   const [searching, setSearching] = useState(false)
+  const [outline, setOutline] = useState<PdfOutlineEntry[]>([])
+  const [showOutline, setShowOutline] = useState(false)
 
   useEffect(() => {
     pageIndexRef.current = pageIndex
@@ -83,6 +140,8 @@ export function PdfCanvasViewer({
     searchGeneration.current++
     setLoading(true)
     setError(null)
+    setOutline([])
+    setShowOutline(false)
     setMatchingPages([])
     setSearchStatus('')
     setSearching(false)
@@ -119,6 +178,11 @@ export function PdfCanvasViewer({
         setPageNumber(clamped)
         onPageChange?.(clamped - 1, doc.numPages)
         setLoading(false)
+        void readLocalOutline(doc, () => !cancelled).then((entries) => {
+          if (!cancelled) setOutline(entries)
+        }).catch(() => {
+          // A missing or unreadable outline does not block the pages.
+        })
       } catch (err) {
         if (cancelled) return
         setLoading(false)
@@ -221,7 +285,9 @@ export function PdfCanvasViewer({
 
         canvas.width = Math.max(1, Math.floor(viewport.width * dpr))
         canvas.height = Math.max(1, Math.floor(viewport.height * dpr))
-        canvas.style.width = `${Math.floor(viewport.width)}px`
+        const displayWidth = Math.max(1, Math.floor(viewport.width))
+        setRenderedWidth(displayWidth)
+        canvas.style.width = String(displayWidth) + 'px'
         canvas.style.height = `${Math.floor(viewport.height)}px`
 
         activeTask = page.render({
@@ -418,6 +484,36 @@ export function PdfCanvasViewer({
         </form>
       </div>
 
+      {!loading && outline.length > 0 && (
+        <div style={{ alignSelf: 'stretch' }}>
+          <button
+            id={outlineId + '-button'}
+            type="button"
+            className="book-reader-tool-btn"
+            aria-expanded={showOutline}
+            aria-controls={outlineId}
+            onClick={() => setShowOutline((value) => !value)}
+          >
+            <Icon name="library" size={14} />
+            PDF contents
+          </button>
+          <nav id={outlineId} aria-labelledby={outlineId + '-button'} hidden={!showOutline}
+            style={{ maxHeight: 'min(16rem, 35vh)', overflowY: 'auto' }}>
+            <ol>
+              {outline.map((entry, index) => (
+                <li key={index} style={{ marginInlineStart: String(Math.min(3, entry.depth) * 0.55) + 'rem' }}>
+                  <button type="button" className="book-reader-tool-btn"
+                    aria-current={index === outline.findIndex((item) => item.page === pageNumber) ? 'page' : undefined}
+                    onClick={() => setPageNumber(entry.page)}>
+                    {entry.title} · Page {entry.page}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </nav>
+        </div>
+      )}
+
       {searchStatus && <div role="status" aria-live="polite" style={{ alignSelf: 'flex-start', fontSize: '0.85rem' }}>{searchStatus}</div>}
 
       {error && (
@@ -437,11 +533,13 @@ export function PdfCanvasViewer({
       )}
 
       <div
+        role="region"
+        aria-label="PDF page view"
+        tabIndex={containerWidth > 0 && renderedWidth > containerWidth ? 0 : undefined}
         style={{
           width: '100%',
           overflowX: 'auto',
           display: 'flex',
-          justifyContent: 'center',
           padding: '8px 0 24px',
         }}
       >
@@ -455,7 +553,8 @@ export function PdfCanvasViewer({
             background: '#ffffff',
             borderRadius: '6px',
             boxShadow: '0 10px 30px rgba(0, 0, 0, 0.45)',
-            maxWidth: '100%',
+            flex: '0 0 auto',
+            marginInline: 'auto',
             height: 'auto',
             opacity: rendering ? 0.75 : 1,
             transition: 'opacity 0.12s ease',
