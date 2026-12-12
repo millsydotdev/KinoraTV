@@ -14,6 +14,23 @@ const rectOf = (element: HTMLElement): TargetRect => {
   const radius = Math.min(rect.width / 2, rect.height / 2, Number.parseFloat(window.getComputedStyle(element).borderTopLeftRadius) || 0)
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height, radius }
 }
+// A target below a drawer's own scrollport can still be inside the viewport.
+const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) => {
+  const rect = element.getBoundingClientRect()
+  const drawerScrollport = element.closest<HTMLElement>('[role="dialog"][aria-modal="true"] .sidebar-scrollable')
+  if (drawerScrollport) {
+    const bounds = drawerScrollport.getBoundingClientRect()
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+      // Keep the page behind the modal fixed while locating nested destinations.
+      drawerScrollport.scrollTop += rect.top + rect.height / 2 - (bounds.top + bounds.height / 2)
+    }
+    return
+  }
+  if (rect.top < 0 || rect.bottom > window.innerHeight) {
+    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' })
+  }
+}
+
 const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(left && left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom && left.width === right.width && left.height === right.height && left.radius === right.radius)
 
 export function GuidedTourHost() {
@@ -84,6 +101,8 @@ export function GuidedTourHost() {
     setTargetResolved(false)
     if (!currentStep || pathname !== currentStep.route) return
 
+    const reduceMotion = () => store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    let focusFrame = 0
     const findTarget = () => {
       const element = currentStep.targets
         .map((selector) => {
@@ -110,13 +129,17 @@ export function GuidedTourHost() {
       targetRef.current = element
       setTarget(element)
       setTargetResolved(true)
+      if (changed) {
+        revealTourTarget(element, reduceMotion())
+        cancelAnimationFrame(focusFrame)
+        focusFrame = requestAnimationFrame(() => {
+          if (targetRef.current === element && element.isConnected && !element.closest('[inert], [aria-hidden="true"]')) {
+            element.focus({ preventScroll: true })
+          }
+        })
+      }
       const rect = rectOf(element)
       setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
-      if (changed) {
-        const outside = rect.top < 0 || rect.bottom > window.innerHeight
-        if (outside) element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-        requestAnimationFrame(() => element.focus({ preventScroll: true }))
-      }
     }
 
     refreshTargetRef.current = findTarget
@@ -127,24 +150,34 @@ export function GuidedTourHost() {
       frame = requestAnimationFrame(findTarget)
     }
     const observer = new MutationObserver(scheduleFindTarget)
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'hidden', 'inert', 'open'] })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'aria-modal', 'hidden', 'inert', 'open'] })
     const measure = (reveal = false) => {
       setViewport({ width: window.innerWidth, height: window.innerHeight })
       if (targetRef.current) {
+        if (reveal) revealTourTarget(targetRef.current, reduceMotion())
         const rect = rectOf(targetRef.current)
-        if (reveal && (rect.top < 0 || rect.bottom > window.innerHeight)) targetRef.current.scrollIntoView({ block: 'center', inline: 'nearest', behavior: store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
         setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
       }
       else findTarget()
     }
     const resize = () => measure(true)
     const scroll = () => measure()
+    const drawerSettled = (event: TransitionEvent) => {
+      if (event.propertyName === 'transform' && event.target instanceof HTMLElement && event.target.matches('.sidebar[role="dialog"]')) {
+        // The first check runs as the drawer is sliding on screen. Resolve again
+        // once its transformed coordinates are usable, rather than polling.
+        scheduleFindTarget()
+      }
+    }
+    document.addEventListener('transitionend', drawerSettled)
     window.addEventListener('resize', resize)
     window.addEventListener('scroll', scroll, true)
     return () => {
       refreshTargetRef.current = null
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(focusFrame)
       observer.disconnect()
+      document.removeEventListener('transitionend', drawerSettled)
       window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', scroll, true)
     }
