@@ -865,6 +865,11 @@ describe('a new user', () => {
     }))
     await mount('/setup')
     expect(document.querySelector('[aria-label="TV guide: Review needed. Open this step and highlight its next action."]')).not.toBeNull()
+    for (const preview of document.querySelectorAll('.setup-preview-plan')) {
+      const guideRow = [...preview.querySelectorAll('li')].find((item) => item.querySelector('span')?.textContent === 'TV guide')
+      expect(guideRow?.querySelector('small')?.textContent).toBe('Review needed')
+    }
+    expect(document.querySelectorAll('.setup-preview-plan')).toHaveLength(2)
     await click('Save and leave')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
     expect(text()).toContain('Nothing to watch yet')

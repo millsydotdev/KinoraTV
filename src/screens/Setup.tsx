@@ -28,7 +28,7 @@ import { readGuideForPreview } from '../state/guides'
 import { addressLabel, readForPreview } from '../state/playlists'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
-import { getOnboardingWorkflowSteps, type OnboardingWorkflowStep } from '../lib/onboardingWorkflow'
+import { getOnboardingWorkflowSteps, hasInterruptedOnboardingStep, type OnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import { loadBookshelf } from '../state/bookshelf'
 import {
@@ -540,7 +540,7 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
           </div>
           <details className="setup-studio-compact-preview">
             <summary>Setup preview</summary>
-            <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
+            <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} interruptedOperations={store.setupInterruptedOperations} />
           </details>
         </div>
         <div className="setup-studio-footer">
@@ -552,14 +552,14 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
         <h2>Setup Preview</h2>
         <p>This shows the steps selected for this setup. Optional work stays optional.</p>
         <div className="setup-preview-path"><Icon name={store.setupPath === 'easy' ? 'sparkles' : 'adjustments'} size={17} />Path: {store.setupPath === 'easy' ? 'Easy Setup' : 'Advanced Setup'}</div>
-        <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
+        <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} interruptedOperations={store.setupInterruptedOperations} />
         <p className="setup-preview-footnote">Choose an optional activity to add its steps to this preview. You can return to unfinished steps later.</p>
       </aside>
     </section>
   )
 }
 
-function SetupPlan({ steps, unresolvedRequirements }: { steps: OnboardingWorkflowStep[]; unresolvedRequirements: string[] }) {
+function SetupPlan({ steps, unresolvedRequirements, interruptedOperations }: { steps: OnboardingWorkflowStep[]; unresolvedRequirements: string[]; interruptedOperations: readonly string[] }) {
   const plannedSteps = steps.filter(({ id }) => id !== 'done')
   return (
     <section className="setup-preview-plan" aria-label="Steps in this setup">
@@ -567,7 +567,7 @@ function SetupPlan({ steps, unresolvedRequirements }: { steps: OnboardingWorkflo
       {plannedSteps.length > 0 ? <ul>
         {plannedSteps.map((step) => <li key={step.id}>
           <span>{step.title}</span>
-          <small>{step.completed ? 'Complete' : unresolvedRequirements.includes(step.id) ? 'Optional' : 'In this path'}</small>
+          <small>{hasInterruptedOnboardingStep(step.id, interruptedOperations) ? 'Review needed' : step.completed ? 'Complete' : unresolvedRequirements.includes(step.id) ? 'Optional' : 'In this path'}</small>
         </li>)}
       </ul> : <p className="setup-preview-plan-empty">Choose one or more media areas to preview their setup steps.</p>}
       <p className="setup-preview-plan-note">Checklist progress does not verify service connectivity or playback.</p>

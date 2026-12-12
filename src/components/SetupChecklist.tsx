@@ -1,5 +1,5 @@
 import { Icon } from './Icon'
-import { getOnboardingWorkflowSteps } from '../lib/onboardingWorkflow'
+import { getOnboardingWorkflowSteps, hasInterruptedOnboardingStep } from '../lib/onboardingWorkflow'
 import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import { loadBookshelf } from '../state/bookshelf'
 import { useStore } from '../state/store'
@@ -26,8 +26,8 @@ export function SetupChecklist({ variant = 'header', title = 'Setup checklist', 
   })
   const completed = steps.filter((step) => step.completed).length
   const skipped = steps.filter((step) => store.setupUnresolvedRequirements.includes(step.id)).length
-  const interruptedChannels = store.setupInterruptedOperations.some((id) => /^(playlist|index)-/.test(id))
-  const interruptedGuide = store.setupInterruptedOperations.some((id) => id.startsWith('guide-'))
+  const interruptedChannels = hasInterruptedOnboardingStep('channels', store.setupInterruptedOperations)
+  const interruptedGuide = hasInterruptedOnboardingStep('guide', store.setupInterruptedOperations)
 
   return (
     <section className={`setup-checklist setup-checklist--${variant}`} aria-labelledby={`setup-checklist-title-${variant}`}>

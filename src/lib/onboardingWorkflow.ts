@@ -48,6 +48,12 @@ const generalSteps: OnboardingWorkflowStep[] = [
   { id: 'devices', title: 'Devices and controls', description: 'Review supported casting, display, remote, and controller settings. Kinora does not discover devices until you start it from the relevant screen.', destinations: [{ label: 'Open Casting settings', to: '/settings/casting' }, { label: 'Open Remote and controller settings', to: '/settings/shortcuts' }] },
 ]
 
+export function hasInterruptedOnboardingStep(stepId: string, operations: readonly string[]): boolean {
+  if (stepId === 'channels') return operations.some((id) => /^(playlist|index)-/.test(id))
+  if (stepId === 'guide') return operations.some((id) => id.startsWith('guide-'))
+  return false
+}
+
 export function getOnboardingWorkflowSteps({ path, interests, completedSteps = [], configuredSteps = [] }: OnboardingWorkflowContext): OnboardingWorkflowStep[] {
   const selectedAreas = [...new Set(interests)].flatMap((interest) => areaSteps[interest] ? [areaSteps[interest]!] : [])
   const candidates = [
