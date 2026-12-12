@@ -21,6 +21,19 @@ This is a partial D13 implementation. There is no separate MCP pairing flow, std
 
 The [current native implementation](../../src-tauri/src/remote_mcp.rs) uses the existing paired loopback Streamable HTTP bridge. This is an optional Kinora runtime capability, not a developer-agent tool, hosted AI connector or use of anyone's inference allowance. It does not require a paid service and does not authorize or start pairing, an AI client or a server by itself. There is no stdio server in this revision.
 
+### Transport and harness compatibility
+
+This is a source-level compatibility assessment, not an interoperability certification for any named harness. The handler supports stateless discovery for revision `2026-07-28` and legacy initialisation for `2025-11-25`, `2025-06-18` and `2025-03-26`. A matching revision is necessary but does not prove that a particular client can pair or use the tools.
+
+| Transport or client | Current status | What to verify before claiming support |
+|---|---|---|
+| Local MCP Streamable HTTP | Native JSON POST, paired AI-agent authorization, local TLS endpoint only. Uses request/response JSON, not an SSE stream. | A local harness must support this HTTP mode and the authorized pairing and TLS configuration; verify against the implemented protocol revision, without weakening trust. |
+| Local stdio | No shipped stdio server or launcher. | A stdio-only harness is not directly compatible. Any adapter needs its own review, scoped authorization and local proof. |
+| Paired devices on another machine | General paired remote control is a separate interface; pairing does not make the MCP route reachable off loopback. | Verify the intended supported remote-device flow independently. Do not expose this MCP endpoint to the LAN or Internet to make a remote harness work. |
+| REST and event streams | Existing [paired remote server](../../src-tauri/src/remote_server.rs) routes are distinct from MCP. | Do not assume event/REST consumers gain the four MCP tools or equivalent authorization. |
+| CLI or SDK | No supported first-party MCP client adapter is established by this implementation. | Verify a particular local client and version separately; publishing a tool schema is not client interoperability evidence. |
+| Hosted or cloud harness | Its runtime does not share the Kinora device's loopback. | No direct access is claimed, and no proxy, public endpoint or anonymous mode is approved by this design. |
+
 This specification establishes the architectural foundation for enabling external AI assistants (including voice agents, home automation systems, and local LLMs like Jarvis) to securely discover, inspect, and control Kinora.
 
 ---
@@ -28,7 +41,7 @@ This specification establishes the architectural foundation for enabling externa
 ## 1. Core Principles and Security Boundaries
 
 1. **No Superficial Chatbots:** Kinora is a dedicated media playback experience. We do not embed an in-app chat widget or ungrounded conversational agent. Control is exercised through standard external agent protocols.
-2. **Local Loopback Only:** AI communication is restricted strictly to local machine loopback (`127.0.0.1` or Unix domain socket). The control service never binds to `0.0.0.0` or exposes an unauthenticated LAN endpoint.
+2. **Local Loopback Only:** The MCP route checks that both connection ends are loopback. This is a route restriction, not a claim that the separate general remote server only binds locally. A Unix socket is not part of the shipped MCP path.
 3. **Model Context Protocol (MCP) as First-Class Bridge:** The current external interface is paired local Streamable HTTP. A standalone stdio server remains a proposal.
 4. **Zero Raw Credential Exposure:** External assistants are never handed raw playlist stream URLs, upstream passwords, API keys, or session tokens. Stream commands accept opaque channel or media identifiers.
 5. **No Shell or File System Access:** The AI control bridge exposes strictly typed domain operations. It grants no arbitrary shell execution, file path reading, or operating system access.
@@ -130,7 +143,7 @@ Log files are rotated at 10 MB and preserved locally for user inspection.
 Milestone D13 will execute the implementation across five focused phases:
 
 1. **Phase 1: Local Loopback Server (Rust):** Implement a lightweight, authenticated loopback server inside `src-tauri` using tokio.
-2. **Phase 2: MCP Server Implementation:** Author `kinora-mcp` exposing the standard tool schemas over stdio and SSE.
+2. **Phase 2: MCP Compatibility Review:** The paired local HTTP path exists. Evaluate any future stdio or event-stream support separately; neither is implied by this roadmap.
 3. **Phase 3: Pairing and Token Management:** Build the pairing modal and security settings management UI in React.
 4. **Phase 4: High-Risk Confirmation Bridge:** Implement the interactive approval prompt banner for state-mutating actions.
 5. **Phase 5: Automated Integration Testing:** Test external tool invocation, authentication rejection, and rate limiting with Vitest and Cargo test suites.
