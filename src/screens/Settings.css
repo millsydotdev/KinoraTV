@@ -1428,3 +1428,90 @@
   .appearance-product-preset .appearance-preview-nav { display: none; }
   .appearance-product-preset .appearance-product-action { grid-column: 2; }
 }
+
+/* Appearance Display Options: one native target in optical and plain modes. */
+.kinora-optical-switch {
+  /* One neutral that separates the track from both light and dark surfaces. */
+  --kinora-switch-track: #767986;
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  width: 64px;
+  height: 28px;
+  border-radius: 999px;
+}
+
+.kinora-optical-switch > input {
+  appearance: none;
+  position: absolute;
+  z-index: 1;
+  inset: -8px 0;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.kinora-optical-switch > input:focus-visible,
+.kinora-optical-switch > input[data-tv-focused='true'] {
+  outline: 2px solid var(--focus, var(--text));
+  outline-offset: 2px;
+}
+
+.kinora-optical-switch > input:disabled { cursor: not-allowed; }
+
+.kinora-optical-switch-track {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: inherit;
+  background: var(--kinora-switch-track);
+  pointer-events: none;
+}
+
+.kinora-optical-switch-track::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 20px;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.kinora-optical-switch > input:checked + .kinora-optical-switch-track { background: var(--accent); }
+.kinora-optical-switch > input:checked + .kinora-optical-switch-track::before { transform: translateX(32px); }
+.kinora-optical-switch > input:disabled + .kinora-optical-switch-track { opacity: 0.5; }
+
+/* Pin's 28px size and margins, clipped to the row-sized interaction area. */
+.kinora-optical-switch-canvas {
+  position: absolute;
+  top: -23.333px;
+  left: -28px;
+  width: 119.933px;
+  height: 112px;
+  clip-path: inset(11px 19px 47px);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@supports selector(:has(*)) {
+  .kinora-optical-switch-canvas[data-kinora-optical-switch-ready] { visibility: visible; }
+  .kinora-optical-switch:has(> .kinora-optical-switch-canvas[data-kinora-optical-switch-ready]) > .kinora-optical-switch-track {
+    visibility: hidden;
+  }
+}
+
+.kinora-optical-switch > input:disabled ~ .kinora-optical-switch-canvas { opacity: 0.5; }
+
+@media (forced-colors: active) {
+  .kinora-optical-switch-track { border-color: CanvasText; background: Canvas; }
+  .kinora-optical-switch-track::before { background: CanvasText; }
+  .kinora-optical-switch > input:checked + .kinora-optical-switch-track { background: Highlight; }
+  .kinora-optical-switch > input:checked + .kinora-optical-switch-track::before { background: HighlightText; }
+}

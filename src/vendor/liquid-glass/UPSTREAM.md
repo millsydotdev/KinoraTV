@@ -50,3 +50,24 @@ The Help Centre link uses the complete GlassButton in tinted, no-pull, asChild m
 ## Notification surface
 
 The pinned [GlassToast source](https://github.com/bilalgursen/liquid-glass/blob/81a9f3aa223391c22fc56289734bfc2e73143d9c/src/components/liquid-glass/glass-toast.tsx) (Git blob `08155ee118536e5955a545e871211a4cd1502481`) supplies the radial frost settings. Kinora reuses the existing optical renderer with a notification-stack boundary, no page gather, no pointer tracking, and no additional queue. Only the newest toast may mount an optic. Text and controls are never sampled; normal notice, error, Undo, timeouts and docking remain with the existing provider.
+
+## Appearance Display Options Switch
+
+Settings > Appearance > Display Options adapts the
+[pinned Switch](https://github.com/bilalgursen/liquid-glass/blob/81a9f3aa223391c22fc56289734bfc2e73143d9c/src/components/liquid-glass/controls/Switch.tsx)
+scale, pressed lens, travel spring, track drawing and controls/glass shaders.
+The JS helpers are emitted with Node's stripTypeScriptTypes from the pinned
+controls/glass TypeScript, with comment punctuation normalized to Kinora's
+repository rules. They retain the adjacent MIT licence.
+
+- NativeGlassSwitch adapts the actual state-driven upstream control, while
+  using one native checkbox with switch semantics instead of the demo's
+  SDK/local state, pointer capture/flick and extra label. Kinora retains
+  preference ownership and the native input across reduced/fallback modes.
+- CSS remains visible until the shared WebGL2 renderer presents a frame,
+  and returns on context loss, unavailable rendering, reduced modes, touch
+  and TV. Individual controls have 2D display canvases, no separate WebGL
+  contexts. No page, media or app state is sampled, and no dependency added.
+- The renderer uses the current Kinora accent and the display switch's shared
+  contrast-safe neutral track token. It stops scheduling with no
+  registered views. Source adoption is not runtime or native acceptance.

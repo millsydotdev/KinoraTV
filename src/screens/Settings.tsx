@@ -5,6 +5,8 @@ import { getTopOverlay } from '../lib/overlayFocus'
 import { focusAndReveal } from '../lib/remoteNav'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
+import { NativeGlassSwitch } from '../vendor/liquid-glass/controls/native-glass-switch'
+import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
 import { Icon, type IconName } from '../components/Icon'
 import { SidebarCustomizationSettings } from '../components/Sidebar'
 import { useToast } from '../components/Toast'
@@ -720,6 +722,9 @@ function AppearanceSection({
   const savedAppearanceKey = JSON.stringify(appearanceLookSettings(savedPrefs))
   const dirty = draftKey !== savedAppearanceKey
   const { textSize, reduceMotion, animatedTransitions, reduceTransparency } = savedPrefs
+  const opticalDisplaySettings = useOpticalLayerSettings('command')
+  const opticalDisplaySwitches = Boolean(opticalDisplaySettings)
+    && typeof CSS !== 'undefined' && CSS.supports?.('selector(:has(*))') === true
   const chooseThemeMode = useCallback((themeMode: NonNullable<Prefs['themeMode']>) => {
     setDraft((previous) => previous.themeMode === themeMode && (themeMode === 'system' || previous.theme === themeMode)
       ? previous
@@ -1391,15 +1396,12 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Display cinematic backgrounds where available</p>
               </div>
             </div>
-            <label className="settings-switch-control">
-              <input
-                type="checkbox"
-                aria-label="Show artwork backgrounds on pages"
-                checked={prefs.showArtworkBackgrounds}
-                onChange={(e) => setPref('showArtworkBackgrounds', e.target.checked)}
-              />
-              <span className="settings-switch-slider" />
-            </label>
+            <NativeGlassSwitch
+              label="Show artwork backgrounds on pages"
+              checked={prefs.showArtworkBackgrounds}
+              optical={opticalDisplaySwitches}
+              onChange={(checked) => setPref('showArtworkBackgrounds', checked)}
+            />
           </div>
 
           <div className="settings-toggle-row">
@@ -1410,15 +1412,12 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Smooth page and element animations</p>
               </div>
             </div>
-            <label className="settings-switch-control">
-              <input
-                type="checkbox"
-                aria-label="Animated transitions"
-                checked={prefs.animatedTransitions}
-                onChange={(e) => setPref('animatedTransitions', e.target.checked)}
-              />
-              <span className="settings-switch-slider" />
-            </label>
+            <NativeGlassSwitch
+              label="Animated transitions"
+              checked={prefs.animatedTransitions}
+              optical={opticalDisplaySwitches}
+              onChange={(checked) => setPref('animatedTransitions', checked)}
+            />
           </div>
 
           <div className="settings-toggle-row">
@@ -1429,15 +1428,12 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Minimise animations and effects</p>
               </div>
             </div>
-            <label className="settings-switch-control">
-              <input
-                type="checkbox"
-                aria-label="Reduce motion"
-                checked={prefs.reduceMotion}
-                onChange={(e) => setPref('reduceMotion', e.target.checked)}
-              />
-              <span className="settings-switch-slider" />
-            </label>
+            <NativeGlassSwitch
+              label="Reduce motion"
+              checked={prefs.reduceMotion}
+              optical={opticalDisplaySwitches}
+              onChange={(checked) => setPref('reduceMotion', checked)}
+            />
           </div>
 
           <div className="settings-toggle-row">
@@ -1448,15 +1444,12 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Use solid surfaces and less background blur</p>
               </div>
             </div>
-            <label className="settings-switch-control">
-              <input
-                type="checkbox"
-                aria-label="Reduce transparency"
-                checked={prefs.reduceTransparency}
-                onChange={(e) => setPref('reduceTransparency', e.target.checked)}
-              />
-              <span className="settings-switch-slider" />
-            </label>
+            <NativeGlassSwitch
+              label="Reduce transparency"
+              checked={prefs.reduceTransparency}
+              optical={opticalDisplaySwitches}
+              onChange={(checked) => setPref('reduceTransparency', checked)}
+            />
           </div>
 
           <div className="settings-toggle-row">
@@ -1467,15 +1460,12 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Display IMDb, TMDb and other ratings</p>
               </div>
             </div>
-            <label className="settings-switch-control">
-              <input
-                type="checkbox"
-                aria-label="Show media ratings"
-                checked={prefs.showMediaRatings}
-                onChange={(e) => setPref('showMediaRatings', e.target.checked)}
-              />
-              <span className="settings-switch-slider" />
-            </label>
+            <NativeGlassSwitch
+              label="Show media ratings"
+              checked={prefs.showMediaRatings}
+              optical={opticalDisplaySwitches}
+              onChange={(checked) => setPref('showMediaRatings', checked)}
+            />
           </div>
         </div>
       </div>
