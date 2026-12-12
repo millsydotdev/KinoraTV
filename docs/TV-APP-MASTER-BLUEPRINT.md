@@ -99,9 +99,9 @@ This ownership map is descriptive. A specialized store or provider remains autho
 
 `src/lib/native.ts` is the only supported React-to-Rust bridge. It validates command responses and returns browser-safe fallbacks when Tauri is absent. Rust command declarations are maintained in `src-tauri/build.rs`; permission grants are explicit in `src-tauri/capabilities/default.json`. The exact current source compares 135 declarations, 135 handlers and 135 explicit main-capability grants; there is no name difference in these three lists.
 
-All outbound provider/source requests go through `src-tauri/src/fetch.rs`. It disables proxies, checks destinations and redirects, applies per-policy bounds, and avoids surfacing full URLs in errors. Parsers own format-specific validation: `m3u.rs`, `xmltv.rs`, `source_index.rs`, `xtream.rs`, `stalker.rs`, `opds` and podcast parser code. Source addresses and credentials are sensitive and must not move into generic exports, logs or webview-readable state.
+The native guarded provider/source path goes through `src-tauri/src/fetch.rs`. It disables proxies, checks destinations and redirects, applies per-policy bounds, and avoids surfacing full URLs in errors. Parsers own format-specific validation: `m3u.rs`, `xmltv.rs`, `source_index.rs`, `xtream.rs`, `stalker.rs`, `opds` and podcast parser code. Source addresses and credentials are sensitive and must not move into generic exports, logs or webview-readable state.
 
-The webview does not receive upstream video stream addresses. Rust opens a bounded playback session and returns an opaque `kstream://localhost/<handle>` URI. `stream.rs` and `hls.rs` mediate and rewrite supported resources; DASH has a separate guarded rewrite path. DRM and unknown URI-bearing HLS tags fail closed. CSP in `tauri.conf.json` keeps the app origin and local stream protocol constrained.
+For the native proxy playback path, Rust opens a bounded playback session and returns an opaque `kstream://localhost/<handle>` URI. `stream.rs` and `hls.rs` mediate and rewrite supported resources; DASH has a separate guarded rewrite path. DRM and unknown URI-bearing HLS tags fail closed. CSP in `tauri.conf.json` keeps the app origin and local stream protocol constrained.
 
 `sources.rs` owns saved playlist/guide addresses and encrypted-at-rest records with validated migrations. `guides.rs` owns parsed guide state, cache and generations. Metadata, podcast and media-server secrets use native vault paths where available. Browser-only behavior must not be described as native filesystem or credential-vault support.
 
@@ -135,6 +135,53 @@ There is no single database. The application combines profile-scoped browser sta
 
 Profile deletion, migration, damaged-state recovery and backups have separate rules in their owning modules. A report or UI mock does not prove actual account isolation or installed-package behavior.
 
+### Native IPC, data and readback census (C04)
+
+**Native source snapshot:** `d5e0e081db72cee2f6feb4f1387425b12800bdde`. [Create TV App Blueprint C04](https://chatgpt.com/g/g-p-6ad968fe18988191bba9a4ac0137b15a/c/6aff76c3-8420-83ed-8b3a-0b8efbc43a70) describes ownership and state transitions, not a native session, security certification, permission grant or live provider test. The command index below was recounted and has exactly 135 matching declarations, registrations and explicit main-window command grants. These source checks do not verify window policy at runtime.
+
+| Area | Current ownership or boundary | Exact source |
+|---|---|---|
+| Registration, permission and compliance | Desktop handler registrations, build command declarations and main-window app-command grants match by normalized command name. The plugin and event declarations are separate. Parity checks registration, not end-to-end safety or usable runtime capabilities. | [src-tauri/build.rs#L37](../src-tauri/build.rs#L37); [src-tauri/src/lib.rs#L2327](../src-tauri/src/lib.rs#L2327); [src-tauri/capabilities/default.json#L5](../src-tauri/capabilities/default.json#L5); [scripts/repo-guard.mjs#L321](../scripts/repo-guard.mjs#L321) |
+| Source schema and startup | Rust serialized Saved/Loaded separate data and storage notices; Store awaits native load with timeout and adopts the parsed client model. Clean native read may prune unowned guide caches; browser fallback returns null without implying durable native read. | [src-tauri/src/sources.rs#L166](../src-tauri/src/sources.rs#L166); [src-tauri/src/sources.rs#L223](../src-tauri/src/sources.rs#L223); [src-tauri/src/lib.rs#L1434](../src-tauri/src/lib.rs#L1434); [src/lib/native.ts#L2118](../src/lib/native.ts#L2118); [src/state/store.tsx#L752](../src/state/store.tsx#L752) |
+| Ordered save and recovery | Frontend serializes save requests. Rust validates, applies owner read-only policy, seals saved source addresses and replaces data with a synced atomic write. Incompatible/unreadable old files are not treated as confirmed empty; UI consumes a notice. | [src/lib/native.ts#L2135](../src/lib/native.ts#L2135); [src-tauri/src/lib.rs#L1462](../src-tauri/src/lib.rs#L1462); [src-tauri/src/sources.rs#L531](../src-tauri/src/sources.rs#L531); [src-tauri/src/sources.rs#L651](../src-tauri/src/sources.rs#L651); [src-tauri/src/sources.rs#L699](../src-tauri/src/sources.rs#L699) |
+| Guide cache and generations | GuideStore owns summary data, stale-generation rejection and cache writes. Matching and request-window state are separate in the frontend; background source readback is not proof of available programmes for a given channel or day. | [src-tauri/src/guides.rs#L136](../src-tauri/src/guides.rs#L136); [src-tauri/src/guides.rs#L236](../src-tauri/src/guides.rs#L236); [src-tauri/src/guides.rs#L281](../src-tauri/src/guides.rs#L281); [src/state/store.tsx#L1046](../src/state/store.tsx#L1046) |
+| Playback and transfer | Player/session owners call typed bridge methods. Native resolved streams use scoped handles and explicit cleanup; direct browser/local cases have separate boundaries. Download and recording lifecycle remain their respective supervisors, not feature flags or button state. | [src/lib/native.ts#L1887](../src/lib/native.ts#L1887); [src-tauri/src/lib.rs#L1325](../src-tauri/src/lib.rs#L1325); [src-tauri/src/downloader.rs#L413](../src-tauri/src/downloader.rs#L413); [src-tauri/src/dvr.rs#L1033](../src-tauri/src/dvr.rs#L1033) |
+| State ownership | Browser preferences and identity have an explicitly active profile. Local scan/view state, native data ownership and vault-backed credential storage are different boundaries. The source listing is not proof that every native producer reports a per-profile owner. | [src/state/profiles.tsx#L437](../src/state/profiles.tsx#L437); [src/state/localMedia.tsx#L278](../src/state/localMedia.tsx#L278); [src-tauri/src/metadata_vault.rs#L195](../src-tauri/src/metadata_vault.rs#L195) |
+| Error and support boundary | Bridge sanitizes a structured ingest error to safe application copy; source guards and services still own validation. Support/diagnostics policy and test coverage do not imply live service availability or independent security verification. | [src/lib/native.ts#L1409](../src/lib/native.ts#L1409); [src-tauri/src/ingest.rs#L45](../src-tauri/src/ingest.rs#L45); [src-tauri/src/fetch.rs#L466](../src-tauri/src/fetch.rs#L466) |
+
+| Native event emitted from main registration source | Responsibility | Native sender → frontend consumer |
+|---|---|---|
+| `kinora:update_progress` | Native updater reports progress; acknowledgement and install success are distinct. | [src-tauri/src/lib.rs#L488](../src-tauri/src/lib.rs#L488) → [src/lib/native.ts#L2927](../src/lib/native.ts#L2927) |
+| `kinora:client_sync_event` | Paired Client Sync routes incoming events through the client handler. | [src-tauri/src/lib.rs#L1411](../src-tauri/src/lib.rs#L1411) → [src/lib/clientSync.ts#L668](../src/lib/clientSync.ts#L668) |
+| `kinora:remote_command` | Paired remote command event enters the app bridge; presence is not a pairing or permission grant. | [src-tauri/src/lib.rs#L1961](../src-tauri/src/lib.rs#L1961) → [src/lib/remoteServerSync.ts#L414](../src/lib/remoteServerSync.ts#L414) |
+| `kinora:local_media_changed` | Local Media provider consumes change signals; scan partial/error decisions still belong to the owning state. | [src-tauri/src/lib.rs#L2181](../src-tauri/src/lib.rs#L2181) → [src/state/localMedia.tsx#L119](../src/state/localMedia.tsx#L119) |
+
+```mermaid
+sequenceDiagram
+    participant UI as Store UI
+    participant TS as Validated TypeScript IPC bridge
+    participant IPC as Registered desktop handlers
+    participant DATA as Sources and guide owners
+    UI->>TS: Request saved sources at restored startup boundary
+    alt browser / unavailable desktop bridge
+        TS-->>UI: Browser fallback or scoped failure
+    else native command registered and available
+        TS->>IPC: Load sources
+        IPC->>DATA: Read saved schema, migration or storage notice
+        DATA-->>IPC: Readback plus optional notice
+        IPC-->>TS: Typed envelope, prune cache only on clean read
+        TS-->>UI: Parsed records or safe failure
+        UI->>TS: Explicit validated save
+        TS->>IPC: Serialized save request
+        IPC->>DATA: Validate and atomically persist if writable
+        DATA-->>IPC: Confirmed outcome or scoped refusal
+        IPC-->>TS: Result
+        TS-->>UI: Resolve save or report sanitized error
+    end
+```
+
+Scope limits: registration/readback was checked in source only. The existing dedicated leads retain authority for isolated install/storage, recovery and migration execution, real provider and device coverage, and exact native release performance. No runtime or user data was read here.
+
 ## Media and integration boundaries
 
 The current local integration assessment is `docs/INTEGRATION-CAPABILITY-MATRIX.md`, checked against source on 2026-12-05. Its scope is local code/tests and it explicitly distinguishes implementations from verified providers. Recent commits after that date require a current-source reconciliation before using the table as a complete current verdict. Existing code includes user-supplied M3U/XMLTV, Xtream and Stalker sources, user-submitted source indexes, metadata adapters, media-server adapters, RSS/Atom, OPDS, Trakt, subtitles, local media and partial Cast/DLNA/client-server flows. The matrix identifies unsupported or unverified capabilities separately.
@@ -148,6 +195,36 @@ No provider credential, third-party URL, real stream, TV receiver, microphone, s
 Workflow definitions are in `.github/workflows/`: `ci.yml`, `docker.yml`, `promote.yml`, `release.yml`, `security.yml`, `staging.yml`, and `store-publish.yml`. Their presence does not establish remote branch protection, environment variables, secrets, hosted success, signing, or publication. The local release workflow stages artifacts, verifies checksums/signatures, tests asset URL reachability before `latest.json`, then uploads the updater manifest last. No promotion, release, remote variable, branch, target, or artifact was changed for this task.
 
 The full current command list is available in the generated appendix. The complete registered Rust/native commands are also listed in `src-tauri/build.rs`, handled in `src-tauri/src/lib.rs`, and granted in `src-tauri/capabilities/default.json`.
+
+### Exact build, test and delivery census (C06)
+
+**Build/test snapshot:** `d5e0e081db72cee2f6feb4f1387425b12800bdde`. [Create TV App Blueprint C06](https://chatgpt.com/g/g-p-6ad968fe18988191bba9a4ac0137b15a/c/6aff76c3-8420-83ed-8b3a-0b8efbc43a70) maps current declared operations, not pipeline state or permission to publish. The root maintainer guides remain [Development](../DEVELOPMENT.md), [Staging](../STAGING.md), [Docker](../DOCKER.md), [DevOps](../DEVOPS.md) and [Release](../RELEASE.md). This dated build appendix does not overwrite their other instructions.
+
+| Area | Declared local behavior and boundary | Exact source |
+|---|---|---|
+| Local web toolchain | Node engines `>=22.0.0`; npm `>=10.0.0`; .nvmrc 22. `npm ci` resolves the lock; `npm run dev` is web orchestration, not a native smoke. | [package.json#L6](../package.json#L6); [package.json#L11](../package.json#L11) |
+| Native platform preparation | Rust minimum 1.92 per Cargo plus rustfmt/Clippy. Linux WebKitGTK 4.1/AppIndicator/Rsvg/OpenSSL toolchain differs from macOS command-line tools and Windows desktop C++/WebView2. Listed setup instructions do not certify a platform. | [src-tauri/Cargo.toml#L9](../src-tauri/Cargo.toml#L9); [DEVELOPMENT.md#L45](../DEVELOPMENT.md#L45); [DEVELOPMENT.md#L37](../DEVELOPMENT.md#L37) |
+| Commands and version | `npm run doctor` inspects the toolchain; native Tauri wrappers own build variants. `npm run version:check` validates versions and `npm run changelog:validate` checks release metadata. Base Tauri reads the package.json version. | [package.json#L37](../package.json#L37); [package.json#L18](../package.json#L18); [src-tauri/tauri.conf.json#L4](../src-tauri/tauri.conf.json#L4) |
+| Configuration | Documented .env example is not a user secrets source. Local web, package, staging and Compose remain different lanes. Staging bundle ID and updater endpoint differ from base production; installation/storage isolation still needs package runtime evidence. | [DEVELOPMENT.md#L72](../DEVELOPMENT.md#L72); [src-tauri/tauri.staging.conf.json#L4](../src-tauri/tauri.staging.conf.json#L4); [src-tauri/tauri.conf.json#L5](../src-tauri/tauri.conf.json#L5) |
+| Container builder | The six Dockerfile stages are frontend-base, web-dev, frontend-builder, Linux builder, server-builder and the headless server image. Web and native packaging builders have no GUI runtime contract. Builder needs the mounted CA input; app users are declared separately. | [Dockerfile#L12](../Dockerfile#L12); [Dockerfile#L65](../Dockerfile#L65); [Dockerfile#L142](../Dockerfile#L142) |
+| Fixtures and headless service | Compose separates fixtures, browser frontend, build/test and headless server. The fixture server is synthetic. The headless image has a server executable and health probe; no Tauri desktop is run as a containerized product. | [docker-compose.yml#L17](../docker-compose.yml#L17); [docker-compose.yml#L131](../docker-compose.yml#L131); [docker/fixtures/Dockerfile#L35](../docker/fixtures/Dockerfile#L35); [Dockerfile#L192](../Dockerfile#L192) |
+| Ordinary local gate | Repo guard, Markdown/version/changelog, TypeScript, performance/profile/CLI helper assertions, Vitest, Guide timezone checks, and Rust fmt/Clippy/tests. Gate 5 native smoke reports NOT RUN unless a debug executable, native drivers and live local web/fixture are present; this is not a forwarded PASS. | [scripts/quality-gate.sh#L25](../scripts/quality-gate.sh#L25); [scripts/quality-gate.sh#L46](../scripts/quality-gate.sh#L46); [scripts/quality-gate.sh#L79](../scripts/quality-gate.sh#L79) |
+| Hook and parity differences | Pre-commit scopes checks by staged file kinds. Pre-push runs wider checks, and reports Rust skipped if cargo is absent. CI-local additionally tests loopback Rust, checks dependencies/licences and validates third-party notices. Local hooks are not hosted CI. | [.githooks/pre-commit#L41](../.githooks/pre-commit#L41); [.githooks/pre-push#L35](../.githooks/pre-push#L35); [scripts/ci-local.sh#L18](../scripts/ci-local.sh#L18); [scripts/ci-local.sh#L22](../scripts/ci-local.sh#L22) |
+| Distinct test execution | Vitest discovery excludes separate native-smoke and e2e helper tests; package test separately executes the Node material-role test. Standalone Chromium drivers require prepared disposable fixtures/caller settings. Native smoke uses its own script, inputs, sample and measured gates. | [vite.config.ts#L16](../vite.config.ts#L16); [package.json#L15](../package.json#L15); [scripts/e2e/README.md#L68](../scripts/e2e/README.md#L68); [scripts/native-smoke/README.md#L20](../scripts/native-smoke/README.md#L20) |
+
+| Workflow | Declared job IDs | Boundary | Exact source |
+|---|---|---|---|
+| CI | `secret-scan`, `quality-gate`, `kinora-remote-android`, `kinora-tv-android`, `docker-validation`, `package`, `native-platform-build` | Guard, credential scan, app and distro checks; native unsigned builds; separate debug Android TV and Remote artifacts, not device acceptance. | [.github/workflows/ci.yml#L1](../.github/workflows/ci.yml#L1) |
+| Docker Build & GHCR Publish | `build-and-publish` | Builds and checks actual headless server startup/health before publish steps; fixtures/builder/server image declarations, not permission to publish. | [.github/workflows/docker.yml#L1](../.github/workflows/docker.yml#L1) |
+| Promote Branch to Main | `promote` | Exact successful source-commit check on an eligible branch; manual dry run and automatic opt-in are separate from merge. | [.github/workflows/promote.yml#L1](../.github/workflows/promote.yml#L1) |
+| Release | `dependency-readiness`, `build`, `build-android-tv`, `build-android-remote`, `publish` | Dependency readiness before desktop and separate Android build jobs. Asset checks, signatures and SBOM precede publication; updater manifest is uploaded last after asset reachability. | [.github/workflows/release.yml#L1](../.github/workflows/release.yml#L1) |
+| Security & CodeQL | `codeql`, `dependency-audit` | CodeQL and scheduled dependency analysis declaration; scan configuration is not a clean result. | [.github/workflows/security.yml#L1](../.github/workflows/security.yml#L1) |
+| Staging Deployment | `quality-gate`, `build-staging`, `publish-staging` | Isolated staging quality gate and four desktop jobs; no updater manifest if unsigned. Staging feed and release path distinct from production. | [.github/workflows/staging.yml#L1](../.github/workflows/staging.yml#L1) |
+| Store Publish (AUR & Flathub) | `generate-manifests`, `validate-flatpak`, `publish-aur`, `publish-flathub` | Manifest generation, Flatpak validation and conditional AUR/Flathub handling; neither submission nor acceptance is established. | [.github/workflows/store-publish.yml#L1](../.github/workflows/store-publish.yml#L1) |
+
+**Static inventory:** 33 npm script keys, 7 workflow files, 285 tracked application test/spec files under `src/`, 5 similarly named test/spec files outside it, and 17 standalone browser plus 18 CDP driver filenames under `scripts/e2e/`. These are filename/declaration counts, not tests discovered, passed or currently targeted by a CI run. Rust inline tests are not counted as files. Three timezones named by the gate cover London, New York and Auckland, not all schedule timezones.
+
+**Not run or inferred from this census:** native/OS prerequisites on this host; dependencies actually installed; browser or native fixtures; packaged installation/physical input; signed exact staging/production comparison; GHCR/store authentication/approval/current availability; live CI outcomes or publication. The executable Rust minimum is Cargo's 1.92; use that rather than older documentation. The static Vitest heading in the gate is prose, never an authoritative test count.
 
 ## Current gates and unresolved evidence
 
