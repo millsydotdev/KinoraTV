@@ -12,8 +12,18 @@ import {
 import { localMusicFavouriteIds, localMusicFavouriteRef, localMusicFavouriteTrackId } from '../lib/localMusicFavourites'
 import { isSportsPublisherFeed, publisherFeedUrl } from '../lib/publisherFeeds'
 import { canBindRadioSchedule, importedRadioScheduleEndpoint, radioScheduleEndpoint } from '../lib/radioSchedule'
+import { mergePortablePersonalMediaItems, portablePersonalMediaItems } from '../lib/portablePersonalMedia'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
+const PORTABLE_PERSONAL_MODE = 'saved-items-without-sources'
+const BUILTIN_RESOURCE_IDS = new Set(DISCOVERED_RESOURCES.map((resource) => resource.id))
+
+function configuredResourceIds(state: PersonalMediaLibraryState): Set<string> {
+  return new Set([
+    ...Object.keys(state.customResources),
+    ...Object.entries(state.items).filter(([, item]) => item?.customResource).map(([id]) => id),
+  ])
+}
 
 function getPersonalLibraryStorageKey(profileId: string): string {
   return profileId === 'default' ? STORAGE_KEY : `${STORAGE_KEY}.${profileId}`
@@ -849,6 +859,15 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     return JSON.stringify(exportData, null, 2)
   }, [libraryState])
 
+  const exportPortablePersonalLibrary = useCallback((): string => JSON.stringify({
+    app: 'Kinora',
+    version: 1,
+    mode: PORTABLE_PERSONAL_MODE,
+    exportedAt: new Date().toISOString(),
+    items: portablePersonalMediaItems(libraryState.items, configuredResourceIds(libraryState), BUILTIN_RESOURCE_IDS),
+    customResources: {},
+  }, null, 2), [libraryState])
+
   const importPersonalLibrary = useCallback((jsonString: string): { success: boolean; count: number; error?: string } => {
     let data: unknown
     try {
@@ -877,12 +896,18 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     )) {
       return { success: false, count: 0, error: 'Invalid personal library backup format.' }
     }
-    const count = Object.keys(importedItems).length
-
     const current = libraryState
-    const items = { ...current.items, ...importedItems }
+    const portable = backup.mode === PORTABLE_PERSONAL_MODE
+    if (portable && Object.keys(importedCustom).length > 0) {
+      return { success: false, count: 0, error: 'Invalid personal library backup format.' }
+    }
+    const safeImported = portable
+      ? portablePersonalMediaItems(importedItems, configuredResourceIds(current), BUILTIN_RESOURCE_IDS)
+      : importedItems
+    const count = Object.keys(safeImported).length
+    const items = portable ? mergePortablePersonalMediaItems(current.items, safeImported) : { ...current.items, ...safeImported }
     const customResources = { ...current.customResources, ...importedCustom }
-    for (const id of new Set([...Object.keys(importedItems), ...Object.keys(importedCustom)])) {
+    for (const id of portable ? [] : new Set([...Object.keys(safeImported), ...Object.keys(importedCustom)])) {
       const item = items[id]
       if (!item || item.radioScheduleUrl === undefined) continue
       const previous = current.customResources[id] ?? current.items[id]?.customResource
@@ -927,6 +952,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     saveSportsPublisherFeed,
     verifyResourceNow,
     exportPersonalLibrary,
+    exportPortablePersonalLibrary,
     importPersonalLibrary,
     // Audio Player controls
     currentAudio: activeAudio,

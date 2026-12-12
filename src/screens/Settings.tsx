@@ -3412,14 +3412,17 @@ function DataSection() {
 
   const exportData = () => {
     try {
+      const prefs: Partial<Prefs> = { ...store.prefs }
+      delete prefs.customReferrer
+      delete prefs.customUserAgent
       const backup = {
         app: 'Kinora',
         version: 1,
         exportedAt: new Date().toISOString(),
-        prefs: store.prefs,
+        prefs,
         library: store.library,
         userPreferences: store.userPreferences?.preferences,
-        personalMedia: store.mediaLibrary.exportPersonalLibrary(),
+        personalMedia: store.mediaLibrary.exportPortablePersonalLibrary(),
       }
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
       const a = document.createElement('a')
@@ -3635,7 +3638,7 @@ function DataSection() {
   return (
     <>
       <Group title="Your data">
-        <Row title="Export a backup" hint="Preferences, library, user preferences, and personal media data as a JSON file. Playlist and guide sources are not included.">
+        <Row title="Export a backup" hint="Save preferences, library activity and saved media choices as JSON. Source connections, playback headers and source notes are not included.">
           <button type="button" className="btn btn-ghost btn-small" onClick={exportData}><Icon name="download" size={16} />Export</button>
         </Row>
         <Row title="Restore from backup" hint="Import a previously saved Kinora JSON configuration and preferences backup.">

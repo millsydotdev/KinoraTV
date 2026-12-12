@@ -12,6 +12,7 @@ import { Settings } from './Settings'
 import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
+import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -1120,8 +1121,20 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
   }, 30_000)
 
-  it('does not claim the plain JSON backup contains media source addresses', async () => {
+  it('exports saved media choices but not configured source addresses or playback headers', async () => {
     const sourceUrl = 'https://playlist.invalid/list?token=fixture-only'
+    const playbackUrl = 'https://media-address.invalid/owned-audio?key=authored-fixture'
+    const referrer = 'https://playback-header.invalid/owner-referrer'
+    const agent = 'Private Play Client Fixture'
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, customReferrer: referrer, customUserAgent: agent }))
+    const original = DISCOVERED_RESOURCES[0]!
+    const id = 'custom-res-plain-backup-fixture'
+    const authored = { ...original, id, url: playbackUrl, playbackUrl, discoveryUrl: playbackUrl }
+    localStorage.setItem('kinora.personalMediaLibrary.v1', JSON.stringify({ version: 1, lastUpdated: 1,
+      items: { [id]: { resourceId: id, addedAt: 1, isFavourite: true, customResource: authored },
+        [original.id]: { resourceId: original.id, addedAt: 2, isFavourite: true, notes: playbackUrl } },
+      customResources: { [id]: authored },
+    }))
     const source = createSource('fixture-source', {
       name: 'Fixture playlist',
       origin: 'url',
@@ -1154,8 +1167,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const backupRow = [...document.querySelectorAll('.set-row')]
       .find((item) => item.textContent?.includes('Export a backup'))
     expect(backupRow).toBeDefined()
-    expect(backupRow?.textContent).toContain('personal media')
-    expect(backupRow?.textContent).not.toContain('media sources')
+    expect(backupRow?.textContent).toContain('saved media choices')
+    expect(backupRow?.textContent).toContain('Source connections, playback headers and source notes are not included')
 
     const exportButton = [...backupRow!.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === 'Export')
@@ -1167,7 +1180,14 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(backupText).toContain('"prefs"')
     expect(backupText).toContain('"library"')
     expect(backupText).toContain('"personalMedia"')
-    expect(backupText).not.toContain(sourceUrl)
+    for (const forbidden of [sourceUrl, playbackUrl, referrer, agent, id]) expect(backupText).not.toContain(forbidden)
+    const data = JSON.parse(backupText)
+    expect(data.prefs).not.toHaveProperty('customReferrer')
+    expect(data.prefs).not.toHaveProperty('customUserAgent')
+    expect(JSON.parse(data.personalMedia)).toMatchObject({ mode: 'saved-items-without-sources', customResources: {},
+      items: { [original.id]: { resourceId: original.id, addedAt: 2, isFavourite: true } },
+    })
+    expect(localStorage.getItem('kinora.personalMediaLibrary.v1')).toContain(playbackUrl)
   }, 20_000)
 
   it('reports a failed plain JSON backup download instead of claiming success', async () => {
