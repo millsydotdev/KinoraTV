@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
-import { DEFAULT_HOME_SECTIONS, loadUserPreferences, type HomeSectionSetting } from '../state/userPreferences'
+import { DEFAULT_HOME_SECTIONS, loadUserPreferences, normalizeHomeSections, type HomeSectionSetting } from '../state/userPreferences'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
 import { useReorderFocus } from '../lib/useReorderFocus'
@@ -29,8 +29,8 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
   const currentSections = (() => {
     try {
       const raw = localStorage.getItem(profileKey)
-      if (raw) {
-        const parsed = JSON.parse(raw) as HomeSectionSetting[]
+      const parsed = raw ? normalizeHomeSections(JSON.parse(raw)) : undefined
+      if (parsed) {
         const missing = DEFAULT_HOME_SECTIONS.filter((def) => !parsed.some((p) => p.id === def.id))
         if (missing.length > 0) {
           return [...parsed, ...missing]

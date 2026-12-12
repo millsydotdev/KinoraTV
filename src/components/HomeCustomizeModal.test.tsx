@@ -6,6 +6,7 @@ import { HomeCustomizeModal } from './HomeCustomizeModal'
 import { ToastProvider } from './Toast'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { StoreProvider } from '../state/store'
+import { normalizeHomeSections } from '../state/userPreferences'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -13,6 +14,14 @@ describe('Home customization persistence feedback', () => {
   afterEach(() => {
     localStorage.clear()
     vi.restoreAllMocks()
+  })
+
+  it('recovers corrupt rail shapes without dropping a valid hidden ordered section', () => {
+    const film = { id: 'trending-popular', title: 'Movies', visible: false, order: 3 }
+    const recent = { id: 'recently-added', title: 'Recently Added', visible: true, order: 1 }
+    expect(normalizeHomeSections({ rails: [] })).toBeUndefined()
+    expect(normalizeHomeSections([null, { id: 'trending-popular', order: 5 }])).toBeUndefined()
+    expect(normalizeHomeSections([null, film, recent, { ...film, visible: true }])).toEqual([film, recent])
   })
 
   it('reopens with the active profile rails instead of copying another profile’s changes', async () => {

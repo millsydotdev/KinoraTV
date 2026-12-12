@@ -53,6 +53,23 @@ export const DEFAULT_HOME_SECTIONS: HomeSectionSetting[] = [
   { id: 'recently-added', title: 'Recently Added', visible: true, order: 11 },
 ]
 
+export function normalizeHomeSections(value: unknown): HomeSectionSetting[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const known = new Set(DEFAULT_HOME_SECTIONS.map(({ id }) => id))
+  const seen = new Set<string>()
+  const valid: HomeSectionSetting[] = []
+  for (const raw of value) {
+    if (typeof raw !== 'object' || raw === null) continue
+    const { id, title, visible, order } = raw as Partial<HomeSectionSetting>
+    if (typeof id !== 'string' || !known.has(id) || seen.has(id) ||
+        typeof title !== 'string' || !title.trim() || typeof visible !== 'boolean' ||
+        typeof order !== 'number' || !Number.isFinite(order)) continue
+    seen.add(id)
+    valid.push({ id, title, visible, order })
+  }
+  return valid.length ? valid : undefined
+}
+
 export const initialUserPreferences: UserPreferencesData = {
   version: 1,
   ratings: {},
@@ -92,9 +109,7 @@ export function loadUserPreferences(profileId = 'default'): UserPreferencesData 
           ratings,
           dislikeFeedback,
           hiddenItems: Array.isArray(parsed.hiddenItems) ? parsed.hiddenItems : [],
-          homeSectionsConfig: Array.isArray(parsed.homeSectionsConfig) && parsed.homeSectionsConfig.length > 0
-            ? parsed.homeSectionsConfig
-            : DEFAULT_HOME_SECTIONS,
+          homeSectionsConfig: normalizeHomeSections(parsed.homeSectionsConfig) ?? DEFAULT_HOME_SECTIONS,
           cardDensity: parsed.cardDensity ?? 'comfortable',
           channelSortOrder: parsed.channelSortOrder ?? 'epg',
           lastActiveScreen: parsed.lastActiveScreen ?? '/',

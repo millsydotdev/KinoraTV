@@ -408,7 +408,12 @@ function loadSavedSectionState(): Record<string, boolean> {
   if (typeof window === 'undefined') return { live: true, 'movies-series': true }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw)
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'))
+      }
+    }
   } catch {}
   return { live: true, 'movies-series': true }
 }

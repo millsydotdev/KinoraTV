@@ -1,0 +1,68 @@
+#!/usr/bin/env node
+// Built-app regression for malformed saved Home and Sidebar preferences.
+// Start the exact production build on a local preview before running.
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const root=fileURLToPath(new URL('../../',import.meta.url))
+const tools=path.resolve(root,process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
+const {chromium}=await import(pathToFileURL(path.join(tools,'playwright-core/index.mjs')))
+const binary=process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/index.js')))).default
+const base=new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
+assert.equal(new URL(base).hostname,'127.0.0.1')
+const b=await chromium.launch({args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath(),headless:true})
+const cases=[[1440,900,false,'legacy'],[390,844,true,'legacy'],[1440,900,false,'mixed'],[390,844,true,'mixed'],[1440,900,false,'sidebar']]
+try{
+ for(const [width,height,touch,scenario] of cases){
+  if(process.env.CASE && scenario!==process.env.CASE)continue
+  const c=await b.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+  try{
+   const p=await c.newPage();p.setDefaultTimeout(10000)
+   const pageErrors=[]
+   p.on('pageerror',e=>pageErrors.push(e.message))
+   await p.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort())
+   await p.addInitScript(({scenario})=>{
+    if(localStorage.getItem('row039.seed'))return
+    localStorage.setItem('row039.seed','1')
+    localStorage.setItem('kinora.version.v1','0.6.2')
+    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+    localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
+    localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:'desktop',demoMode:false}))
+    const actual=[{id:'recently-added',title:'Recently Added',visible:true,order:1},{id:'trending-popular',title:'Movies',visible:false,order:3}]
+    localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,homeSectionsConfig:scenario==='mixed'?[null,...actual]:actual}))
+    if(scenario==='legacy')localStorage.setItem('kinora.home_sections.v1.default','{"rails":[]}')
+    if(scenario==='sidebar')localStorage.setItem('kinora.sidebar.sections.v2','null')
+    window.row039Seed=['kinora.home_sections.v1.default','kinora.userPreferences.v1.default','kinora.sidebar.sections.v2'].map(k=>localStorage.getItem(k))
+   },{scenario})
+   const click=l=>touch?l.tap():l.click()
+   await p.goto(base+'/')
+   const err=p.getByRole('heading',{name:'Something went wrong',exact:true})
+   await p.getByRole('button',{name:'Personalise Home',exact:true}).waitFor()
+   assert.equal(await err.count(),0)
+   if(scenario==='sidebar'){
+    await expectLiveDefault(p)
+   }else{
+    await click(p.getByRole('button',{name:'Personalise Home',exact:true}))
+    const dlg=p.getByRole('dialog',{name:'Personalise Home Screen',exact:true})
+    await dlg.getByRole('button',{name:'Show Movies',exact:true}).waitFor()
+    await dlg.getByRole('button',{name:'Hide Recently Added',exact:true}).waitFor()
+    await p.keyboard.press('Escape')
+    assert.deepEqual(await p.evaluate(()=>['kinora.home_sections.v1.default','kinora.userPreferences.v1.default'].map(k=>localStorage.getItem(k))),await p.evaluate(()=>window.row039Seed.slice(0,2)))
+    await p.reload()
+    await p.getByRole('button',{name:'Personalise Home',exact:true}).waitFor()
+    assert.equal(await err.count(),0)
+   }
+   assert.deepEqual(pageErrors,[])
+   console.log('PASS app renders and existing section intent is preserved',scenario,width)
+  }finally{await c.close()}
+ }
+}finally{await b.close()}
+async function expectLiveDefault(p){
+ const nav=p.locator('aside.sidebar')
+ const guide=nav.getByRole('link',{name:'TV Guide',exact:true})
+ await guide.waitFor()
+ assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('kinora.sidebar.sections.v2'))), {live:true,'movies-series':true})
+ await guide.press('Enter')
+ await p.waitForURL(u=>u.pathname==='/live')
+}

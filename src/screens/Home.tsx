@@ -31,7 +31,7 @@ import type { MediaResource } from '../data/personalLibrary'
 import { HomeCustomizeModal } from '../components/HomeCustomizeModal'
 import { HomeSampleStatus } from '../components/HomeSampleStatus'
 import { GenreCard } from '../components/GenreCard'
-import { DEFAULT_HOME_SECTIONS } from '../state/userPreferences'
+import { DEFAULT_HOME_SECTIONS, normalizeHomeSections } from '../state/userPreferences'
 import {
   buildHomeFeed,
   type FeaturedSlide,
@@ -733,9 +733,10 @@ export function Home() {
   const homeSections = useMemo(() => {
     try {
       const raw = localStorage.getItem(`kinora.home_sections.v1.${profileId}`)
-      if (raw) return JSON.parse(raw)
+      const legacy = raw ? normalizeHomeSections(JSON.parse(raw)) : undefined
+      if (legacy) return legacy
     } catch {}
-    return userPreferences?.preferences.homeSectionsConfig ?? DEFAULT_HOME_SECTIONS
+    return normalizeHomeSections(userPreferences?.preferences.homeSectionsConfig) ?? DEFAULT_HOME_SECTIONS
   }, [profileId, userPreferences?.preferences.homeSectionsConfig])
 
   const cardDensity = userPreferences?.preferences.cardDensity ?? 'comfortable'
