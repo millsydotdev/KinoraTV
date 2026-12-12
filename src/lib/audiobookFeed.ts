@@ -14,6 +14,7 @@ export interface FeedAudiobook {
   title: string
   author?: string
   narrator?: string
+  artworkUrl?: string
   chapters: AudiobookChapter[]
 }
 
@@ -86,6 +87,10 @@ export async function parseAudiobookFeed(raw: string, address: string): Promise<
     id, feedUrl, title, chapters,
     author: dryText(field(container, 'creator') || field(children(container, 'author')[0], 'name') || field(container, 'author')),
     narrator: dryText(field(container, 'narrator')),
+    artworkUrl: (kind === 'feed'
+      ? supportedUrl(field(container, 'logo'), feedUrl)
+      : children(container, 'image').map((image) =>
+        supportedUrl(image.getAttribute('href') ?? field(image, 'url'), feedUrl)).find(Boolean)) || undefined,
   }
 }
 
@@ -103,6 +108,7 @@ export function loadFeedAudiobooks(storage: Pick<Storage, 'getItem'>, profileId:
   const stored: unknown = JSON.parse(raw)
   if (!Array.isArray(stored) || stored.length > MAX_FEED_BOOKS ||
     stored.some((book) => !book || !KEY.test(book.id) || !supportedUrl(book.feedUrl) || typeof book.title !== 'string' ||
+      (book.artworkUrl !== undefined && !supportedUrl(book.artworkUrl)) ||
       (book.author !== undefined && typeof book.author !== 'string') || (book.narrator !== undefined && typeof book.narrator !== 'string') ||
       !Array.isArray(book.chapters) || !book.chapters.length || book.chapters.length > MAX_CHAPTERS ||
       book.chapters.some((chapter: AudiobookChapter) => !chapter || !KEY.test(chapter.id) || typeof chapter.title !== 'string' || !supportedUrl(chapter.url)))) {
@@ -116,7 +122,7 @@ export function saveFeedAudiobooks(storage: Pick<Storage, 'setItem'>, profileId:
 }
 
 export function audiobookChapterTrack(book: FeedAudiobook, chapter: AudiobookChapter): AudioTrackState {
-  return { id: chapter.id, name: chapter.title, provider: book.title, mediaType: 'audiobook', streamUrl: chapter.url }
+  return { id: chapter.id, name: chapter.title, provider: book.author || book.title, collectionTitle: book.title, artworkUrl: book.artworkUrl, mediaType: 'audiobook', streamUrl: chapter.url }
 }
 
 type SavedPosition = { updatedAt: string; isFinished: boolean; positionMs: number }

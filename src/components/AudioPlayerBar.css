@@ -690,3 +690,9 @@
 }
 
 .audio-stop-mark { inline-size: 15px; block-size: 15px; margin-inline-start: 2px; border: 2px solid currentColor; border-radius: 3px; }
+
+.audio-player-live-badge.is-media-kind {
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid var(--line);
+}

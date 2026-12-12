@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { continueAudiobookIndex, parseAudiobookFeed } from './audiobookFeed'
+import { audiobookChapterTrack, continueAudiobookIndex, parseAudiobookFeed } from './audiobookFeed'
 
 const url = 'https://library.example.test/story/rss'
 const xml = `<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>The Harbour</title>
@@ -21,6 +21,18 @@ describe('public single-audiobook feeds', () => {
     ])
     expect((await parseAudiobookFeed(xml, url + '#fragment')).chapters).toEqual(book.chapters)
     expect((await parseAudiobookFeed(xml, url + '/other')).chapters.map((chapter) => chapter.id)).not.toEqual(book.chapters.map((chapter) => chapter.id))
+  })
+
+  it('retains declared cover artwork and distinct book attribution in chapter playback', async () => {
+    const withArt = xml.replace('<author>', '<image><url>/cover.webp</url></image><author>')
+    const book = await parseAudiobookFeed(withArt, url)
+    const chapter = book.chapters[0]!
+    expect(audiobookChapterTrack(book, chapter)).toMatchObject({
+      id: chapter.id, name: 'One', provider: 'Fixture Author', collectionTitle: 'The Harbour',
+      artworkUrl: 'https://library.example.test/cover.webp',
+    })
+    const denied = withArt.replace('/cover.webp', 'https://user:pass@library.example.test/cover.webp')
+    expect((await parseAudiobookFeed(denied, url)).artworkUrl).toBeUndefined()
   })
 
   it('continues the most recently listened chapter or follows a completed chapter', async () => {

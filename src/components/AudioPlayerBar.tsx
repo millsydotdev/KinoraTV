@@ -1034,6 +1034,14 @@ export function AudioPlayerBar({
     : playbackConfirmed ? 'Playing'
     : !isPlaying ? 'Paused'
     : playbackPhase === 'buffering' ? 'Buffering' : 'Connecting'
+  const spokenTrack = track.mediaType === 'podcast' || track.mediaType === 'audiobook'
+  const embeddedSpokenQueue = !phone && nowPlayingExpanded && spokenTrack
+  const spokenSeekable = !spokenTrack || !!audioRef.current?.seekable?.length
+  const mediaKind = track.mediaType === 'radio' ? 'Live radio'
+    : track.mediaType === 'audiobook' ? 'Audiobook' : track.mediaType === 'podcast' ? 'Podcast'
+    : track.mediaType === 'music' ? 'Music' : 'Audio'
+  const spokenTitle = track.collectionTitle?.trim()
+  const displayCredit = spokenTitle || track.provider
   const phonePane = phone ? queueOpen ? 'queue' : timerOpen ? 'timer' : null : null
   const closePhoneSheet = () => {
     if (phonePane) {
@@ -1082,7 +1090,7 @@ export function AudioPlayerBar({
     </div>
   )
   const queueContent = (
-    <div id={queueDrawerId} ref={queueDrawerRef} className={phone ? "audio-phone-queue-content" : "audio-queue-drawer"} role={phone ? "group" : "dialog"} aria-label="Audio Queue">
+    <div id={queueDrawerId} ref={queueDrawerRef} className={phone || embeddedSpokenQueue ? "audio-phone-queue-content" : "audio-queue-drawer"} role={phone || embeddedSpokenQueue ? "group" : "dialog"} aria-label="Audio Queue">
       <span className="sr-only" role="status">{queueAnnouncement}</span>
       <div className="audio-queue-header">
         <span className="audio-queue-title">Up Next ({queue.length})</span>
@@ -1098,7 +1106,7 @@ export function AudioPlayerBar({
       </div>
       {queue.length === 0 ? (
         <p className="faint" style={{ padding: '16px', margin: 0, textAlign: 'center', fontSize: '0.8125rem' }}>
-          {phone ? 'Queue is empty. Add audio from your library or catalogue.' : 'Queue is empty. Add stations or podcasts from the catalogue.'}
+          Queue is empty. Add audio from your library or catalogue.
         </p>
       ) : (
         <ul className="audio-queue-list">
@@ -1106,7 +1114,7 @@ export function AudioPlayerBar({
             <li key={`${item.id}-${idx}`} className="audio-queue-item" data-queue-position={idx}>
               <div className="audio-queue-item-info">
                 <span className="audio-queue-item-title">{item.name}</span>
-                <span className="audio-queue-item-provider">{item.provider}</span>
+                <span className="audio-queue-item-provider">{item.collectionTitle || item.provider}</span>
               </div>
               <div className="audio-queue-item-actions">
                 {onMoveInQueue && queue.length > 1 && ([-1, 1] as const).map((direction) => (
@@ -1136,6 +1144,7 @@ export function AudioPlayerBar({
       isOpen
       onClose={phone ? closePhoneSheet : () => {
         setNowPlayingExpanded(false)
+        if (embeddedSpokenQueue) setQueueOpen(false)
         const opener = pageOpenerRef.current
         pageOpenerRef.current = null
         if (opener) requestAnimationFrame(() => opener.isConnected && opener.focus({ preventScroll: true }))
@@ -1144,6 +1153,9 @@ export function AudioPlayerBar({
       phone={phone}
       phonePane={phonePane}
       phonePaneContent={phonePane === 'queue' ? queueContent : phonePane === 'timer' ? timerContent : undefined}
+      spokenQueue={embeddedSpokenQueue ? queueContent : undefined}
+      queueCount={queue.length}
+      onToggleSpokenQueue={setQueueOpen}
       phoneTimerRemaining={sleepTimerRemaining}
       phoneSeekable={track.mediaType !== 'radio' && !!audioRef.current?.seekable?.length}
       canSetPhoneTimer={!!onSetSleepTimer}
@@ -1169,8 +1181,8 @@ export function AudioPlayerBar({
       sampleRate={sampleRate}
       currentTime={currentTime}
       duration={duration}
-      onSeek={handleSeek}
-      onSkip={handleSkip}
+      onSeek={spokenSeekable ? handleSeek : undefined}
+      onSkip={spokenSeekable ? handleSkip : undefined}
       playbackRate={playbackRate}
       onCycleSpeed={handleCycleSpeed}
       onUpdateLyrics={onUpdateLyrics}
@@ -1328,14 +1340,12 @@ export function AudioPlayerBar({
             <div className="audio-player-text">
               <div className="audio-player-title-row">
                 <span className="audio-player-name">{track.name}</span>
-                {!phone && <span className="audio-player-live-badge">
-                  {track.mediaType === 'podcast' ? 'PODCAST' : track.mediaType === 'audiobook' ? 'AUDIOBOOK' : track.mediaType === 'music' ? 'MUSIC' : 'LIVE RADIO'}
-                </span>}
+                {!phone && <span className={`audio-player-live-badge${track.mediaType === 'radio' ? '' : ' is-media-kind'}`}>{mediaKind}</span>}
               </div>
               <span className="audio-player-provider">{phone
                 ? track.mediaType === 'radio' ? (status === 'Playing' ? 'Live radio' : status)
-                  : status === 'Playing' || status === 'Paused' ? track.provider : status
-                : track.provider}</span>
+                  : status === 'Playing' || status === 'Paused' ? displayCredit || mediaKind : status
+                : displayCredit}</span>
             </div>
           </button>
 
@@ -1521,7 +1531,7 @@ export function AudioPlayerBar({
                 <Icon name="queue" size={16} />
                 {queue.length > 0 && <span className="audio-badge-counter">{queue.length}</span>}
               </button>
-              {queueOpen && queueContent}
+              {queueOpen && !embeddedSpokenQueue && queueContent}
             </div>
 
             <div className="audio-player-volume-group">

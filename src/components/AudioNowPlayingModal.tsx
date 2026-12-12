@@ -66,6 +66,9 @@ export interface AudioNowPlayingModalProps {
   phone?: boolean
   phonePane?: 'queue' | 'timer' | null
   phonePaneContent?: ReactNode
+  spokenQueue?: ReactNode
+  onToggleSpokenQueue?: (open: boolean) => void
+  queueCount?: number
   phoneTimerRemaining?: number | null
   phoneSeekable?: boolean
   canSetPhoneTimer?: boolean
@@ -125,6 +128,9 @@ export function AudioNowPlayingModal({
   phone = false,
   phonePane,
   phonePaneContent,
+  spokenQueue,
+  onToggleSpokenQueue,
+  queueCount,
   phoneTimerRemaining,
   phoneSeekable,
   canSetPhoneTimer,
@@ -228,10 +234,18 @@ export function AudioNowPlayingModal({
   if (!isOpen) return null
 
   const radio = track.mediaType === 'radio'
+  const spoken = track.mediaType === 'podcast' || track.mediaType === 'audiobook'
+  const collectionTitle = track.collectionTitle?.trim()
+  const subtitle = spoken ? collectionTitle || track.provider : track.provider
   const mediaLabel = radio ? 'Radio station' : track.mediaType === 'music' ? 'Music' : track.mediaType === 'podcast' ? 'Podcast' : track.mediaType === 'audiobook' ? 'Audiobook' : 'Audio'
   const mediaIcon = radio ? 'radio' : track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : 'music'
   const audioBadges = deriveAudioBadges(track, { sampleRate }).filter((tag) => tag !== 'Live Radio' && tag !== mediaLabel)
-  const provider = track.provider.trim().toLowerCase() !== track.name.trim().toLowerCase() ? track.provider : ''
+  const provider = subtitle.trim().toLowerCase() !== track.name.trim().toLowerCase() ? subtitle : ''
+  const creditedPublisher = spoken && collectionTitle && track.provider && !['rss feed', collectionTitle.toLowerCase()].includes(track.provider.trim().toLowerCase())
+    ? track.provider : ''
+  const bookmarks = audiobookBookmarks && track.mediaType === 'audiobook' ? (
+    <AudiobookBookmarkPanel key={`${audiobookBookmarks.profileId}:${track.id}`} trackId={track.id} {...audiobookBookmarks} />
+  ) : null
 
   const identity = (
             <NowPlayingMetadata>
@@ -239,7 +253,7 @@ export function AudioNowPlayingModal({
                 {cover.src ? (
                   <div className="anp-artwork">
                     <Art key={cover.imageKey} src={cover.src} candidateSrcs={cover.candidateSrcs} alt="" contentId={cover.contentId}
-                      className="anp-art-img" fallbackIcon={mediaIcon} />
+                      className="anp-art-img" fallbackIcon={mediaIcon} fitMode={track.mediaType === 'audiobook' ? 'contain' : undefined} />
                   </div>
                 ) : (
                   <div className="anp-identity-mark" aria-hidden="true"><Icon name={mediaIcon} size={24} /></div>
@@ -251,6 +265,7 @@ export function AudioNowPlayingModal({
                   </div>
                   <h2 className="anp-title">{track.name}</h2>
                   {provider && <p className="anp-provider">{provider}</p>}
+                  {creditedPublisher && <p className="anp-publisher">{creditedPublisher}</p>}
                   {!!audioBadges.length && (
                     <div className="anp-format-tags" aria-label="Audio format">
                       {audioBadges.map((tag) => <span key={tag} className="anp-format-badge">{tag}</span>)}
@@ -316,9 +331,7 @@ export function AudioNowPlayingModal({
                 </div>
               </section>
 
-              {audiobookBookmarks && track.mediaType === 'audiobook' && (
-                <AudiobookBookmarkPanel key={`${audiobookBookmarks.profileId}:${track.id}`} trackId={track.id} {...audiobookBookmarks} />
-              )}
+
 
               <section className="anp-sound-panel" aria-labelledby={`${viewId}-sound`}>
                 <div className="anp-panel-heading"><h3 id={`${viewId}-sound`}>Equalizer</h3></div>
@@ -343,7 +356,7 @@ export function AudioNowPlayingModal({
     const statusLabel = radio && playbackStatus === 'Playing' ? 'Live radio' : playbackStatus
     return (
       <dialog ref={dialogRef} className="audio-phone-sheet material-surface"
-        data-material-surface="audioExpanded" aria-labelledby={`${viewId}-phone-title`}
+        data-material-surface="audioExpanded" data-spoken-kind={spoken ? track.mediaType : undefined} aria-labelledby={`${viewId}-phone-title`}
         onCancel={(event) => { event.preventDefault(); onClose() }}
         onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
         <div className="audio-phone-sheet-inner">
@@ -359,7 +372,7 @@ export function AudioNowPlayingModal({
               <section className="audio-phone-track" aria-label="Track details">
                 <div className="audio-phone-cover">
                   {cover.src ? <Art key={cover.imageKey} src={cover.src} candidateSrcs={cover.candidateSrcs} alt=""
-                    contentId={cover.contentId} className="anp-art-img" fallbackIcon={mediaIcon} />
+                    contentId={cover.contentId} className="anp-art-img" fallbackIcon={mediaIcon} fitMode={track.mediaType === 'audiobook' ? 'contain' : undefined} />
                     : <Icon name={mediaIcon} size={42} />}
                 </div>
                 <h3>{track.name}</h3>
@@ -393,6 +406,7 @@ export function AudioNowPlayingModal({
                   <span className="audio-stop-mark" aria-hidden="true" /><span>Stop playback</span>
                 </button>
               </div>
+              {bookmarks && <div className="audio-phone-bookmarks">{bookmarks}</div>}
               <details className="audio-phone-tools">
                 <summary>Listening tools</summary>
                 <div className="audio-phone-extra-transport">
@@ -413,10 +427,44 @@ export function AudioNowPlayingModal({
     )
   }
 
+  const TransportRegion = spoken ? 'div' : 'footer'
+  const transport = (
+    <TransportRegion className="anp-transport" role={spoken ? 'group' : undefined} aria-label="Audio transport">
+      <div className="anp-transport-inner">
+        {!radio && Number.isFinite(duration) && duration > 0 && onSeek && (
+          <div className="anp-seek-row">
+            <span className="anp-time tnum">{`${Math.floor(currentTime / 60)}:${String(Math.floor(currentTime % 60)).padStart(2, '0')}`}</span>
+            <input type="range" min={0} max={duration} step={1} value={Math.min(currentTime, duration)}
+              onChange={(e) => onSeek(parseFloat(e.target.value))} aria-label="Seek audio position" className="anp-seek-slider" />
+            <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
+          </div>
+        )}
+        <div className="anp-transport-row">
+          <div className="anp-controls" role="group" aria-label="Playback controls">
+            {!radio && Number.isFinite(duration) && duration > 0 && onSeek && onSkip && <button type="button" className="anp-eq-btn" onClick={() => onSkip(-15)} aria-label="Rewind 15 seconds">-15s</button>}
+            <button type="button" className="anp-btn-play" onClick={onTogglePlay} aria-label={isPlaying ? 'Pause' : 'Play'} title={isPlaying ? 'Pause' : 'Play'}>
+              <Icon name={isPlaying ? 'pause' : 'play'} size={24} />
+              {radio && <span>{isPlaying ? 'Pause' : 'Play'}</span>}
+            </button>
+            {!radio && Number.isFinite(duration) && duration > 0 && onSeek && onSkip && <button type="button" className="anp-eq-btn" onClick={() => onSkip(30)} aria-label="Skip forward 30 seconds">+30s</button>}
+            {!radio && onCycleSpeed && (
+              <button type="button" className="anp-eq-btn" onClick={onCycleSpeed} aria-label={`Playback speed ${playbackRate}x`}>{playbackRate}x</button>
+            )}
+            {hasQueue && onPlayNext && (
+              <button type="button" className="anp-btn-skip" onClick={onPlayNext} aria-label="Skip to next track" title="Next track"><Icon name="skip" size={20} /></button>
+            )}
+          </div>
+          {volumeControls}
+        </div>
+      </div>
+    </TransportRegion>
+  )
+
   return (
     <div
       className="audio-now-playing-overlay"
       data-audio-kind={radio ? 'radio' : 'on-demand'}
+      data-spoken-kind={spoken ? track.mediaType : undefined}
       style={{ '--track-hue': track.accentHue ?? 220 } as React.CSSProperties}
       role="dialog"
       aria-modal="true"
@@ -443,39 +491,24 @@ export function AudioNowPlayingModal({
           <div className="anp-body">
             {identity}
 
-            {listening}
+            {spoken ? <>
+              {transport}
+              {bookmarks}
+              {spokenQueue && (
+                <details className="anp-spoken-queue" onToggle={(event) => onToggleSpokenQueue?.(event.currentTarget.open)}>
+                  <summary>{queueCount ? `Up Next (${queueCount})` : 'Up Next'}</summary>
+                  {spokenQueue}
+                </details>
+              )}
+              <details className="anp-spoken-tools">
+                <summary>Listening tools</summary>
+                {listening}
+              </details>
+            </> : listening}
           </div>
         </div>
 
-        <footer className="anp-transport" aria-label="Audio transport">
-          <div className="anp-transport-inner">
-            {!radio && Number.isFinite(duration) && duration > 0 && onSeek && (
-              <div className="anp-seek-row">
-                <span className="anp-time tnum">{`${Math.floor(currentTime / 60)}:${String(Math.floor(currentTime % 60)).padStart(2, '0')}`}</span>
-                <input type="range" min={0} max={duration} step={1} value={Math.min(currentTime, duration)}
-                  onChange={(e) => onSeek(parseFloat(e.target.value))} aria-label="Seek audio position" className="anp-seek-slider" />
-                <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
-              </div>
-            )}
-            <div className="anp-transport-row">
-              <div className="anp-controls" role="group" aria-label="Playback controls">
-                {!radio && onSkip && <button type="button" className="anp-eq-btn" onClick={() => onSkip(-15)} aria-label="Rewind 15 seconds">-15s</button>}
-                <button type="button" className="anp-btn-play" onClick={onTogglePlay} aria-label={isPlaying ? 'Pause' : 'Play'} title={isPlaying ? 'Pause' : 'Play'}>
-                  <Icon name={isPlaying ? 'pause' : 'play'} size={24} />
-                  {radio && <span>{isPlaying ? 'Pause' : 'Play'}</span>}
-                </button>
-                {!radio && onSkip && <button type="button" className="anp-eq-btn" onClick={() => onSkip(30)} aria-label="Skip forward 30 seconds">+30s</button>}
-                {!radio && onCycleSpeed && (
-                  <button type="button" className="anp-eq-btn" onClick={onCycleSpeed} aria-label={`Playback speed ${playbackRate}x`}>{playbackRate}x</button>
-                )}
-                {hasQueue && onPlayNext && (
-                  <button type="button" className="anp-btn-skip" onClick={onPlayNext} aria-label="Skip to next track" title="Next track"><Icon name="skip" size={20} /></button>
-                )}
-              </div>
-              {volumeControls}
-            </div>
-          </div>
-        </footer>
+        {!spoken && transport}
       </div>
     </div>
   )

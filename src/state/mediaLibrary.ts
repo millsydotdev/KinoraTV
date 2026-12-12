@@ -37,6 +37,7 @@ export interface AudioTrackState {
   id: string
   name: string
   provider: string
+  collectionTitle?: string
   streamUrl: string
   artworkUrl?: string
   accentHue?: number

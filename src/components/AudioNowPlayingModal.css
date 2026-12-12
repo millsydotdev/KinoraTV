@@ -369,3 +369,55 @@
   .audio-phone-actions .audio-phone-stop { color: ButtonText; }
   .audio-phone-sheet :is(button,input,summary):focus-visible { outline-color: Highlight; }
 }
+
+/* Spoken programmes are read as a single listening column: identity, transport, then extras. */
+[data-spoken-kind] {
+  --anp-content: 800px;
+}
+[data-spoken-kind] .anp-body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(12px, 2.2vw, 22px);
+  padding-block-start: clamp(20px, 4vh, 38px);
+}
+[data-spoken-kind] .anp-identity.has-art {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+[data-spoken-kind] .anp-artwork {
+  inline-size: clamp(76px, 13vw, 162px);
+  margin: 0;
+}
+[data-spoken-kind='audiobook'] .anp-artwork {
+  aspect-ratio: 4 / 5;
+}
+[data-spoken-kind='audiobook'] .audio-phone-cover {
+  width: 58px;
+  height: 72px;
+}
+.anp-publisher {
+  color: var(--anp-secondary);
+  font-size: .85rem;
+  margin-block-start: 4px;
+}
+[data-spoken-kind] .anp-transport {
+  padding: 0;
+  background: transparent;
+  border-block: 0;
+}
+.anp-spoken-queue, .anp-spoken-tools {
+  border-block-start: 1px solid var(--anp-stroke);
+}
+.anp-spoken-queue > summary, .anp-spoken-tools > summary {
+  min-block-size: 44px;
+  align-content: center;
+  cursor: pointer;
+  padding-inline: 4px;
+  font-weight: 600;
+}
+.anp-spoken-queue > summary:focus-visible, .anp-spoken-tools > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.audio-phone-bookmarks {
+  margin-block: 4px;
+}
