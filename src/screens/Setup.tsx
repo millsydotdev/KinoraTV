@@ -3,6 +3,7 @@
 // Every step can be skipped, and Settings › Data opens it again. Nothing is fetched until
 // the user explicitly submits an address.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { getConnectedGamepadsSnapshot } from '../lib/inputManager'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
@@ -1321,20 +1322,26 @@ function DevicesStep({
   const store = useStore()
   const isNative = inNativeShell()
   const hasGamepadApi = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
-  const connectedGamepads = useMemo(() => {
-    if (!hasGamepadApi) return 0
-    try {
-      return Array.from(navigator.getGamepads()).filter(Boolean).length
-    } catch {
-      return 0
-    }
+  const [connectedGamepads, setConnectedGamepads] = useState(() => getConnectedGamepadsSnapshot().length)
+  useEffect(() => {
+    if (!hasGamepadApi) return
+    const sync = () => setConnectedGamepads(getConnectedGamepadsSnapshot().length)
+    window.addEventListener('kinora:gamepads-changed', sync)
+    sync()
+    return () => window.removeEventListener('kinora:gamepads-changed', sync)
   }, [hasGamepadApi])
   const hasSpeechApi = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
 
+  const [viewingModeError, setViewingModeError] = useState(false)
   const setViewingMode = (mode: 'desktop' | 'tv') => {
-    store.setPref('viewMode', mode)
-    store.setPref('layoutMode', mode === 'tv' ? 'tv' : 'standard')
+    const layoutMode = mode === 'tv' ? 'tv' : 'standard'
+    if (store.prefs.viewMode === mode && store.prefs.layoutMode === layoutMode) {
+      setViewingModeError(false)
+      return
+    }
+    setViewingModeError(!store.importPrefs({ viewMode: mode, layoutMode }))
   }
+  useEffect(() => setViewingModeError(false), [store.activeProfile.id])
 
   return (
     <section className="setup-card setup-wide setup-devices-step" aria-labelledby="setup-title">
@@ -1370,6 +1377,7 @@ function DevicesStep({
               TV Mode (10ft)
             </button>
           </div>
+          {viewingModeError && <p className="field-error" role="alert">Kinora could not save the viewing mode. Check available storage and try again.</p>}
         </div>
 
         <div className="setup-option-card">
