@@ -3,12 +3,14 @@
  * Lets users reopen local EPUB/PDF/TXT books and OPDS titles across restarts.
  * Strictly adheres to project typography standards: zero em-dashes.
  */
-import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
+import { MAX_BOOK_FILE_BYTES, MAX_BOOK_SHELF_COVER_BYTES } from '../lib/bookLimits'
 
 export interface BookshelfEntry {
   id: string
   title: string
   author: string
+  series?: string
+  shelfCover?: string
   format: 'epub' | 'pdf' | 'txt' | 'html' | 'md' | 'cbz'
   addedAt: string
   lastOpenedAt: string
@@ -17,6 +19,12 @@ export interface BookshelfEntry {
   opdsHref?: string
   opdsCatalogueName?: string
   downloadId?: string
+}
+
+const shelfCoverMaxLength = 4 * Math.ceil(MAX_BOOK_SHELF_COVER_BYTES / 3) + 24
+function trustedShelfCover(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= shelfCoverMaxLength &&
+    /^data:image\/(png|jpeg);base64,[a-z0-9+/]+={0,2}$/i.test(value)
 }
 
 function isBookshelfEntry(value: unknown): value is BookshelfEntry {
@@ -51,7 +59,11 @@ export function loadBookshelf(profileId = 'default'): BookshelfEntry[] {
     const raw = localStorage.getItem(getBookshelfStorageKey(profileId))
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter(isBookshelfEntry) : []
+    return Array.isArray(parsed) ? parsed.filter(isBookshelfEntry).map((entry: BookshelfEntry) => ({
+      ...entry,
+      series: typeof entry.series === 'string' && entry.series.trim().length > 0 && entry.series.length <= 160 ? entry.series.trim() : undefined,
+      shelfCover: trustedShelfCover(entry.shelfCover) ? entry.shelfCover : undefined,
+    })) : []
   } catch {
     return []
   }

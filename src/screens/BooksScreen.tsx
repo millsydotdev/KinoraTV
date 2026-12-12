@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
+import { Art } from '../components/ui'
 import { BookReaderModal } from '../components/BookReaderModal'
 import { OpdsCatalogModal } from '../components/OpdsCatalogModal'
 import { useToast } from '../components/Toast'
@@ -75,7 +76,7 @@ export function BooksScreen() {
   const shelfReveal = useRef<HTMLButtonElement | null>(null)
   const shelfNeedle = shelfQuery.trim().toLocaleLowerCase()
   const visibleShelf = bookshelf.filter((entry) => !shelfNeedle ||
-    [entry.title, entry.author, entry.opdsCatalogueName, entry.format].some((value) => value?.toLocaleLowerCase().includes(shelfNeedle)))
+    [entry.title, entry.author, entry.series, entry.opdsCatalogueName, entry.format].some((value) => value?.toLocaleLowerCase().includes(shelfNeedle)))
   const shelfEditionLabels = useMemo(() => {
     const groups = new Map<string, BookshelfEntry[]>()
     for (const entry of bookshelf) {
@@ -175,6 +176,8 @@ export function BooksScreen() {
         id: openedBook.id,
         title: openedBook.title,
         author: openedBook.author,
+        series: openedBook.series ?? previous?.series,
+        shelfCover: openedBook.shelfCover ?? previous?.shelfCover,
         format: openedBook.format,
         addedAt: previous?.addedAt ?? now,
         lastOpenedAt: now,
@@ -245,7 +248,7 @@ export function BooksScreen() {
         if (!isCurrent()) return
         const hasCachedFile = Boolean(cachedFile) || await cacheBookFile(entry.id, file, requestProfileId)
         if (!isCurrent()) return
-        const saved = saveBookshelfEntry({ ...entry, hasCachedFile, lastOpenedAt: new Date().toISOString() }, requestProfileId)
+        const saved = saveBookshelfEntry({ ...entry, series: parsed.series ?? entry.series, shelfCover: parsed.shelfCover ?? entry.shelfCover, hasCachedFile, lastOpenedAt: new Date().toISOString() }, requestProfileId)
         setBookshelf(saved)
         openReader({ ...parsed, id: entry.id, title: entry.title, author: entry.author })
         setUnavailableBookIds((ids) => ids.filter((id) => id !== entry.id))
@@ -290,6 +293,8 @@ export function BooksScreen() {
         id,
         title: parsed.title,
         author: parsed.author,
+        series: parsed.series ?? recoveryEntry?.series,
+        shelfCover: parsed.shelfCover ?? recoveryEntry?.shelfCover,
         format: parsed.format,
         addedAt: recoveryEntry?.addedAt ?? now,
         lastOpenedAt: now,
@@ -350,6 +355,8 @@ export function BooksScreen() {
       id: openedBook.id,
       title: openedBook.title,
       author: openedBook.author,
+      series: openedBook.series ?? recoveryEntry?.series,
+      shelfCover: openedBook.shelfCover ?? recoveryEntry?.shelfCover,
       format: openedBook.format,
       addedAt: recoveryEntry?.addedAt ?? now,
       lastOpenedAt: now,
@@ -540,7 +547,7 @@ export function BooksScreen() {
                 <label htmlFor={`${shelfId}-search`}>Search bookshelf</label>
                 <div className="bookshelf-search">
                   <input ref={shelfSearch} id={`${shelfId}-search`} className="input" type="search" maxLength={160}
-                    placeholder="Title, author, catalogue or format"
+                    placeholder="Title, author or series"
                     value={shelfQuery} onChange={(event) => {
                       setShelfQuery(event.target.value)
                       setShelfLimit(BOOKSHELF_PAGE_SIZE)
@@ -559,6 +566,9 @@ export function BooksScreen() {
             <ul className="bookshelf-grid">
             {visibleShelf.slice(0, shelfLimit).map((entry) => (
               <li key={entry.id} className="bookshelf-item">
+                <Art src={entry.shelfCover ?? ''} alt={entry.shelfCover ? 'Cover for ' + entry.title : ''}
+                  fitMode="poster" className="bookshelf-cover" fallbackIcon="book" />
+                <div className="bookshelf-item-main">
                 <span className="bookshelf-item-actions">
                 <button
                   type="button"
@@ -578,10 +588,11 @@ export function BooksScreen() {
                     shelfSearch.current?.focus()
                   }}
                 >
-                  x
+                  <Icon name="trash" size={15} aria-hidden="true" />
                 </button>
                 </span>
                 <span className="faint bookshelf-author">{entry.author}</span>
+                {entry.series && <span className="faint bookshelf-series">{entry.series}</span>}
                 {unavailableBookIds.includes(entry.id) && (
                   <div
                     role="status"
@@ -622,6 +633,7 @@ export function BooksScreen() {
                     </span>
                   </div>
                 )}
+                </div>
               </li>
             ))}
             </ul>

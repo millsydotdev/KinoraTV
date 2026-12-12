@@ -16,6 +16,8 @@ export interface ParsedBook {
   id: string
   title: string
   author: string
+  series?: string
+  shelfCover?: string
   format: 'epub' | 'pdf' | 'txt' | 'html' | 'md' | 'cbz'
   chapters: BookChapter[]
   /** Former title-derived key; only use after comparing a cached edition byte-for-byte. */
@@ -49,7 +51,7 @@ export interface BookReadingProgress {
 
 import { isSafeComicRaster } from './comicRaster'
 import { htmlToText } from './htmlText'
-import { MAX_BOOK_FILE_BYTES } from './bookLimits'
+import { MAX_BOOK_FILE_BYTES, MAX_BOOK_SHELF_COVER_BYTES } from './bookLimits'
 
 const READING_PROGRESS_PREFIX = 'kinora.reading_progress.v1'
 const MAX_EPUB_ENTRIES = 4096
@@ -420,6 +422,69 @@ function epubIllustrations(html: string, chapterPath: string, files: Map<string,
   return illustrations
 }
 
+async function createShelfCover(bytes: Uint8Array, path: string): Promise<string | undefined> {
+  const maxInputBytes = 2 * 1024 * 1024
+  if (bytes.length > maxInputBytes || !isSafeComicRaster(bytes, path)) return
+  const png = /\.png$/i.test(path)
+  const withinByteLimit = bytes.length <= MAX_BOOK_SHELF_COVER_BYTES
+  if (png && withinByteLimit) {
+    const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    if (header.getUint32(16) <= 112 && header.getUint32(20) <= 168) return epubRasterDataUrl(bytes) ?? undefined
+  }
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return
+  const type = png ? 'image/png' : 'image/jpeg'
+  let bitmap: ImageBitmap | undefined
+  try {
+    bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type }))
+    if (bitmap.width < 1 || bitmap.height < 1 || bitmap.width * bitmap.height > 12_000_000) return
+    const scale = Math.min(1, 112 / bitmap.width, 168 / bitmap.height)
+    if (scale === 1 && withinByteLimit) return epubRasterDataUrl(bytes) ?? undefined
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const ctx = canvas.getContext('2d', { alpha: false })
+    if (!ctx) return
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const thumbnail = canvas.toDataURL('image/jpeg', 0.78)
+    const base64Limit = 4 * Math.ceil(MAX_BOOK_SHELF_COVER_BYTES / 3)
+    return thumbnail.startsWith('data:image/jpeg;base64,') && thumbnail.slice(23).length <= base64Limit ? thumbnail : undefined
+  } catch { return undefined }
+  finally { bitmap?.close() }
+}
+
+async function readEpubShelfMetadata(opf: string, opfDir: string, files: ReadonlyMap<string, Uint8Array>): Promise<Pick<ParsedBook, 'series' | 'shelfCover'>> {
+  if (typeof DOMParser === 'undefined' || /<!\s*(?:DOCTYPE|ENTITY)\b/i.test(opf)) return {}
+  const doc = new DOMParser().parseFromString(opf, 'application/xml')
+  if (doc.querySelector('parsererror')) return {}
+  const metadata = Array.from(doc.getElementsByTagNameNS('*', 'metadata'))[0]
+  const manifest = Array.from(doc.getElementsByTagNameNS('*', 'manifest'))[0]
+  const metas = metadata ? Array.from(metadata.children).filter((node) => node.localName === 'meta') : []
+  const collection = metas.find((meta) => {
+    const id = meta.getAttribute('id')
+    return Boolean(id && meta.getAttribute('property') === 'belongs-to-collection' &&
+      metas.some((refinement) => refinement.getAttribute('property') === 'collection-type' &&
+        refinement.getAttribute('refines') === '#' + id && refinement.textContent?.trim() === 'series'))
+  })
+  const legacySeries = metas.find((meta) => meta.getAttribute('name') === 'calibre:series')
+  const candidateSeries = (collection?.textContent || legacySeries?.getAttribute('content') || '').trim()
+  const series = candidateSeries && candidateSeries.length <= 160 ? candidateSeries : undefined
+
+  const legacyId = metas.find((meta) => meta.getAttribute('name') === 'cover')?.getAttribute('content')
+  const items = manifest ? Array.from(manifest.children).filter((node) => node.localName === 'item') : []
+  const cover = items.find((item) => item.getAttribute('properties')?.split(/\s+/).includes('cover-image')) ??
+    (legacyId ? items.find((item) => item.getAttribute('id') === legacyId) : undefined)
+  const href = cover?.getAttribute('href')?.trim() ?? ''
+  let shelfCover: string | undefined
+  if (href && !/^([a-z][a-z0-9+.-]*:|\/|\\)/i.test(href)) {
+    try {
+      const path = resolveRelativeZipPath(opfDir, href)
+      const bytes = files.get(path)
+      if (bytes) shelfCover = await createShelfCover(bytes, path)
+    } catch { /* Invalid cover must not block a readable book. */ }
+  }
+  return { series, shelfCover }
+}
+
 /** Parses an EPUB ArrayBuffer into structured chapters using container.xml and OPF spine. */
 export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string): Promise<ParsedBook> {
   const decoder = new TextDecoder('utf-8')
@@ -427,6 +492,7 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
 
   let title = fallbackTitle
   let author = 'Local EPUB'
+  let shelfMetadata: Pick<ParsedBook, 'series' | 'shelfCover'> = {}
   const chapterPaths: string[] = []
 
   const containerBytes = files.get('META-INF/container.xml')
@@ -439,6 +505,7 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
       const opfBytes = files.get(opfPath)
       if (opfBytes) {
         const opfXml = decoder.decode(opfBytes)
+        shelfMetadata = await readEpubShelfMetadata(opfXml, opfDir, files)
         const titleMatch = opfXml.match(/<dc:title[^>]*>([\s\S]*?)<\/dc:title>/i)
         if (titleMatch?.[1]) title = htmlToText(titleMatch[1]).trim() || title
         const creatorMatch = opfXml.match(/<dc:creator[^>]*>([\s\S]*?)<\/dc:creator>/i)
@@ -505,6 +572,7 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
     author,
     format: 'epub',
     chapters,
+    ...shelfMetadata,
   }
 }
 

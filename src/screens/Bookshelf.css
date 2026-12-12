@@ -6,8 +6,7 @@
   border: 1px solid var(--line);
 }
 .bookshelf-header,
-.bookshelf-search,
-.bookshelf-item-actions {
+.bookshelf-search {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
@@ -24,12 +23,23 @@
   list-style: none;
   display: grid;
   gap: 0.45rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
 }
 .bookshelf-item {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.65rem;
   min-width: 0;
-  padding: 0.55rem 0;
+  padding: 0.65rem 0;
   border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+.bookshelf-item-main { min-width: 0; }
+.bookshelf-item-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem; align-items: start; }
+.bookshelf-item-actions > .btn { min-width: 0; min-height: 44px; }
+.bookshelf-item-actions > .btn:first-child { white-space: normal; text-align: start; justify-content: flex-start; }
+.bookshelf-item-actions > .btn:last-child { min-width: 44px; padding-inline: 0.35rem; }
 .bookshelf-author { display: block; margin-top: 0.25rem; }
+.bookshelf-cover { width: 100%; aspect-ratio: 2 / 3; }
+.bookshelf-series { display: block; margin-top: 0.2rem; }
