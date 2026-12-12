@@ -966,6 +966,7 @@ function Shell() {
               <Route path="/genres/:genreId/:subgenreId" element={<GenreBrowseScreen />} />
               <Route path="/live" element={<LiveTV />} />
               <Route path="/live/whats-on" element={<WhatsOn />} />
+              <Route path="/live/now-next" element={<WhatsOn nowNext />} />
               <Route path="/guide" element={<Navigate to="/live" replace />} />
               <Route path="/recordings" element={<Recordings />} />
               <Route path="/movies" element={<Movies />} />

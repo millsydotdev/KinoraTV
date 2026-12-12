@@ -1806,6 +1806,19 @@ export function LiveTV() {
                     <Link
                       role="menuitem"
                       className="live-menu-item"
+                      to="/live/now-next"
+                      state={{ returnTo: `/live?${params.toString()}` }}
+                      onClick={() => {
+                        liveToolsTriggerRef.current?.focus({ preventScroll: true })
+                        setOpenMenu(null)
+                      }}
+                    >
+                      <Icon name="clock" size={15} />
+                      <span>Now &amp; Next listings</span>
+                    </Link>
+                    <Link
+                      role="menuitem"
+                      className="live-menu-item"
                       to="/live/whats-on"
                       state={{ returnTo: `/live?${params.toString()}` }}
                       onClick={() => {

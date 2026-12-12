@@ -29,20 +29,20 @@ function guideReturn(raw: unknown): string {
   return '/live'
 }
 
-export function WhatsOn() {
+export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const {
     channels, channelMode, guideWindowReadiness, library, orderGuideChannelsBySource,
     playlists, prefs, requestGuideDay, requestGuideWindow, schedule, storageNotice, userPreferences,
   } = useStore()
   const { activeProfile } = useProfiles()
-  const { activeStream } = useUniversalPlayback()
+  const { activeStream, playbackState, ready } = useUniversalPlayback()
   const { state } = useLocation()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const now = useNow(15_000)
   const today = startOfDay(now)
   const requested = Number(params.get('day') ?? 0)
-  const offset = Number.isInteger(requested) ? Math.max(-6, Math.min(GUIDE_DAYS - 1, requested)) : 0
+  const offset = !nowNext && Number.isInteger(requested) ? Math.max(-6, Math.min(GUIDE_DAYS - 1, requested)) : 0
   const day = addDays(today, offset)
   const nextDay = addDays(day, 1)
   const favouritesOnly = params.get('channels') === 'favourites'
@@ -72,8 +72,12 @@ export function WhatsOn() {
   // Each visible channel page owns its own bounded set, allowing every source to be reached
   // without auto-scanning thousands of unrelated channels.
   useEffect(() => {
-    for (let i = 0; i < scopeIds.length; i += 100) requestGuideDay(day, scopeIds.slice(i, i + 100))
-  }, [day, requestGuideDay, scopeIds])
+    for (let i = 0; i < scopeIds.length; i += 100) {
+      const ids = scopeIds.slice(i, i + 100)
+      requestGuideDay(day, ids)
+      if (nowNext) requestGuideDay(nextDay, ids)
+    }
+  }, [day, nextDay, nowNext, requestGuideDay, scopeIds])
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
     setPage(0)
@@ -81,18 +85,34 @@ export function WhatsOn() {
     setSearch('')
     setSelection(null)
     setRetry(null)
-  }, [actor])
+  }, [actor, nowNext])
   const statuses = new Map(pageChannels.map((channel) => [channel.id, guideWindowReadiness(day, channel)]))
+  const tomorrowStatuses = new Map<string, GuideWindowReadiness>(nowNext ? pageChannels.map((channel) => [channel.id, guideWindowReadiness(nextDay, channel)] as const) : [])
   const totals = { loading: 0, ready: 0, failed: 0, unavailable: 0 }
   statuses.forEach((status) => { totals[status]++ })
   const needle = search.trim().toLocaleLowerCase()
-  const listings = useMemo(() => pageChannels.flatMap((channel) =>
+  const allNowNextRows = nowNext ? pageChannels.map((channel) => {
+    const todayState = statuses.get(channel.id) ?? 'unavailable'
+    const upcomingState = tomorrowStatuses.get(channel.id) ?? 'unavailable'
+    // Never make a retained or missing hit under the wrong guide actionable.
+    const programmes = todayState === 'ready' ? schedule(channel, day) : []
+    const current = programmes.find((p) => p.start <= now && now < p.stop)
+    const sameDay = programmes.filter(p => p.start > now && p.start < nextDay).sort((a, b) => a.start - b.start)[0]
+    const next = sameDay ?? (todayState === 'ready' && upcomingState === 'ready'
+      ? schedule(channel, nextDay).filter(p => p.start >= nextDay && p.start < addDays(nextDay, 1)).sort((a, b) => a.start - b.start)[0]
+      : undefined)
+    return { channel, current, next, todayState, nextState: sameDay || todayState !== 'ready' ? todayState : upcomingState }
+  }) : []
+  const nowNextRows = allNowNextRows.filter(({ channel, current, next }) =>
+    !needle || `${channel.name} ${channel.number} ${current?.title ?? ''} ${next?.title ?? ''}`.toLocaleLowerCase().includes(needle),
+  )
+  const listings = useMemo(() => !nowNext ? pageChannels.flatMap((channel) =>
     schedule(channel, day)
       .filter((item) => item.start < nextDay && item.stop > day)
       .filter((item) => !needle || `${item.title} ${channel.name} ${item.category ?? ''}`.toLocaleLowerCase().includes(needle))
       .map((item) => ({ channel, item })),
-  ).sort((a, b) => a.item.start - b.item.start || a.channel.number - b.channel.number || a.channel.id.localeCompare(b.channel.id)),
-  [day, needle, nextDay, pageChannels, schedule])
+  ).sort((a, b) => a.item.start - b.item.start || a.channel.number - b.channel.number || a.channel.id.localeCompare(b.channel.id)) : [],
+  [day, needle, nextDay, nowNext, pageChannels, schedule])
   const selectedChannel = selection?.actor === actor && pageChannels.find((channel) => channel.id === selection.channelId)
   const selectionDay = selection && (selection.programme.start >= nextDay || selection.programme.stop <= day)
     ? startOfDay(selection.programme.start)
@@ -127,14 +147,18 @@ export function WhatsOn() {
     resultsTitle.current?.focus()
   }
   const retryFailed = async () => {
-    const affected = pageChannels.filter((channel) => statuses.get(channel.id) === 'failed')
-    const ids = [...new Set(affected.flatMap((channel) => channel.memberIds ?? [channel.id]))]
+    const failedIds = (states: Map<string, GuideWindowReadiness>) => [...new Set(pageChannels.filter(channel => states.get(channel.id) === 'failed')
+      .flatMap(channel => channel.memberIds ?? [channel.id]))]
+    const windows: Array<[number, string[]]> = [[day, failedIds(statuses)]]
+    if (nowNext) windows.push([nextDay, failedIds(tomorrowStatuses)])
     const ticket = Symbol('guide-retry')
     setRetry(ticket)
     resultsTitle.current?.focus({ preventScroll: true })
     try {
       const pending: (Promise<void> | undefined)[] = []
-      for (let i = 0; i < ids.length; i += 100) pending.push(requestGuideWindow(day, ids.slice(i, i + 100), true))
+      for (const [date, ids] of windows) {
+        for (let i = 0; i < ids.length; i += 100) pending.push(requestGuideWindow(date, ids.slice(i, i + 100), true))
+      }
       await Promise.allSettled(pending)
     } finally {
       setRetry((current) => current === ticket ? null : current)
@@ -163,22 +187,34 @@ export function WhatsOn() {
     ? 'Last available listing'
     : (item.start <= now && now < item.stop ? 'Scheduled now' : item.stop <= now ? 'Earlier' : 'Upcoming')
 
+  const tomorrowFailed = allNowNextRows.some(row => row.todayState === 'ready' && !row.next && row.nextState === 'failed')
+  const tomorrowLoading = allNowNextRows.some(row => row.todayState === 'ready' && !row.next && row.nextState === 'loading')
+  const tomorrowUnavailable = allNowNextRows.some(row => row.todayState === 'ready' && !row.next && row.nextState === 'unavailable')
+  const lowerCoverage = tomorrowFailed || tomorrowLoading || tomorrowUnavailable
+  const showRetry = totals.failed > 0 || tomorrowFailed
+  const missingSlot = (status: GuideWindowReadiness, slot: 'now' | 'next') => status === 'loading' ? 'Checking listings…'
+    : status === 'failed' ? 'Could not check this listing'
+      : status === 'unavailable' ? 'Guide listing unavailable'
+        : slot === 'now' ? 'Nothing scheduled now' : 'No next programme listed'
+
   return (
     <>
-      <PageHeader title="What’s On" search={false} />
-      <div className="page whats-on">
+      <PageHeader title={nowNext ? 'Now & Next' : 'What’s On'} search={false} />
+      <div className={`page whats-on${nowNext ? ' now-next' : ''}`}>
         <div className="whats-on-overview">
           <div>
             <Link className="text-link whats-on-back" to={returnTo} data-preserve-route-focus>
               <Icon name="left" size={16} /> TV Guide
             </Link>
-            <h2 ref={title} tabIndex={-1} data-preserve-route-focus>Programme listings</h2>
-            <p className="faint">Browse programmes by time, without changing what’s playing.</p>
+            <h2 ref={title} tabIndex={-1} data-preserve-route-focus>{nowNext ? 'On now and coming up' : 'Programme listings'}</h2>
+            <p className="faint">{nowNext
+              ? 'Check the current and next listings by channel without changing what’s playing.'
+              : 'Browse programmes by time, without changing what’s playing.'}</p>
           </div>
           {channelMode === 'demo' && <span className="live-sample-label" title="Fictional demonstration channels and schedules">Demo</span>}
         </div>
         <div className="whats-on-tools" role="group" aria-label="Filter programme listings">
-          <label><span>Day</span>
+          {!nowNext && <label><span>Day</span>
             <select value={offset} onChange={(e) => changeDay(Number(e.target.value))}>
               {Array.from({ length: GUIDE_DAYS + 6 }, (_, index) => index - 6).map((value) => (
                 <option key={value} value={value}>
@@ -186,7 +222,7 @@ export function WhatsOn() {
                 </option>
               ))}
             </select>
-          </label>
+          </label>}
           <label><span>Channels</span>
             <select value={favouritesOnly ? 'favourites' : 'all'} onChange={(e) => setScope(e.target.value === 'favourites')}>
               <option value="all">All channels</option>
@@ -197,7 +233,7 @@ export function WhatsOn() {
             <input type="search" value={search} onChange={(e) => {
               setSearch(e.target.value)
               setShown(PROGRAMMES_PER_PAGE)
-            }} placeholder="Programme, channel or category" />
+            }} placeholder={nowNext ? 'Programme title or channel' : 'Programme, channel or category'} />
           </label>
         </div>
         <section className="whats-on-results" aria-labelledby="whats-on-day">
@@ -225,16 +261,64 @@ export function WhatsOn() {
             </StateBlock>
           ) : (
             <>
-              {!completePage && (
+              {(!completePage || lowerCoverage) && (
                 <div className="whats-on-status" role="status" data-testid="whats-on-listing-status">
                   {totals.loading > 0 && <span>Loading listings for {totals.loading} {totals.loading === 1 ? 'channel' : 'channels'}…</span>}
                   {retry !== null ? <span>Checking failed listings again…</span> : totals.failed > 0 && <span>Could not check listings for {totals.failed} {totals.failed === 1 ? 'channel' : 'channels'}.</span>}
                   {totals.unavailable > 0 && <span>Guide listings unavailable for {totals.unavailable} {totals.unavailable === 1 ? 'channel' : 'channels'}.</span>}
-                  {totals.failed > 0 && <button type="button" className="btn btn-secondary" disabled={retry !== null} onClick={() => { void retryFailed() }}>Retry listings</button>}
-                  {totals.unavailable > 0 && <Link className="text-link" to="/sources">Manage guides</Link>}
+                  {tomorrowLoading && <span>Checking next listings…</span>}
+                  {tomorrowFailed && retry === null && <span>Could not confirm the next listing for some channels.</span>}
+                  {tomorrowUnavailable && <span>Next listings unavailable for some channels.</span>}
+                  {showRetry && <button type="button" className="btn btn-secondary" disabled={retry !== null} onClick={() => { void retryFailed() }}>Retry listings</button>}
+                  {(totals.unavailable > 0 || tomorrowUnavailable) && <Link className="text-link" to="/sources">Manage guides</Link>}
                 </div>
               )}
-              {listings.length === 0 && completePage && (
+              {nowNext && nowNextRows.length > 0 && (
+                <ul className="whats-on-list now-next-list" aria-label="Now and next by channel">
+                  {nowNextRows.map(({ channel, current, next, todayState, nextState }) => {
+                    const name = cleanChannelTitle(channel.name)
+                    const actuallyPlaying = ready && playbackState.status === 'playing' &&
+                      activeStream?.isLive && activeStream.ref === channelRef(channel.id)
+                    return <li className="now-next-station" key={channel.id}>
+                      <div className="now-next-channel">
+                        <ChannelMark channel={channel} size={23} />
+                        <strong>{channel.number} {name}</strong>
+                        {actuallyPlaying && <span className="now-next-active">Playing channel</span>}
+                      </div>
+                      {([
+                        ['now', 'On now', current, todayState],
+                        ['next', 'Next', next, nextState],
+                      ] as const).map(([slot, label, programme, status]) => (
+                        <div className="now-next-slot" key={slot}>
+                          <span className="now-next-label">{label}</span>
+                          {programme ? (
+                            <button type="button" className="now-next-details"
+                              aria-label={`Details: ${programme.title} on ${name}`}
+                              onClick={event => { opener.current = event.currentTarget; select(channel, programme) }}>
+                              <span className="now-next-detail-copy">
+                                <strong>{programme.title}</strong>
+                                <span className="now-next-time tnum">
+                                  {programme.start >= nextDay && <span>Tomorrow · </span>}
+                                  <time dateTime={new Date(programme.start).toISOString()}>{clock(programme.start, prefs.timeFormat)}</time>
+                                  {programme.stopEstimated ? ' · End estimated' : ''}
+                                </span>
+                              </span>
+                              <Icon name="right" size={14} />
+                            </button>
+                          ) : <span className="faint">{missingSlot(status, slot)}</span>}
+                        </div>
+                      ))}
+                    </li>
+                  })}
+                </ul>
+              )}
+              {nowNext && nowNextRows.length === 0 && completePage && !lowerCoverage && (
+                <StateBlock icon="search" title="No channels or listings match this search"
+                  action={<button type="button" className="btn btn-secondary" onClick={() => setSearch('')}>Clear programme search</button>}>
+                  Try another channel name or programme title.
+                </StateBlock>
+              )}
+              {!nowNext && listings.length === 0 && completePage && (
                 <StateBlock
                   icon={needle ? 'search' : 'calendar'}
                   title={needle ? 'No programmes match this search' : 'No programmes listed for this day'}
