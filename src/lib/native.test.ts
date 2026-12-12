@@ -754,6 +754,25 @@ describe('platform and device management boundary', () => {
     }
   })
 
+  it('distinguishes unreadable transfer lists from confirmed empty lists', async () => {
+    const { getDownloads, dvrGetRecordings } = await import('./native')
+    shell.inside = true
+    shell.invoke
+      .mockResolvedValueOnce({ unavailable: true })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+    await expect(getDownloads(true)).rejects.toThrow('Could not read downloads.')
+    await expect(dvrGetRecordings()).rejects.toThrow('Kinora could not read recordings.')
+    await expect(getDownloads()).resolves.toEqual([])
+    await expect(getDownloads(true)).resolves.toEqual([])
+    await expect(dvrGetRecordings()).resolves.toEqual([])
+    expect(shell.invoke.mock.calls).toEqual([
+      ['get_downloads'], ['dvr_get_recordings'], ['get_downloads'], ['get_downloads'], ['dvr_get_recordings'],
+    ])
+  })
+
   it('does not simulate server mutations without a native bridge', async () => {
     const { startRemoteServer, stopRemoteServer, setPlatformMode } = await import('./native')
     shell.inside = false

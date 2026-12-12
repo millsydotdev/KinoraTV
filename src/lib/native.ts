@@ -822,7 +822,8 @@ export async function getDownloads(strict = false): Promise<DownloadItem[]> {
   if (!isTauri()) return []
   try {
     const raw = await invoke('get_downloads')
-    return Array.isArray(raw) ? raw.map(parseDownloadItem) : []
+    if (!Array.isArray(raw)) throw new Error('Download list was not confirmed.')
+    return raw.map(parseDownloadItem)
   } catch {
     if (strict) throw new Error('Could not read downloads.')
     return []
@@ -1028,7 +1029,8 @@ export async function dvrGetRecordings(): Promise<Recording[]> {
   if (!isTauri()) return [...mockRecordings]
   try {
     const raw = await invoke('dvr_get_recordings')
-    return Array.isArray(raw) ? (raw as Recording[]) : []
+    if (!Array.isArray(raw)) throw new Error('Recording list was not confirmed.')
+    return raw as Recording[]
   } catch (e) {
     throw toIngestError(e, 'Kinora could not read recordings.')
   }
