@@ -38,6 +38,10 @@ Everything stays local on your own machine. Network requests, HLS stream proxyin
 > [!IMPORTANT]
 > **Bring your own media:** Kinora does not host, bundle, or sell television channels, films, or streams. You supply the playlists, guides, servers, or local folders you are authorised to access.
 
+### AI-assisted development
+
+KinoraTV was built with the help of AI tools, including for writing code and documentation. The project maintainer is responsible for what is published.
+
 ---
 
 ## Features
