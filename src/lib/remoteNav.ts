@@ -593,6 +593,12 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
     }
 
     if (e.defaultPrevented || isInputCaptureMode()) return
+    // This control needs native range adjustment, but still reports genuine
+    // keyboard activity above so a prior remote highlight clears normally.
+    if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+        e.target instanceof HTMLInputElement && e.target.type === 'range' &&
+        e.target.dataset.nativeRangeKeys === 'true' &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) return
 
     const typing = isTypingActive()
     if (typing) return

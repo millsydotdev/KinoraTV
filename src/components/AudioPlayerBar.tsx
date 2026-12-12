@@ -151,6 +151,7 @@ export function AudioPlayerBar({
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const sourceReadyRef = useRef<AttachedAudio | null>(null)
+  const [compactSeekOwner, setCompactSeekOwner] = useState<AttachedAudio | null>(null)
   const startedAudioRef = useRef<{ ready: AttachedAudio; occurrence: QueuedMusicReplay | null } | null>(null)
   const barRef = useRef<HTMLElement | null>(null)
   const sessionRef = useRef<number | null>(null)
@@ -360,6 +361,45 @@ export function AudioPlayerBar({
     setCurrentTime(position)
     if (track?.mediaType === 'podcast' || track?.mediaType === 'audiobook') {
       saveEpisodePlaybackProgress(progressTrackId(track), Math.round(position * 1000), false, profileId)
+    }
+  }
+
+  const activeSeekOwner = (element: HTMLAudioElement) => {
+    const ready = sourceReadyRef.current
+    if (!ready || element !== audioRef.current || ready.element !== element ||
+        ready.profileId !== profileId || ready.id !== track?.id || ready.streamUrl !== track?.streamUrl ||
+        track?.mediaType === 'radio' || element.error ||
+        !Number.isFinite(element.duration) || element.duration <= 0) return null
+    return ready
+  }
+
+  const readCompactSeekOwner = (element: HTMLAudioElement, target?: number) => {
+    const ready = activeSeekOwner(element)
+    if (!ready) return null
+    try {
+      // Use one snapshot; the decoder can publish a different range on a later read.
+      const ranges = element.seekable
+      for (let i = 0; i < ranges.length; i += 1) {
+        const first = Math.max(0, ranges.start(i))
+        const last = Math.min(element.duration, ranges.end(i))
+        if (Number.isFinite(first) && Number.isFinite(last) && last > first &&
+            (target === undefined || (first <= target && target <= last))) return ready
+      }
+    } catch {
+      // An invalid or disappearing range is not a usable seek target.
+    }
+    return null
+  }
+
+  const refreshCompactSeek = (element: HTMLAudioElement) => setCompactSeekOwner(readCompactSeekOwner(element))
+
+  const handleCompactSeek = (target: number) => {
+    const element = audioRef.current
+    if (!element || !Number.isFinite(target) || !readCompactSeekOwner(element, target)) return
+    try {
+      commitAudioSeek(element, target)
+    } catch {
+      setCompactSeekOwner(null)
     }
   }
 
@@ -1193,13 +1233,18 @@ export function AudioPlayerBar({
   ) : null
 
   const isOnDemandAudio = track.mediaType !== 'radio'
-  const isSeekable = isOnDemandAudio && Number.isFinite(duration) && duration > 0
+  const isSeekable = isOnDemandAudio && Number.isFinite(duration) && duration > 0 &&
+    !!compactSeekOwner && compactSeekOwner === sourceReadyRef.current &&
+    compactSeekOwner.profileId === profileId && compactSeekOwner.id === track.id &&
+    compactSeekOwner.streamUrl === track.streamUrl
 
   return (
     <>
       <aside ref={barRef} className={`audio-player-bar material-surface${phone ? " audio-player-quiet" : ""}`} data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
           ref={audioRef}
+          onProgress={(event) => refreshCompactSeek(event.currentTarget)}
+          onEmptied={() => setCompactSeekOwner(null)}
           onWaiting={() => {
             setConfirmedAudio(null)
             setLoading(true)
@@ -1221,9 +1266,11 @@ export function AudioPlayerBar({
             setLoading(false)
             setPlaybackPhase(null)
             setError(null)
+            refreshCompactSeek(event.currentTarget)
             event.currentTarget.playbackRate = isOnDemandAudio ? playbackRate : 1
           }}
           onError={() => {
+            setCompactSeekOwner(null)
             // DASH owns its own safe decoder and manifest error messages.
             if (dashPlaybackRef.current) return
             startedAudioRef.current = null
@@ -1270,12 +1317,14 @@ export function AudioPlayerBar({
               }
             }
           }}
-          onDurationChange={() => {
+          onDurationChange={(event) => {
+            refreshCompactSeek(event.currentTarget)
             if (audioRef.current) {
               setDuration(Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0)
             }
           }}
-          onLoadedMetadata={() => {
+          onLoadedMetadata={(event) => {
+            refreshCompactSeek(event.currentTarget)
             if (audioRef.current) {
               const dur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0
               setDuration(dur)
@@ -1285,6 +1334,7 @@ export function AudioPlayerBar({
             }
           }}
           onCanPlay={(event) => {
+            refreshCompactSeek(event.currentTarget)
             restoreAudiobookPosition(event.currentTarget)
             restorePodcastPosition(event.currentTarget)
           }}
@@ -1480,7 +1530,8 @@ export function AudioPlayerBar({
                   max={duration}
                   step={1}
                   value={Math.min(currentTime, duration)}
-                  onChange={(e) => handleSeek(parseFloat(e.target.value))}
+                  onChange={(e) => handleCompactSeek(parseFloat(e.target.value))}
+                  data-native-range-keys="true"
                   aria-label="Seek audio position"
                   className="audio-player-seek-slider"
                 />

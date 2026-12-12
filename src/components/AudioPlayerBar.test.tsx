@@ -1029,10 +1029,25 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     const audio = document.querySelector('audio')!
     Object.defineProperty(audio, 'duration', { value: 600, configurable: true })
+    Object.defineProperty(audio, 'seekable', { value: { length: 0 }, configurable: true })
     await act(async () => {
       audio.dispatchEvent(new Event('loadedmetadata'))
     })
+    expect(document.querySelector('[aria-label="Seek audio position"]')).toBeNull()
 
+    Object.defineProperty(audio, 'seekable', {
+      value: { length: 1, start: () => { throw new DOMException('Window changed', 'IndexSizeError') } },
+      configurable: true,
+    })
+    await act(async () => {
+      audio.dispatchEvent(new Event('progress'))
+    })
+    expect(document.querySelector('[aria-label="Seek audio position"]')).toBeNull()
+
+    Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => 600 }, configurable: true })
+    await act(async () => {
+      audio.dispatchEvent(new Event('progress'))
+    })
     const seekSlider = document.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')
     expect(seekSlider).not.toBeNull()
     expect(seekSlider?.max).toBe('600')
