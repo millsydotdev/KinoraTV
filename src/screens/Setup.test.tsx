@@ -7,6 +7,7 @@ import { ToastProvider } from '../components/Toast'
 import type { PlaylistReport, SourceIndexReport } from '../lib/native'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { StoreProvider } from '../state/store'
+import { reloadPodcastProfile } from '../state/podcastSubscriptions'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
 import { PodcastsScreen } from './PodcastsScreen'
@@ -140,7 +141,7 @@ const setInput = async (selector: string, value: string) => {
   await settle()
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear()
   profileControls = null
   for (const fn of Object.values(native)) fn.mockReset()
@@ -148,6 +149,7 @@ beforeEach(() => {
   native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
   native.saveSources.mockResolvedValue(undefined)
   native.loadPodcastProfileVault.mockResolvedValue(null)
+  await reloadPodcastProfile('default')
   native.savePodcastProfileVault.mockResolvedValue(true)
   native.clearPodcastProfileVault.mockResolvedValue(true)
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
@@ -267,7 +269,8 @@ describe('a new user', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
     await click('Continue without configuring')
     expect(text()).toContain('Setup review')
-    expect(text()).toContain('does not confirm playback')
+    expect(text()).toContain('Test a channel in Live TV to confirm playback.')
+    expect(text()).toContain('Saved sources and items do not confirm that playback or reading is available now.')
     await click('Open Live TV')
     expect(text()).toContain('Real One')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
@@ -403,6 +406,14 @@ describe('a new user', () => {
     expect(native.savePodcastProfileVault).toHaveBeenCalledWith('default', expect.stringContaining('https://feeds.example.test/show.xml'))
     await click('Return to setup')
     expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    await click('Continue without configuring')
+    expect(document.querySelector('h1')?.textContent).toBe('Setup review')
+    expect(text()).toContain('1 podcast subscription is saved for this profile.')
+    expect(text()).toContain('Completed steps: Podcasts')
+    expect(text()).toContain('Saved for later: Appearance and accessibility')
+    expect(text()).toContain('do not confirm that playback or reading is available now')
+    expect(text()).not.toContain('No media sources were added')
+    expect(text()).not.toContain('channel source is saved')
   })
 
   it('recognizes an existing profile podcast subscription as configured', async () => {
@@ -436,6 +447,12 @@ describe('a new user', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Audiobooks')
     await click('Continue without configuring')
     expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    await click('Continue without configuring')
+    expect(document.querySelector('h1')?.textContent).toBe('Setup review')
+    expect(text()).toContain('The Books setup step was completed.')
+    expect(text()).toContain('check current catalogue availability')
+    expect(text()).not.toContain('No media sources were added')
+    expect(text()).not.toContain('is saved to your Bookshelf')
   })
 
   it('does not treat a device-wide OPDS connection as another profile bookshelf setup', async () => {
@@ -514,6 +531,24 @@ describe('a new user', () => {
     await click('Continue without configuring')
     expect(text()).toContain('Setup review')
     expect(text()).toContain('EPG Guides')
+    expect(text()).toContain('1 channel source is saved on this device.')
+    expect(text()).toContain('Test a channel in Live TV to confirm playback.')
+    expect(text()).not.toContain('subscription is saved for this profile')
+    expect(text()).not.toContain('The Books setup step was completed.')
+  })
+
+  it('shows a scoped no-media summary for an empty Setup review', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'easy', step: 'done', interests: [],
+      unresolvedRequirements: [], completedSteps: [],
+      startedAt: 1, updatedAt: 2, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Setup review')
+    expect(text()).toContain('No saved TV sources, podcast subscriptions or Bookshelf items are shown in this review.')
+    expect(document.querySelector('[aria-label="Media setup summary"]')).toBeNull()
+    expect(text()).toContain('Not completed: Appearance and accessibility')
+    expect(text()).toContain('Sample content is separate')
   })
 
   it('keeps optional outcomes when revisiting setup and clears only the completed step', async () => {
@@ -524,7 +559,7 @@ describe('a new user', () => {
     }))
     await mount('/setup')
     const record = () => JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')
-    const optional = () => document.querySelector('.setup-card-box')?.textContent
+    const optional = () => [...document.querySelectorAll('.setup-card-box p')].find((row) => row.textContent?.startsWith('Saved for later:'))?.textContent
     const choose = async (label: string) => {
       const button = [...document.querySelectorAll<HTMLButtonElement>('.setup-checklist--header button')]
         .find((item) => item.getAttribute('aria-label')?.startsWith(label + ':'))
@@ -547,6 +582,7 @@ describe('a new user', () => {
     await act(async () => { complete!.click() })
     await choose('Review and finish')
     expect(optional()).not.toContain('Films and series')
+    expect(text()).toContain('Completed steps: Films and series')
     expect(optional()).toContain('Appearance and accessibility')
     expect(record()).toMatchObject({ unresolvedRequirements: ['appearance'], completedSteps: ['films'] })
   })
@@ -671,7 +707,8 @@ describe('a new user', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
     await click('Continue without configuring')
     expect(text()).toContain('Setup review')
-    expect(text()).toContain('open this setup again from Settings')
+    expect(text()).toContain('You can return to setup from Settings.')
+    expect(text()).toContain('Saved for later: Live TV sources')
     await click('Go to Home')
     expect(text()).toContain('Nothing to watch yet')
   })

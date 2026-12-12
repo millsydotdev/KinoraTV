@@ -149,9 +149,15 @@ export function Setup() {
     setActiveStep(firstStep)
     store.beginSetup(path, firstStep)
   }
-  const unresolvedSteps = store.setupUnresolvedRequirements
-    .map((id) => workflow.find((item) => item.id === id)?.title)
-    .filter((title): title is string => Boolean(title))
+  const reviewSteps = step === 'done' ? workflow.filter((item) => item.id !== 'done') : []
+  const doneSteps = reviewSteps.filter((item) => item.completed).map((item) => item.title)
+  const laterSteps = reviewSteps.filter((item) => !item.completed && store.setupUnresolvedRequirements.includes(item.id)).map((item) => item.title)
+  const unfinishedSteps = reviewSteps.filter((item) => !item.completed && !store.setupUnresolvedRequirements.includes(item.id)).map((item) => item.title)
+  const reviewProfileId = store.activeProfile.id
+  const podcastCount = step === 'done' ? getPodcastSubscriptions(reviewProfileId).length : 0
+  const bookCount = step === 'done' ? loadBookshelf(reviewProfileId).length : 0
+  const booksStepDone = store.setupCompletedSteps.includes('books')
+  const hasReviewMedia = store.playlists.length > 0 || podcastCount > 0 || bookCount > 0 || booksStepDone
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const leave = (to: string) => {
     invalidateSetupOperations()
@@ -331,13 +337,28 @@ export function Setup() {
         {step === 'done' && (
           <section className="setup-card" aria-labelledby="setup-title">
             <h1 id="setup-title" className="title-xl">Setup review</h1>
-            <p className="muted">
-              {store.playlists.length > 0
-                ? `${store.playlists.length} channel source${store.playlists.length === 1 ? ' is' : 's are'} saved on this device. An imported playlist does not confirm playback. Test a channel in Live TV.`
-                : 'No media sources were added during setup. Explore an area or add your own content later. No sample activity was added. You can open this setup again from Settings.'}
-            </p>
+            {hasReviewMedia ? (
+              <>
+                <ul aria-label="Media setup summary">
+                  {store.playlists.length > 0 && <li>{store.playlists.length} channel source{store.playlists.length === 1 ? ' is' : 's are'} saved on this device. Test a channel in Live TV to confirm playback.</li>}
+                  {podcastCount > 0 && <li>{podcastCount} podcast subscription{podcastCount === 1 ? ' is' : 's are'} saved for this profile.</li>}
+                  {bookCount > 0 && <li>{bookCount} book{bookCount === 1 ? ' is' : 's are'} saved to your Bookshelf.</li>}
+                  {booksStepDone && bookCount === 0 && <li>The Books setup step was completed. Open Books to check current catalogue availability.</li>}
+                </ul>
+                <p className="muted">Saved sources and items do not confirm that playback or reading is available now.</p>
+              </>
+            ) : (
+              <p className="muted">No saved TV sources, podcast subscriptions or Bookshelf items are shown in this review. Open a media area or return to setup from Settings.</p>
+            )}
 
-            {unresolvedSteps.length > 0 && <div className="setup-card-box"><strong>Still optional</strong><p className="muted">{unresolvedSteps.join(', ')}</p><p className="muted">You can return to setup from Settings.</p></div>}
+            {reviewSteps.length > 0 && <div className="setup-card-box">
+              <strong>Setup checklist summary</strong>
+              {doneSteps.length > 0 && <p><strong>Completed steps:</strong> {doneSteps.join(', ')}</p>}
+              {unfinishedSteps.length > 0 && <p><strong>Not completed:</strong> {unfinishedSteps.join(', ')}</p>}
+              {laterSteps.length > 0 && <p><strong>Saved for later:</strong> {laterSteps.join(', ')}</p>}
+              {(unfinishedSteps.length > 0 || laterSteps.length > 0) && <p className="muted">You can return to setup from Settings.</p>}
+            </div>}
+            <p className="muted">Sample content is separate and is not included in this review.</p>
 
             {store.setupInterests.length > 0 && <nav className="setup-quick-starts" aria-label="Open selected media areas">
               {[
