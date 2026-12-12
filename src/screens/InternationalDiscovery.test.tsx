@@ -7,6 +7,8 @@ import { ToastProvider } from '../components/Toast'
 import { StoreProvider } from '../state/store'
 import { Sources } from './Sources'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
+import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
+import type { MediaResource } from '../data/personalLibrary'
 import type { PlaylistReport, SavedState } from '../lib/native'
 
 const native = vi.hoisted(() => ({
@@ -54,7 +56,6 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve() })
 }
 
-const text = () => document.body.textContent ?? ''
 const click = async (el: Element) => {
   await act(async () => { (el as HTMLElement).click() })
   await settle()
@@ -133,31 +134,36 @@ describe('International Discovery & Expanded Master Catalogue', () => {
     expect(allMediaBtn).toBeDefined()
     await click(allMediaBtn)
 
-    expect(text()).toContain('All 20 Categories')
-    expect(text()).toContain('All Regions')
-    expect(text()).toContain('All Formats')
+    const directory = document.querySelector<HTMLElement>('[aria-label="Media source directory"]')!
+    const category = directory.querySelector<HTMLSelectElement>('[aria-label="Filter by category"]')!
+    const region = directory.querySelector<HTMLSelectElement>('[aria-label="Filter by region"]')!
+    const format = directory.querySelector<HTMLSelectElement>('[aria-label="Filter by format"]')!
+    expect(category.value).toBe('all')
+    expect(category.options).toHaveLength(MEDIA_TAXONOMY.length + 1)
+    expect(region.options[0]?.textContent).toBe('All Regions')
+    expect(format.options[0]?.textContent).toBe('All Formats')
 
-    // Filter by format
-    const formatSelect = document.querySelector<HTMLSelectElement>('select[aria-label="Filter by format"]')!
-    expect(formatSelect).toBeDefined()
+    for (const [select, value] of [[region, 'Global'], [format, 'archive']] as const) {
+      await act(async () => {
+        select.value = value
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await settle()
+    }
+    const count = directory.querySelector('.master-discovery-count-bar')!
+    const cards = () => [...directory.querySelectorAll('.master-discovery-results h3')].map((heading) => heading.textContent)
+    expect(cards()).toContain('Internet Archive Feature Films')
+    expect(cards()).not.toContain('Prelinger Archives Collection')
+    expect(count.textContent).not.toContain('verified resources')
+
+    const search = directory.querySelector<HTMLInputElement>('input[type="search"]')!
     await act(async () => {
-      formatSelect.value = 'archive'
-      formatSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Internet Archive Feature Films')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await settle()
-
-    // Filtered count updates
-    expect(text()).toContain('verified resources')
-
-    // Search for a specific country
-    const searchInput = document.querySelector<HTMLInputElement>('.personal-search-input')!
-    await act(async () => {
-      searchInput.value = 'France'
-      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await settle()
-
-    expect(text()).toContain('France')
+    expect(cards()).toEqual(['Internet Archive Feature Films'])
+    expect(count.textContent).toContain('1 source')
   })
 
   it('allows inspecting resource and directly importing an M3U playlist through native workflow', async () => {
@@ -181,30 +187,61 @@ describe('International Discovery & Expanded Master Catalogue', () => {
       warnings: [],
       host: 'raw.githubusercontent.com',
     }
-    native.fetchPlaylist.mockResolvedValueOnce(report)
+    const fixture: MediaResource = {
+      id: 'owned-discovery-fixture',
+      name: 'Owned France Test Playlist',
+      description: 'Disposable user-supplied playlist.',
+      resourceType: 'm3u',
+      category: 'live-tv',
+      subcategory: 'general',
+      country: 'France',
+      region: 'Europe',
+      url: 'https://fixtures.invalid/owned-france.m3u',
+      discoveryUrl: 'https://fixtures.invalid/owned-france',
+      provider: 'Owner fixture',
+      dateDiscovered: '2026-12-12',
+      lastVerified: '',
+      verificationStatus: 'discovered',
+      provides: 'Local fixture channels',
+      supportedByKinora: true,
+      tags: [],
+    }
+    // The store refreshes the existing playlist while mounting. Return this report only to its exact owner.
+    native.fetchPlaylist.mockImplementation(async (url: string) => url === fixture.url ? report : null)
+    const storageKey = 'kinora.personalMediaLibrary.v1'
+    const previous = localStorage.getItem(storageKey)
+    localStorage.setItem(storageKey, JSON.stringify({ version: 1, items: {}, customResources: { [fixture.id]: fixture }, lastUpdated: 1 }))
+    try {
+      await mount('/sources?tab=discovery')
+      const allMediaBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('All Media Directory'))!
+      await click(allMediaBtn)
+      const search = document.querySelector<HTMLInputElement>('.master-discovery-toolbar input[type="search"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, fixture.name)
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await settle()
 
-    await mount('/sources?tab=discovery')
-    const allMediaBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('All Media Directory'))!
-    await click(allMediaBtn)
+      const details = document.querySelector<HTMLButtonElement>('.master-discovery-results button[aria-label="Open details for Owned France Test Playlist"]')!
+      expect(details).not.toBeNull()
+      await click(details)
+      const dialog = document.querySelector('dialog[open]')!
+      expect(dialog.textContent).toContain(fixture.name)
+      expect(dialog.textContent).toContain('What this resource provides')
+      expect(dialog.textContent).toContain('Endpoints & Provenance')
 
-    // Find a France card Details button
-    const detailsBtns = [...document.querySelectorAll('.res-details-btn')]
-    expect(detailsBtns.length).toBeGreaterThan(0)
-    await click(detailsBtns[0]!)
-
-    // In modal, check that the details are shown
-    expect(text()).toContain('What this resource provides')
-    expect(text()).toContain('Endpoints & Provenance')
-
-    // If it has an Import to Live TV button, click it
-    const importBtn = [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent?.includes('Import to Live TV'))
-    if (importBtn) {
-      await click(importBtn)
-      expect(native.fetchPlaylist).toHaveBeenCalled()
-      expect(native.saveSources).toHaveBeenCalled()
-      const savedState = native.saveSources.mock.calls[0]![0] as SavedState
-      // Ensure existing source was preserved
-      expect(savedState.sources.some((s) => s.id === 'pl-existing-uk')).toBe(true)
+      const importButton = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.includes('Import to Live TV'))!
+      expect(importButton).toBeDefined()
+      await click(importButton)
+      expect(native.fetchPlaylist).toHaveBeenCalledWith(fixture.url)
+      const saved = native.saveSources.mock.calls.map(([snapshot]) => snapshot as SavedState)
+        .find((snapshot) => snapshot.sources.some((item) => item.url === fixture.url))
+      expect(saved).toBeDefined()
+      expect(saved?.sources.some((item) => item.id === 'pl-existing-uk')).toBe(true)
+    } finally {
+      native.fetchPlaylist.mockReset()
+      if (previous === null) localStorage.removeItem(storageKey)
+      else localStorage.setItem(storageKey, previous)
     }
   })
 

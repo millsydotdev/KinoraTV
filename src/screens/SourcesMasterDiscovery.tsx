@@ -205,115 +205,128 @@ export function SourcesMasterDiscovery({ categorySelection }: { categorySelectio
   const hasActiveFilters = selectedCategory !== 'all' || selectedRegion !== 'all' || selectedCountry !== 'all' || selectedLanguage !== 'all' || selectedFormat !== 'all' || statusFilter !== 'all' || query.trim() !== ''
 
   return (
-    <div className="master-discovery-section">
+    <section className="master-discovery-section" aria-label="Media source directory">
       <div className="master-discovery-toolbar">
         <div className="personal-search-wrap">
           <Icon name="search" size={16} className="personal-search-icon" />
           <input
             type="search"
-            placeholder="Search across all categories, countries, broadcasters, and tags..."
+            aria-label="Search the media directory"
+            placeholder="Search sources"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setShown(PAGE_SIZE) }}
             className="personal-search-input"
           />
         </div>
 
-        <div className="master-discovery-filters">
-          {/* Category */}
-          <select
-            value={selectedCategory}
-            onChange={(e) => { setSelectedCategory(e.target.value); setShown(PAGE_SIZE) }}
-            className="personal-select"
-            aria-label="Filter by category"
-          >
-            <option value="all">All 20 Categories ({allResources.length})</option>
-            {MEDIA_TAXONOMY.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.name} ({allResources.filter((r) => r.category === cat.id).length})
-              </option>
-            ))}
-          </select>
+        <div className="master-discovery-filters" role="group" aria-label="Directory filters">
+          <label className="master-discovery-filter">
+            <span>Category</span>
+            <select
+              value={selectedCategory}
+              onChange={(e) => { setSelectedCategory(e.target.value); setShown(PAGE_SIZE) }}
+              className="personal-select"
+              aria-label="Filter by category"
+            >
+              <option value="all">All categories</option>
+              {MEDIA_TAXONOMY.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name} ({allResources.filter((r) => r.category === cat.id).length})
+                </option>
+              ))}
+            </select>
+          </label>
 
-          {/* Region */}
-          <select
-            value={selectedRegion}
-            onChange={(e) => { setSelectedRegion(e.target.value); setShown(PAGE_SIZE) }}
-            className="personal-select"
-            aria-label="Filter by region"
-          >
-            <option value="all">All Regions</option>
-            {REGIONS.filter((r) => r !== 'all').map((r) => (
-              <option key={r} value={r}>
-                {r} ({allResources.filter((res) => res.region?.toLowerCase() === r.toLowerCase()).length})
-              </option>
-            ))}
-          </select>
+          <label className="master-discovery-filter">
+            <span>Region</span>
+            <select
+              value={selectedRegion}
+              onChange={(e) => { setSelectedRegion(e.target.value); setShown(PAGE_SIZE) }}
+              className="personal-select"
+              aria-label="Filter by region"
+            >
+              <option value="all">All Regions</option>
+              {REGIONS.filter((r) => r !== 'all').map((r) => (
+                <option key={r} value={r}>
+                  {r} ({allResources.filter((res) => res.region?.toLowerCase() === r.toLowerCase()).length})
+                </option>
+              ))}
+            </select>
+          </label>
 
-          {/* Country */}
-          <select
-            value={selectedCountry}
-            onChange={(e) => { setSelectedCountry(e.target.value); setShown(PAGE_SIZE) }}
-            className="personal-select"
-            aria-label="Filter by country"
-          >
-            <option value="all">All Countries ({availableCountries.length})</option>
-            {availableCountries.map((c) => (
-              <option key={c} value={c}>
-                {c} ({allResources.filter((res) => res.country === c).length})
-              </option>
-            ))}
-          </select>
+          <label className="master-discovery-filter">
+            <span>Country</span>
+            <select
+              value={selectedCountry}
+              onChange={(e) => { setSelectedCountry(e.target.value); setShown(PAGE_SIZE) }}
+              className="personal-select"
+              aria-label="Filter by country"
+            >
+              <option value="all">Any country</option>
+              {availableCountries.map((c) => (
+                <option key={c} value={c}>
+                  {c} ({allResources.filter((res) => res.country === c).length})
+                </option>
+              ))}
+            </select>
+          </label>
 
-          {/* Language */}
-          <select
-            value={selectedLanguage}
-            onChange={(e) => { setSelectedLanguage(e.target.value); setShown(PAGE_SIZE) }}
-            className="personal-select"
-            aria-label="Filter by language"
-          >
-            <option value="all">All Languages ({availableLanguages.length})</option>
-            {availableLanguages.map((l) => (
-              <option key={l} value={l}>
-                {l} ({allResources.filter((res) => res.language === l).length})
-              </option>
-            ))}
-          </select>
+          <label className="master-discovery-filter">
+            <span>Language</span>
+            <select
+              value={selectedLanguage}
+              onChange={(e) => { setSelectedLanguage(e.target.value); setShown(PAGE_SIZE) }}
+              className="personal-select"
+              aria-label="Filter by language"
+            >
+              <option value="all">Any language</option>
+              {availableLanguages.map((l) => (
+                <option key={l} value={l}>
+                  {l} ({allResources.filter((res) => res.language === l).length})
+                </option>
+              ))}
+            </select>
+          </label>
 
-          {/* Format / Type */}
-          <select
-            value={selectedFormat}
-            onChange={(e) => { setSelectedFormat(e.target.value); setShown(PAGE_SIZE) }}
-            className="personal-select"
-            aria-label="Filter by format"
-          >
-            {FORMATS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
+          <label className="master-discovery-filter">
+            <span>Format</span>
+            <select
+              value={selectedFormat}
+              onChange={(e) => { setSelectedFormat(e.target.value); setShown(PAGE_SIZE) }}
+              className="personal-select"
+              aria-label="Filter by format"
+            >
+              {FORMATS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
-          {/* Status */}
-          <select
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setShown(PAGE_SIZE) }}
-            className="personal-select"
-            aria-label="Filter by status"
-          >
-            <option value="all">All recorded statuses</option>
-            <option value="working">Listed as working</option>
-            <option value="verified">Listed as verified</option>
-            <option value="partially-working">Partially Working</option>
-          </select>
+          <label className="master-discovery-filter">
+            <span>Recorded status</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => { setStatusFilter(e.target.value); setShown(PAGE_SIZE) }}
+              className="personal-select"
+              aria-label="Filter by status"
+            >
+              <option value="all">Any status</option>
+              <option value="working">Listed as working</option>
+              <option value="verified">Listed as verified</option>
+              <option value="partially-working">Partially Working</option>
+            </select>
+          </label>
         </div>
       </div>
 
       <div className="master-discovery-count-bar">
         <span>
-          Showing <strong>{filtered.length}</strong> verified resources
-          {filtered.length > shown ? ` (displaying 1 to ${shown})` : ''}
+          {filtered.length > shown ? <><strong>1–{shown}</strong> of {filtered.length} sources</>
+            : <><strong>{filtered.length}</strong> {filtered.length === 1 ? 'source' : 'sources'}</>}
         </span>
-        {hasActiveFilters && (
+        {hasActiveFilters && filtered.length > 0 && (
           <button type="button" className="text-link" onClick={resetAllFilters}>
             Reset all filters
           </button>
@@ -338,11 +351,12 @@ export function SourcesMasterDiscovery({ categorySelection }: { categorySelectio
         </StateBlock>
       ) : (
         <>
-          <div className="media-resources-grid">
+          <div className="master-discovery-results">
             {filtered.slice(0, shown).map((res) => (
               <ResourceCard
                 key={res.id}
                 resource={res}
+                variant="compact"
                 inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
                 isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
                 onToggleLibrary={() =>
@@ -396,6 +410,6 @@ export function SourcesMasterDiscovery({ categorySelection }: { categorySelectio
           importingNative={importingId === detailResource.id}
         />
       )}
-    </div>
+    </section>
   )
 }
