@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -7,6 +7,7 @@ import { describeSavedVideo } from '../lib/downloadPlayback'
 import { useSavedVideo } from '../state/useSavedVideo'
 import { Icon, type IconName } from '../components/Icon'
 import { useToast } from '../components/Toast'
+import { NotificationContext } from '../components/Notifications'
 import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
 import { XtreamArt } from '../components/Tiles'
 import { startOfDay } from '../data/channels'
@@ -308,6 +309,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const navigate = useNavigate()
   const store = useStore()
   const toast = useToast()
+  const dismissNoticeByKey = useContext(NotificationContext)?.dismissByKey
   const now = useNow()
   const { prefs, library } = store
   const lessonRoute = ref.startsWith(EDUCATION_LESSON_REF)
@@ -666,6 +668,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     cancelRetry,
     dismissFallbackNotice,
   } = playbackCtx
+
+  // The full player already owns the identity and actual loading/playing feedback for this channel.
+  // Its Guide-entry success pill must not cover the player's interactive Hub; other notices stay.
+  useLayoutEffect(() => {
+    if (!channelItem || !item || !activeStream || activeStream.ref !== item.ref) return
+    dismissNoticeByKey?.('live-channel-switch')
+  }, [activeStream?.ref, channelItem?.id, dismissNoticeByKey, item?.ref])
 
   const durationSec = hasRealStream && !channelItem
     ? (contextDuration > 0 ? Math.floor(contextDuration) : metadataDurationSec)

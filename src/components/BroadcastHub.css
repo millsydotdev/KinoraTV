@@ -260,6 +260,7 @@
 }
 
 .bh-id-top,
+.bh-id-status,
 .bh-id-sub {
   display: flex;
   align-items: center;
@@ -1153,18 +1154,82 @@
     border-inline-start: 0;
     border-block-start: 1px solid var(--line-strong);
   }
+  .bh-header {
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "identity name name"
+      "identity status actions"
+      "detail detail detail"
+      "tabs tabs tabs";
+    column-gap: 10px;
+    row-gap: 6px;
+    align-items: center;
+  }
+  .bh-header :is(.bh-identity, .bh-id-text, .bh-id-top) { display: contents; }
+  .bh-header .bh-logo-badge { grid-area: identity; }
+  .bh-header .bh-ch-name {
+    grid-area: name;
+    min-inline-size: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.24;
+  }
+  .bh-header .bh-id-status { grid-area: status; }
+  .bh-header .bh-pill { white-space: normal; }
+  .bh-header .bh-id-sub {
+    grid-area: detail;
+    column-gap: 7px;
+    row-gap: 3px;
+    line-height: 1.3;
+  }
+  .bh-header .bh-undisturbed-note { flex-basis: 100%; }
   .bh-header-actions {
+    grid-area: actions;
+    justify-self: end;
     flex-wrap: nowrap;
     gap: 4px;
   }
-  .bh-id-top {
-    flex-wrap: wrap;
-  }
+  .bh-mode-tabs { grid-area: tabs; }
+
   .bh-list-row-main {
-    grid-template-columns: 28px 1fr;
+    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-areas: "mark identity" ". now" ". next";
+    align-items: start;
+    column-gap: 10px;
+    row-gap: 5px;
+    min-block-size: 44px;
   }
-  .bh-list-row-next {
-    display: none;
+  .bh-list-row-main > :first-child { grid-area: mark; }
+  .bh-list-row-id { grid-area: identity; }
+  .bh-list-row-now { grid-area: now; }
+  .bh-list-row-next { grid-area: next; }
+  .bh-list-row :is(.bh-list-row-now, .bh-list-row-next) {
+    display: grid;
+    grid-template-columns: minmax(2.6rem, max-content) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 6px;
+  }
+  .bh-list-row :is(.bh-list-row-id strong, .bh-list-row-now strong, .bh-list-row-next span:last-child) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+
+@media (max-width: 360px) {
+  .bh-header {
+    grid-template-areas:
+      "identity name name"
+      "status status actions"
+      "detail detail detail"
+      "tabs tabs tabs";
+  }
+  .bh-header .bh-id-status,
+  .bh-header .bh-pill { min-inline-size: 0; }
+  .bh-header .bh-pill { overflow-wrap: anywhere; }
+  .bh-tab { padding-inline: 2px; }
+  .bh-list-row-main {
+    grid-template-areas: "mark identity" "now now" "next next";
   }
 }
 

@@ -366,8 +366,10 @@ export function BroadcastHub({
               <div className="bh-id-text">
                 <div className="bh-id-top">
                   <strong className="bh-ch-name">{displayName}</strong>
-                  {renderStatusBadge()}
-                  {isRecording && !isPreviewingOther && <span className="badge-rec">REC</span>}
+                  <div className="bh-id-status">
+                    {renderStatusBadge()}
+                    {isRecording && !isPreviewingOther && <span className="badge-rec">REC</span>}
+                  </div>
                 </div>
                 <div className="bh-id-sub">
                   {previewChannel.group && <span>{previewChannel.group}</span>}
