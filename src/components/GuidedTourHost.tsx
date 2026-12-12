@@ -12,8 +12,10 @@ type TargetRect = { left: number; top: number; right: number; bottom: number; wi
 type Position = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
 
 const rectOf = (element: HTMLElement): TargetRect => {
-  const rect = element.getBoundingClientRect()
-  const radius = Math.min(rect.width / 2, rect.height / 2, Number.parseFloat(window.getComputedStyle(element).borderTopLeftRadius) || 0)
+  // Keep the whole Source type picker clear while keyboard focus follows its checked radio.
+  const spotlight = element.closest<HTMLElement>('[data-tour="source-type"] .type-picker') ?? element
+  const rect = spotlight.getBoundingClientRect()
+  const radius = Math.min(rect.width / 2, rect.height / 2, Number.parseFloat(window.getComputedStyle(spotlight).borderTopLeftRadius) || 0)
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height, radius }
 }
 // A target below a drawer's own scrollport can still be inside the viewport.
@@ -157,7 +159,7 @@ export function GuidedTourHost() {
       frame = requestAnimationFrame(findTarget)
     }
     const observer = new MutationObserver(scheduleFindTarget)
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'aria-modal', 'hidden', 'inert', 'open'] })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'aria-modal', 'aria-checked', 'hidden', 'inert', 'open'] })
     const measure = (reveal = false) => {
       setViewport({ width: window.innerWidth, height: window.innerHeight })
       if (targetRef.current) {
