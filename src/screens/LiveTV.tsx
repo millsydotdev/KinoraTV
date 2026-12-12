@@ -158,7 +158,7 @@ export function LiveTV() {
 
   function moveWithinTools(event: KeyboardEvent<HTMLDivElement>) {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return
-    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')]
     const current = items.findIndex(item => item === document.activeElement)
     if (!items.length || current < 0) return
     event.preventDefault()
@@ -1789,6 +1789,19 @@ export function LiveTV() {
                         <span>Find Show</span>
                       </button>
                     )}
+                    <Link
+                      role="menuitem"
+                      className="live-menu-item"
+                      to="/live/whats-on"
+                      state={{ returnTo: `/live?${params.toString()}` }}
+                      onClick={() => {
+                        liveToolsTriggerRef.current?.focus({ preventScroll: true })
+                        setOpenMenu(null)
+                      }}
+                    >
+                      <Icon name="calendar" size={15} />
+                      <span>What's On</span>
+                    </Link>
                     {isLiveMosaicEnabled && (
                       <button
                         type="button"
@@ -2543,7 +2556,7 @@ export function LiveTV() {
   )
 }
 
-function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, isSelection, onTune, onClear, onSelect }: {
+export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, isSelection, onTune, onClear, onSelect }: {
   programme: Programme; channel?: Channel; now: number; hasActiveStreamSession: boolean; isSelection: boolean
   onTune: (c: Channel) => void; onClear: () => void; onSelect: (p: Programme) => void
 }) {

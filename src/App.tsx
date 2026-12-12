@@ -10,6 +10,7 @@ import { StateBlock } from './components/ui'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Home } from './screens/Home'
 import { LiveTV } from './screens/LiveTV'
+import { WhatsOn } from './screens/WhatsOn'
 
 const Library = lazy(() => import('./screens/Library').then((m) => ({ default: m.Library })))
 const Recordings = lazy(() => import('./screens/Recordings').then((m) => ({ default: m.Recordings })))
@@ -964,6 +965,7 @@ function Shell() {
               <Route path="/genres/:genreId" element={<GenreBrowseScreen />} />
               <Route path="/genres/:genreId/:subgenreId" element={<GenreBrowseScreen />} />
               <Route path="/live" element={<LiveTV />} />
+              <Route path="/live/whats-on" element={<WhatsOn />} />
               <Route path="/guide" element={<Navigate to="/live" replace />} />
               <Route path="/recordings" element={<Recordings />} />
               <Route path="/movies" element={<Movies />} />

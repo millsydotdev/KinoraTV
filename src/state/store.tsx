@@ -19,6 +19,7 @@ import {
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { scheduledSourceBindings } from './scheduledSources'
 import { createGuideRequestTracker } from './guideRequests'
+import { createGuideScope, readGuideScopeReceipts, type GuideWindowReadiness } from './guideScope'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideImportOutcome, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
@@ -363,7 +364,14 @@ type SourceRemoval = SourceRemovalTarget & { started: boolean; resolve: (result:
 
 const toggleIn = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [item, ...list])
 
-type Epg = { key: string; matches: Map<string, GuideMatch>; days: Map<number, Map<string, Programme[]>>; failed: Map<number, Set<string>> }
+type Epg = {
+  key: string
+  matches: Map<string, GuideMatch>
+  days: Map<number, Map<string, Programme[]>>
+  failed: Map<number, Set<string>>
+  observed: Map<number, Set<string>>
+  incomplete: Map<number, Set<string>>
+}
 
 function fingerprintJson(json: string): string {
   let h1 = 0x811c9dc5
@@ -385,6 +393,7 @@ function sameGuideMatch(previous: GuideMatch | undefined, next: GuideMatch): boo
 }
 const NO_DAYS = new Map<number, Map<string, Programme[]>>()
 const NO_FAILURES = new Map<number, Set<string>>()
+const NO_GUIDE_OBSERVATIONS = new Map<number, Set<string>>()
 
 /** The real library: loaded and persisted per profile. The default profile uses kinora.library.v2 for backwards compatibility. */
 export function loadProfileLibrary(profileId = 'default'): Library {
@@ -714,6 +723,7 @@ function useStoreValue(
       if (isCurrent()) guideImportOwners.current.set(id, { op: owner.op, running: false })
     }
   }, [])
+  const [restoringGuideIds, setRestoringGuideIds] = useState<ReadonlySet<string>>(() => new Set())
   const [mappings, setMappings] = useState<Mapping[]>(initialMappings)
   const [xtreamSources, setXtreamSources] = useState<XtreamSource[]>(initialXtreamSources)
   const [xtreamCatalogue, setXtreamCatalogue] = useState<XtreamCatalogueState>(() => ({
@@ -783,6 +793,7 @@ function useStoreValue(
         setGuides((current) => (current.length > 0 ? current : restoredGuides))
         setMappings((current) => (current.length > 0 ? current : loaded.mappings))
         setXtreamSources((current) => current.length > 0 ? current : restoredXtream)
+        if (loaded.guides.length > 0) setRestoringGuideIds(new Set(loaded.guides.map((g) => g.id)))
         setRestored(true)
         // Guides: restore cached programmes immediately; only re-download stale/uncached address guides in bounded parallel.
         const GUIDE_FRESH_CACHE_MS = 2 * 60 * 60 * 1000
@@ -793,6 +804,7 @@ function useStoreValue(
             ),
           )
           if (!live) return
+          if (loaded.guides.length > 0) setRestoringGuideIds(new Set())
           if ([...loadedSummaries.values()].some(Boolean)) {
             setGuides((l) => l.map((x) => {
               const summary = loadedSummaries.get(x.id)
@@ -1021,9 +1033,10 @@ function useStoreValue(
   const currentKey = useRef(epgKey)
   currentKey.current = epgKey
   const [requested] = useState(createGuideRequestTracker)
-  const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS, failed: NO_FAILURES })
+  const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS, failed: NO_FAILURES, observed: NO_GUIDE_OBSERVATIONS, incomplete: NO_FAILURES })
+  const guideScope = useMemo(() => createGuideScope(guides, mappings), [guides, mappings])
   const unloadedMatches = useMemo(() => resolveMatches(allChannels, guides, mappings, []), [allChannels, guides, mappings])
-  const requestGuideDay = useCallback((day: number, channelIds?: string[], retry = false) => {
+  const requestGuideWindow = useCallback((day: number, channelIds?: string[], retry = false) => {
     if (currentKey.current !== epgKey) return
     const requestedIds = requested.forDay(epgKey, day)
     let scopedChannels: Channel[]
@@ -1044,21 +1057,25 @@ function useStoreValue(
     const pendingIds = ids.filter((id) => !requestedIds.has(id) && (retry || !failedIds?.has(id)))
     if (pendingIds.length === 0) return
     const pending = new Set(pendingIds)
-    const channelsToLoad = scopedChannels.filter((c) => pending.has(c.id))
-    const scopedQueries = guideQueries(channelsToLoad, guides, mappings)
+    const channelsToLoad = scopedChannels.filter((c) => pending.has(c.id) && guideScope(c).owners.length > 0)
+    const scopedQueries = guideQueries(channelsToLoad, guides, mappings).filter((q) => q.ids.length > 0)
     if (scopedQueries.length === 0) return
-    pendingIds.forEach((id) => requestedIds.add(id))
-    const release = () => pendingIds.forEach((id) => requestedIds.delete(id))
-    guideProgrammes(scopedQueries, day, addDays(day, 1)).then((answers) => {
+    const requestedChannelIds = channelsToLoad.map((c) => c.id)
+    requestedChannelIds.forEach((id) => requestedIds.add(id))
+    const release = () => requestedChannelIds.forEach((id) => requestedIds.delete(id))
+    return guideProgrammes(scopedQueries, day, addDays(day, 1)).then((answers) => {
       if (!answers || currentKey.current !== epgKey || !requested.isCurrent(epgKey, day, requestedIds)) {
         release()
         return
       }
-      if (answers.length === 0 || answers.some((a) => !a.loaded)) release()
-      // Only resolve the channels requested in this batch instead of scanning all 10k+ channels.
+      const { checked, incomplete } = readGuideScopeReceipts(channelsToLoad, guideScope, answers)
       const resolved = resolveMatches(channelsToLoad, guides, mappings, answers)
+      // Publish any safely parsed available listings, but distinguish incomplete coverage from a
+      // confirmed empty window. Older complete listings remain visible throughout a failed refresh.
       const dayProgrammes = programmesFor(resolved, answers)
+      incomplete.forEach((id) => requestedIds.delete(id))
       setEpg((e) => {
+        if (currentKey.current !== epgKey || !requested.isCurrent(epgKey, day, requestedIds)) return e
         const previousMatches = e.key === epgKey ? e.matches : unloadedMatches
         let matches = previousMatches
         for (const id of pendingIds) {
@@ -1081,28 +1098,55 @@ function useStoreValue(
           }
         }
         days.set(day, programmes)
-        const failed = new Map(e.key === epgKey ? e.failed : NO_FAILURES)
-        const failedDay = new Set(failed.get(day))
-        pendingIds.forEach((id) => failedDay.delete(id))
-        if (failedDay.size) failed.set(day, failedDay)
-        else failed.delete(day)
-        return { key: epgKey, matches, days, failed }
+        let failed = e.key === epgKey ? e.failed : NO_FAILURES
+        const previousFailures = failed.get(day)
+        if (checked.some((id) => previousFailures?.has(id))) {
+          failed = new Map(failed)
+          const failedDay = new Set(previousFailures)
+          checked.forEach((id) => failedDay.delete(id))
+          if (failedDay.size) failed.set(day, failedDay)
+          else failed.delete(day)
+        }
+        const observed = new Map(e.key === epgKey ? e.observed : NO_GUIDE_OBSERVATIONS)
+        const ids = new Set(observed.get(day))
+        checked.forEach((id) => ids.add(id))
+        incomplete.forEach((id) => ids.delete(id))
+        observed.set(day, ids)
+        const incompleteByDay = new Map(e.key === epgKey ? e.incomplete : NO_FAILURES)
+        const gaps = new Set(incompleteByDay.get(day))
+        checked.forEach((id) => gaps.delete(id))
+        incomplete.forEach((id) => gaps.add(id))
+        if (gaps.size) incompleteByDay.set(day, gaps)
+        else incompleteByDay.delete(day)
+        return { key: epgKey, matches, days, failed, observed, incomplete: incompleteByDay }
       })
     }, () => {
       const current = currentKey.current === epgKey && requested.isCurrent(epgKey, day, requestedIds)
       release()
       if (!current) return
       setEpg((e) => {
+        if (currentKey.current !== epgKey || !requested.isCurrent(epgKey, day, requestedIds)) return e
         const failed = new Map(e.key === epgKey ? e.failed : NO_FAILURES)
         const previous = failed.get(day)
-        if (pendingIds.every((id) => previous?.has(id))) return e
+        if (requestedChannelIds.every((id) => previous?.has(id))) return e
         const ids = new Set(previous)
-        pendingIds.forEach((id) => ids.add(id))
+        requestedChannelIds.forEach((id) => ids.add(id))
         failed.set(day, ids)
-        return { ...e, key: epgKey, matches: e.key === epgKey ? e.matches : unloadedMatches, failed }
+        const observed = new Map(e.key === epgKey ? e.observed : NO_GUIDE_OBSERVATIONS)
+        const before = new Set(observed.get(day))
+        requestedChannelIds.forEach((id) => before.delete(id))
+        observed.set(day, before)
+        return {
+          key: epgKey, matches: e.key === epgKey ? e.matches : unloadedMatches,
+          days: e.key === epgKey ? e.days : NO_DAYS, failed, observed, incomplete: e.key === epgKey ? e.incomplete : NO_FAILURES,
+        }
       })
     })
-  }, [epgKey, allChannels, allChannelsById, guides, mappings, requested, unloadedMatches, epg.key, epg.failed])
+  }, [epgKey, allChannels, allChannelsById, guides, mappings, guideScope, requested, unloadedMatches, epg.key, epg.failed])
+  // Existing callers dispatch and continue; agenda Retry can wait for acknowledgement.
+  const requestGuideDay = useCallback((day: number, channelIds?: string[], retry = false) => {
+    void requestGuideWindow(day, channelIds, retry)
+  }, [requestGuideWindow])
   useEffect(() => {
     const ids = allChannels.slice(0, 100).map((c) => c.id)
     requestGuideDay(today, ids)
@@ -1464,6 +1508,8 @@ function useStoreValue(
       const programmes = days.get(day)
       if (!programmes) return []
       for (const id of c.memberIds ?? [c.id]) {
+        // A stale window is useful during a refresh, not after the guide binding was removed.
+        if (!current && unloadedMatches.get(id)?.state !== 'no-data') continue
         const found = programmes.get(id)
         if (found?.length) return found.map((p) => ({ ...p, channelId: c.id, id: `${c.id}@${p.start}` }))
       }
@@ -1502,9 +1548,29 @@ function useStoreValue(
         const failed = current && epg.failed.get(day)
         return !!failed && (c.memberIds ?? [c.id]).some((id) => failed.has(id) && ['matched', 'no-data'].includes(matches.get(id)?.state ?? ''))
       },
+      guideWindowReadiness: (day: number, c: Channel): GuideWindowReadiness => {
+        if (c.sourceId === null) return 'ready'
+        if (c.sourceId === 'kinora-server') return listed(c, day).length > 0 ? 'ready' : 'unavailable'
+        if (!inNativeShell()) return 'unavailable'
+        const members = c.memberIds ?? [c.id]
+        const checked = current ? epg.observed.get(day) : undefined
+        const failed = current ? epg.failed.get(day) : undefined
+        const incomplete = current ? epg.incomplete.get(day) : undefined
+        if (members.some((id) => failed?.has(id) || incomplete?.has(id))) return 'failed'
+        let covered = false
+        for (const id of members) {
+          const member = allChannelsById.get(id)
+          if (!member) continue
+          const scope = guideScope(member)
+          if (!checked?.has(id) && (scope.importing || scope.pendingCacheIds.some((guide) => restoringGuideIds.has(guide)) || scope.owners.length > 0)) return 'loading'
+          if (checked?.has(id) && days.get(day)?.has(id)) covered = true
+        }
+        return covered ? 'ready' : 'unavailable'
+      },
       requestGuideDay,
+      requestGuideWindow,
     }
-  }, [clientEpgByChannel, clientSync.status, days, epg.failed, isKidsMode, matches, queries, requestGuideDay])
+  }, [allChannelsById, clientEpgByChannel, clientSync.status, current, days, epg.failed, epg.incomplete, epg.observed, guideScope, isKidsMode, matches, queries, requestGuideDay, requestGuideWindow, restoringGuideIds, unloadedMatches])
   const playlistActions = useMemo(() => {
     const run = (id: string, load: () => Promise<PlaylistReport | null>) => runImport(setPlaylists, id, ++lastOp.current, load)
     return {
