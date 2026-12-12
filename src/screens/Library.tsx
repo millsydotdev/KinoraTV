@@ -1194,12 +1194,15 @@ function History() {
   const [confirm, setConfirm] = useState(false)
   const findMovie = (sId: string, id: string) => store.xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => store.xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
+  const findEpisode = (sourceId: string, seriesId: string, episodeId: string) =>
+    store.xtreamSources.some((source) => source.id === sourceId && source.enabled !== false)
+      ? store.findXtreamEpisode(sourceId, seriesId, episodeId) : undefined
   const visibleToProfile = (ref: string) => !isKidsMode || isRefKidSafe(ref, isKidsMode, store.findChannel, findCatalogTitle)
   const rawHistory = isKidsMode ? store.library.history.filter((entry) => visibleToProfile(entry.ref)) : store.library.history
   // A title can be temporarily unavailable, and resume positions are saved even when history is paused.
   const hasResumePoints = Object.keys(store.library.progress).some((ref) => visibleToProfile(ref))
   const canClear = rawHistory.length > 0 || hasResumePoints
-  const entries = rawHistory.map((h) => ({ h, r: resolve(h.ref, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries) })).filter((x): x is { h: typeof x.h; r: Resolved } => !!x.r)
+  const entries = rawHistory.map((h) => ({ h, r: resolve(h.ref, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries, findEpisode) })).filter((x): x is { h: typeof x.h; r: Resolved } => !!x.r)
   const byDay = new Map<string, typeof entries>()
   for (const e of entries) {
     const k = dayLabel(e.h.at, now)
