@@ -393,6 +393,7 @@ export function Setup() {
 
             <div className="setup-actions">
               <button type="button" className="btn btn-secondary" onClick={finishWithTour}>Take a guided tour<Icon name="right" size={18} /></button>
+              {store.playlists.length > 0 && <button type="button" className="btn btn-secondary" onClick={() => leave('/')}>Go to Home</button>}
               <button type="button" className="btn btn-primary" onClick={() => leave(store.playlists.length > 0 ? '/live' : '/')} data-tour="setup-current-action">{store.playlists.length > 0 ? 'Open Live TV' : 'Go to Home'}</button>
             </div>
           </section>

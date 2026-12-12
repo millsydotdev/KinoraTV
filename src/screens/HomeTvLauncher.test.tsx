@@ -33,6 +33,18 @@ describe('Home TV Launcher & Screen Hierarchy (Phase 3)', () => {
     expect(html).toContain('Sources')
   })
 
+  it('puts chosen setup routes first without duplicating a television destination', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <HomeQuickJump interests={['tv', 'books']} />
+      </MemoryRouter>,
+    )
+    expect(html).toContain('From your setup')
+    expect(html.match(/href="\/live"/g)).toHaveLength(1)
+    expect(html).toContain('href="/sources"')
+    expect(html.indexOf('href="/books"')).toBeLessThan(html.indexOf('href="/recordings"'))
+  })
+
   it('renders Hero Spotlight with cinematic actions and metadata', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
@@ -56,8 +68,8 @@ describe('Home TV Launcher & Screen Hierarchy (Phase 3)', () => {
     expect(html).toContain('home-btn-info')
     expect(html).toContain('home-btn-bookmark')
 
-    // Quick jump ribbon rendered under hero
-    expect(html).toContain('home-quick-jump')
+    // Desktop without completed setup interests does not gain a ribbon.
+    expect(html).not.toContain('home-quick-jump')
   })
 
   it('enforces television launcher rail hierarchy in TV Mode (Continue Watching -> Live TV -> Trending)', () => {

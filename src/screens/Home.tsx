@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
 import type { Channel } from '../data/types'
-import { Icon } from '../components/Icon'
+import { Icon, type IconName } from '../components/Icon'
+import type { OnboardingInterest } from '../lib/onboarding'
 import { Card } from '../components/design-system/Card'
 import { PageHeader } from '../components/PageHeader'
 import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
@@ -531,6 +532,7 @@ function HomeSideHub({
 
 interface HomeQuickJumpProps {
   className?: string
+  interests?: readonly OnboardingInterest[]
 }
 
 const QUICK_JUMP_DESTINATIONS = [
@@ -542,15 +544,31 @@ const QUICK_JUMP_DESTINATIONS = [
   { to: '/sources', label: 'Sources', icon: 'sources' as const },
 ]
 
-export function HomeQuickJump({ className = '' }: HomeQuickJumpProps) {
+const SETUP_QUICK_JUMP = [
+  { interest: 'tv', to: '/live', label: 'Live TV', icon: 'live' },
+  { interest: 'films', to: '/movies', label: 'Movies', icon: 'film' },
+  { interest: 'films', to: '/series', label: 'Series', icon: 'series' },
+  { interest: 'music', to: '/music', label: 'Music', icon: 'music' },
+  { interest: 'radio', to: '/radio', label: 'Radio', icon: 'radio' },
+  { interest: 'podcasts', to: '/podcasts', label: 'Podcasts', icon: 'podcast' },
+  { interest: 'books', to: '/books', label: 'Books', icon: 'book' },
+  { interest: 'audiobooks', to: '/audiobooks', label: 'Audiobooks', icon: 'book' },
+] as const satisfies ReadonlyArray<{ interest: OnboardingInterest; to: string; label: string; icon: IconName }>
+
+export function HomeQuickJump({ className = '', interests = [] }: HomeQuickJumpProps) {
+  const personal = SETUP_QUICK_JUMP.filter(({ interest }) => interests.includes(interest))
+  const featuredPaths = new Set<string>(personal.map(({ to }) => to))
+  const destinations = [...personal, ...QUICK_JUMP_DESTINATIONS.filter(({ to }) => !featuredPaths.has(to))]
+  const personalised = personal.length > 0
   return (
-    <nav className={`home-quick-jump ${className}`.trim()} aria-label="Quick Jump Navigation" data-tour="home-quick-jump" tabIndex={-1}>
+    <nav className={`home-quick-jump ${personalised ? 'is-personalised' : ''} ${className}`.trim()} aria-label="Quick Jump Navigation" data-tour="home-quick-jump" tabIndex={-1}>
+      {personalised && <span className="home-quick-jump-context">From your setup</span>}
       <div className="home-quick-jump-track">
-        {QUICK_JUMP_DESTINATIONS.map((dest) => (
+        {destinations.map((dest) => (
           <Link
             key={dest.to}
             to={dest.to}
-            className="home-quick-jump-pill"
+            className={`home-quick-jump-pill${personalised && !featuredPaths.has(dest.to) ? ' home-quick-jump-fallback' : ''}`}
             aria-label={dest.label}
           >
             <span className="home-quick-jump-icon">
@@ -722,6 +740,7 @@ export function Home() {
 
   const cardDensity = userPreferences?.preferences.cardDensity ?? 'comfortable'
   const isTvMode = store.prefs.viewMode === 'tv' || userPreferences?.preferences.viewMode === 'tv'
+  const homeInterests = store.setupStatus === 'completed' && !demoTitles && !isKidsMode ? store.setupInterests : undefined
 
   // Central home feed data preparation with global deduplication
   const feed: HomeFeedData = useMemo(() => {
@@ -1280,8 +1299,9 @@ export function Home() {
           {(store.setupInterruptedOperations.length > 0 || (!store.setupDone && (store.setupStatus === 'paused' || store.setupStatus === 'in_progress'))) && (
             <SetupChecklist variant="home" onSelect={() => navigate('/setup')} />
           )}
-          <HomeQuickJump />
+          {isTvMode && <HomeQuickJump interests={homeInterests} />}
           <div className={`page stack home-body home-density-${cardDensity}`}>
+            {!isTvMode && Boolean(homeInterests?.length) && <HomeQuickJump interests={homeInterests} />}
             {!demoTitles && (
               <div className="home-rails-header">
                 <span className="home-rails-kicker">Curated For You</span>

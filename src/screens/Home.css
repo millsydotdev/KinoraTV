@@ -1804,6 +1804,34 @@ without remapping the action role tokens. */
   box-sizing: border-box;
 }
 
+[data-mode]:not([data-mode="tv"]) .home-quick-jump.is-personalised {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.9rem;
+}
+.home-quick-jump-context { display: none; }
+[data-mode]:not([data-mode="tv"]) .home-quick-jump.is-personalised .home-quick-jump-context {
+  display: block;
+  color: var(--text-2);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+[data-mode]:not([data-mode="tv"]) .home-quick-jump.is-personalised .home-quick-jump-fallback { display: none; }
+[data-mode]:not([data-mode="tv"]) .home-quick-jump.is-personalised .home-quick-jump-track {
+  flex: 1 1 180px;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 6px;
+}
+[data-mode]:not([data-mode="tv"]) .home-quick-jump.is-personalised .home-quick-jump-pill {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--r-m);
+  flex: 0 0 auto;
+}
+
 [data-mode="tv"] .home-quick-jump {
   display: flex;
   margin-top: -8px;

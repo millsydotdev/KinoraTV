@@ -535,6 +535,9 @@ describe('a new user', () => {
     expect(text()).toContain('Test a channel in Live TV to confirm playback.')
     expect(text()).not.toContain('subscription is saved for this profile')
     expect(text()).not.toContain('The Books setup step was completed.')
+    expect(text()).toContain('Open Live TV')
+    await click('Go to Home')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
   })
 
   it('shows a scoped no-media summary for an empty Setup review', async () => {
