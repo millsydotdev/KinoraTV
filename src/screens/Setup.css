@@ -231,7 +231,16 @@
 .setup--studio { background: rgb(var(--setup-studio-bg-rgb)); }
 .setup--studio .setup-head { display: none; }
 .setup--studio .setup-body { min-height: 100dvh; align-items: stretch; padding: 0; }
-.setup-studio { display: grid; width: 100%; min-height: 100dvh; grid-template-columns: minmax(220px, 16.35vw) minmax(0, 1fr) minmax(360px, 27vw); }
+.setup-studio {
+  --studio-safe-top: env(safe-area-inset-top, 0px);
+  --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+  display: grid;
+  width: 100%;
+  min-height: 100dvh;
+  padding: var(--studio-safe-top) env(safe-area-inset-right, 0px) var(--studio-safe-bottom) env(safe-area-inset-left, 0px);
+  grid-template-columns: minmax(220px, 16.35vw) minmax(0, 1fr) minmax(360px, 27vw);
+}
 .setup-studio-nav { display: flex; min-height: 100dvh; flex-direction: column; padding: 23px 9px 35px 13px; background: rgb(var(--setup-studio-nav-rgb)); border-right: 1px solid var(--line); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
 .setup-studio-nav .logo { margin: 3px 13px 45px 16px; transform: scaleX(1.14); transform-origin: left center; }
 .setup-studio-nav-title { margin: 0 12px 15px; color: var(--text-3); font-size: .7rem; font-weight: 700; letter-spacing: .09em; }
@@ -316,10 +325,17 @@
 .setup-preview-sample small { color: var(--text-2); font-size: .78rem; }
 .setup-preview-sample > svg { width: 28px; height: 28px; padding: 5px; color: var(--text); border: 1px solid var(--line-strong); border-radius: 50%; }
 .setup-preview-footnote { margin-top: 12px; font-size: .84rem; }
+@media (pointer: coarse) {
+  .setup-studio-interests .setup-interest,
+  .setup-studio-settings { min-block-size: 44px; }
+}
 @media (min-width: 601px) {
   .setup--studio .setup-body { height: 100dvh; min-height: 0; overflow: hidden; }
   .setup-studio { height: 100dvh; min-height: 0; }
-  .setup-studio-nav, .setup-studio-workspace, .setup-studio-preview { height: 100dvh; min-height: 0; }
+  .setup-studio-nav, .setup-studio-workspace, .setup-studio-preview {
+    height: calc(100dvh - var(--studio-safe-top) - var(--studio-safe-bottom));
+    min-height: 0;
+  }
   .setup-studio-workspace { padding-block: 0; }
   .setup-studio-workspace-scroll { flex: 1 1 auto; min-height: 0; padding-block: 42px 16px; scroll-padding-block: 12px; }
   .setup-studio-workspace-scroll > * { flex-shrink: 0; }
