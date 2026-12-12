@@ -1655,6 +1655,31 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
   }, 20_000)
 
+  it('keeps the requested performance tier separate from coordinated appearance presets', async () => {
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    const tier = [...document.querySelectorAll<HTMLSelectElement>('select')].find((control) => control.closest('label')?.textContent?.startsWith('Performance tier'))!
+    const classic = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')!
+    const spatial = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-spatial')!
+    const apply = () => [...document.querySelectorAll<HTMLButtonElement>('.appearance-draft-bar button')].find((button) => button.textContent?.trim() === 'Apply changes')!.click()
+    await act(async () => {
+      tier.value = 'lightweight'
+      tier.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => apply())
+    const saved = localStorage.getItem('kinora.prefs.v2')
+    expect(JSON.parse(saved!).material.values.tier).toBe('lightweight')
+    await act(async () => classic.click())
+    expect(tier.value).toBe('lightweight')
+    expect(document.documentElement.dataset.materialTier).toBe('solid')
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(saved)
+    expect(classic.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => apply())
+    await act(async () => spatial.click())
+    expect(tier.value).toBe('lightweight')
+    expect(document.documentElement.dataset.materialTier).toBe('lightweight')
+    expect(spatial.getAttribute('aria-pressed')).toBe('true')
+  }, 20_000)
+
   it('edits a saved look in place without applying and restores the previous preview on cancel', async () => {
     await renderSettingsLocalMediaFlow('/settings/appearance')
     const all = () => JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks

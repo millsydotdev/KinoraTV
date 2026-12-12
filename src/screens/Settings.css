@@ -835,6 +835,21 @@
   .settings-material-range input[type='range'] { grid-column: 1; width: 100%; min-width: 0; }
   .settings-material-range output { grid-column: 2; }
   .settings-material-range .btn { grid-column: 3; }
+  .appearance-customize-content { grid-template-columns: minmax(0, 1fr); }
+  .settings-material-tier-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .settings-material-tier-row .settings-toggle-info { display: grid; gap: 4px; min-width: 0; }
+  .settings-material-tier-row select.ds-select {
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-s);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .settings-material-tier-row select.ds-select:focus-visible {
+    outline: 2px solid var(--focus, var(--accent));
+    outline-offset: -2px;
+  }
   #set-material-glass .settings-material-surfaces { min-width: 0; grid-template-columns: minmax(0, 1fr); }
   #set-material-glass .settings-material-surfaces .settings-toggle-row { flex-wrap: wrap; min-width: 0; }
   #set-material-glass .settings-material-surfaces .settings-toggle-info { flex: 1 1 100%; min-width: 0; }

@@ -930,6 +930,11 @@ function AppearanceSection({
     }
     reader.readAsText(file)
   }
+  const withRequestedTier = (material: MaterialConfig, tier: MaterialConfig['values']['tier']): MaterialConfig => ({
+    ...material, values: { ...material.values, tier },
+  })
+  const productMaterial = (profile: 'spatial' | 'classic', tier: MaterialConfig['values']['tier']) =>
+    withRequestedTier(profile === 'spatial' ? defaultSpatialMaterial : classicMaterial, tier)
   const applyAppearance = (profile: 'spatial' | 'classic') => {
     const preset = THEME_PRESETS.find((item) => item.profile === profile)!
     setDraft((current) => ({
@@ -941,7 +946,7 @@ function AppearanceSection({
       appearance: profile === 'spatial' ? defaultPrefs.appearance : {
       accentDistribution: 'balanced', accentIntensity: 0.55, secondaryAccentMode: 'inherited', secondaryAccent: null, environmentTint: null, roleOverrides: {},
       },
-      material: profile === 'spatial' ? defaultSpatialMaterial : classicMaterial,
+      material: productMaterial(profile, current.material.values.tier),
       geometry: defaultGeometry,
       typography: defaultTypography,
       motion: defaultMotion,
@@ -953,7 +958,7 @@ function AppearanceSection({
       ? JSON.stringify(prefs.appearance) === JSON.stringify(defaultPrefs.appearance)
       : prefs.appearance.accentDistribution === 'balanced' && prefs.appearance.accentIntensity === 0.55 && prefs.appearance.secondaryAccentMode === 'inherited' && prefs.appearance.environmentTint === null && Object.keys(prefs.appearance.roleOverrides).length === 0
     return prefs.theme === preset.theme && prefs.themeMode === preset.theme && prefs.accent === preset.accent && prefs.customAccent.toLowerCase() === preset.accentHex.toLowerCase() && appearanceMatches &&
-      JSON.stringify(prefs.material) === JSON.stringify(profile === 'spatial' ? defaultSpatialMaterial : classicMaterial) && JSON.stringify(prefs.geometry) === JSON.stringify(defaultGeometry) && JSON.stringify(prefs.typography) === JSON.stringify(defaultTypography) && JSON.stringify(prefs.motion) === JSON.stringify(defaultMotion)
+      JSON.stringify(prefs.material) === JSON.stringify(productMaterial(profile, prefs.material.values.tier)) && JSON.stringify(prefs.geometry) === JSON.stringify(defaultGeometry) && JSON.stringify(prefs.typography) === JSON.stringify(defaultTypography) && JSON.stringify(prefs.motion) === JSON.stringify(defaultMotion)
   }
 
   return (
@@ -1002,7 +1007,7 @@ function AppearanceSection({
               customAccent: spatial && prefs.material.preset !== 'matte' ? prefs.customAccent : item.accentHex,
               appearance: spatial ? (prefs.material.preset !== 'matte' ? prefs.appearance : defaultPrefs.appearance) : { secondaryAccentMode: 'inherited' },
             })
-            const material = resolveMaterial(spatial ? (prefs.material.preset !== 'matte' ? prefs.material : defaultSpatialMaterial) : classicMaterial, readMaterialEnvironment(prefs.reduceTransparency))
+            const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), readMaterialEnvironment(prefs.reduceTransparency))
             return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} data-tour="appearance-product-preset" aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
               <span className="appearance-preview" data-material-style={spatial ? 'optical' : 'solid'} aria-hidden="true" style={{ ...preview.tokens, ...material.tokens } as CSSProperties}>
                 <span className="appearance-preview-nav material-surface" data-material-surface="sidebar">
@@ -1380,7 +1385,7 @@ function AppearanceSection({
             <MaterialRange label="Elevation" property="elevation" min={0} max={100} step={1} value={prefs.material.values.elevation * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'elevation', value / 100)} />
             <MaterialRange label="Material depth" property="depth" min={0} max={100} step={1} value={prefs.material.values.depth * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'depth', value / 100)} />
             <MaterialRange label="Ambient illumination" property="ambient" min={0} max={100} step={1} value={prefs.material.values.ambient * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'ambient', value / 100)} />
-            <label className="settings-toggle-row"><span className="settings-toggle-info"><span className="settings-toggle-title">Performance tier</span><span className="settings-toggle-desc">Full and balanced can blur. Lightweight and solid avoid backdrop sampling.</span></span><select className="ds-select" value={prefs.material.values.tier} onChange={(event) => setPref('material', { ...prefs.material, values: { ...prefs.material.values, tier: event.target.value as MaterialConfig['values']['tier'] } })}><option value="full">Full optical</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid fallback</option></select></label>
+            <label className="settings-toggle-row settings-material-tier-row"><span className="settings-toggle-info"><span className="settings-toggle-title" id="material-tier-label">Performance tier</span><span className="settings-toggle-desc" id="material-tier-hint">Full and balanced can blur. Lightweight and solid avoid backdrop sampling.</span></span><select className="ds-select" aria-labelledby="material-tier-label" aria-describedby="material-tier-hint" value={prefs.material.values.tier} onChange={(event) => setPref('material', { ...prefs.material, values: { ...prefs.material.values, tier: event.target.value as MaterialConfig['values']['tier'] } })}><option value="full">Full optical</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid fallback</option></select></label>
           </details>
         </div>
         <div className="settings-material-surfaces">
