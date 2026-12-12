@@ -163,12 +163,14 @@ describe('Media Category Screens', () => {
     expect(link?.getAttribute('href')).toBe('/setup')
   })
 
-  it('renders Podcasts screen with play buttons for audio items', async () => {
+  it('keeps an empty Podcasts screen content-first and links to the exact source category', async () => {
     await mount(<PodcastsScreen />)
     const text = document.body.textContent ?? ''
     expect(text).toContain('Podcasts')
     expect(text).toContain('Browser preview cannot connect to feed addresses')
-    expect(document.querySelectorAll('.res-card').length).toBeGreaterThanOrEqual(1)
+    expect(document.querySelector('.res-card')).toBeNull()
+    expect(text).not.toContain('Podcast Index')
+    expect(document.querySelector('a[href="/sources?tab=discovery&media=podcasts&from=podcasts"]')?.textContent).toBe('Find podcast sources')
   })
 
   it('uses the feed author as the provider when playing an inbox episode', async () => {
@@ -185,9 +187,9 @@ describe('Media Category Screens', () => {
     }
 
     await mount(<PodcastPlaybackHarness />)
-    await act(async () => {
-      document.querySelector<HTMLButtonElement>('button[aria-label="Play Latest Episode"]')?.click()
-    })
+    const play = document.querySelector<HTMLButtonElement>('button[aria-label="Play Latest Episode"]')
+    expect(play).not.toBeNull()
+    await act(async () => { play!.click() })
     expect(document.querySelector('[data-testid="audio-provider"]')?.textContent).toBe('Example Publisher')
   })
 

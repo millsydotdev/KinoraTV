@@ -39,11 +39,13 @@ const FORMATS = [
   { value: 'archive', label: 'Digital Archives' },
 ]
 
-export function SourcesMasterDiscovery() {
+export function SourcesMasterDiscovery({ categorySelection }: { categorySelection?: { value: string; onChange: (category: string) => void } } = {}) {
   const store = useStore()
   const toast = useToast()
 
-  const [selectedCategory, setSelectedCategory] = useState<string>('all')
+  const [localCategory, setLocalCategory] = useState<string>('all')
+  const selectedCategory = categorySelection?.value ?? localCategory
+  const setSelectedCategory = categorySelection?.onChange ?? setLocalCategory
   const [selectedRegion, setSelectedRegion] = useState<string>('all')
   const [selectedCountry, setSelectedCountry] = useState<string>('all')
   const [selectedLanguage, setSelectedLanguage] = useState<string>('all')

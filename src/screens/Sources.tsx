@@ -1089,29 +1089,48 @@ function SourceDetail({ source: s, onRefresh, onRemove }: { source: Source; onRe
 
 /** User-supplied Source Index Discovery: zero hardcoded third-party playlists. */
 function Discovery() {
-  const [discoveryMode, setDiscoveryMode] = useState<'indexes' | 'all-media'>('indexes')
+  const [params, setParams] = useSearchParams()
+  const media = params.get('media')
+  const category = MEDIA_TAXONOMY.some(({ id }) => id === media) ? media : null
+  const isDirectory = Boolean(category) || params.get('directory') === '1'
+  const origin = params.get('from')
+  const podcastReturn = origin === 'podcasts-setup' ? '/podcasts?onboarding=podcasts' : origin === 'podcasts' ? '/podcasts' : null
+
+  function selectDirectory(next: boolean, chosen?: string) {
+    setParams((current) => {
+      const updated = new URLSearchParams(current)
+      if (next) updated.set('directory', '1')
+      else updated.delete('directory')
+      if (next && chosen && chosen !== 'all') updated.set('media', chosen)
+      else updated.delete('media')
+      return updated
+    })
+  }
 
   return (
     <div className="discovery">
       <div className="catalogue-mode-bar" style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
         <button
           type="button"
-          className={`btn btn-small ${discoveryMode === 'indexes' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setDiscoveryMode('indexes')}
+          className={`btn btn-small ${!isDirectory ? 'btn-primary' : 'btn-secondary'}`}
+          aria-pressed={!isDirectory}
+          onClick={() => selectDirectory(false)}
         >
           <Icon name="live" size={16} /> Source Indexes (GitHub / M3U / JSON)
         </button>
         <button
           type="button"
-          className={`btn btn-small ${discoveryMode === 'all-media' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setDiscoveryMode('all-media')}
+          className={`btn btn-small ${isDirectory ? 'btn-primary' : 'btn-secondary'}`}
+          aria-pressed={isDirectory}
+          onClick={() => selectDirectory(true, category ?? undefined)}
         >
           <Icon name="radar" size={16} /> All Media Directory
         </button>
       </div>
 
-      {discoveryMode === 'all-media' ? (
-        <SourcesMasterDiscovery />
+      {podcastReturn && <Link className="btn btn-secondary" to={podcastReturn}>Back to Podcasts</Link>}
+      {isDirectory ? (
+        <SourcesMasterDiscovery categorySelection={{ value: category ?? 'all', onChange: (value) => selectDirectory(true, value) }} />
       ) : (
         <SourceIndexDiscovery />
       )}

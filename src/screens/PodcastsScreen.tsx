@@ -1,3 +1,4 @@
+import { useFeatureFlag } from '../lib/featureFlags'
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -23,6 +24,7 @@ export function PodcastsScreen() {
   const store = useStore()
   const profileId = store.activeProfile.id
   const [searchParams, setSearchParams] = useSearchParams()
+  const sourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
   const fromOnboarding = searchParams.get('onboarding') === 'podcasts'
   const nativeFeedAvailable = inNativeShell()
   const setupProgressRef = useRef({ profileId, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests })
@@ -35,6 +37,7 @@ export function PodcastsScreen() {
   const [importingOpml, setImportingOpml] = useState(false)
   const [subscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions(profileId))
   const [inboxVersion, setInboxVersion] = useState(0)
+  const [episodeQuery, setEpisodeQuery] = useState('')
   const [activeSubResource, setActiveSubResource] = useState<MediaResource | null>(null)
 
   useEffect(() => {
@@ -51,24 +54,27 @@ export function PodcastsScreen() {
 
   useEffect(() => {
     setSubscriptions(getPodcastSubscriptions(profileId))
+    setEpisodeQuery('')
     setInboxVersion((version) => version + 1)
   }, [profileId])
 
   const unplayedInbox = useMemo(() => {
     void inboxVersion
+    const needle = episodeQuery.trim().toLocaleLowerCase()
     const items: Array<{ sub: PodcastSubscription; ep: PodcastEpisode; dateMs: number }> = []
     for (const sub of subscriptions) {
       const eps = getPodcastEpisodes(sub.id, profileId)
       for (const ep of eps) {
         const prog = getEpisodePlaybackProgress(ep.id, profileId)
         if (prog?.isFinished) continue
+        if (needle && ![ep.title, sub.title, sub.author].some((text) => text?.toLocaleLowerCase().includes(needle))) continue
         const parsedMs = ep.publishedDate ? Date.parse(ep.publishedDate) : 0
         items.push({ sub, ep, dateMs: Number.isFinite(parsedMs) ? parsedMs : 0 })
       }
     }
     items.sort((a, b) => b.dateMs - a.dateMs)
     return items.slice(0, 12)
-  }, [subscriptions, inboxVersion, profileId])
+  }, [subscriptions, inboxVersion, profileId, episodeQuery])
 
   const handleSubscribeUrl = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -295,10 +301,19 @@ export function PodcastsScreen() {
           </div>
         )}
 
+        {sourceDiscoveryEnabled && subscriptions.length > 0 && (
+          <label className="field">
+            <span>Find an unplayed episode</span>
+            <input type="search" className="input" value={episodeQuery} onChange={(event) => setEpisodeQuery(event.target.value)} />
+          </label>
+        )}
+        {sourceDiscoveryEnabled && episodeQuery.trim() && unplayedInbox.length === 0 && (
+          <p role="status">No unplayed episodes match your search.</p>
+        )}
         {unplayedInbox.length > 0 && (
           <div style={{ marginTop: '16px', padding: '12px 14px', borderRadius: '10px', background: 'var(--surface)', border: '1px solid var(--line)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <strong style={{ fontSize: '0.875rem' }}>Latest Unplayed Episodes ({unplayedInbox.length})</strong>
+              <strong style={{ fontSize: '0.875rem' }}>{episodeQuery.trim() ? 'Matching Unplayed Episodes' : 'Latest Unplayed Episodes'} ({unplayedInbox.length})</strong>
               <span className="muted" style={{ fontSize: '0.75rem' }}>Across your subscribed shows</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto' }}>
@@ -343,7 +358,8 @@ export function PodcastsScreen() {
 
   return (
     <>
-      <MediaCategoryPage categoryId="podcasts" customBannerHero={customHero} featuredIds={featured} />
+      <MediaCategoryPage categoryId="podcasts" customBannerHero={customHero} featuredIds={sourceDiscoveryEnabled ? undefined : featured} discoveryHref={sourceDiscoveryEnabled ?
+        `/sources?${new URLSearchParams({ tab: 'discovery', media: 'podcasts', from: fromOnboarding ? 'podcasts-setup' : 'podcasts' })}` : undefined} />
       {activeSubResource && (
         <PodcastFeedModal
           isOpen={true}

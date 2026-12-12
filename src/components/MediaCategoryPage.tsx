@@ -20,6 +20,7 @@ interface MediaCategoryPageProps {
   customBannerHero?: React.ReactNode
   featuredIds?: string[]
   cardVariant?: ResourceCardVariant
+  discoveryHref?: string
   linkedDetails?: { resource: MediaResource | null; onClose: () => void }
 }
 
@@ -41,7 +42,7 @@ function splitResources(resources: MediaResource[]) {
   return { direct, sources }
 }
 
-export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, cardVariant, linkedDetails }: MediaCategoryPageProps) {
+export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, cardVariant, linkedDetails, discoveryHref }: MediaCategoryPageProps) {
   const store = useStore()
   const { isKidsMode } = useProfiles()
   const categoryDef = getCategory(categoryId)
@@ -60,9 +61,11 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
 
   // Resources belonging to this category
   const categoryResources = useMemo(() => {
-    const raw = store.mediaLibrary.allResources.filter((r) => r.category === categoryId && !isEducationLesson(r))
+    const raw = store.mediaLibrary.allResources.filter((r) => r.category === categoryId && !isEducationLesson(r) && (!discoveryHref || (
+      isDirectMediaResource(r) && Boolean(r.playbackUrl) && store.mediaLibrary.isSourceEnabled(r.id)
+    )))
     return isKidsMode ? filterKidSafeResources(raw, true) : raw
-  }, [store.mediaLibrary.allResources, categoryId, isKidsMode])
+  }, [store.mediaLibrary.allResources, store.mediaLibrary.isSourceEnabled, categoryId, isKidsMode, discoveryHref])
   const hasDirectMedia = categoryResources.some(isDirectMediaResource)
 
   // Filter and sort
@@ -200,10 +203,12 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           </div>
         )}
 
-        <MediaSourceBoundaryNotice hasDirectMedia={hasDirectMedia} />
+        {discoveryHref ? (
+          <Link className="btn btn-secondary" to={discoveryHref}>Find podcast sources</Link>
+        ) : <MediaSourceBoundaryNotice hasDirectMedia={hasDirectMedia} />}
 
         {/* Subcategories Filter Rail */}
-        {categoryDef && categoryDef.subcategories.length > 0 && (
+        {!discoveryHref && categoryDef && categoryDef.subcategories.length > 0 && (
           <div className="media-subcategories-rail" role="group" aria-label="Filter by Subcategory">
             <button
               type="button"
@@ -240,13 +245,13 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
         )}
 
         {/* Controls Toolbar */}
-        <div className="media-toolbar">
+        {(!discoveryHref || hasDirectMedia) && <div className="media-toolbar">
           <div className="media-search-wrap">
             <Icon name="search" size={16} className="media-search-icon" />
             <input
               type="search"
-              placeholder="Search media and sources…"
-              aria-label="Search media and sources"
+              placeholder={discoveryHref ? "Search playable podcasts" : "Search media and sources…"}
+              aria-label={discoveryHref ? "Search playable podcasts" : "Search media and sources"}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="media-search-input"
@@ -268,7 +273,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
             />
 
             {/* Status filter */}
-            <select
+            {!discoveryHref && <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="media-select"
@@ -279,7 +284,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
               <option value="verified">Listed as verified</option>
               <option value="partially-working">Partially Working</option>
               <option value="unsupported">External / Unsupported</option>
-            </select>
+            </select>}
 
             {/* Sort order */}
             <select
@@ -290,10 +295,10 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
             >
               <option value="name">Sort by Name</option>
               <option value="recent">Recently Discovered</option>
-              <option value="status">Verification Status</option>
+              {!discoveryHref && <option value="status">Verification Status</option>}
             </select>
           </div>
-        </div>
+        </div>}
 
         {hasResults ? (
           <>
@@ -316,7 +321,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
               />
             )}
           </>
-        ) : (
+        ) : (!discoveryHref || hasDirectMedia) && (
           <section className="media-sec" aria-label="Catalogue results">
             {viewFilter === 'my-sources' ? (
               <StateBlock
@@ -364,7 +369,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
                   </button>
                 }
               >
-                Try clearing the search or choosing another subcategory to see more media and discovery sources.
+                {discoveryHref ? 'Try clearing the search to see more playable podcasts.' : 'Try clearing the search or choosing another subcategory to see more media and discovery sources.'}
               </StateBlock>
             )}
           </section>
