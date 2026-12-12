@@ -23,6 +23,7 @@ import { channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseC
 import { LIVE_TV_CATEGORIES, classifyChannelCategory, extractChannelLocation, getCategoryIcon } from '../data/channelCategories'
 import { BouquetManagerModal } from '../components/BouquetManagerModal'
 import { CategoryDrawer } from '../components/CategoryDrawer'
+import { ChannelFavouritesDialog } from '../components/ChannelFavouritesDialog'
 import { LiveMosaicGrid } from '../components/LiveMosaicGrid'
 import { CatchupBrowserModal } from '../components/CatchupBrowserModal'
 import { EpgStatusModal } from '../components/EpgStatusModal'
@@ -96,6 +97,12 @@ export function LiveTV() {
   const [bouquetConfig, setBouquetConfig] = useState<BouquetConfig>(() => loadBouquetConfig(profileId))
   const [bouquetModalOpen, setBouquetModalOpen] = useState(false)
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false)
+  const favouriteEditorProfile = JSON.stringify([profileId, activeProfile?.createdAt ?? null])
+  const [favouriteEditorActor, setFavouriteEditorActor] = useState<string | null>(null)
+  const favouriteEditorTrigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    setFavouriteEditorActor(current => current === favouriteEditorProfile ? current : null)
+  }, [favouriteEditorProfile])
   const [mosaicOpen, setMosaicOpen] = useState(false)
   const isLiveMosaicEnabled = useFeatureFlag('liveMosaic')
   const isEpgMappingEnabled = useFeatureFlag('epgChannelMapping')
@@ -1512,9 +1519,15 @@ export function LiveTV() {
     </div>
   )
 
+  const visibleFavouritesExist = (categoryCounts.get('Favourites') ?? 0) > 0
   const emptyGroupView = group === 'Favourites' ? (
-    <StateBlock icon="heart" title="No favourite channels set yet" action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
-      Press the heart button in a channel row to add it here. Favourites are saved on this device.
+    <StateBlock icon="heart"
+      title={visibleFavouritesExist ? 'No favourites match these filters' : favIdSet.size > 0 ? 'Saved favourite channels unavailable' : 'No favourite channels set yet'}
+      action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
+      {visibleFavouritesExist ? 'Clear a search or filter to see these channels.' : favIdSet.size > 0
+        ? 'Your choices are still saved, but none are in this profile’s visible lineup.'
+        : notHidden.length > 0 ? 'Choose Edit favourites to add channels without starting playback.'
+          : 'No channels are available to favourite in this profile.'}
     </StateBlock>
   ) : group === 'Catch-up' ? (
     <StateBlock icon="rotateCw" title="No catch-up channels found" action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
@@ -1541,8 +1554,9 @@ export function LiveTV() {
     </StateBlock>
   )
 
-  // A saved reminder still needs its explanation if every source is disconnected.
-  const emptyView = channels.length === 0 && !(group === 'Reminders' && hasReminders) ? noPlaylistChannels : emptyGroupView
+  // Saved choices retain their explanation if every source is disconnected.
+  const hasSavedUnavailableGroup = (group === 'Reminders' && hasReminders) || (group === 'Favourites' && favIdSet.size > 0)
+  const emptyView = channels.length === 0 && !hasSavedUnavailableGroup ? noPlaylistChannels : emptyGroupView
 
   if (isPlayingBlocked) {
     return (
@@ -1959,7 +1973,7 @@ export function LiveTV() {
               const iconName = isBouquet ? ((bq?.icon as any) || 'sparkles') : getCategoryIcon(g)
               const label = isBouquet ? (bq?.name || 'Bouquet') : g
 
-              return (
+              const chip = (
                 <button
                   key={g}
                   type="button"
@@ -1970,6 +1984,21 @@ export function LiveTV() {
                   <Icon name={iconName} size={14} />
                   <span>{label}</span>
                 </button>
+              )
+              if (g !== 'Favourites') return chip
+              const canEdit = group === g && notHidden.length > 0
+              return (
+                <div key={g} className={canEdit ? 'live-favourites-cluster' : undefined}>
+                  {chip}
+                  {canEdit && (
+                    <button type="button" ref={favouriteEditorTrigger} className="chip-action-btn live-favourites-trigger"
+                      data-favourites-profile={favouriteEditorProfile} aria-haspopup="dialog" aria-label="Edit favourites"
+                      onClick={() => setFavouriteEditorActor(favouriteEditorProfile)}>
+                      <Icon name="edit" size={14} />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
               )
             })}
             </div>
@@ -2509,6 +2538,22 @@ export function LiveTV() {
           channels={notHidden}
           onConfigChange={refreshBouquetConfig}
         />
+        {group === 'Favourites' && favouriteEditorActor === favouriteEditorProfile && notHidden.length > 0 && (
+          <ChannelFavouritesDialog
+            channels={notHidden}
+            favourites={favIdSet}
+            owner={store.favouritesOwner}
+            onSet={(id, checked) => favouriteEditorActor === favouriteEditorProfile && notHiddenById.has(id)
+              ? store.setLocalFavouriteChecked(channelRef(id), checked) : 'storage'}
+            onClose={() => {
+              setFavouriteEditorActor(null)
+              requestAnimationFrame(() => {
+                const trigger = favouriteEditorTrigger.current
+                if (!getTopOverlay() && trigger?.dataset.favouritesProfile === favouriteEditorProfile) trigger.focus({ preventScroll: true })
+              })
+            }}
+          />
+        )}
         <CategoryDrawer
           open={categoryDrawerOpen}
           onClose={() => setCategoryDrawerOpen(false)}

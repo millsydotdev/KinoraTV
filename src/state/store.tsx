@@ -1011,6 +1011,19 @@ function useStoreValue(
     setLibrary(update)
     return true
   }
+  // A receipt-driven editor must not report a successful local write for a server-owned list.
+  const hasPairedFavouriteOwner = ['connecting', 'syncing', 'connected'].includes(clientSync.status)
+  const favouritesOwner = demoActive ? 'sample' as const : hasPairedFavouriteOwner ? 'server' as const : 'profile' as const
+  const setLocalFavouriteChecked = (ref: Ref, include: boolean): 'saved' | 'storage' | 'paired' => {
+    if (favouritesOwner === 'server') return 'paired'
+    const base = collectionWriteBase()
+    if (base.favourites.includes(ref) === include) return 'saved'
+    return persistCollectionChange(base, current => {
+      if (current.favourites.includes(ref) === include) return current
+      const favourites = include ? [ref, ...current.favourites] : current.favourites.filter(item => item !== ref)
+      return { ...current, favourites }
+    }) ? 'saved' : 'storage'
+  }
   const playlistChannels = useMemo(() => activeChannels(playlists, demoActive ? demoChannels : []), [playlists, demoActive])
   const allChannels = useMemo(() => [...playlistChannels, ...xtreamChannels], [playlistChannels, xtreamChannels])
   const allChannelsById = useMemo(() => new Map(allChannels.map((c) => [c.id, c])), [allChannels])
@@ -2270,6 +2283,7 @@ function useStoreValue(
 
   return {
     library: effectiveLibrary, prefs, setPref, sources: demoActive ? src.sources : [], ...actions,
+    favouritesOwner, setLocalFavouriteChecked,
     setupDone: !shouldOfferOnboarding(setup) || (setup.status === 'recovery_required' && continuedRecoveryProfile === profileId),
     setupStep: setup.step,
     setupStatus: setup.status,
