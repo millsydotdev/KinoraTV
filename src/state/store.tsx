@@ -957,7 +957,27 @@ function useStoreValue(
   const demoActive = prefs.demoMode && playlists.length === 0 && xtreamSources.length === 0
   const library = demoActive ? demoLib : realLib
   const setLibrary = demoActive ? setDemoLib : setRealLib
-  const collectionCreateSnapshot = useRef<{ key: string; base: Library; persisted: Library } | null>(null)
+  const collectionWriteSnapshot = useRef<{ profileId: string; key: string; base: Library; persisted: Library } | null>(null)
+  const collectionStorageKey = demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
+  const collectionWriteBase = () => {
+    const previous = collectionWriteSnapshot.current
+    // A second action may arrive before React commits the first. Only confirmed
+    // writes from this render and profile can participate in that next change.
+    return previous?.profileId === profileId && previous.key === collectionStorageKey && previous.base === library
+      ? previous.persisted : library
+  }
+  const persistCollectionChange = (base: Library, update: (current: Library) => Library) => {
+    const next = update(base)
+    try {
+      localStorage.setItem(collectionStorageKey, JSON.stringify(next))
+    } catch {
+      return false
+    }
+    collectionWriteSnapshot.current = { profileId, key: collectionStorageKey, base: library, persisted: next }
+    // Replay just this operation over any unrelated Library changes already queued in React.
+    setLibrary(update)
+    return true
+  }
   const playlistChannels = useMemo(() => activeChannels(playlists, demoActive ? demoChannels : []), [playlists, demoActive])
   const allChannels = useMemo(() => [...playlistChannels, ...xtreamChannels], [playlistChannels, xtreamChannels])
   const allChannelsById = useMemo(() => new Map(allChannels.map((c) => [c.id, c])), [allChannels])
@@ -1876,29 +1896,32 @@ function useStoreValue(
       }),
     clearHistory: () => setLibrary((l) => ({ ...l, history: [], progress: {} })),
     createCollection: (name: string, items: Ref[] = [], description = ''): { ok: true; id: string } | { ok: false; reason: 'duplicate' | 'storage' } => {
-      const key = demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
-      const previous = collectionCreateSnapshot.current
-      // A second submit can arrive before React commits the first one. Retain only
-      // the accepted snapshot for this render and profile, never a failed draft.
-      const base = previous?.key === key && previous.base === library ? previous.persisted : library
+      const base = collectionWriteBase()
       if (base.collections.some((existing) => existing.name.toLowerCase() === name.toLowerCase())) {
         return { ok: false, reason: 'duplicate' }
       }
       const id = `c-${crypto.randomUUID()}`
       const collection = { id, name, description, items, createdAt: Date.now() }
-      const next = { ...base, collections: [...base.collections, collection] }
-      try {
-        // Creation can promise a saved collection only after storage accepted it.
-        localStorage.setItem(key, JSON.stringify(next))
-      } catch {
+      if (!persistCollectionChange(base, (current) => ({ ...current, collections: [...current.collections, collection] }))) {
         return { ok: false, reason: 'storage' }
       }
-      collectionCreateSnapshot.current = { key, base: library, persisted: next }
-      setLibrary((current) => ({ ...current, collections: [...current.collections, collection] }))
       return { ok: true, id }
     },
-    renameCollection: (id: string, name: string, description?: string) =>
-      setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, name, ...(description !== undefined ? { description } : {}) } : c)) })),
+    renameCollection: (id: string, name: string, description?: string):
+      { ok: true } | { ok: false; reason: 'missing' | 'duplicate' | 'storage' } => {
+      const base = collectionWriteBase()
+      if (!base.collections.some((existing) => existing.id === id)) return { ok: false, reason: 'missing' }
+      if (base.collections.some((existing) => existing.id !== id && existing.name.toLowerCase() === name.toLowerCase())) {
+        return { ok: false, reason: 'duplicate' }
+      }
+      if (!persistCollectionChange(base, (current) => ({
+        ...current,
+        collections: current.collections.map((collection) => collection.id === id
+          ? { ...collection, name, ...(description !== undefined ? { description } : {}) }
+          : collection),
+      }))) return { ok: false, reason: 'storage' }
+      return { ok: true }
+    },
     deleteCollection: (id: string) => setLibrary((l) => ({ ...l, collections: l.collections.filter((c) => c.id !== id) })),
     toggleInCollection: (id: string, ref: Ref) =>
       setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: toggleIn(c.items, ref) } : c)) })),

@@ -932,7 +932,16 @@ function Collections() {
       setOpen(result.id)
       toast(`Created “${n}”`)
     }
-    if (dialog === 'rename' && open) { store.renameCollection(open.id, n); toast('Collection renamed') }
+    if (dialog === 'rename') {
+      if (!open) return setError('This collection is no longer available.')
+      const result = store.renameCollection(open.id, n)
+      if (!result.ok) {
+        return setError(result.reason === 'duplicate' ? 'You already have a collection with that name.'
+          : result.reason === 'missing' ? 'This collection is no longer available.'
+            : 'Could not rename this collection. Check storage and try again.')
+      }
+      toast('Collection renamed')
+    }
     setDialog(null)
   }
 
