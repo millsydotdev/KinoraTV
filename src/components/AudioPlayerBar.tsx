@@ -169,6 +169,8 @@ export function AudioPlayerBar({
   const queueMoveFocus = useRef<{ before: AudioTrackState[]; expected: AudioTrackState[]; index: number; direction: QueueMove } | null>(null)
   const [queueAnnouncement, setQueueAnnouncement] = useState('')
   const [timerOpen, setTimerOpen] = useState(false)
+  const timerPaneRef = useRef<HTMLDivElement>(null)
+  const timerTriggerRef = useRef<HTMLButtonElement>(null)
   const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
   const phoneQuery = '(max-width: 640px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse)'
   const [phoneWidth, setPhoneWidth] = useState(() => typeof window !== 'undefined' && (window.matchMedia?.(phoneQuery)?.matches ?? false))
@@ -206,20 +208,37 @@ export function AudioPlayerBar({
   useEffect(() => {
     const changed = phoneProfileRef.current !== profileId
     phoneProfileRef.current = profileId
-    if (!phone || !changed) return
+    if (!changed) return
     setPhoneMenu(false)
-    setNowPlayingExpanded(false)
+    if (phone) setNowPlayingExpanded(false)
     setQueueOpen(false)
     setTimerOpen(false)
     phoneOpenerRef.current = null
     phoneActionRef.current = null
   }, [profileId, phone])
-  useEffect(() => {
+  const previousPhonePresentation = useRef(phone)
+  useLayoutEffect(() => {
+    const wasPhone = previousPhonePresentation.current
+    previousPhonePresentation.current = phone
+    if (wasPhone === phone) return
     setPhoneMenu(false)
-    setQueueOpen(false)
-    setTimerOpen(false)
     phoneActionRef.current = null
-  }, [phone])
+    if (phone) {
+      // On return to a compact sheet, its old utility button may no longer exist.
+      if (queueOpen || timerOpen) phoneOpenerRef.current = phoneMoreRef.current
+      return
+    }
+    // The same open pane changes presentation (native phone sheet -> anchored desktop).
+    // If the old node was removed, focus the destination trigger, not the document body.
+    if (!queueOpen && !timerOpen) return
+    const handle = requestAnimationFrame(() => {
+      if (document.activeElement !== document.body && document.activeElement?.isConnected) return
+      const pane = queueOpen ? queueDrawerRef.current : timerPaneRef.current
+      const trigger = queueOpen ? queueTriggerRef.current : timerTriggerRef.current
+      ;(pane?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? trigger)?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(handle)
+  }, [phone, queueOpen, timerOpen])
   useEffect(() => {
     if (!phone || !phoneMenu) return
     const menu = phoneMenuRef.current
@@ -1102,7 +1121,7 @@ export function AudioPlayerBar({
     setTimerOpen(pane === 'timer')
   }
   const timerContent = (
-    <div className={phone ? "audio-phone-timer-content" : "audio-timer-popover"} role={phone ? "group" : "menu"} aria-label={phone ? "Sleep timer options" : undefined}>
+    <div ref={timerPaneRef} className={phone ? "audio-phone-timer-content" : "audio-timer-popover"} role={phone ? "group" : "menu"} aria-label={phone ? "Sleep timer options" : undefined}>
       {!phone && <p style={{ margin: '4px 8px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-3)' }}>Sleep Timer</p>}
       {[15, 30, 45, 60].map((mins) => (
         <button
@@ -1551,7 +1570,9 @@ export function AudioPlayerBar({
                   setTimerOpen(!timerOpen)
                   setQueueOpen(false)
                 }}
+                ref={timerTriggerRef}
                 aria-label="Sleep timer"
+                aria-expanded={timerOpen}
                 title="Sleep timer"
               >
                 <Icon name="timer" size={16} />
