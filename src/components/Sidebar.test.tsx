@@ -206,6 +206,35 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(document.activeElement).toBe(liveButton)
   })
 
+  it('places a low flyout above the measured audio bar while leaving focus in its own links', async () => {
+    const initialHeight = window.innerHeight
+    const rootStyle = document.documentElement.style
+    const priorReservation = rootStyle.getPropertyValue('--audio-bar-height')
+    const getRect = HTMLElement.prototype.getBoundingClientRect
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 640 })
+    rootStyle.setProperty('--audio-bar-height', '136px')
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.id === 'sidebar-flyout-discover') return new DOMRect(241, 0, 232, 420)
+      if (this.title === 'Discover') return new DOMRect(16, 455, 210, 44)
+      return getRect.call(this)
+    })
+    try {
+      await mount('/archives')
+      await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
+      const trigger = container.querySelector<HTMLButtonElement>('button[title="Discover"]')!
+      await act(async () => trigger.click())
+      const flyout = document.querySelector<HTMLElement>('#sidebar-flyout-discover')!
+      expect(flyout.style.top).toBe('76px')
+      expect(document.activeElement?.getAttribute('href')).toBe('/archives')
+      await act(async () => flyout.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: initialHeight })
+      if (priorReservation) rootStyle.setProperty('--audio-bar-height', priorReservation)
+      else rootStyle.removeProperty('--audio-bar-height')
+    }
+  })
+
   it('does not duplicate inline routes when a compact overlay flyout is open', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       matches: query.includes('max-width: 1100px') && !query.includes('max-width: 760px'),

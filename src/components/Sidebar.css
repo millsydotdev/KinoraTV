@@ -552,7 +552,7 @@
   z-index: calc(var(--z-sidebar, 40) + 4);
   width: 232px;
   max-width: min(232px, calc(100vw - 16px));
-  max-height: min(420px, calc(100dvh - 16px));
+  max-height: clamp(0px, calc(100dvh - var(--audio-bar-height, 0px) - 16px), 420px);
   overflow-y: auto;
   padding: 10px;
   border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong, var(--line)));

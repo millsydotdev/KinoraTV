@@ -376,6 +376,14 @@ export function SidebarCustomizationSettings() {
   )
 }
 
+const SIDEBAR_FLYOUT_GAP = 8
+
+function sidebarFlyoutBottom() {
+  // Persistent playback publishes its measured bottom reservation without shifting the canvas.
+  const reserved = Number.parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue('--audio-bar-height')) || 0
+  return Math.max(SIDEBAR_FLYOUT_GAP, window.innerHeight - reserved - SIDEBAR_FLYOUT_GAP)
+}
+
 function loadSidebarWidth(profileId: string): number | null {
   try {
     const value = Number(localStorage.getItem(WIDTH_KEY + profileId))
@@ -668,7 +676,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       const anchor = trigger.getBoundingClientRect()
       const bounds = panel.getBoundingClientRect()
       const width = bounds.width || 232
-      const top = Math.max(8, Math.min(anchor.top, window.innerHeight - bounds.height - 8))
+      const top = Math.max(SIDEBAR_FLYOUT_GAP, Math.min(anchor.top, sidebarFlyoutBottom() - bounds.height))
       const left = anchor.right + width + 16 > window.innerWidth
         ? Math.max(8, anchor.left - width - 8)
         : anchor.right + 8
@@ -682,17 +690,20 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
     observer?.observe(trigger)
     observer?.observe(panel)
+    const playerBar = document.querySelector('.audio-player-bar')
+    if (playerBar) observer?.observe(playerBar)
     const initial = panel.querySelector<HTMLElement>('a[aria-current="page"]')
       ?? panel.querySelector<HTMLElement>('a[href]')
-    initial?.focus({ preventScroll: true })
+    if (initial) focusAndReveal(initial, false)
     return () => observer?.disconnect()
   }, [flyout?.sectionId])
 
   const openFlyout = (section: NavSection, trigger: HTMLButtonElement) => {
     const rect = trigger.getBoundingClientRect()
     const flyoutWidth = 232
-    const flyoutHeight = Math.min(420, window.innerHeight - 16)
-    const top = Math.max(8, Math.min(rect.top, window.innerHeight - flyoutHeight - 8))
+    const bottom = sidebarFlyoutBottom()
+    const flyoutHeight = Math.min(420, bottom - SIDEBAR_FLYOUT_GAP)
+    const top = Math.max(SIDEBAR_FLYOUT_GAP, Math.min(rect.top, bottom - flyoutHeight))
     const left = rect.right + flyoutWidth + 16 > window.innerWidth
       ? Math.max(8, rect.left - flyoutWidth - 8)
       : rect.right + 8
