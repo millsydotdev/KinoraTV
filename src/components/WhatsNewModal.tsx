@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Link, useInRouterContext } from 'react-router-dom'
 import { Icon } from './Icon'
 import { APP_VERSION } from '../lib/native'
 import {
@@ -16,7 +17,32 @@ export const CURRENT_RELEASE_VERSION = APP_VERSION
 const STORAGE_KEY = 'kinora.whats_new_seen.v1'
 const PROFILE_STORAGE_PREFIX = 'kinora.whats_new_seen.v2.'
 
-interface WhatsNewSeenState { versions: string[]; features: string[]; pendingVersions: string[]; deferredVersions: string[] }
+type ReleaseUpgrade = { from: string; to: string }
+interface WhatsNewSeenState {
+  versions: string[]
+  features: string[]
+  pendingVersions: string[]
+  deferredVersions: string[]
+  upgrade?: ReleaseUpgrade
+}
+
+function getKnownUpgrade(from: unknown, to: unknown): ReleaseUpgrade | undefined {
+  if (typeof from !== 'string' || typeof to !== 'string') return undefined
+  const releases = getAllReleases().filter((entry) => entry.channel === 'stable')
+  const start = releases.findIndex((entry) => entry.version === from)
+  const end = releases.findIndex((entry) => entry.version === to)
+  return end >= 0 && start > end ? { from, to } : undefined
+}
+
+function interveningReleases({ from, to }: ReleaseUpgrade) {
+  const releases = getAllReleases().filter((entry) => entry.channel === 'stable')
+  return releases.slice(releases.findIndex((entry) => entry.version === to) + 1, releases.findIndex((entry) => entry.version === from))
+}
+
+function ReleaseLink({ to, onClose, label }: { to: '/series' | '/help'; onClose: () => void; label: string }) {
+  const inRouter = useInRouterContext()
+  return inRouter ? <Link to={to} onClick={onClose}>{label}</Link> : <a href={to} onClick={onClose}>{label}</a>
+}
 
 function featureKey(featureId: string, version: string): string {
   return `${version}:${featureId}`
@@ -41,6 +67,7 @@ function readSeenState(profileId = 'default'): WhatsNewSeenState {
     if (raw) {
       const value = JSON.parse(raw) as Partial<WhatsNewSeenState>
       return {
+        upgrade: getKnownUpgrade(value.upgrade?.from, value.upgrade?.to),
         versions: Array.isArray(value.versions) ? value.versions.filter((item): item is string => typeof item === 'string') : [],
         features: qualifyLegacyFeatures(Array.isArray(value.features) ? value.features.filter((item): item is string => typeof item === 'string') : []),
         pendingVersions: Array.isArray(value.pendingVersions) ? value.pendingVersions.filter((item): item is string => typeof item === 'string') : [],
@@ -114,9 +141,10 @@ export function prepareWhatsNewForStartup(lastVersion: string | null, version = 
   if (needsPending && !pendingVersions.includes(version)) {
     pendingVersions.push(version)
   }
-  if (pendingVersions.length !== seen.pendingVersions.length || pendingVersions.some((pending, index) => pending !== seen.pendingVersions[index])) {
+  const knownUpgrade = needsPending ? getKnownUpgrade(lastVersion, version) : undefined
+  if (knownUpgrade || pendingVersions.length !== seen.pendingVersions.length || pendingVersions.some((pending, index) => pending !== seen.pendingVersions[index])) {
     try {
-      localStorage.setItem(storageKey(profileId), JSON.stringify({ ...seen, pendingVersions }))
+      localStorage.setItem(storageKey(profileId), JSON.stringify({ ...seen, pendingVersions, ...(knownUpgrade ? { upgrade: knownUpgrade } : {}) }))
     } catch { /* Re-open only in this session when storage is unavailable. */ }
   }
   const durablePending = hasPendingWhatsNew(version, profileId)
@@ -135,7 +163,7 @@ export function markFeatureSeen(featureId: string, version: string, profileId = 
   try {
     const seen = readSeenState(profileId)
     localStorage.setItem(storageKey(profileId), JSON.stringify({
-      versions: seen.versions,
+      ...seen,
       features: [...new Set([...seen.features, featureKey(featureId, version)])],
       pendingVersions: seen.pendingVersions,
       deferredVersions: seen.deferredVersions,
@@ -149,6 +177,7 @@ export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION, prof
   try {
     const seen = readSeenState(profileId)
     const next = {
+      ...seen,
       versions: [...new Set([...seen.versions, version])],
       features: seen.features,
       pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
@@ -189,10 +218,16 @@ export function WhatsNewModal({
   const modalRef = useRef<HTMLDialogElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const activeRelease = useMemo(
     () => releases.find((r) => r.version === selectedVersion) ?? initialRelease,
     [releases, selectedVersion, initialRelease],
   )
+  const upgrade = readSeenState(profileId).upgrade
+  const skippedReleases = upgrade?.to === version && upgrade ? interveningReleases(upgrade) : []
+  const genreMigration = skippedReleases.find((entry) => entry.version === '0.6.0')?.entries
+    .find((entry) => entry.id === 'v060-artwork-genre-fixes' && entry.screen === '/series')
+  const showUpgradeContext = Boolean(upgrade && skippedReleases.length)
   const close = () => {
     onClose()
   }
@@ -344,6 +379,7 @@ export function WhatsNewModal({
                 onClick={() => {
                   setSelectedVersion(rel.version)
                   setSelectedCategory('All')
+                  if (contentRef.current) contentRef.current.scrollTop = 0
                 }}
               >
                 <span>v{rel.version}</span>
@@ -354,61 +390,71 @@ export function WhatsNewModal({
           })}
         </div>
 
-        <div className="whats-new-title-block">
-          <div className="whats-new-title-row">
-            <h2 id="whats-new-title" className="whats-new-title">
-              Kinora v{activeRelease.version}
-            </h2>
-            <span className="whats-new-date">
-              Released {activeRelease.releaseDate} ({activeRelease.channel})
-            </span>
+        <div className="whats-new-content" ref={contentRef}>
+          <div className="whats-new-title-block">
+            <div className="whats-new-title-row">
+              <h2 id="whats-new-title" className="whats-new-title">
+                Kinora v{activeRelease.version}
+              </h2>
+              <span className="whats-new-date">
+                Released {activeRelease.releaseDate} ({activeRelease.channel})
+              </span>
+            </div>
+            <p className="whats-new-subtitle">{activeRelease.title}</p>
+            <p className="whats-new-summary">{activeRelease.summary}</p>
           </div>
-          <p className="whats-new-subtitle">{activeRelease.title}</p>
-          <p className="whats-new-summary">{activeRelease.summary}</p>
-        </div>
 
-        {onlineReleaseNotice && onlineReleaseNotice.version !== CURRENT_RELEASE_VERSION && (
-          <div className="whats-new-online-banner">
-            <strong>Newer release available online: v{onlineReleaseNotice.version}</strong>
-            {onlineReleaseNotice.notes && <span> ({onlineReleaseNotice.notes.slice(0, 140)})</span>}
-          </div>
-        )}
+          {onlineReleaseNotice && onlineReleaseNotice.version !== CURRENT_RELEASE_VERSION && (
+            <div className="whats-new-online-banner">
+              <strong>Newer release available online: v{onlineReleaseNotice.version}</strong>
+              {onlineReleaseNotice.notes && <span> ({onlineReleaseNotice.notes.slice(0, 140)})</span>}
+            </div>
+          )}
 
-        <div className="whats-new-filters">
-          <div className="whats-new-category-chips" role="group" aria-label="Filter release changes by category">
-            <button
-              type="button"
-              className={`whats-new-cat-chip ${selectedCategory === 'All' ? 'is-active' : ''}`}
-              onClick={() => setSelectedCategory('All')}
-            >
-              All ({getReleaseEntries(activeRelease, { includeDeveloper: showTechnical }).length})
-            </button>
-            {categories.map((cat) => (
+          <div className="whats-new-filters">
+            <div className="whats-new-category-chips" role="group" aria-label="Filter release changes by category">
               <button
-                key={cat}
                 type="button"
-                className={`whats-new-cat-chip ${selectedCategory === cat ? 'is-active' : ''}`}
-                onClick={() => setSelectedCategory(cat)}
+                className={`whats-new-cat-chip ${selectedCategory === 'All' ? 'is-active' : ''}`}
+                onClick={() => setSelectedCategory('All')}
               >
-                {cat}
+                All ({getReleaseEntries(activeRelease, { includeDeveloper: showTechnical }).length})
               </button>
-            ))}
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`whats-new-cat-chip ${selectedCategory === cat ? 'is-active' : ''}`}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <label className="whats-new-tech-toggle">
+              <input
+                type="checkbox"
+                checked={showTechnical}
+                onChange={(e) => {
+                  setShowTechnical(e.target.checked)
+                  setSelectedCategory('All')
+                }}
+              />
+              <span>Engineering notes</span>
+            </label>
           </div>
 
-          <label className="whats-new-tech-toggle">
-            <input
-              type="checkbox"
-              checked={showTechnical}
-              onChange={(e) => {
-                setShowTechnical(e.target.checked)
-                setSelectedCategory('All')
-              }}
-            />
-            <span>Engineering notes</span>
-          </label>
-        </div>
-
-        <div className="whats-new-content">
+          {showUpgradeContext && upgrade && (
+            <section className="whats-new-online-banner whats-new-upgrade-note" aria-label="Notes from skipped versions">
+              <strong>Updated from v{upgrade.from} to v{upgrade.to}</strong>
+              <p>Release notes between those versions: {skippedReleases.map((entry) => 'v' + entry.version).join(', ')}. Select a version in the history above to read its notes.</p>
+              {genreMigration && (
+                <p>v0.6.0 includes automatic migration of the legacy genre cache. The release notes do not list a manual step for this change. <ReleaseLink to="/series" onClose={close} label="Open Series" /></p>
+              )}
+              <ReleaseLink to="/help" onClose={close} label="Find guides and tours in Help" />
+            </section>
+          )}
           <ul className="whats-new-list" ref={listRef}>
             {entries.map((item) => {
               const tone = categoryBadgeTone(item.category)
