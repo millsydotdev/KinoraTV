@@ -2,6 +2,39 @@
 
 Status checked against the `v0.6.2` source on 2026-12-05. This is a source and automated-test audit, not a claim that third-party services or devices were reachable. Mocked, parser, and local-fixture tests establish only the behavior exercised by those tests.
 
+## Current media architecture and programme gates
+
+Source pin: `3d3f73707485e611fdf81b7e382973cee42b3b16` on the v0.6.2 programme. This section updates the component boundaries; dated rows below remain historical. An adapter, mock response, published capability, or successful debug build does not establish live provider, licensing, hardware, package, or release acceptance.
+
+### Runtime ownership and data flow
+
+| Stage | Authority and path | Boundary that still matters |
+|---|---|---|
+| Add or connect | [Playlist state](../src/state/playlists.ts), [media-server state](../src/state/mediaServers.ts), [native fetch](../src-tauri/src/fetch.rs) and [credential vault](../src-tauri/src/metadata_vault.rs) keep source configuration and provider authentication distinct from front-end media display. | User-supplied authority, no implication of subscription, distribution rights, or always-available upstream. |
+| Discover, catalogue and identity | [Library state](../src/state/mediaLibrary.ts), [local media state](../src/state/localMedia.tsx), [native scanner](../src-tauri/src/local_media.rs) and [provider adapters](../src/lib/mediaServer/manager.ts) expose different sources to the catalogue. | A provider directory or metadata discovery result is not a playable local/server title. Likewise a title match does not certify duplicate identity, edition, season or programme provenance across sources. |
+| Persist, isolate and read | [Profiles](../src/state/profiles.tsx), [Bookshelf](../src/state/bookshelf.ts), [OPDS](../src/state/opdsCatalogs.ts) and [audio store](../src/state/store.tsx) are separate lifecycle owners. [Downloads](../src-tauri/src/downloader.rs) and [DVR](../src-tauri/src/dvr.rs) keep native jobs and files. | Browser-local profile/book evidence does not prove permission isolation, native filesystem durability, backup or conflict handling on other devices. A cached or indexed result is not proof of retained media bytes. |
+| Play | [Player](../src/screens/Player.tsx), [audio bar](../src/components/AudioPlayerBar.tsx), [playback resolution](../src/lib/playback.ts) and [native stream service](../src-tauri/src/stream.rs) bridge selection to decoder/transport. | Selection, intended play, actual decode, supported seek, and recording/offline completion are distinct. Keep device, codec and real-provider evidence separate. |
+| Pair and synchronize | [Headless server](../src-tauri/src/bin/kinora_server.rs), [paired remote router](../src-tauri/src/remote_server.rs), [client sync](../src/lib/clientSync.ts) and [server deployment](SERVER-DEPLOYMENT.md) expose deployments and trusted links. [External-agent architecture](release/ai-control-architecture.md) describes the separate local-only MCP path. | Loopback/authenticated fixture evidence is not multi-device delivery, pinned remote connection, actual NAS health, hardware pairing or cloud integration. |
+
+### Provider and native integration boundaries
+
+- Metadata and enrichment: TMDB and TheTVDB use provider credentials, TVmaze is a public adapter. This classification is not authority to redistribute imagery, ratings, metadata, or another party's branding. Record per-provider terms, territory, attribution and asset permissions before release use rather than filling the gaps with assumptions.
+- Publisher, streaming and acquisition: Podcast RSS/Atom, OPDS feeds and user-provided IPTV sources are separate paths. Listing or parsing a feed is not proof of a playable enclosure, full-book acquisition rights, or recording/rebroadcast permission.
+- Devices and accounts: source-configured Plex, Jellyfin and Emby are separate from a paired Kinora server and from Cast/DLNA. The native path and authorised local recipient are prerequisites for actual handoff evidence. Account sync integrations such as Trakt and OpenSubtitles must not inherit approval from local-only media or their mocked fixtures.
+- Private values remain scoped to their respective provider/storage paths. Do not infer that all media connections are local-only from artwork opt-out, Web preview, or external-agent loopback restrictions.
+
+### Work inventory for Phases 02–04
+
+The [programme roadmap](design/spatial-glass-programme/PROGRAMME-ROADMAP.md) owns sequencing and approval. Its engineering Stage/Package numbers and onboarding architecture phase numbers are not the original Workgroup 13 Phase 02–04 inventory. The jobs below map to unchanged existing engineering references without assigning new phase authority. These are evidence jobs, not implementation instructions or new authorization.
+
+| Work family | Current scope and dependency | Exit evidence |
+|---|---|---|
+| Media and provider adapters (Stages 08–16C; Packages 02–04) | Continue catalogue/source identity, explicit source availability, truthful errors and persisted resume from current provider roles above. Source/pricing, rights and account setup precede any authorized live check. | Actual fixture flows across Search/Library/Player first; separate rights-cleared real account/decoder/format/provider proof when authorized. |
+| Client and server (Stages 16–22; Packages 04, 06–07) | Existing headless deployment and pairing are distinct from a full household catalogue, permissions, retained offline copies and conflict-safe SyncPlay. | Two independently configured physical clients and disposable server, restart/reconnect, opted-in capabilities, owner vs other profile, conflict and playback handoff evidence. |
+| Native hardware and platform (Stages 17B–23; Packages 05–08) | Desktop/browser pathways, Cast/DLNA hooks, Android Remote, TV support, and accessibility have different implementation and test surfaces. AirPlay is unsupported in the current matrix. | Exact installed build plus platform/input/permission/device outcomes; assigned device and official platform/licence requirements. No physical acceptance from emulation. |
+| Automation and voice (Stages 18–20B; Packages 05–06) | Existing opt-in voice and offline Linux code, paired gated tools and possible hosted automation are separate. | Trusted actual input, cancellation, consent/revoke and commands on supported local setups, plus owner-approved external systems only if applicable. |
+| Distribution and publishing (Stages 23–24; Package 08) | Staging build identity, native artifacts, signing/updaters, data safety and production promotion are separate gates. | Checked installation and isolated prior-to-current signed upgrade and rollback, reproducible release receipts, protected workflow approval. No publishing or account action from this inventory. |
+
 ## Status meanings
 
 - **Verified locally**: a repository test exercises the stated path with a mock, parser fixture, or local server.

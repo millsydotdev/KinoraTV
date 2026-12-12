@@ -83,6 +83,15 @@ The owner-authorized Phase 01 completion programme uses Workgroups 01-16 as an e
 
 Workgroup order is governed by the owner-provided Phase 01 completion programme. Investigation, register updates, and verification continue throughout. Workgroup 01 remains in progress; its current reconciliation and source route map are recorded in `WORKGROUP-01-RECONCILIATION.md` and `SOURCE-ROUTE-MOUNT-MAP.json`. Workgroup 02's rendering research and CSS-first architecture decision are complete for implementation handoff in `RENDERING-ARCHITECTURE-DECISION.md`. Workgroup 03's dev-only Material Lab and browser evidence are complete for handoff. Workgroup 04 has implemented role-aware optical values and browser evidence, but is blocked from acceptance by the failing native large-catalogue performance profile; see `WORKGROUP-04-MATERIAL-IMPLEMENTATION-REPORT.md`. Do not start Workgroup 05 until Workgroup 04 is closed. Cross-platform and physical-device acceptance remains with Workgroup 14.
 
+### Workgroup dependency and concurrency boundary
+
+Keep Workgroups 01–16 in the order above when accepting their shared dependencies. A later workgroup’s isolated audit, regression, or source-only investigation does not certify an earlier foundation and does not start that workgroup’s general rollout.
+
+- **Rendering chain:** record Workgroups 02–04 decisions, fixtures, performance and material gates before treating a common optical role as accepted. Preserve the explicit Workgroup 05 dependency on Workgroup 04; component experiments and narrow correctness fixes do not waive it.
+- **Onboarding and tours:** retain existing functional Setup and Help flows. Major common visual changes in Workgroups 09–10 that consume appearance/material foundations must wait for the relevant shared contract and matching appearance/accessibility evidence. Previously authorised narrow recovery, bug fixes and observation are not visual acceptance or permission for a redesign.
+- **Parallel evidence:** Workgroups 01 and 13–15 can gather independent inventories, accessibility evidence and regression receipts against pinned revisions. Keep follow-ups isolated, one shared runtime/acceptance owner per actual gate, and route dependent changes back through their owner rather than accepting separate slices as a completed programme.
+- **Closeout:** Workgroup 16 preserves revision, ownership, scope and remaining limits. Ordered dependency acceptance, a candidate checkpoint, and a protected publication decision are different actions; nothing here approves publication.
+
 ## Comprehensive frontend refinement, in progress
 
 The owner authorised a repository-wide implementation pass on `v0.6.2` on 2026-12-05. The branch and application version remain unchanged. Work is being mapped to the existing stages and the existing `DEFECT-REGISTER.json`; this pass does not supersede Packages 01-08 or claim independent acceptance.
