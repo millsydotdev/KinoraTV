@@ -10,6 +10,17 @@ Kinora now exposes a loopback-only MCP Streamable HTTP endpoint at `/api/mcp` ov
 
 This is a partial D13 implementation. There is no separate MCP pairing flow, stdio server, library or source-management tool, or dedicated audit-log screen. The architecture and roadmap below remain the target design for those gaps.
 
+### Available application runtime tools
+
+| Tool | Current scope |
+|---|---|
+| kinora_search_catalog | Search the published channel, media and programme catalogue. |
+| kinora_get_now_playing | Read the active local player's current state. |
+| kinora_get_schedule | Read current and upcoming listings for an exact channel. |
+| kinora_playback_control | Local transport, bounded relative seek and volume. Only advertised to a paired AI-agent client with playback-control permission and active local media. |
+
+The [current native implementation](../../src-tauri/src/remote_mcp.rs) uses the existing paired loopback Streamable HTTP bridge. This is an optional Kinora runtime capability, not a developer-agent tool, hosted AI connector or use of anyone's inference allowance. It does not require a paid service and does not authorize or start pairing, an AI client or a server by itself. There is no stdio server in this revision.
+
 This specification establishes the architectural foundation for enabling external AI assistants (including voice agents, home automation systems, and local LLMs like Jarvis) to securely discover, inspect, and control Kinora.
 
 ---
@@ -18,7 +29,7 @@ This specification establishes the architectural foundation for enabling externa
 
 1. **No Superficial Chatbots:** Kinora is a dedicated media playback experience. We do not embed an in-app chat widget or ungrounded conversational agent. Control is exercised through standard external agent protocols.
 2. **Local Loopback Only:** AI communication is restricted strictly to local machine loopback (`127.0.0.1` or Unix domain socket). The control service never binds to `0.0.0.0` or exposes an unauthenticated LAN endpoint.
-3. **Model Context Protocol (MCP) as First-Class Bridge:** The primary external interface is a standard MCP server (`kinora-mcp`) operating over stdio or local authenticated HTTP/SSE.
+3. **Model Context Protocol (MCP) as First-Class Bridge:** The current external interface is paired local Streamable HTTP. A standalone stdio server remains a proposal.
 4. **Zero Raw Credential Exposure:** External assistants are never handed raw playlist stream URLs, upstream passwords, API keys, or session tokens. Stream commands accept opaque channel or media identifiers.
 5. **No Shell or File System Access:** The AI control bridge exposes strictly typed domain operations. It grants no arbitrary shell execution, file path reading, or operating system access.
 
@@ -76,7 +87,7 @@ Every operation is classified into a strict permission tier:
 
 ## 4. MCP Tool Definitions (Draft Schema)
 
-The `kinora-mcp` service exposes the following structured tools:
+The following is the target tool catalogue, not the current tool list. Only the four tools in Implementation Status are available in this revision.
 
 ### Read and Discovery Tools
 
