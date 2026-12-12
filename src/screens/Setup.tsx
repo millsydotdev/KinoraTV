@@ -388,8 +388,8 @@ export function Setup() {
                   <span className="setup-recap-lbl">EPG Guides</span>
                 </div>
                 <div className="setup-recap-card">
-                  <span className="setup-recap-val">{store.prefs.guideArt ? 'Active' : 'Local Only'}</span>
-                  <span className="setup-recap-lbl">Artwork Mode</span>
+                  <span className="setup-recap-val">{store.prefs.guideArt ? 'Allowed' : 'Off'}</span>
+                  <span className="setup-recap-lbl">Programme artwork requests</span>
                 </div>
               </div>
             )}
@@ -976,6 +976,7 @@ function ArtworkStep({
   const store = useStore()
   const { prefs, setPref } = store
   const [metaConfig, setMetaConfig] = useState(() => loadMetadataConfig())
+  const [artworkSaveError, setArtworkSaveError] = useState(false)
   const [metadataSaveError, setMetadataSaveError] = useState(false)
   const metadataSaveRequest = useRef(0)
 
@@ -1019,7 +1020,7 @@ function ArtworkStep({
           </div>
           <Switch
             checked={prefs.guideArt}
-            onChange={(v) => setPref('guideArt', v)}
+            onChange={(guideArt) => setArtworkSaveError(!store.importPrefs({ guideArt }))}
             label="Show Programme Artwork"
             dataTour="setup-current-action"
           />
@@ -1049,6 +1050,7 @@ function ArtworkStep({
           />
         </div>
       </div>
+      {artworkSaveError && <p className="field-error" role="alert">Kinora could not save your programme artwork setting. Check available storage and try again.</p>}
       {metadataSaveError && <p className="field-error" role="alert">Kinora could not save this preference. Check available storage and try again.</p>}
 
       <div className="setup-actions">
