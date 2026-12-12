@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AudioNowPlayingModal } from './AudioNowPlayingModal'
+import type { AudioTrackState } from '../state/mediaLibrary'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -13,6 +14,7 @@ describe('AudioNowPlayingModal visualizer status', () => {
   afterEach(() => {
     act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
   })
 
   it('does not simulate audio analysis when there is no analyser data', async () => {
@@ -102,6 +104,110 @@ describe('AudioNowPlayingModal visualizer status', () => {
     await act(async () => transport?.querySelector<HTMLButtonElement>('button[aria-label="Playback speed 1x"]')?.click())
     expect(onPlayNext).toHaveBeenCalledOnce()
     expect(onCycleSpeed).toHaveBeenCalledOnce()
+  })
+
+  it.each(['radio', 'podcast', 'audiobook', undefined] as const)(
+    'has listening tools but no lyrics or pretend transcript for %s on desktop and phone',
+    async mediaType => {
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      const track: AudioTrackState = {
+        id: 'not-lyrics-media', name: 'Example', provider: 'Fixture',
+        streamUrl: 'https://audio.example.test/station.ogg', mediaType,
+        lyrics: 'Old generic text must not render for this media',
+      }
+      for (const phone of [false, true]) {
+        await act(async () => root.render(<AudioNowPlayingModal isOpen phone={phone}
+          track={track} onClose={() => {}} volume={0.8} isPlaying
+          onTogglePlay={() => {}} onVolumeChange={() => {}} />))
+        expect(host.textContent).toContain('Audio analysis unavailable')
+        expect(host.querySelector('[role="tablist"]')).toBeNull()
+        expect(host.querySelector('[role="tabpanel"]')).toBeNull()
+        expect(host.querySelector('[aria-label="Synchronized Lyrics"]')).toBeNull()
+        expect(host.textContent).not.toMatch(/Old generic text|Transcript|Load LRC/)
+      }
+    },
+  )
+
+  it('keeps user-supplied Music lyrics seekable and restores focus when an old Lyrics view is removed', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const onSeek = vi.fn()
+    const onUpdateLyrics = vi.fn()
+    const music: AudioTrackState = {
+      id: 'actual-song', name: 'Fixture Music', provider: 'Fixture Artist',
+      streamUrl: 'https://audio.example.test/song.ogg', mediaType: 'music',
+    }
+    const render = (track: AudioTrackState) => act(async () => root.render(<AudioNowPlayingModal isOpen
+      track={track} onClose={() => {}} volume={0.8} isPlaying duration={20}
+      onTogglePlay={() => {}} onVolumeChange={() => {}} onSeek={onSeek} onUpdateLyrics={onUpdateLyrics} />))
+    const click = async (name: string) => {
+      const control = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === name)
+      expect(control).toBeDefined()
+      await act(async () => { control!.focus(); control!.click() })
+    }
+    await render(music)
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Visualizer')
+    await click('Lyrics')
+    await click('Paste')
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+    const value = '[00:02.75]A line supplied for this song'
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, value)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('Apply Lyrics')
+    const line = host.querySelector<HTMLButtonElement>('.lyrics-line-btn')!
+    expect(line.textContent).toBe('A line supplied for this song')
+    expect(onUpdateLyrics).toHaveBeenCalledExactlyOnceWith(value)
+    await act(async () => { line.focus(); line.click() })
+    expect(onSeek).toHaveBeenCalledExactlyOnceWith(2.75)
+    expect(document.activeElement).toBe(line)
+
+    await render({ ...music, mediaType: 'radio' })
+    expect(line.isConnected).toBe(false)
+    expect(document.activeElement?.textContent).toBe('Listening view')
+    expect(host.querySelector('[role="tablist"]')).toBeNull()
+
+    await render({ ...music, id: 'different-song' })
+    const lyricsTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(button => button.textContent?.trim() === 'Lyrics')
+    await act(async () => { lyricsTab!.click() })
+    expect(host.textContent).toContain('No lyrics available')
+    expect(host.textContent).not.toContain('A line supplied for this song')
+  })
+
+  it('does not apply a pending Music lyrics file after the exact owner has changed', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const onUpdateLyrics = vi.fn()
+    let finishFileRead: (() => void) | undefined
+    class DeferredReader {
+      onload: ((event: { target: { result: string } }) => void) | null = null
+      readAsText() {
+        finishFileRead = () => this.onload?.({ target: { result: '[00:01.00]Original song' } })
+      }
+    }
+    vi.stubGlobal('FileReader', DeferredReader)
+    const music: AudioTrackState = {
+      id: 'pending-song', name: 'Fixture Music', provider: 'Fixture Artist',
+      streamUrl: 'https://audio.example.test/song.ogg', mediaType: 'music',
+    }
+    const render = (track: AudioTrackState) => act(async () => root.render(<AudioNowPlayingModal isOpen
+      track={track} onClose={() => {}} volume={0.8} isPlaying duration={20}
+      onTogglePlay={() => {}} onVolumeChange={() => {}} onUpdateLyrics={onUpdateLyrics} />))
+    await render(music)
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[id$="-lyrics"]')!.click() })
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [new File(['old body'], 'old.lrc')], configurable: true })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(finishFileRead).toBeDefined()
+    await render({ ...music, streamUrl: 'https://audio.example.test/same-id-replacement.ogg' })
+    await act(async () => { finishFileRead!() })
+    expect(onUpdateLyrics).not.toHaveBeenCalled()
+    expect(host.textContent).not.toContain('Original song')
   })
 
   it('reuses one native phone sheet for the real transport and a selected audio pane', async () => {

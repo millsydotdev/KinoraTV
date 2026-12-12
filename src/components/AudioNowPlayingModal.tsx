@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FocusEvent, type ReactNode, type RefObject } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { LyricsViewer } from './LyricsViewer'
@@ -138,7 +138,36 @@ export function AudioNowPlayingModal({
   onPrevious,
 }: AudioNowPlayingModalProps) {
   const [internalEqPreset, setInternalEqPreset] = useState<EqualizerPreset>('Flat')
-  const [viewMode, setViewMode] = useState<'visualizer' | 'lyrics'>(() => (track.lyrics ? 'lyrics' : 'visualizer'))
+  const supportsLyrics = track.mediaType === 'music'
+  const [selectedViewMode, setViewMode] = useState<'visualizer' | 'lyrics'>(() => (
+    supportsLyrics && track.lyrics ? 'lyrics' : 'visualizer'
+  ))
+  const viewMode = supportsLyrics ? selectedViewMode : 'visualizer'
+  const listeningHeadingRef = useRef<HTMLHeadingElement>(null)
+  const musicControlFocusRef = useRef<HTMLElement | null>(null)
+  // An asynchronous lyrics import belongs only to the Music listener who opened it.
+  const lyricsOwner = useMemo(() => isOpen && supportsLyrics ? {} : null, [isOpen, supportsLyrics, track.id, track.streamUrl])
+  const activeLyricsOwnerRef = useRef(lyricsOwner)
+  useLayoutEffect(() => {
+    activeLyricsOwnerRef.current = lyricsOwner
+    if (!supportsLyrics) {
+      const lostControl = musicControlFocusRef.current
+      musicControlFocusRef.current = null
+      const focused = document.activeElement
+      if (lostControl && !lostControl.isConnected && (!focused?.isConnected || focused === document.body)) {
+        listeningHeadingRef.current?.focus({ preventScroll: true })
+      }
+    }
+    return () => { activeLyricsOwnerRef.current = null }
+  }, [lyricsOwner, supportsLyrics])
+  const rememberMusicControlFocus = (event: FocusEvent<HTMLElement>) => {
+    if (event.target instanceof HTMLElement) musicControlFocusRef.current = event.target
+  }
+  const clearMusicControlFocus = (event: FocusEvent<HTMLElement>) => {
+    if (event.relatedTarget instanceof HTMLElement && !event.currentTarget.contains(event.relatedTarget)) {
+      musicControlFocusRef.current = null
+    }
+  }
   const eqPreset = externalEqPreset ?? internalEqPreset
   const setEqPreset = onExternalSelectEqPreset ?? setInternalEqPreset
 
@@ -235,8 +264,9 @@ export function AudioNowPlayingModal({
             <section className="anp-listening" aria-label="Listening tools">
               <section className="anp-listening-panel" aria-labelledby={`${viewId}-heading`}>
                 <div className="anp-panel-heading">
-                  <h3 id={`${viewId}-heading`}>Listening view</h3>
-                  <div className="anp-view-mode-toggle" role="tablist" aria-label="Playback visualizer mode">
+                  <h3 ref={listeningHeadingRef} tabIndex={-1} id={`${viewId}-heading`}>Listening view</h3>
+                  {supportsLyrics && <div className="anp-view-mode-toggle" role="tablist" aria-label="Playback visualizer mode"
+                    onFocusCapture={rememberMusicControlFocus} onBlurCapture={clearMusicControlFocus}>
                     {(['visualizer', 'lyrics'] as const).map((mode) => (
                       <button
                         key={mode}
@@ -259,12 +289,19 @@ export function AudioNowPlayingModal({
                         {mode === 'visualizer' ? 'Visualizer' : 'Lyrics'}
                       </button>
                     ))}
-                  </div>
+                  </div>}
                 </div>
-                <div className="anp-listening-content" id={`${viewId}-panel`} role="tabpanel" aria-labelledby={`${viewId}-${viewMode}`}>
+                <div className="anp-listening-content" id={`${viewId}-panel`}
+                  role={supportsLyrics ? 'tabpanel' : undefined}
+                  aria-labelledby={supportsLyrics ? `${viewId}-${viewMode}` : undefined}>
                   {viewMode === 'lyrics' ? (
-                    <div className="anp-lyrics-wrapper">
-                      <LyricsViewer currentTime={currentTime} duration={duration} lyricsText={track.lyrics} onSeek={onSeek} onLyricsLoaded={onUpdateLyrics} trackTitle={track.name} trackArtist={track.provider} />
+                    <div className="anp-lyrics-wrapper" onFocusCapture={rememberMusicControlFocus} onBlurCapture={clearMusicControlFocus}>
+                      <LyricsViewer key={JSON.stringify([track.id, track.streamUrl])}
+                        currentTime={currentTime} duration={duration} lyricsText={track.lyrics} onSeek={onSeek}
+                        onLyricsLoaded={onUpdateLyrics ? (lyrics) => {
+                          if (lyricsOwner && activeLyricsOwnerRef.current === lyricsOwner) onUpdateLyrics(lyrics)
+                        } : undefined}
+                        trackTitle={track.name} trackArtist={track.provider} />
                     </div>
                   ) : radio && reducedMotion ? (
                     <p className="anp-visualizer-unavailable" role="status">Spectrum hidden by reduced motion.</p>
