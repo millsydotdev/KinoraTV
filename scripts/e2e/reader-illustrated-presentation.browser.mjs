@@ -1,0 +1,352 @@
+#!/usr/bin/env node
+// Actual local illustrated EPUB presentation. Requires built dist; no provider or installed-device claim.
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { access, mkdir } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { deflateSync } from 'node:zlib'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const browserTools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
+const evidence = process.env.KINORA_E2E_EVIDENCE_DIR ? path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR) : null
+function crc32(data) {
+  let crc = -1
+  for (const byte of data) {
+    crc ^= byte
+    for (let shift = 0; shift < 8; shift += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+  }
+  return (crc ^ -1) >>> 0
+}
+
+function zip(entries) {
+  const local = []
+  const central = []
+  let offset = 0
+  for (const [filename, contents] of entries) {
+    const name = Buffer.from(filename)
+    const body = Buffer.from(contents)
+    const crc = crc32(body)
+    const header = Buffer.alloc(30)
+    header.writeUInt32LE(0x04034b50, 0)
+    header.writeUInt16LE(20, 4)
+    header.writeUInt32LE(crc, 14)
+    header.writeUInt32LE(body.length, 18)
+    header.writeUInt32LE(body.length, 22)
+    header.writeUInt16LE(name.length, 26)
+    local.push(header, name, body)
+    const record = Buffer.alloc(46)
+    record.writeUInt32LE(0x02014b50, 0)
+    record.writeUInt16LE(20, 4)
+    record.writeUInt16LE(20, 6)
+    record.writeUInt32LE(crc, 16)
+    record.writeUInt32LE(body.length, 20)
+    record.writeUInt32LE(body.length, 24)
+    record.writeUInt16LE(name.length, 28)
+    record.writeUInt32LE(offset, 42)
+    central.push(record, name)
+    offset += header.length + name.length + body.length
+  }
+  const table = Buffer.concat(central)
+  const eof = Buffer.alloc(22)
+  eof.writeUInt32LE(0x06054b50, 0)
+  eof.writeUInt16LE(entries.length, 8)
+  eof.writeUInt16LE(entries.length, 10)
+  eof.writeUInt32LE(table.length, 12)
+  eof.writeUInt32LE(offset, 16)
+  return Buffer.concat([...local, table, eof])
+}
+
+function png(r, g, b) {
+  const packet = (tag,value) => {
+    const length = Buffer.alloc(4)
+    const bytes = Buffer.concat([Buffer.from(tag),value])
+    const checksum = Buffer.alloc(4)
+    length.writeUInt32BE(value.length)
+    checksum.writeUInt32BE(crc32(bytes))
+    return Buffer.concat([length,bytes,checksum])
+  }
+  const w=24,h=32,head=Buffer.alloc(13),pixels=Buffer.alloc((w*3+1)*h)
+  head.writeUInt32BE(w,0);head.writeUInt32BE(h,4);head[8]=8;head[9]=2
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+    const i=y*(w*3+1)+1+x*3
+    pixels[i]=r;pixels[i+1]=g;pixels[i+2]=b
+  }
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),packet('IHDR',head),packet('IDAT',deflateSync(pixels)),packet('IEND',Buffer.alloc(0))])
+}
+
+
+const title = 'A Study in Lanterns'
+const imageAlt = 'Cobalt and amber proof plate'
+const imageBytes = png(47, 104, 153)
+const firstText = 'The first chapter opens with the blue lantern.'
+const secondText = 'The next chapter begins with a line of lamps.'
+const figureTail = 'The paragraph after the original lantern illustration.'
+const chapter = (name, first, picture) => '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>'+name+
+  '</title></head><body><p>'+first+'</p>'+ (picture ? '<img src="deflected.png" alt="'+imageAlt+'"/><p>'+figureTail+'</p>' : '')+
+  Array.from({ length: 35 }, (_, i) => '<p>Observing light, sentence '+(i+1)+'. The crew recorded detail, checked the page, and compared it to the reading conditions for this chapter.</p>').join('')+
+  '</body></html>'
+const bytes = zip([
+  ['mimetype','application/epub+zip'],
+  ['META-INF/container.xml','<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'],
+  ['EPUB/book.opf','<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book">urn:fixture:reader-257-presentation</dc:identifier><dc:title>'+title+'</dc:title><dc:creator>Fixture Illustrator</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/><item id="plate" href="deflected.png" media-type="image/png"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'],
+  ['EPUB/one.xhtml',chapter('Lanterns',firstText,true)],
+  ['EPUB/two.xhtml',chapter('Lamps',secondText,false)],
+  ['EPUB/deflected.png',imageBytes],
+])
+const bookKey = 'epub:v2:'+createHash('sha256').update(bytes).digest('hex')
+if (process.env.KINORA_READER_FIXTURE==='illustrated-epub') process.stdout.write(bytes)
+else await run()
+
+async function run() {
+  await access(path.join(root,'dist/index.html')).catch(()=>{throw new Error('Run npm run build first')})
+  if(evidence) await mkdir(evidence,{recursive:true})
+  const { preview } = await import('vite')
+  const { chromium } = await import(pathToFileURL(path.join(browserTools,'playwright-core/index.mjs')).href)
+  const engine = process.env.KINORA_CHROMIUM ? null :
+    (await import(pathToFileURL(path.join(browserTools,'@sparticuz/chromium/build/index.js')).href)).default
+  const server = await preview({root,configFile:false,preview:{host:'127.0.0.1',port:0,strictPort:true,open:false}})
+  let browser
+  try {
+    const address=server.httpServer.address()
+    assert.ok(address?.address==='127.0.0.1')
+    browser=await chromium.launch({
+      executablePath:process.env.KINORA_CHROMIUM??await engine.executablePath(),
+      args:engine?.args.filter(arg=>arg!=='--single-process'),
+      headless:true,
+    })
+    for(const [w,h,touch] of [[1440,900,false],[390,844,true]]) {
+      await replay(browser,'http://127.0.0.1:'+address.port,w,h,touch)
+    }
+  } finally {
+    try { await browser?.close() } finally { await server.close() }
+  }
+}
+
+
+function contrast(fg,bg) {
+  const luminance = value => {
+    const a=value.match(/\d+(?:\.\d+)?/g).map(Number)
+    assert.ok(a.length===3 || (a.length===4 && a[3]===1), 'Expected ordinary opaque RGB: '+value)
+    const l=a.slice(0,3).map(x=>x/255).map(x=>x<=.04045 ? x/12.92 : ((x+.055)/1.055)**2.4)
+    return l[0]*.2126+l[1]*.7152+l[2]*.0722
+  }
+  const [l,h]=[luminance(fg),luminance(bg)].sort((a,b)=>a-b)
+  return (h+.05)/(l+.05)
+}
+
+async function replay(browser,origin,width,height,touch) {
+  const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+  const errors=[]
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin ? route.continue() : route.abort())
+  await context.addInitScript(()=>{
+    if(sessionStorage.getItem('qa-257-reader-style')) return
+    sessionStorage.setItem('qa-257-reader-style','1')
+    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',
+      interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+    localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
+  })
+  try {
+    const page=await context.newPage()
+    page.setDefaultTimeout(10_000)
+    page.on('pageerror',e=>errors.push(e.message))
+    const hit=loc=>touch?loc.tap():loc.click()
+    const reader=page.getByRole('dialog',{name:'Reading: '+title,exact:true})
+    const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
+    const style=reader.getByRole('region',{name:'Reader appearance settings',exact:true})
+    const scoped=(group,name)=>button(style.getByRole('group',{name:group,exact:true}),name)
+    const size=()=>reader.locator('.book-reader-page').first().evaluate(node=>parseFloat(getComputedStyle(node).fontSize))
+    const layout=()=>reader.evaluate(el=>{
+      const wrap=el.querySelector('.book-reader-content-wrap')
+      const first=wrap.querySelector('.book-reader-page')
+      const p=first.querySelector('p')
+      const f=getComputedStyle(first),c=getComputedStyle(el),s=getComputedStyle(wrap)
+      return { background:c.backgroundColor, color:getComputedStyle(p).color,
+        family:f.fontFamily,font:parseFloat(f.fontSize),line:parseFloat(f.lineHeight),measure:parseFloat(f.maxWidth),
+        pageWidth:first.getBoundingClientRect().width,paddingX:parseFloat(s.paddingLeft),paddingY:parseFloat(s.paddingTop),
+        windowWidth:document.documentElement.clientWidth,pageScrollWidth:document.documentElement.scrollWidth,
+        wrapClientWidth:wrap.clientWidth,wrapScrollWidth:wrap.scrollWidth, chapterCount:wrap.querySelectorAll('.book-reader-page').length }
+    })
+    const checkedLayout=async()=>{
+      const result=await layout()
+      assert.ok(result.pageScrollWidth<=result.windowWidth+1,JSON.stringify(result))
+      assert.ok(result.wrapScrollWidth<=result.wrapClientWidth+1,JSON.stringify(result))
+      return result
+    }
+    const pixels=async()=>{
+      const image=reader.getByRole('img',{name:imageAlt,exact:true})
+      await image.scrollIntoViewIfNeeded()
+      return image.evaluate(async (img,[first,next])=>{
+        await img.decode()
+        const canvas=document.createElement('canvas')
+        canvas.width=1;canvas.height=1
+        const ctx=canvas.getContext('2d')
+        ctx.drawImage(img,0,0,1,1)
+        const content=img.closest('.book-reader-content-wrap').getBoundingClientRect()
+        const rect=img.getBoundingClientRect()
+        const figure=img.closest('figure')
+        return { size:[img.naturalWidth,img.naturalHeight],
+          color:[...ctx.getImageData(0,0,1,1).data], boundedX:rect.left>=content.left && rect.right<=content.right+1,
+          placement:figure.previousElementSibling.textContent===first && figure.nextElementSibling.textContent===next,
+          embedded:img.src.startsWith('data:image/png;base64,') }
+      },[firstText,figureTail])
+    }
+    const snapshot=async name=>{
+      if(evidence) await page.screenshot({path:path.join(evidence,width+'-'+name+'.png'),animations:'disabled'})
+    }
+
+    await page.goto(origin+'/books')
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),hit(button(page,'Open a local book'))])
+    await chooser.setFiles({name:title+'.epub',mimeType:'application/epub+zip',buffer:bytes})
+    await reader.getByRole('heading',{name:'Lanterns',exact:true}).waitFor()
+    assert.equal(await reader.getByRole('heading',{name:'Lamps',exact:true}).count(),0,'Default paged flow must not render another chapter')
+    assert.deepEqual(await pixels(),{size:[24,32],color:[47,104,153,255],boundedX:true,placement:true,embedded:true})
+
+    await hit(button(reader,'Appearance'))
+    const appearances=[]
+    for(const theme of ['dark','sepia','black','light']) {
+      await hit(button(style,theme+' theme'))
+      const state=await checkedLayout()
+      assert.ok(contrast(state.color,state.background)>=4.5,theme+': body text contrast')
+      appearances.push({theme,bg:state.background,fg:state.color,contrast:contrast(state.color,state.background)})
+    }
+    assert.equal(new Set(appearances.map(x=>x.bg)).size,4)
+    await hit(button(style,'sepia theme'))
+    const measuredFonts=[]
+    for(const name of ['Serif','Sans','Mono']) {
+      await hit(button(style,name))
+      measuredFonts.push((await checkedLayout()).family)
+    }
+    assert.equal(new Set(measuredFonts).size,3)
+    const priorSize=await size()
+    await hit(button(style,'A+'))
+    await hit(button(style,'A+'))
+    assert.equal(await size(),priorSize+4)
+    await hit(button(style,'A-'))
+    assert.equal(await size(),priorSize+2)
+    const lines=[]
+    for(const name of ['Compact','Normal','Spacious']) {
+      await hit(button(style.locator('.book-setting-group').filter({ has: page.getByText('Spacing:',{exact:true}) }),name))
+      lines.push((await checkedLayout()).line)
+    }
+    assert.ok(lines[0]<lines[1] && lines[1]<lines[2])
+    const measures=[]
+    for(const name of ['Narrow','Standard','Wide']) {
+      await hit(scoped('Reading measure',name))
+      const sample=await checkedLayout()
+      measures.push([sample.measure,sample.pageWidth])
+    }
+    assert.deepEqual(measures.map(x=>x[0]),[560,680,840])
+    if(width>=1440) assert.ok(measures[0][1]<measures[1][1] && measures[1][1]<measures[2][1])
+    else assert.ok(measures.every(([,w])=>w<=width),'A wide logical measure must still respect the phone viewport')
+    const margins=[]
+    for(const name of ['Compact','Comfortable','Wide']) {
+      await hit(scoped('Page margins',name))
+      const sample=await checkedLayout()
+      margins.push([sample.paddingX,sample.paddingY])
+    }
+    assert.ok(margins[0][1]<margins[1][1] && margins[1][1]<margins[2][1])
+    await hit(scoped('Reading flow','Continuous'))
+    await reader.getByRole('heading',{name:'Lamps',exact:true}).waitFor()
+    assert.equal((await checkedLayout()).chapterCount,2)
+    await hit(scoped('Reading flow','Paged'))
+    assert.equal((await checkedLayout()).chapterCount,1)
+    await hit(scoped('Reading flow','Continuous'))
+    assert.equal((await checkedLayout()).chapterCount,2)
+    await snapshot('appearance')
+    await hit(button(reader,'Appearance'))
+
+    // Test the real Fullscreen API through user input, not a fullscreen class or scripted request.
+    await hit(button(reader,'Enter fullscreen reader'))
+    await page.waitForFunction(()=>document.fullscreenElement?.classList.contains('book-reader-surface') && document.fullscreenElement.closest('dialog[open].book-reader-overlay')!=null)
+    await button(reader,'Exit fullscreen reader').waitFor()
+    assert.equal(await button(reader,'Exit fullscreen reader').getAttribute('aria-pressed'),'true')
+    await snapshot('fullscreen')
+    await hit(button(reader,'Exit fullscreen reader'))
+    await page.waitForFunction(()=>document.fullscreenElement===null)
+    await button(reader,'Enter fullscreen reader').waitFor()
+    if(touch) {
+      await page.setViewportSize({width:667,height:375})
+      await checkedLayout()
+      assert.deepEqual(await pixels(),{size:[24,32],color:[47,104,153,255],boundedX:true,placement:true,embedded:true})
+      await snapshot('landscape')
+    }
+
+    const saved={theme:'sepia',fontFamily:'mono',fontSize:priorSize+2,lineHeight:2,measure:'wide',margins:'wide',readingMode:'continuous'}
+    await page.waitForFunction(saved=>Object.entries(saved).every(([key,value])=>JSON.parse(localStorage.getItem('kinora.reader_prefs.v1.default')??'{}')[key]===value),saved)
+    await hit(button(reader,'Close reader'))
+    await reader.waitFor({state:'hidden'})
+    await page.reload()
+    // Actual stored book reopens cold through its normal Books deep link, never a mock reader prop.
+    await page.goto(origin+'/books?open='+encodeURIComponent(bookKey))
+    await reader.getByRole('heading',{name:'Lanterns',exact:true}).waitFor()
+    const reopened=await checkedLayout()
+    assert.equal(reopened.chapterCount,2)
+    assert.equal(reopened.font,saved.fontSize)
+    assert.equal(reopened.measure,840)
+    assert.equal(reopened.background,appearances.find(x=>x.theme==='sepia').bg)
+    assert.match(reopened.family,/monospace/i)
+    assert.deepEqual(await pixels(),{size:[24,32],color:[47,104,153,255],boundedX:true,placement:true,embedded:true})
+
+    // Exercise PDF controls through the same modified Reader surface.
+    await hit(button(reader,'Close reader'))
+    await reader.waitFor({state:'hidden'})
+    const textStream = text => {
+      const payload = 'BT /F1 36 Tf 70 650 Td ('+text+') Tj ET'
+      return '<< /Length '+Buffer.byteLength(payload)+' >>\nstream\n'+payload+'\nendstream'
+    }
+    const objects=[
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',
+      textStream('Lantern page one'), textStream('Lantern page two'),
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    let pdf='%PDF-1.4\n'; const offsets=[]
+    for (const [i,obj] of objects.entries()) {
+      offsets.push(Buffer.byteLength(pdf))
+      pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'
+    }
+    const xref=Buffer.byteLength(pdf)
+    pdf+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'
+    for(const offset of offsets) pdf+=String(offset).padStart(10,'0')+' 00000 n \n'
+    pdf+='trailer\n<< /Size '+(objects.length+1)+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'
+    const [pdfChooser]=await Promise.all([page.waitForEvent('filechooser'),hit(button(page,'Open a local book'))])
+    await pdfChooser.setFiles({name:'Lantern geometry.pdf',mimeType:'application/pdf',buffer:Buffer.from(pdf)})
+    const controls=page.locator('[aria-label="PDF document controls"]')
+    const canvas=page.locator('.pdf-reader-page-canvas[data-rendered="true"]')
+    await canvas.waitFor()
+    const dims=()=>canvas.evaluate(el=>{
+      const r=el.getBoundingClientRect()
+      return {width:r.width,height:r.height,buffer:[el.width,el.height],viewport:document.documentElement.clientWidth,page:document.documentElement.scrollWidth}
+    })
+    const start=await dims()
+    assert.ok(start.width>100&&start.height>100)
+    await hit(button(controls,'Zoom in PDF'))
+    await page.waitForFunction(width=>[...document.querySelectorAll('.pdf-reader-page-canvas[data-rendered="true"]')].some(el=>el.getBoundingClientRect().width>width+15),start.width)
+    const zoomed=await dims()
+    assert.ok(Math.abs((zoomed.width/zoomed.height)-(start.width/start.height))<0.03)
+    assert.equal(zoomed.page,zoomed.viewport,'PDF panning remains in the Reader, not on the page')
+    await hit(button(controls,'Next PDF page'))
+    await page.getByRole('button',{name:'Go to page',exact:true}).waitFor()
+    await canvas.filter({ visible:true }).waitFor()
+    await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of'))
+    await hit(button(controls,'Fit PDF to width'))
+    await page.waitForFunction(()=>{
+      const viewer=document.querySelector('[data-testid="pdf-canvas-viewer"]')
+      const canvas=viewer?.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')
+      const fit=viewer?.querySelector('[aria-label="Fit PDF to width"][aria-pressed="true"]')
+      if (!viewer || !canvas || !fit) return false
+      const available=Math.floor(viewer.getBoundingClientRect().width)-24
+      const expected=Math.floor(Math.max(306,Math.min(1530,available)))
+      return Math.abs(canvas.getBoundingClientRect().width-expected)<=2
+    })
+    const fitted=await dims()
+    assert.equal(fitted.page,fitted.viewport)
+    await snapshot('pdf-fit')
+    assert.deepEqual(errors,[])
+    console.log(JSON.stringify({width,touch,bookKey,appearances,measuredFonts,lines,measures,margins,reopened,
+      decodedIllustration:true,correctPlacement:true,fullscreen:true,continuousVersusPaged:true,pdfZoomAndNavigation:true,saved}))
+  } finally { await context.close() }
+}

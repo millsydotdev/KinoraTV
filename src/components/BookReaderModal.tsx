@@ -60,6 +60,7 @@ export function BookReaderModal({
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const readerSurfaceRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const localFileGeneration = useRef(0)
@@ -133,17 +134,19 @@ export function BookReaderModal({
   }, [initialBook, isOpen, profileId])
 
   useEffect(() => {
-    const sync = () => setReaderFullscreen(document.fullscreenElement === dialogRef.current)
+    const surface = readerSurfaceRef.current
+    const sync = () => setReaderFullscreen(Boolean(surface && document.fullscreenElement === surface))
+    sync()
+    if (!surface) return
     document.addEventListener('fullscreenchange', sync)
     return () => {
       document.removeEventListener('fullscreenchange', sync)
-      if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {})
+      if (document.fullscreenElement === surface) void document.exitFullscreen?.().catch(() => {})
     }
-  }, [])
+  }, [isOpen])
 
   useEffect(() => {
     if (!isOpen) setRestoredBookKey(null)
-    if (!isOpen && document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {})
   }, [isOpen])
 
   // Clean up PDF object URLs when unmounting or swapping books
@@ -382,11 +385,13 @@ export function BookReaderModal({
   )
 
   const toggleFullscreen = async () => {
-    const dialog = dialogRef.current
-    if (!dialog) return
+    // The Fullscreen API rejects a dialog element. Keep the native modal
+    // responsible for focus, and request fullscreen on its content surface.
+    const surface = readerSurfaceRef.current
+    if (!surface) return
     try {
-      if (document.fullscreenElement === dialog) await document.exitFullscreen()
-      else if (typeof dialog.requestFullscreen === 'function') await dialog.requestFullscreen()
+      if (document.fullscreenElement === surface) await document.exitFullscreen()
+      else if (typeof surface.requestFullscreen === 'function') await surface.requestFullscreen()
       else setReaderStatus('Fullscreen is not supported in this view.')
     } catch {
       setReaderStatus('Fullscreen could not be changed in this view.')
@@ -395,7 +400,8 @@ export function BookReaderModal({
 
   const closeReader = () => {
     localFileGeneration.current += 1
-    if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {}).finally(onClose)
+    const surface = readerSurfaceRef.current
+    if (surface && document.fullscreenElement === surface) void document.exitFullscreen?.().catch(() => {}).finally(onClose)
     else onClose()
   }
 
@@ -413,6 +419,7 @@ export function BookReaderModal({
         closeReader()
       }}
     >
+      <div ref={readerSurfaceRef} className="book-reader-surface">
       <input
         ref={fileInputRef}
         type="file"
@@ -752,6 +759,7 @@ export function BookReaderModal({
           </button>
         </footer>
       )}
+      </div>
     </dialog>
   )
 }

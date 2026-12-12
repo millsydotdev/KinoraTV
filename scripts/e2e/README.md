@@ -16,7 +16,7 @@ node scripts/e2e/setup-checkpoint.browser.mjs
 
 Use the matching script's environment variables to select a Chromium executable, change the loopback port, or save browser evidence where supported. Do not add production dependencies for this local browser tooling. A failure in a genuine user journey should be investigated before changing the assertion.
 
-## Compact podcast seek regression (original #040)
+## Compact podcast seek regression (part of original #250)
 
 Start an isolated loopback preview for the exact built app, then run:
 
@@ -27,6 +27,10 @@ node scripts/e2e/compact-audio-seek.browser.mjs
 ```
 
 The script starts its own temporary Chromium context and blocks external requests. It subscribes through Podcasts, verifies disposable IPC vault save/readback, and plays an authored WAV from the Inbox. It tests trusted keyboard/pointer seeking with real Chromium decoder events, then emulates only the reported seekable ranges to verify refusal and continuing audio. The negative does not prove real non-range HTTP or native Tauri playback. The JSON log records bounded result data; set KINORA_E2E_EVIDENCE_DIR to an isolated directory for a final screenshot.
+
+## Repeatable regression scope
+
+These runners reuse the separately installed local browser tooling rather than adding browser dependencies to Kinora. The compact seek runner was verified with an authored WAV at `59bfe3f9`. Guide, backup and listening checks were verified with disposable inputs at `bbbb6056`. Reuse these entry points for the same behaviors. Use a loopback preview and a disposable browser profile. A prior pass establishes only its exact revision and exercised states, not installed or physical-device acceptance.
 
 ## Guide, backup and listening journeys
 
@@ -78,3 +82,7 @@ The runner hosts the built app locally and uses authored, temporary EPUB, TXT, M
 ## Shared tour guidance material
 
 With a production preview bound to loopback, run `node scripts/e2e/tour-guidance-material.browser.mjs`. It opens a real Appearance tour, waits for the actual look controls to settle, and checks shared role styling, Classic preview and Discard, and forced-colors readability. Set `KINORA_E2E_EVIDENCE_DIR` to save the settled captures for visual review.
+
+## Illustrated Reader presentation and PDF surface
+
+With a current production build, run `node scripts/e2e/reader-illustrated-presentation.browser.mjs`. The runner checks real illustrated EPUB and PDF rendering, themes and reading controls, actual browser fullscreen, PDF zoom and navigation, and reopened preferences on desktop and phone. Fixtures are authored and temporary; no provider or installed-device behavior is implied.
