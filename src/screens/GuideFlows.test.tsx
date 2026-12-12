@@ -1121,14 +1121,16 @@ describe('Live TV with a guide', () => {
     await settle()
     await click(document.querySelector('.bh-ch-card-select')!)
     expect(document.querySelector('.bh-id-text')?.textContent).toContain('Gone Channel')
-    expect(text()).toContain('Currently watching: Channel One (undisturbed)')
+    expect(text()).toContain('Selected channel: Channel One')
+    expect(text()).not.toContain('Currently watching: Channel One')
 
     await click(document.querySelector('[data-testid="bh-mode-mini-grid"]')!)
     const miniSlot = [...document.querySelectorAll<HTMLButtonElement>('.bh-grid-slot:not(.is-empty)')]
       .find((slot) => slot.textContent?.includes('Other Current Show'))!
     await click(miniSlot)
     expect(document.querySelector('.bh-synopsis-title')?.textContent).toBe('Other Current Show')
-    expect(document.querySelector('.bh-synopsis-layout')?.textContent).toContain('On Now')
+    expect(document.querySelector('.bh-synopsis-layout')?.textContent).toContain('Scheduled now')
+    expect(document.querySelector('.bh-synopsis-layout .badge-live')).toBeNull()
     const opensBeforeGuide = native.openStream.mock.calls.length
     await click(button('Full Guide'))
 

@@ -234,7 +234,9 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
     })
     expect(host.querySelector('[data-testid="broadcast-hub"]')).not.toBeNull()
-    expect(host.querySelector('[data-testid="bh-watching-badge"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="bh-status-sample"]')?.textContent).toBe('Sample')
+    expect(host.querySelector('[data-testid="bh-live-badge"]')).toBeNull()
+    expect(host.querySelector('[data-testid="bh-watching-badge"]')).toBeNull()
 
     // Preview next channel without interrupting current stream
     const nextBtn = host.querySelector<HTMLButtonElement>('[aria-label="Preview next channel"]')

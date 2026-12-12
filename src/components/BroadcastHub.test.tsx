@@ -55,8 +55,9 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
       )
     })
 
-    // Initially watching active channel
-    expect(host.querySelector('[data-testid="bh-watching-badge"]')).not.toBeNull()
+    // Selecting a channel without a confirmed player is not watching or Live.
+    expect(host.querySelector('[data-testid="bh-status-unconfirmed"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="bh-live-badge"]')).toBeNull()
     expect(host.querySelector('[data-testid="bh-tune-btn"]')).toBeNull()
 
     // Step preview to next channel -> does NOT tune yet!
@@ -66,7 +67,8 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     })
     expect(onTuneChannel).not.toHaveBeenCalled()
     expect(host.querySelector('[data-testid="bh-preview-badge"]')).not.toBeNull()
-    expect(host.textContent).toContain('(undisturbed)')
+    expect(host.textContent).toContain('Selected channel: Northlight One')
+    expect(host.textContent).not.toContain('Currently watching: Northlight One')
 
     // Explicit click on Tune confirms tuning to second channel
     const tuneBtn = host.querySelector('[data-testid="bh-tune-btn"]') as HTMLButtonElement
@@ -377,6 +379,32 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(host.querySelectorAll('.bh-ch-card')).toHaveLength(20)
     expect(host.querySelector('[data-testid="bh-browse-more"]')).toBeNull()
   })
+  it.each(['compact', 'browse'] as const)('reports only established viewing state in %s', async (level) => {
+    const selected = demoChannels[0]!
+    const alternative = demoChannels[1]!
+    const render = (streamStatus: 'demo' | 'connecting' | 'playing', isDelayed = false) => act(async () => {
+      root.render(<BroadcastHub level={level} activeChannel={selected} channels={[selected, alternative]}
+        recentChannelIds={[]} favouriteIds={[]} now={Date.now()} timeFormat="24h"
+        streamStatus={streamStatus} isDelayed={isDelayed}
+        programmeAt={() => undefined} nextProgramme={() => undefined} scheduleFor={() => []}
+        onTuneChannel={vi.fn()} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()}
+        onSetLevel={vi.fn()} onClose={vi.fn()} />)
+    })
+    await render('demo')
+    expect(host.querySelector('[data-testid="bh-status-sample"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="bh-live-badge"]')).toBeNull()
+    expect(host.querySelector('.is-watching')).toBeNull()
+    expect(host.textContent).not.toContain('Watching')
+    await render('connecting', true)
+    expect(host.querySelector('[data-testid="bh-status-connecting"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="bh-status-delayed"]')).toBeNull()
+    await render('playing', true)
+    expect(host.querySelector('[data-testid="bh-status-delayed"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="bh-live-badge"]')).toBeNull()
+    await render('playing')
+    expect(host.querySelector('[data-testid="bh-live-badge"]')).not.toBeNull()
+  })
+
   it('distinguishes the scheduled on-air programme from confirmed playback', async () => {
     const now = Date.UTC(2026, 0, 1, 12)
     const channel = demoChannels[0]!
@@ -461,7 +489,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     const tune = vi.fn()
     const levels = vi.fn()
     await act(async () => root.render(<BroadcastHub level="mini-grid" activeChannel={active!}
-      channels={[active!, second!]} recentChannelIds={[]} favouriteIds={[]}
+      streamStatus="playing" channels={[active!, second!]} recentChannelIds={[]} favouriteIds={[]}
       now={now} timeFormat="24h" programmeAt={() => undefined} nextProgramme={() => undefined}
       scheduleFor={() => []} onTuneChannel={tune} onOpenFullGuide={vi.fn()}
       onOpenSources={vi.fn()} onSetLevel={levels} onClose={vi.fn()} />))

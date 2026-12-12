@@ -4139,11 +4139,11 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             channels={channelList}
             recentChannelIds={recallHistoryRef.current}
             favouriteIds={store.library.favourites}
-            streamStatus={hubStreamStatus}
+            streamStatus={dockStreamStatus}
             isConnecting={hasRealStream && playback.state.status === 'loading'}
             isRecording={Boolean(activeChannelRecording)}
-            isDelayed={isTimeshiftDelayed}
-            timeshiftOffsetLabel={isTimeshiftDelayed ? `-${timecode(timeshiftOffsetSecs)}` : undefined}
+            isDelayed={dockIsDelayed && (dockStreamStatus === 'playing' || dockStreamStatus === 'paused')}
+            timeshiftOffsetLabel={dockIsDelayed ? `-${timecode(timeshiftOffsetSecs)}` : undefined}
             pinned={overlay.hubPinned}
             now={now}
             timeFormat={prefs.timeFormat}

@@ -12,7 +12,7 @@ import { TechnicalBadge } from './TechnicalBadges'
 import { isCatchupSupportedChannel } from '../lib/xtreamCatchup'
 import './BroadcastHub.css'
 
-export type HubStreamStatus = 'playing' | 'paused' | 'connecting' | 'buffering' | 'reconnecting' | 'failed' | 'demo'
+export type HubStreamStatus = 'playing' | 'paused' | 'connecting' | 'buffering' | 'reconnecting' | 'failed' | 'demo' | 'unconfirmed'
 
 export interface BroadcastHubProps {
   level: Exclude<BroadcastHubLevel, 'hidden'>
@@ -95,7 +95,15 @@ export function BroadcastHub({
     synopsisTitleRef.current?.focus()
   }, [level])
 
-  const resolvedStatus: HubStreamStatus = streamStatus ?? (isConnecting ? 'connecting' : 'playing')
+  const resolvedStatus: HubStreamStatus = streamStatus ?? (isConnecting ? 'connecting' : 'unconfirmed')
+  const actuallyPlaying = resolvedStatus === 'playing'
+  const delayedPlayback = isDelayed && (actuallyPlaying || resolvedStatus === 'paused')
+  const activeChannelName = activeChannel.cleanName || cleanChannelTitle(activeChannel.name)
+  const activeChannelNote = actuallyPlaying
+    ? `Currently ${delayedPlayback ? 'playing delayed' : 'watching'}: ${activeChannelName}`
+    : resolvedStatus === 'paused' ? `Paused on: ${activeChannelName}`
+      : resolvedStatus === 'demo' ? `Selected sample: ${activeChannelName}`
+        : `Selected channel: ${activeChannelName}`
 
   // Keep preview synced when the active channel changes externally
   useEffect(() => {
@@ -232,7 +240,7 @@ export function BroadcastHub({
     if (resolvedStatus === 'failed') {
       return <span className="bh-pill bh-pill-bad" data-testid="bh-status-failed">Offline</span>
     }
-    if (isDelayed) {
+    if (delayedPlayback) {
       return (
         <span className="bh-pill bh-pill-warn" data-testid="bh-status-delayed">
           Delayed {timeshiftOffsetLabel ?? ''}{resolvedStatus === 'paused' ? ' · Paused' : ''}
@@ -242,19 +250,13 @@ export function BroadcastHub({
     if (resolvedStatus === 'paused') {
       return <span className="bh-pill bh-pill-info" data-testid="bh-status-paused">Paused</span>
     }
-    return (
-      <>
-        <span className="bh-pill bh-pill-watching" data-testid="bh-watching-badge">
-          Watching
-        </span>
-        {resolvedStatus === 'playing' && (
-          <span className="badge-live" data-testid="bh-live-badge">Live</span>
-        )}
-        {resolvedStatus === 'demo' && (
-          <span className="bh-pill bh-pill-neutral">Sample</span>
-        )}
-      </>
-    )
+    if (resolvedStatus === 'demo') {
+      return <span className="bh-pill bh-pill-neutral" data-testid="bh-status-sample">Sample</span>
+    }
+    if (actuallyPlaying) {
+      return <span className="badge-live" data-testid="bh-live-badge">Live</span>
+    }
+    return <span className="bh-pill bh-pill-neutral" data-testid="bh-status-unconfirmed">Not confirmed</span>
   }
 
   return (
@@ -378,7 +380,7 @@ export function BroadcastHub({
                   ))}
                   {isPreviewingOther && (
                     <span className="bh-undisturbed-note">
-                      Currently watching: {activeChannel.cleanName || cleanChannelTitle(activeChannel.name)} (undisturbed)
+                      {activeChannelNote}
                     </span>
                   )}
                 </div>
@@ -565,8 +567,8 @@ export function BroadcastHub({
                 {focusedProg ? (
                   <>
                     <div className="bh-slot-head">
-                      <span className={focusedProg.stop <= now ? 'bh-pill bh-pill-neutral' : focusedProg.id === currentProg?.id ? 'badge-live' : 'bh-pill bh-pill-neutral'}>
-                        {focusedProg.stop <= now ? 'Past' : focusedProg.id === currentProg?.id ? 'On Now' : 'Upcoming'}
+                      <span className="bh-pill bh-pill-neutral">
+                        {focusedProg.stop <= now ? 'Past' : focusedProg.id === currentProg?.id ? 'Scheduled now' : 'Upcoming'}
                       </span>
                       <span className="bh-slot-time tnum">{programmeWindow(focusedProg)}</span>
                       {focusedProg.rating && <AgeRatingBadge rating={focusedProg.rating} />}
@@ -653,7 +655,8 @@ export function BroadcastHub({
                 ) : (
                   browseChannels.map((ch) => {
                     const chProg = programmeAt(ch, now)
-                    const isWatching = ch.id === activeChannel.id
+                    const isActiveChannel = ch.id === activeChannel.id
+                    const isWatching = isActiveChannel && actuallyPlaying
                     const isSelected = ch.id === previewChannel.id
                     return (
                       <div
@@ -671,12 +674,16 @@ export function BroadcastHub({
                             <div className="bh-ch-card-top">
                               {ch.number > 0 && <span className="bh-ch-card-num tnum">{String(ch.number).padStart(3, '0')}</span>}
                               <strong>{ch.cleanName || cleanChannelTitle(ch.name)}</strong>
-                              {isWatching && <span className="bh-pill bh-pill-watching">Watching</span>}
+                              {isActiveChannel && (
+                                <span className={`bh-pill ${isWatching && !delayedPlayback ? 'bh-pill-watching' : 'bh-pill-neutral'}`}>
+                                  {isWatching ? delayedPlayback ? 'Delayed' : 'Watching' : resolvedStatus === 'paused' ? 'Paused' : resolvedStatus === 'demo' ? 'Sample' : 'Selected'}
+                                </span>
+                              )}
                             </div>
                             <span className="bh-ch-card-prog">{chProg?.title ?? 'No programme listings'}</span>
                           </div>
                         </button>
-                        {!isWatching && (
+                        {!isActiveChannel && (
                           <button
                             type="button"
                             className="bh-ch-card-tune"
@@ -781,7 +788,7 @@ export function BroadcastHub({
                         (p) => p.stop > gridStart && p.start < gridStart + gridSpanMs,
                       )
                       return (
-                        <div key={ch.id} className={`bh-grid-row${ch.id === activeChannel.id ? ' is-watching' : ''}`}>
+                        <div key={ch.id} className={`bh-grid-row${ch.id === activeChannel.id && actuallyPlaying ? ' is-watching' : ''}`}>
                           <button
                             type="button"
                             className="bh-grid-ch-btn"
@@ -803,12 +810,12 @@ export function BroadcastHub({
                                 const leftPct = ((s - gridStart) / gridSpanMs) * 100
                                 const widthPct = ((e - s) / gridSpanMs) * 100
                                 const onAir = p.start <= now && p.stop > now
-                                const isPlaying = onAir && ch.id === activeChannel.id && resolvedStatus === 'playing' && !isDelayed
+                                const isPlaying = onAir && ch.id === activeChannel.id && actuallyPlaying && !delayedPlayback
                                 const currentPlaybackLabel = !onAir || ch.id !== activeChannel.id
                                   ? ''
-                                  : resolvedStatus === 'playing'
-                                    ? isDelayed ? ', playback delayed' : ', currently playing'
-                                    : resolvedStatus === 'demo' ? ', sample playback' : `, playback ${resolvedStatus}`
+                                  : actuallyPlaying
+                                    ? delayedPlayback ? ', playback delayed' : ', currently playing'
+                                    : resolvedStatus === 'demo' ? ', sample channel' : `, playback ${resolvedStatus}`
                                 const playbackClass = onAir && ch.id === activeChannel.id
                                   ? resolvedStatus === 'buffering' ? ' is-buffering' : resolvedStatus === 'paused' ? ' is-paused' : ''
                                   : ''
@@ -841,16 +848,16 @@ export function BroadcastHub({
                   {gridChannels.map((ch) => {
                     const chNow = programmeAt(ch, now)
                     const chNext = nextProgramme(ch, now)
-                    const isWatching = ch.id === activeChannel.id
-                    const nowPlaybackLabel = !isWatching
+                    const isActiveChannel = ch.id === activeChannel.id
+                    const nowPlaybackLabel = !isActiveChannel
                       ? ''
-                      : resolvedStatus === 'playing'
-                        ? isDelayed ? 'Currently playing, delayed' : 'Currently playing'
-                        : resolvedStatus === 'demo' ? 'Sample playback'
+                      : actuallyPlaying
+                        ? delayedPlayback ? 'Currently playing, delayed' : 'Currently playing'
+                        : resolvedStatus === 'demo' ? 'Sample channel'
                           : resolvedStatus === 'failed' ? 'Playback unavailable'
                             : `Playback ${resolvedStatus}`
                     return (
-                      <div key={ch.id} className={`bh-list-row${isWatching ? ' is-watching' : ''}${ch.id === previewChannel.id ? ' is-previewed' : ''}`}>
+                      <div key={ch.id} className={`bh-list-row${isActiveChannel && actuallyPlaying ? ' is-watching' : ''}${ch.id === previewChannel.id ? ' is-previewed' : ''}`}>
                         <button
                           type="button"
                           className="bh-list-row-main"

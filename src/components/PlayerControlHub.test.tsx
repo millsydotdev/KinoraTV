@@ -168,6 +168,7 @@ describe('PlayerControlHub context and capability groups', () => {
     [true, 'buffering', false, 'Buffering'],
     [true, 'failed', false, 'Unavailable'],
     [true, 'playing', false, 'Playing channel'],
+    [true, 'unconfirmed', false, 'Playback not confirmed'],
     [true, undefined, false, 'Position unknown'],
     [true, 'playing', true, 'Live Edge'],
   ] as const)('reflects live capability and status without claiming a false live edge (%s, %s, %s)', async (hasRealStream, livePlaybackStatus, canJumpToLive, label) => {

@@ -170,6 +170,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
         reconnecting: 'Reconnecting',
         failed: 'Unavailable',
         demo: 'Sample channel',
+        unconfirmed: 'Playback not confirmed',
         unknown: 'Position unknown',
       }[liveStatus]
 
