@@ -94,8 +94,11 @@ export function WhatsOn() {
   ).sort((a, b) => a.item.start - b.item.start || a.channel.number - b.channel.number || a.channel.id.localeCompare(b.channel.id)),
   [day, needle, nextDay, pageChannels, schedule])
   const selectedChannel = selection?.actor === actor && pageChannels.find((channel) => channel.id === selection.channelId)
-  const selected = selectedChannel && selection && statuses.get(selectedChannel.id) === 'ready' &&
-    schedule(selectedChannel, day).find((programme) => programme.id === selection.programme.id && programme.start === selection.programme.start)
+  const selectionDay = selection && (selection.programme.start >= nextDay || selection.programme.stop <= day)
+    ? startOfDay(selection.programme.start)
+    : day
+  const selected = selectedChannel && selection && guideWindowReadiness(selectionDay, selectedChannel) === 'ready' &&
+    schedule(selectedChannel, selectionDay).find((programme) => programme.id === selection.programme.id && programme.start === selection.programme.start)
 
   const changeDay = (value: number) => {
     const next = new URLSearchParams(params)

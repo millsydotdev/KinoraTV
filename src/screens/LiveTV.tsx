@@ -986,9 +986,9 @@ export function LiveTV() {
     return () => window.cancelAnimationFrame(frame)
   }, [selected])
 
-  const select = (p: Programme) => {
+  const select = (p: Programme, preserveReturnFocus = false) => {
     dismissedProgrammeRef.current = null
-    lastFocusedProgRef.current = document.activeElement as HTMLElement | null
+    if (!preserveReturnFocus) lastFocusedProgRef.current = document.activeElement as HTMLElement | null
     setSelected(p)
     setFocusId(p.id)
     setFocusChannelId(p.channelId)
@@ -1265,7 +1265,7 @@ export function LiveTV() {
       isSelection
       onTune={(c) => { tune(c); setSelected(null) }}
       onClear={dismissProgramme}
-      onSelect={select}
+      onSelect={(programme) => select(programme, true)}
     />
   )
 
@@ -2654,6 +2654,42 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const panelFormats = panelBadges.filter((badge) => badge !== 'Catch-up')
   const canTune = Boolean(channel?.streamUrl || channel?.xtreamStreamId)
 
+  const primaryLaterDay = startOfDay(p.stop)
+  const followingLaterDay = addDays(primaryLaterDay, 1)
+  const selectedProgrammeDay = startOfDay(p.start)
+  const channelScope = useMemo(() => channel ? (channel.memberIds ?? [channel.id]) : [], [channel])
+  const { requestGuideDay } = store
+  const primaryLaterState = channel ? store.guideWindowReadiness(primaryLaterDay, channel) : 'unavailable'
+  const followingLaterState = channel ? store.guideWindowReadiness(followingLaterDay, channel) : 'unavailable'
+  const primaryLaterItems = channel && primaryLaterState === 'ready'
+    ? store.schedule(channel, primaryLaterDay).filter((item) => item.start >= p.stop && item.start < followingLaterDay)
+    : []
+  const needsFollowingDay = primaryLaterState !== 'loading' && primaryLaterItems.length < 4
+  const followingStop = addDays(followingLaterDay, 1)
+  const followingLaterItems = channel && needsFollowingDay && followingLaterState === 'ready'
+    ? store.schedule(channel, followingLaterDay).filter((item) => item.start >= followingLaterDay && item.start < followingStop)
+    : []
+  const upcoming = [...new Map([...primaryLaterItems, ...followingLaterItems].map((item) => [item.id, item])).values()]
+    .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))
+    .slice(0, 4)
+  const upcomingLoading = primaryLaterState === 'loading' || (needsFollowingDay && followingLaterState === 'loading')
+  useEffect(() => {
+    for (let i = 0; i < channelScope.length; i += 100) {
+      const ids = channelScope.slice(i, i + 100)
+      if (primaryLaterState === 'loading') requestGuideDay(primaryLaterDay, ids)
+      else if (needsFollowingDay && followingLaterState === 'loading') requestGuideDay(followingLaterDay, ids)
+    }
+  }, [channelScope, followingLaterDay, followingLaterState, needsFollowingDay, primaryLaterDay, primaryLaterState, requestGuideDay])
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const nextTitleRequest = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (nextTitleRequest.current !== p.id) return
+    nextTitleRequest.current = null
+    titleRef.current?.focus({ preventScroll: true })
+    const content = titleRef.current?.closest<HTMLElement>('.dialog-body')
+    if (content) content.scrollTop = 0
+  }, [p.id])
+
   return (
     <div className="panel-inner">
       <div className="panel-head">
@@ -2674,7 +2710,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
         </p>
       )}
 
-      <h2 className="panel-title">{p.title}</h2>
+      <h2 className="panel-title" ref={titleRef} tabIndex={-1}>{p.title}</h2>
       {p.subtitle && <p className="panel-subtitle">{p.subtitle}</p>}
 
       <div className="panel-badges">
@@ -2920,23 +2956,29 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
         )}
       </div>
 
-      {channel && (
+      {channel && (upcoming.length > 0 || upcomingLoading) && (
         <div className="later">
           <h3 className="label">Later on {channel.name}</h3>
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 4 }}>
-            {[...store.schedule(channel, startOfDay(now)), ...store.schedule(channel, addDays(startOfDay(now), 1))]
-              .filter((x, i, all) => x.start >= p.stop && all.findIndex((y) => y.id === x.id) === i)
-              .slice(0, 4)
-              .map((x) => (
-                <li key={x.id}>
-                  <button type="button" className="panel-upcoming-item" onClick={() => onSelect(x)}>
-                    <span className="tnum faint">{clock(x.start, prefs.timeFormat)}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.title}</span>
-                    {store.library.reminders.includes(x.id) ? <Icon name="bell" size={14} /> : <span />}
+          {upcomingLoading && <p className="panel-upcoming-status faint" role="status">Checking later listings…</p>}
+          {upcoming.length > 0 && (
+            <ul className="panel-upcoming-list">
+              {upcoming.map((item) => (
+                <li key={item.id}>
+                  <button type="button" className="panel-upcoming-item" onClick={() => {
+                    nextTitleRequest.current = item.id
+                    onSelect(item)
+                  }}>
+                    <span className="panel-upcoming-when tnum faint">
+                      {startOfDay(item.start) !== selectedProgrammeDay && <span>{dayLabel(item.start, now)}</span>}
+                      <time dateTime={new Date(item.start).toISOString()}>{clock(item.start, prefs.timeFormat)}</time>
+                    </span>
+                    <span className="panel-upcoming-title">{item.title}</span>
+                    {store.library.reminders.includes(item.id) && <Icon name="bell" size={14} />}
                   </button>
                 </li>
               ))}
-          </ul>
+            </ul>
+          )}
         </div>
       )}
     </div>
