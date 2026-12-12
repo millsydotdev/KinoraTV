@@ -688,39 +688,46 @@ function AppearanceSection({
   const latestLooks = useRef(looksState)
   const lookReadEpoch = useRef(0)
   const [newLookName, setNewLookName] = useState('')
+  const [editSettings, setEditSettings] = useState<{ profileId: string; lookId: string; previousDraft: AppearanceLookSettings } | null>(null)
   const [editingLook, setEditingLook] = useState<{ id: string; name: string } | null>(null)
   const [studioBackdrop, setStudioBackdrop] = useState<'cinema' | 'warm' | 'detail'>('cinema')
   const lookNameInput = useRef<HTMLInputElement>(null)
   const renameLookInput = useRef<HTMLInputElement>(null)
   const lookRenameButtons = useRef(new Map<string, HTMLButtonElement>())
   const lookPreviewButtons = useRef(new Map<string, HTMLButtonElement>())
-  const pendingLookFocus = useRef<{ profileId: string; kind: 'input' | 'rename' | 'preview'; lookId: string } | null>(null)
+  const editLookStatus = useRef<HTMLElement>(null)
+  const lookEditButtons = useRef(new Map<string, HTMLButtonElement>())
+  const pendingLookFocus = useRef<{ profileId: string; kind: 'input' | 'rename' | 'preview' | 'edit-start' | 'edit-return'; lookId: string } | null>(null)
   const importInput = useRef<HTMLInputElement>(null)
   const looks = looksState.profileId === profileId ? looksState.looks : loadAppearanceLooks(localStorage, profileId).looks
+  const editingSettings = editSettings?.profileId === profileId ? editSettings : null
+  const editedLook = editingSettings ? looks.find((item) => item.id === editingSettings.lookId) : undefined
   useLayoutEffect(() => {
     const request = pendingLookFocus.current
     pendingLookFocus.current = null
     if (!request || request.profileId !== profileId) return
     const target = request.kind === 'input' ? renameLookInput.current
       : request.kind === 'rename' ? lookRenameButtons.current.get(request.lookId)
-        : lookPreviewButtons.current.get(request.lookId)
+        : request.kind === 'edit-start' ? editLookStatus.current
+          : request.kind === 'edit-return' ? lookEditButtons.current.get(request.lookId)
+            : lookPreviewButtons.current.get(request.lookId)
     const fallback = target ?? lookNameInput.current
     fallback?.focus()
     if (request.kind === 'input') renameLookInput.current?.select()
-  }, [editingLook?.id, looks, profileId])
+  }, [editingLook?.id, editingSettings?.lookId, looks, profileId])
   const looksError = looksState.profileId === profileId ? looksState.error : undefined
   const prefs: Prefs = { ...savedPrefs, ...draft }
   const applyDraftValue: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void = (key, value) => {
     if ((['theme', 'themeMode', 'accent', 'customAccent', 'appearance', 'material', 'geometry', 'typography', 'motion'] as const).includes(key as keyof AppearanceLookSettings)) {
       setDraft((previous) => ({ ...previous, [key]: value }) as AppearanceLookSettings)
-    } else if (!applyPrefs({ [key]: value } as Partial<Prefs>)) {
+    } else if (!editingSettings && !applyPrefs({ [key]: value } as Partial<Prefs>)) {
       toast('Could not save this preference. Check storage and try again.')
     }
   }
   const setPref = applyDraftValue
   const draftKey = JSON.stringify(draft)
   const savedAppearanceKey = JSON.stringify(appearanceLookSettings(savedPrefs))
-  const dirty = draftKey !== savedAppearanceKey
+  const dirty = draftKey !== (editedLook ? JSON.stringify(editedLook.settings) : savedAppearanceKey)
   const { textSize, reduceMotion, animatedTransitions, reduceTransparency } = savedPrefs
   const opticalDisplaySettings = useOpticalLayerSettings('command')
   const opticalDisplaySwitches = Boolean(opticalDisplaySettings)
@@ -742,6 +749,7 @@ function AppearanceSection({
   useEffect(() => {
     setDraft(appearanceLookSettings(savedPrefs))
     setEditingLook(null)
+    setEditSettings(null)
   }, [profileId])
   useLayoutEffect(() => {
     const current = { profileId, ...loadAppearanceLooks(localStorage, profileId) }
@@ -792,7 +800,29 @@ function AppearanceSection({
     setLooksState(committed)
     return true
   }
+  const startEditLookSettings = (look: AppearanceLook) => {
+    lookReadEpoch.current += 1
+    pendingLookFocus.current = { profileId, kind: 'edit-start', lookId: look.id }
+    setEditingLook(null)
+    setEditSettings({ profileId, lookId: look.id, previousDraft: draft })
+    setDraft(look.settings)
+  }
+  const finishEditLookSettings = () => {
+    if (!editingSettings) return
+    notifications?.dismissByKey('appearance-preview')
+    pendingLookFocus.current = { profileId, kind: 'edit-return', lookId: editingSettings.lookId }
+    setDraft(editingSettings.previousDraft)
+    setEditSettings(null)
+  }
+  const updateExistingLook = () => {
+    if (!editedLook || !dirty) return
+    if (!commitLooks((current) => current.map((look) => look.id === editedLook.id
+      ? { ...look, settings: draft, updatedAt: Date.now() } : look))) return
+    finishEditLookSettings()
+    toast(`Updated ${editedLook.name} in My Looks. Profile appearance unchanged.`)
+  }
   const applyAppearanceDraft = () => {
+    if (editingSettings) return
     if (!applyPrefs(draft)) {
       toast('Could not apply this appearance. Check storage and try again.')
       return
@@ -859,7 +889,8 @@ function AppearanceSection({
   }
   const resetAppearanceToDefaults = () => {
     setDraft(appearanceLookSettings(defaultPrefs))
-    toast('Previewing Kinora default appearance. Choose Apply changes to save.', { dedupeKey: 'appearance-preview' })
+    toast(editingSettings ? 'Previewing defaults for this saved look. Choose Update saved look to save.'
+      : 'Previewing Kinora default appearance. Choose Apply changes to save.', { dedupeKey: 'appearance-preview' })
   }
   const exportLooks = () => {
     try {
@@ -935,13 +966,21 @@ function AppearanceSection({
         <div className="appearance-draft-status">
           <span className={`appearance-draft-dot${dirty ? ' is-dirty' : ''}`} aria-hidden="true" />
           <div aria-live="polite">
-            <strong>{dirty ? 'Preview has unapplied changes' : 'Current profile appearance'}</strong>
-            <span>{dirty ? 'Apply to save this look to your profile.' : 'Choose a look to preview it without saving.'}</span>
+            <strong ref={editLookStatus} tabIndex={editingSettings ? -1 : undefined}>
+              {editedLook ? `Editing saved look: ${editedLook.name}` : dirty ? 'Preview has unapplied changes' : 'Current profile appearance'}
+            </strong>
+            <span>{editingSettings ? 'Updating changes only this saved look, not your active profile appearance.'
+              : dirty ? 'Apply to save this look to your profile.' : 'Choose a look to preview it without saving.'}</span>
           </div>
         </div>
         <div className="appearance-draft-actions">
-          <button type="button" className="btn btn-primary btn-small" disabled={!dirty} onClick={applyAppearanceDraft}>Apply changes</button>
-          <button type="button" className="btn btn-secondary btn-small" disabled={!dirty} onClick={revertAppearanceDraft}>Discard preview</button>
+          {editingSettings ? <>
+            <button type="button" className="btn btn-primary btn-small" disabled={!dirty || !editedLook} onClick={updateExistingLook}>Update saved look</button>
+            <button type="button" className="btn btn-secondary btn-small" onClick={finishEditLookSettings}>Cancel editing</button>
+          </> : <>
+            <button type="button" className="btn btn-primary btn-small" disabled={!dirty} onClick={applyAppearanceDraft}>Apply changes</button>
+            <button type="button" className="btn btn-secondary btn-small" disabled={!dirty} onClick={revertAppearanceDraft}>Discard preview</button>
+          </>}
           <button type="button" className="btn btn-ghost btn-small" onClick={resetAppearanceToDefaults}>Reset to defaults</button>
         </div>
       </div>
@@ -1041,25 +1080,28 @@ function AppearanceSection({
       <Group title="My Looks">
         <Row title="Save this preview" hint="Looks save appearance settings for this profile. They do not include your library, sources, or other settings.">
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input ref={lookNameInput} className="input" aria-label="Name this look" maxLength={48} value={newLookName} onChange={(event) => setNewLookName(event.target.value)} placeholder="Name this look" />
-            <button type="button" className="btn btn-primary btn-small" disabled={!newLookName.trim() || Boolean(looksError)} onClick={saveCurrentLook}>Save look</button>
+            <input ref={lookNameInput} className="input" aria-label="Name this look" disabled={Boolean(editingSettings)} maxLength={48} value={newLookName} onChange={(event) => setNewLookName(event.target.value)} placeholder="Name this look" />
+            <button type="button" className="btn btn-primary btn-small" disabled={!newLookName.trim() || Boolean(looksError || editingSettings)} onClick={saveCurrentLook}>Save look</button>
           </div>
         </Row>
         <Row title="Import or export looks" hint="Versioned JSON contains appearance values only and can be moved between profiles.">
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-secondary btn-small" onClick={() => importInput.current?.click()}>Import JSON</button>
+            <button type="button" className="btn btn-secondary btn-small" disabled={Boolean(editingSettings)} onClick={() => importInput.current?.click()}>Import JSON</button>
             <button type="button" className="btn btn-secondary btn-small" onClick={exportLooks} disabled={looks.length === 0}>Export JSON</button>
-            <input ref={importInput} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) importLooks(file); event.target.value = '' }} />
+            <input ref={importInput} type="file" accept=".json,application/json" disabled={Boolean(editingSettings)} hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) importLooks(file); event.target.value = '' }} />
           </div>
         </Row>
         {looksError && <p className="field-error" role="alert">{looksError} Import a valid My Looks file to recover this list.</p>}
         {looks.map((look) => (
           <Row key={look.id} title={look.name} hint={`Saved ${new Date(look.updatedAt).toLocaleDateString()}`}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button type="button" className="btn btn-secondary btn-small" aria-label={`Preview ${look.name}`}
+              <button type="button" className="btn btn-secondary btn-small" aria-label={`Preview ${look.name}`} disabled={Boolean(editingSettings)}
                 ref={(button) => { if (button) lookPreviewButtons.current.set(look.id, button); else lookPreviewButtons.current.delete(look.id) }}
                 onClick={() => { setDraft(look.settings); toast(`Previewing ${look.name}`) }}>Preview</button>
-              <button type="button" className="btn btn-ghost btn-small" aria-label={`Duplicate ${look.name}`} onClick={() => duplicateLook(look)}>Duplicate</button>
+              <button type="button" className="btn btn-ghost btn-small" aria-label={`Edit ${look.name}`} disabled={Boolean(editingSettings)}
+                ref={(button) => { if (button) lookEditButtons.current.set(look.id, button); else lookEditButtons.current.delete(look.id) }}
+                onClick={() => startEditLookSettings(look)}>Edit</button>
+              <button type="button" className="btn btn-ghost btn-small" aria-label={`Duplicate ${look.name}`} disabled={Boolean(editingSettings)} onClick={() => duplicateLook(look)}>Duplicate</button>
               {editingLook?.id === look.id ? <>
                 <input ref={renameLookInput} className="input" aria-label={`Rename ${look.name}`} maxLength={48}
                   value={editingLook.name} onChange={(event) => setEditingLook({ ...editingLook, name: event.target.value })}
@@ -1073,10 +1115,10 @@ function AppearanceSection({
                 />
                 <button type="button" className="btn btn-secondary btn-small" aria-label={`Save name for ${look.name}`} disabled={!editingLook.name.trim()} onClick={() => renameLook(look)}>Save name</button>
                 <button type="button" className="btn btn-ghost btn-small" aria-label={`Cancel renaming ${look.name}`} onClick={() => cancelRenameLook(look)}>Cancel</button>
-              </> : <button type="button" className="btn btn-ghost btn-small" aria-label={`Rename ${look.name}`}
+              </> : <button type="button" className="btn btn-ghost btn-small" aria-label={`Rename ${look.name}`} disabled={Boolean(editingSettings)}
                 ref={(button) => { if (button) lookRenameButtons.current.set(look.id, button); else lookRenameButtons.current.delete(look.id) }}
                 onClick={() => startRenameLook(look)}>Rename</button>}
-              <button type="button" className="btn btn-ghost btn-small" aria-label={`Delete ${look.name}`} onClick={() => deleteLook(look)}>Delete</button>
+              <button type="button" className="btn btn-ghost btn-small" aria-label={`Delete ${look.name}`} disabled={Boolean(editingSettings)} onClick={() => deleteLook(look)}>Delete</button>
             </div>
           </Row>
         ))}
@@ -1378,6 +1420,7 @@ function AppearanceSection({
         </div>
       </details>
 
+      {!editingSettings && <>
       {/* Layout */}
       <div className="settings-section-card material-surface" data-material-surface="settings" id="set-layout-mode">
         <h3 className="settings-card-title">Layout</h3>
@@ -1470,17 +1513,19 @@ function AppearanceSection({
         </div>
       </div>
 
-      {/* Visual Presets, Typography, Density and Live Preview */}
-      <div className="settings-appearance-addons">
+      </>}
+
+      {/* Profile-only shortcuts do not write while editing a saved look. */}
+      {!editingSettings && <div className="settings-appearance-addons">
         <SettingsAsidePanel activeSection="appearance" />
-      </div>
+      </div>}
         </div>
       </details>
-      <Group title="Navigation">
+      {!editingSettings && <Group title="Navigation">
         <div id="set-navigation-customization">
           <SidebarCustomizationSettings />
         </div>
-      </Group>
+      </Group>}
     </>
   )
 }

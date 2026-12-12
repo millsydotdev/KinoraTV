@@ -1655,6 +1655,47 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
   }, 20_000)
 
+  it('edits a saved look in place without applying and restores the previous preview on cancel', async () => {
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    const all = () => JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
+    const byText = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === name)!
+    const edit = () => document.querySelector<HTMLButtonElement>('button[aria-label="Edit Night Cinema"]')!
+    const saved = localStorage.getItem('kinora.prefs.v2')
+    const selectClassic = () => document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')!.click()
+    for (const name of ['Night Cinema', 'Reading Room']) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, name)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => byText('Save look').click())
+    }
+    const original = all()
+    await act(async () => edit().click())
+    expect(document.activeElement?.textContent?.trim()).toBe('Editing saved look: Night Cinema')
+    expect(byText('Apply changes')).toBeUndefined()
+    expect(document.querySelector('#set-display-options')).toBeNull()
+    await act(async () => selectClassic())
+    expect(document.documentElement.dataset.materialStyle).toBe('solid')
+    expect(all()).toEqual(original)
+    await act(async () => byText('Cancel editing').click())
+    expect(document.activeElement).toBe(edit())
+    expect(document.documentElement.dataset.materialStyle).toBe('optical')
+    expect(all()).toEqual(original)
+
+    await act(async () => edit().click())
+    await act(async () => selectClassic())
+    await act(async () => byText('Update saved look').click())
+    const updated = all()
+    expect(updated).toHaveLength(2)
+    expect(updated[0]).toMatchObject({ id: original[0].id, createdAt: original[0].createdAt, name: 'Night Cinema' })
+    expect(updated[0].settings.material.preset).toBe('matte')
+    expect(updated[1]).toEqual(original[1])
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(saved)
+    expect(document.documentElement.dataset.materialStyle).toBe('optical')
+    expect(document.activeElement).toBe(edit())
+  }, 20_000)
+
   it('keeps keyboard focus attached to the exact saved look without applying or deleting another look', async () => {
     await renderSettingsLocalMediaFlow('/settings/appearance')
     const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
