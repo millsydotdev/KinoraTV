@@ -1729,6 +1729,31 @@
   }
 }
 
+/* Channel and programme names need more room than the window actions on
+   narrow portrait screens. Keep actions on their own short row. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .player-top.is-broadcast-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .player-top.is-broadcast-header .player-header-capsule {
+    max-width: 100%;
+  }
+  .player-top.is-broadcast-header .player-top-actions {
+    justify-self: end;
+  }
+  .player-top.is-broadcast-header .player-heading-subtext {
+    flex-basis: 100%;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+
 /* Dedicated Mobile Landscape Presentation (short viewports) */
 @media (max-height: 500px) and (max-width: 960px) {
   .player-top {

@@ -1164,6 +1164,15 @@
 }
 
 
+/* The channel identity already lives in the player header on compact
+   screens. Keep the expanded guide on demand without stacking a second
+   channel card over the header and footage. */
+@media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
+  .broadcast-hub.is-compact {
+    display: none;
+  }
+}
+
 @media (pointer: coarse) {
   .broadcast-hub:is(.is-expanded, .is-level-now-next) :is(.bh-tab, .bh-mini-action, .bh-tune-btn, .bh-seg-btn) {
     min-height: 44px;

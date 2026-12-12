@@ -2243,7 +2243,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       )}
 
       {/* Redesigned Adaptive Top Player Header */}
-      <div className={`player-top${isHubExpanded ? ' is-compact-header' : ''}`} ref={playerTopRef}>
+      <div className={`player-top${channelItem ? ' is-broadcast-header' : ''}${isHubExpanded ? ' is-compact-header' : ''}`} ref={playerTopRef}>
         <div className="player-heading">
           <div className="player-header-capsule material-surface" data-material-surface="playbackControls" data-testid="player-header-capsule">
             <button
@@ -2709,7 +2709,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   className="range"
                   min={0}
                   max={durationSec}
-                  step={10}
+                  step={1}
                   value={pos}
                   onChange={(e) => seek(Number(e.target.value))}
                   aria-label="Resume point"
