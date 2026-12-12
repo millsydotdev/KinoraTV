@@ -60,6 +60,11 @@ export function isSportsPublisherFeedRecord(resource: Pick<MediaResource, 'categ
   return resource.category === 'sports' && resource.resourceType === 'rss' && resource.tags?.includes(SPORTS_PUBLISHER_FEED)
 }
 
+/** A connected News desk feed carries article metadata rather than podcast episodes. */
+export function isNewsPublisherFeedRecord(resource: Pick<MediaResource, 'category' | 'resourceType' | 'tags'>): boolean {
+  return resource.category === 'news' && resource.resourceType === 'rss' && resource.tags?.includes('news-feed')
+}
+
 export interface PersonalResourceItem {
   resourceId: string
   addedAt: number

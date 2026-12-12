@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource } from '../data/personalLibrary'
@@ -14,14 +15,15 @@ async function mount(
   onVerifyNow: (id: string) => void | Promise<void>,
   resource = DISCOVERED_RESOURCES[0]!,
   onPlay?: (resource: MediaResource) => void,
+  inLibrary = false,
 ) {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => root!.render(
-    <ResourceDetailModal
+    <MemoryRouter><ResourceDetailModal
       resource={resource}
-      inLibrary={false}
+      inLibrary={inLibrary}
       isFavourite={false}
       userNotes=""
       onClose={() => {}}
@@ -30,7 +32,7 @@ async function mount(
       onSaveNotes={() => {}}
       onVerifyNow={onVerifyNow}
       onPlay={onPlay}
-    />,
+    /></MemoryRouter>,
   ))
 }
 
@@ -105,6 +107,24 @@ describe('ResourceDetailModal media and provider boundary', () => {
     expect(buttonWithLabel('Play Stream')).toBeUndefined()
     expect(buttonWithLabel('Open Resource Portal')).toBeTruthy()
     if (resourceType === 'rss') expect(buttonWithLabel('Browse Episodes')).toBeTruthy()
+  })
+
+  it('routes a connected News RSS feed to the News desk, never podcast episodes', async () => {
+    const news: MediaResource = { ...sample, name: 'Owned News fixture', category: 'news', resourceType: 'rss',
+      tags: ['news-feed', 'personal'], supportedByKinora: true }
+    const verify = vi.fn()
+    const play = vi.fn()
+    await mount(verify, news, play, true)
+    expect(getRoleLabel(news)).toBe('News Publisher Feed')
+    expect(document.querySelector('.res-cap-pill')?.textContent).toBe('News Publisher Feed')
+    expect(document.body.textContent).toContain('Headlines and summaries only')
+    expect(buttonWithLabel('Browse Episodes')).toBeUndefined()
+    expect(buttonWithLabel('Open Resource Portal')).toBeUndefined()
+    expect(buttonWithLabel('Play Stream')).toBeUndefined()
+    expect(buttonWithLabel('Check Availability')).toBeUndefined()
+    expect(document.querySelector('a[href="/news"]')?.textContent).toBe('Open News desk')
+    expect(verify).not.toHaveBeenCalled()
+    expect(play).not.toHaveBeenCalled()
   })
 
   it('still plays an individual direct audio stream', async () => {

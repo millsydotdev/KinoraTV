@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
-import { isSportsPublisherFeedRecord, VERIFICATION_STATUS_META } from '../data/personalLibrary'
+import { isNewsPublisherFeedRecord, isSportsPublisherFeedRecord, VERIFICATION_STATUS_META } from '../data/personalLibrary'
 import { publisherFeedHostname, publisherFeedUrl } from '../lib/publisherFeeds'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { Dialog } from './Dialog'
@@ -85,14 +85,16 @@ export function ResourceDetailModal({
   const statusMeta = VERIFICATION_STATUS_META[resource.verificationStatus] ?? VERIFICATION_STATUS_META.discovered
   const lessonVideo = isEducationLesson(resource)
   const sportsFeed = isSportsPublisherFeedRecord(resource)
-  const isPlayable = !sportsFeed && !lessonVideo && hasDirectResourcePlayback(resource)
-  const canBrowseEpisodes = !sportsFeed && (resource.category === 'podcasts' || resource.resourceType === 'rss')
-  const canOpenExternally = !sportsFeed && !isPlayable && Boolean(resource.url)
+  const newsFeed = isNewsPublisherFeedRecord(resource)
+  const publisherFeed = sportsFeed || newsFeed
+  const isPlayable = !publisherFeed && !lessonVideo && hasDirectResourcePlayback(resource)
+  const canBrowseEpisodes = !publisherFeed && (resource.category === 'podcasts' || resource.resourceType === 'rss')
+  const canOpenExternally = !publisherFeed && !isPlayable && Boolean(resource.url)
   const editingConfig = editingConfigFor === resource.id
   const { provenance, capability } = classifyMediaResource(resource, inLibrary)
 
   const handleVerify = () => {
-    if (sportsFeed || !onVerifyNow) return
+    if (publisherFeed || !onVerifyNow) return
     setVerificationError(false)
     setVerifying(true)
     void Promise.resolve()
@@ -217,7 +219,7 @@ export function ResourceDetailModal({
           <div className="res-detail-prop">
             <span className="res-detail-prop-label">Kinora Support</span>
             <span className={`res-detail-prop-val ${resource.supportedByKinora ? 'val-good' : 'val-warn'}`}>
-              {sportsFeed ? 'Headlines and summaries only' : resource.supportedByKinora ? 'Directly Supported' : 'External / Catalog Reference'}
+              {publisherFeed ? 'Headlines and summaries only' : resource.supportedByKinora ? 'Directly Supported' : 'External / Catalog Reference'}
             </span>
           </div>
 
@@ -407,7 +409,7 @@ export function ResourceDetailModal({
         {/* Modal Bottom Actions */}
         <div className="res-detail-actions-bar">
           <div className="res-detail-left-actions">
-            {!sportsFeed && onVerifyNow && (
+            {!publisherFeed && onVerifyNow && (
               <>
                 <button type="button" className="btn btn-secondary btn-small" onClick={handleVerify} disabled={verifying}>
                   <Icon name="refresh" size={14} />
@@ -421,6 +423,7 @@ export function ResourceDetailModal({
           <div className="res-detail-right-actions">
             {lessonVideo && <Link to="/education" className="btn btn-primary" onClick={onClose}>Open Education</Link>}
             {sportsFeed && <Link to="/sports" className="btn btn-primary" onClick={onClose}>Open Sports reports</Link>}
+            {newsFeed && inLibrary && <Link to="/news" className="btn btn-primary" onClick={onClose}>Open News desk</Link>}
             {isPlayable && onPlay && (
               <button
                 type="button"

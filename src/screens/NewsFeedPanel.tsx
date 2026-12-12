@@ -36,6 +36,7 @@ function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: A
   sourceKeyRef.current = sourceKey
   const readerHeading = useRef<HTMLHeadingElement>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const firstNewHeadline = useRef<{ sourceId: string; sourceUrl: string; articleUrl: string } | null>(null)
   const chosen = sources.find((source) => source.id === sourceId) ?? sources[0]
   const stored = chosen ? snapshot[chosen.id] : undefined
   const current = stored?.url === chosen?.url ? stored : undefined
@@ -47,6 +48,7 @@ function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: A
     setSnapshot((previous) => Object.fromEntries(Object.entries(previous).filter(([key, value]) => available.get(key) === value.url)))
     setSelected(null)
     setPending(false)
+    firstNewHeadline.current = null
     return cancelRequest
   }, [sourceKey])
 
@@ -125,10 +127,21 @@ function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: A
             {article.publishedAt && <time className="faint" dateTime={article.publishedAt}>{new Date(article.publishedAt).toLocaleDateString()}</time>}
           </div>
           <button type="button" className="btn btn-secondary btn-small" aria-label={`Read feed summary for ${article.title}`}
+            ref={(button) => {
+              const focus = firstNewHeadline.current
+              if (!button || !focus || focus.sourceId !== chosen.id || focus.sourceUrl !== chosen.url || focus.articleUrl !== article.url) return
+              firstNewHeadline.current = null
+              button.focus()
+            }}
             onClick={(event) => { trigger.current = event.currentTarget; setSelected({ article, sourceId: chosen.id }) }}>Read summary</button>
         </li>)}
       </ul>}
-      {articles.length > limit && <button type="button" className="btn btn-secondary" onClick={() => setLimit((previous) => previous + 15)}>Show more headlines</button>}
+      {articles.length > limit && <button type="button" className="btn btn-secondary" onClick={() => {
+        const next = articles[limit]
+        if (!next) return
+        firstNewHeadline.current = { sourceId: chosen.id, sourceUrl: chosen.url, articleUrl: next.url }
+        setLimit(limit + 15)
+      }}>Show more headlines</button>}
     </>}
   </section>
 }
