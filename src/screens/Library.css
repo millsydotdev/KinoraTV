@@ -207,3 +207,43 @@
   .library-empty-starter { grid-template-columns: minmax(0, 1fr); }
   .library-starter-actions .btn { flex: 1 1 max-content; justify-content: center; }
 }
+
+/* The tablist scrolls on small screens; keep its focus ring inside each tab. */
+.page-header-tabs-row .library-section-tabs .tab {
+  min-height: max(44px, var(--control-height-sm, 40px));
+  padding-inline: 11px;
+  border: 1px solid transparent;
+  border-radius: var(--geometry-radius-control, var(--r-m));
+  color: var(--text-2);
+}
+.page-header-tabs-row .library-section-tabs .tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.page-header-tabs-row .library-section-tabs .tab[aria-selected='true'] {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+.page-header-tabs-row .library-section-tabs .tab[aria-selected='true']::after {
+  inset-inline: 14px;
+  inset-block-end: 3px;
+  height: 2px;
+  border-radius: 2px;
+}
+.page-header-tabs-row .library-section-tabs .tab:focus-visible {
+  outline-offset: -3px;
+}
+[data-mode='tv'] .page-header-tabs-row .library-section-tabs .tab:focus-visible,
+[data-mode='tv'] .page-header-tabs-row .library-section-tabs .tab[data-tv-focused='true'] {
+  outline-offset: -4px;
+}
+@media (forced-colors: active) {
+  .page-header-tabs-row .library-section-tabs .tab[aria-selected='true'] {
+    border-color: ButtonText;
+  }
+  .page-header-tabs-row .library-section-tabs .tab[aria-selected='true']::after {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+}

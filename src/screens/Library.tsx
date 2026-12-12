@@ -96,7 +96,8 @@ export function Library() {
   const tabList = (
       <div
         ref={tabsRef}
-        className="tabs"
+        className="tabs library-section-tabs"
+        data-preserve-route-focus
         role="tablist"
         aria-label="Library sections"
         onKeyDown={(e) => {
