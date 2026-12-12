@@ -652,9 +652,10 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
   useEffect(() => {
     if (!flyout) return
-    const dismissOutside = (event: PointerEvent) => {
+    const dismissOutside = (event: Event) => {
       const target = event.target
       if (!(target instanceof Node)) return
+      if (event.type === 'focusin' && (target === document.body || target === document.documentElement)) return
       if (flyoutRef.current?.contains(target) || flyoutTriggerRef.current?.contains(target)) return
       setFlyout(null)
     }
@@ -668,10 +669,12 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       dismissOnViewportChange()
     }
     document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('focusin', dismissOutside)
     window.addEventListener('resize', dismissOnViewportChange)
     window.addEventListener('scroll', dismissOnOutsideScroll, true)
     return () => {
       document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('focusin', dismissOutside)
       window.removeEventListener('resize', dismissOnViewportChange)
       window.removeEventListener('scroll', dismissOnOutsideScroll, true)
     }

@@ -12,7 +12,7 @@ const binary=process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(pa
 const base=new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
 assert.equal(new URL(base).hostname,'127.0.0.1')
 const b=await chromium.launch({args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath(),headless:true})
-const cases=[[1440,900,false,'legacy'],[390,844,true,'legacy'],[1440,900,false,'mixed'],[390,844,true,'mixed'],[1440,900,false,'sidebar']]
+const cases=[[1440,900,false,'legacy'],[390,844,true,'legacy'],[1440,900,false,'mixed'],[390,844,true,'mixed'],[1440,900,false,'sidebar'],[1440,900,false,'flyout-tab'],[1024,768,false,'flyout-tab']]
 try{
  for(const [width,height,touch,scenario] of cases){
   if(process.env.CASE && scenario!==process.env.CASE)continue
@@ -36,6 +36,12 @@ try{
     window.row039Seed=['kinora.home_sections.v1.default','kinora.userPreferences.v1.default','kinora.sidebar.sections.v2'].map(k=>localStorage.getItem(k))
    },{scenario})
    const click=l=>touch?l.tap():l.click()
+   if(scenario==='flyout-tab'){
+    await expectFlyoutFocusExit(p)
+    assert.deepEqual(pageErrors,[])
+    console.log('PASS compact flyout dismisses on focus exit and restores Escape opener',width)
+    continue
+   }
    await p.goto(base+'/')
    const err=p.getByRole('heading',{name:'Something went wrong',exact:true})
    await p.getByRole('button',{name:'Personalise Home',exact:true}).waitFor()
@@ -65,4 +71,41 @@ async function expectLiveDefault(p){
  assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('kinora.sidebar.sections.v2'))), {live:true,'movies-series':true})
  await guide.press('Enter')
  await p.waitForURL(u=>u.pathname==='/live')
+}
+
+async function expectFlyoutFocusExit(p){
+ await p.goto(base+'/settings/appearance')
+ const sidebar=p.locator('aside.sidebar')
+ await sidebar.waitFor()
+ if(!await sidebar.evaluate(e=>e.classList.contains('is-collapsed'))) await p.keyboard.press('Control+b')
+ await p.waitForFunction(()=>document.documentElement.dataset.sidebar==='collapsed')
+ const trigger=sidebar.getByRole('button',{name:'Live TV',exact:true})
+ const flyout=p.locator('#sidebar-flyout-live')
+ const first=flyout.getByRole('link',{name:'TV Guide',exact:true})
+ const open=async()=>{
+  await trigger.focus()
+  await p.keyboard.press('Enter')
+  await first.waitFor()
+  await p.waitForFunction(()=>document.activeElement?.matches('#sidebar-flyout-live a[href="/live"]'))
+ }
+ await open()
+ await p.evaluate(()=>{
+  window.row218Exterior=null
+  document.addEventListener('focusin',e=>{
+   if(e.target instanceof HTMLElement&&!e.target.closest('#sidebar-flyout-live')&&e.target.getAttribute('aria-label')!=='Live TV')window.row218Exterior=e.target
+  })
+ })
+ let outside=false
+ for(let i=0;i<6&&!outside;i++){
+  await p.keyboard.press('Shift+Tab')
+  outside=await p.evaluate(()=>window.row218Exterior===document.activeElement)
+ }
+ assert.ok(outside,'Shift+Tab reaches a real outside app control')
+ await flyout.waitFor({state:'hidden'})
+ assert.ok(await p.evaluate(()=>window.row218Exterior===document.activeElement),'outside control retains keyboard focus')
+ assert.equal(new URL(p.url()).pathname,'/settings/appearance')
+ await open()
+ await p.keyboard.press('Escape')
+ await flyout.waitFor({state:'hidden'})
+ assert.ok(await trigger.evaluate(e=>e===document.activeElement),'Escape still restores exact opener')
 }
