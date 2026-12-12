@@ -509,37 +509,39 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
         </div>
       </nav>
       <div className="setup-studio-workspace">
-        <span className="setup-version"><span className="setup-version-brand">Kinora</span><span>v{APP_VERSION}</span></span>
-        <h1 id="setup-studio-title" tabIndex={-1}>Welcome to Kinora</h1>
-        <h2 className="setup-studio-subtitle">Spatial Configuration Studio</h2>
-        <p className="setup-studio-description">Set up your media centre the way you want. Choose a path below, add the sources and services you use, and configure your viewing experience in a few clear steps.</p>
-        <p className="setup-studio-privacy">No Kinora account is required. Optional services connect only when you choose.</p>
-        <fieldset className="setup-studio-paths">
-          <legend className="sr-only">Choose how to get started</legend>
-          <button type="button" aria-pressed={store.setupPath === 'easy'} onClick={() => store.setSetupPath('easy')}>
-            <Icon name="sparkles" size={24} /><span><strong>Easy Setup</strong><small>Get started quickly with recommended settings.</small></span><span className="setup-studio-choice" aria-hidden="true" />
-          </button>
-          <button type="button" aria-pressed={store.setupPath !== 'easy'} onClick={() => store.setSetupPath('advanced')}>
-            <Icon name="adjustments" size={24} /><span><strong>Advanced Setup</strong><small>Configure every detail, including appearance, playback, sources and more.</small></span><span className="setup-studio-choice" aria-hidden="true" />
-          </button>
-          <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={24} /><span><strong>Restore a backup</strong><small>Inspect and restore a password-protected Kinora backup.</small></span><Icon name="right" size={18} /></Link>
-          <button type="button" onClick={onExploreSample}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
-          <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={24} /><span><strong>Set up later</strong><small>Skip setup now and go to Kinora. You can configure everything later in Settings.</small></span><Icon name="right" size={18} /></button>
-        </fieldset>
-        <div className="setup-studio-lower">
-          <fieldset className="setup-studio-interests">
-            <legend>Optional activities</legend>
-            <p>Add the media experiences you are interested in. You can change this at any time.</p>
-            <InterestOptions variant="rows" />
+        <div className="setup-studio-workspace-scroll">
+          <span className="setup-version"><span className="setup-version-brand">Kinora</span><span>v{APP_VERSION}</span></span>
+          <h1 id="setup-studio-title" tabIndex={-1}>Welcome to Kinora</h1>
+          <h2 className="setup-studio-subtitle">Spatial Configuration Studio</h2>
+          <p className="setup-studio-description">Set up your media centre the way you want. Choose a path below, add the sources and services you use, and configure your viewing experience in a few clear steps.</p>
+          <p className="setup-studio-privacy">No Kinora account is required. Optional services connect only when you choose.</p>
+          <fieldset className="setup-studio-paths">
+            <legend className="sr-only">Choose how to get started</legend>
+            <button type="button" aria-pressed={store.setupPath === 'easy'} onClick={() => store.setSetupPath('easy')}>
+              <Icon name="sparkles" size={24} /><span><strong>Easy Setup</strong><small>Get started quickly with recommended settings.</small></span><span className="setup-studio-choice" aria-hidden="true" />
+            </button>
+            <button type="button" aria-pressed={store.setupPath !== 'easy'} onClick={() => store.setSetupPath('advanced')}>
+              <Icon name="adjustments" size={24} /><span><strong>Advanced Setup</strong><small>Configure every detail, including appearance, playback, sources and more.</small></span><span className="setup-studio-choice" aria-hidden="true" />
+            </button>
+            <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={24} /><span><strong>Restore a backup</strong><small>Inspect and restore a password-protected Kinora backup.</small></span><Icon name="right" size={18} /></Link>
+            <button type="button" onClick={onExploreSample}><Icon name="library" size={24} /><span><strong>Explore sample content</strong><small>Try Kinora with sample films, series, music and more.</small></span><Icon name="right" size={18} /></button>
+            <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={24} /><span><strong>Set up later</strong><small>Skip setup now and go to Kinora. You can configure everything later in Settings.</small></span><Icon name="right" size={18} /></button>
           </fieldset>
-          <section className="setup-studio-next" aria-label="What happens next">
-            <SetupChecklist variant="studio" title="What happens next" onSelect={onChooseStep} />
-          </section>
+          <div className="setup-studio-lower">
+            <fieldset className="setup-studio-interests">
+              <legend>Optional activities</legend>
+              <p>Add the media experiences you are interested in. You can change this at any time.</p>
+              <InterestOptions variant="rows" />
+            </fieldset>
+            <section className="setup-studio-next" aria-label="What happens next">
+              <SetupChecklist variant="studio" title="What happens next" onSelect={onChooseStep} />
+            </section>
+          </div>
+          <details className="setup-studio-compact-preview">
+            <summary>Setup preview</summary>
+            <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
+          </details>
         </div>
-        <details className="setup-studio-compact-preview">
-          <summary>Setup preview</summary>
-          <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
-        </details>
         <div className="setup-studio-footer">
           <button type="button" className="btn btn-secondary" onClick={onBack}>Back to Welcome</button>
           <button type="button" className="btn btn-primary" onClick={onContinue}>Continue setup<Icon name="right" size={17} /></button>
