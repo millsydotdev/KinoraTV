@@ -315,6 +315,12 @@ export function GuidedTourHost() {
   }
 
   if (!tour || !currentStep || typeof document === 'undefined') return null
+  const isLastStep = tourStep === tour.steps.length - 1
+  const primarySkipsStep = currentStep.interaction === 'activate' || (currentStep.interaction === 'navigate' && Boolean(target))
+  const skipStep = () => {
+    if (isLastStep) finish('skipped')
+    else move(tourStep + 1)
+  }
   const callout = (
     <aside
       ref={calloutRef}
@@ -337,7 +343,7 @@ export function GuidedTourHost() {
           <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
         </div>
         <h2 id="guided-tour-title">{currentStep.title}</h2>
-        <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue or skip this tour.' : currentStep.description}</p>
+        <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description}</p>
         {target && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
         <div className="guided-tour-actions">
           <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
@@ -352,7 +358,12 @@ export function GuidedTourHost() {
                 : tourStep === tour.steps.length - 1 ? 'Finish tour' : 'Next'}
           </button>
         </div>
-        <div className="guided-tour-secondary-actions">
+        <div className="guided-tour-secondary-actions" role="group" aria-label="Other tour actions">
+          {!primarySkipsStep && (
+            <button type="button" className="btn btn-ghost" onClick={skipStep}>
+              {isLastStep ? 'Skip final step' : 'Skip this step'}
+            </button>
+          )}
           <button type="button" className="btn btn-ghost" onClick={pause}>Pause tour</button>
           <button type="button" className="btn btn-ghost" onClick={defer}>Continue later</button>
           <button type="button" className="btn btn-ghost" onClick={dismiss}>End tour</button>

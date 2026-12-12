@@ -21,9 +21,9 @@
 .guided-tour-cue { margin-top: 10px; color: var(--text); font-size: .82rem; }
 .guided-tour-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; }
 .guided-tour-actions button { min-height: 44px; padding-inline: 14px; }
-.guided-tour-secondary-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.guided-tour-secondary-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 8px; margin-top: 4px; }
 .guided-tour-resume-note { margin: 0; color: var(--text-2); font-size: .78rem; line-height: 1.35; }
-.guided-tour-secondary-actions button { min-height: 44px; padding-inline: 10px; color: var(--text-2); font-size: .82rem; }
+.guided-tour-secondary-actions button { min-height: 44px; max-width: 100%; padding-inline: 10px; color: var(--text-2); font-size: .82rem; white-space: normal; }
 @media (max-width: 600px) {
   .guided-tour-callout { width: calc(100vw - 24px); --guided-tour-inset: 16px; }
   .guided-tour-actions button { min-width: 92px; }
