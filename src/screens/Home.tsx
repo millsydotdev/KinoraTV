@@ -448,15 +448,11 @@ function HomeSideHub({
               <Icon name={isPlaying ? 'pause' : 'play'} size={15} />
               <span>{isPlaying ? 'Pause playback' : 'Watch channel'}</span>
             </button>
-          ) : previewChannel ? (
-            <Link to="/live" className="btn btn-secondary btn-small home-hub-preview-action" aria-label="View TV Guide">
-              <Icon name="calendar" size={15} /> <span>View TV Guide</span>
-            </Link>
-          ) : (
+          ) : !previewChannel ? (
             <Link to="/sources" className="btn btn-secondary btn-small home-hub-preview-action">
               <Icon name="sources" size={15} /> <span>Open Sources</span>
             </Link>
-          )}
+          ) : null}
         </div>
       </section>
 
