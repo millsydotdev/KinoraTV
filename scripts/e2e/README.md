@@ -54,3 +54,13 @@ KINORA_E2E_ORIGIN=http://127.0.0.1:4173 node scripts/e2e/tour-overlay-escape.bro
 ```
 
 The runner opens the real Appearance tour and Live Interface Preview. It checks that the first Escape closes the preview and restores its opener without changing the saved tour step, and that a second Escape pauses the tour.
+
+## Home composition while audio plays
+
+With the exact built app preview bound to loopback, run:
+
+```sh
+KINORA_E2E_ORIGIN=http://127.0.0.1:4173 node scripts/e2e/home-persistent-audio.browser.mjs
+```
+
+The runner starts a decoded authored podcast and uses actual navigation to reach Home. It checks the hero, all four Live & Library quick destinations, focus while the panel is open, correct keyboard or touch return, and the same continuing decoder at desktop and phone widths. Set `KINORA_E2E_EVIDENCE_DIR` for captures.
