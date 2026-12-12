@@ -112,6 +112,7 @@ export function Movies() {
   const [params, setParams] = useSearchParams()
 
   const [activeTab, setActiveTab] = useState<string>('browse')
+  const isCollectionsTab = activeTab === 'collections'
   const [selectedMovie, setSelectedMovie] = useState<any>(null)
   const lastFocusedElementRef = useRef<HTMLElement | null>(null)
   const [selectedGenre, setSelectedGenre] = useState<string | null>(() => params.get('genre'))
@@ -722,8 +723,8 @@ export function Movies() {
         </nav>
       </div>
 
-      {/* Filter and Search Bar for Test and Filter Parity */}
-      <div
+      {/* Movie filters do not apply to the Collections tab. */}
+      {!isCollectionsTab && <div
         className={activeTab === 'browse' && !isFiltering ? 'streaming-compat-controls' : 'browse-bar'}
         style={activeTab === 'browse' && !isFiltering ? undefined : { padding: '12px var(--gutter, 24px)', background: 'var(--surface-1)', borderBottom: '1px solid var(--line)', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}
       >
@@ -818,9 +819,9 @@ export function Movies() {
             )}
           </div>
         )}
-      </div>
+      </div>}
 
-      {activeParentGenre && subgenres.length > 0 && (
+      {!isCollectionsTab && activeParentGenre && subgenres.length > 0 && (
         <div className="subgenre-filter-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '8px 0 16px', alignItems: 'center', padding: '0 24px' }}>
           <span className="faint" style={{ fontSize: '0.75rem', fontWeight: 600 }}>Subgenres:</span>
           <button
@@ -1180,7 +1181,7 @@ export function Movies() {
       )}
 
       {/* Collections Tab View */}
-      {activeTab === 'collections' && (
+      {isCollectionsTab && (
         <div className="streaming-body" style={{ paddingTop: 24 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
             <div>
@@ -1278,7 +1279,7 @@ export function Movies() {
       )}
 
       {/* Filtered Grid or Non-Browse Tab View */}
-      {activeTab !== 'collections' && (activeTab !== 'genres' || Boolean(selectedGenre)) && (isFiltering || activeTab !== 'browse') && (
+      {!isCollectionsTab && (activeTab !== 'genres' || Boolean(selectedGenre)) && (isFiltering || activeTab !== 'browse') && (
         <div className="streaming-body" style={{ paddingTop: 20 }}>
           {hasXtream ? (
             <div>
