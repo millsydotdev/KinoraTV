@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Icon } from './Icon'
 
 /** Native <dialog> gives focus trapping, Escape-to-close and inert background for free. */
-export function Dialog({ open, onClose, title, children, footer, variant = 'dialog', wide = false, describedBy }: {
+export function Dialog({ open, onClose, title, children, footer, variant = 'dialog', wide = false, describedBy, inputScope }: {
   open: boolean
   onClose: () => void
   title: ReactNode
@@ -11,6 +11,7 @@ export function Dialog({ open, onClose, title, children, footer, variant = 'dial
   variant?: 'dialog' | 'sheet'
   wide?: boolean
   describedBy?: string
+  inputScope?: 'live-guide-programme'
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -29,6 +30,7 @@ export function Dialog({ open, onClose, title, children, footer, variant = 'dial
       data-material-surface={variant === 'sheet' ? 'drawer' : 'dialog'}
       aria-labelledby={titleId}
       aria-describedby={describedBy}
+      data-input-scope={inputScope}
       onClose={onClose}
       onClick={(e) => {
         if (e.target === ref.current) onClose()

@@ -311,6 +311,18 @@ export function LiveTV() {
   const dayStart = addDays(startOfDay(now), dayOffset)
   const dayEnd = addDays(dayStart, 1)
   const [selected, setSelected] = useState<Programme | null>(null)
+  const programmeOpen = selected !== null
+  useEffect(() => {
+    if (!programmeOpen) return
+    const onAction = (event: Event) => {
+      if (event.defaultPrevented) return
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action
+      if (action !== 'channelUp' && action !== 'channelDown' && action !== 'recall') return
+      if (getTopOverlay()?.dataset.inputScope === 'live-guide-programme') event.preventDefault()
+    }
+    window.addEventListener('kinora:input-action', onAction)
+    return () => window.removeEventListener('kinora:input-action', onAction)
+  }, [programmeOpen])
   const uiState = useOptionalUIState()
   const setDrawerOpen = uiState?.setDrawerOpen
   useEffect(() => {
@@ -2428,6 +2440,7 @@ export function LiveTV() {
           open={!!selected}
           onClose={dismissProgramme}
           title="Programme"
+          inputScope="live-guide-programme"
           variant="sheet"
         >
           {panel}
