@@ -143,6 +143,10 @@ export function Setup() {
     const index = workflow.findIndex(({ id }) => id === current)
     setStep(index > 0 ? workflow[index - 1]!.id as Step : store.setupPath === 'advanced' ? 'advanced' : 'welcome')
   }
+  const selectSavedChecklistStep = (id: string) => {
+    invalidateSetupOperations()
+    setActiveStep(id as Step)
+  }
   const startWorkflow = () => setStep((workflow[0]?.id ?? 'done') as Step)
   const beginSetup = (path: 'easy' | 'advanced', initialStep?: Step) => {
     invalidateSetupOperations()
@@ -238,7 +242,7 @@ export function Setup() {
         <Logo />
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { invalidateSetupOperations(); if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={cancel}>Cancel setup</button>}
-        {step !== 'welcome' && <SetupChecklist variant="header" onSelect={(id) => { invalidateSetupOperations(); setActiveStep(id as Step) }} />}
+        {step !== 'welcome' && <SetupChecklist variant="header" onSelect={selectSavedChecklistStep} />}
       </header>}
       <div className="setup-body" ref={setupBodyRef}>
         {store.setupPersistence === 'session_only' && <p role="status" className="setup-storage-notice">Setup progress is available for this session only because persistent storage is unavailable.</p>}
@@ -303,7 +307,7 @@ export function Setup() {
           </section>
           </>
         )}
-        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} onExploreSample={showSampleChooser} />}
+        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={selectSavedChecklistStep} onExploreSample={showSampleChooser} />}
         {step === 'channels' && (
           <ChannelsStep operationEpoch={operationEpoch} setupFetchIds={setupFetchIds} onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
         )}

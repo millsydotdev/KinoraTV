@@ -882,6 +882,62 @@ describe('a new user', () => {
     expect(native.fetchGuide).not.toHaveBeenCalled()
   })
 
+  it('does not launch step guidance when the Home checklist checkpoint is refused', async () => {
+    const key = 'kinora.onboarding.v2'
+    localStorage.setItem(key, JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: ['tv'],
+      completedSteps: ['channels'], pendingOperations: [], unresolvedRequirements: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    await click('Save and leave')
+    const before = localStorage.getItem(key)
+    const original = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name === key && JSON.parse(value).step === 'guide') throw new DOMException('Fixture refusal', 'QuotaExceededError')
+      original(name, value)
+    })
+    const tour = vi.fn()
+    window.addEventListener('kinora:start-tour', tour)
+    try {
+      const guide = document.querySelector<HTMLButtonElement>('.setup-checklist--home [aria-label^="TV guide:"]')!
+      expect(guide).not.toBeNull()
+      await act(async () => { guide.click() })
+      await settle()
+      expect(localStorage.getItem(key)).toBe(before)
+      expect(text()).toContain('Retry saving progress')
+      expect(tour).not.toHaveBeenCalled()
+    } finally {
+      write.mockRestore()
+      window.removeEventListener('kinora:start-tour', tour)
+    }
+  })
+
+  it('writes the selected Studio checklist step exactly once before launching guidance', async () => {
+    const key = 'kinora.onboarding.v2'
+    localStorage.setItem(key, JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: ['tv'],
+      completedSteps: ['channels'], pendingOperations: [], unresolvedRequirements: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    const write = vi.spyOn(localStorage, 'setItem')
+    const tour = vi.fn()
+    window.addEventListener('kinora:start-tour', tour)
+    try {
+      const guide = document.querySelector<HTMLButtonElement>('.setup-checklist--studio [aria-label^="TV guide:"]')!
+      expect(guide).not.toBeNull()
+      await act(async () => { guide.click() })
+      await settle()
+      expect(write.mock.calls.filter(([name, value]) => name === key && JSON.parse(value).step === 'guide')).toHaveLength(1)
+      expect(tour).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    } finally {
+      write.mockRestore()
+      window.removeEventListener('kinora:start-tour', tour)
+    }
+  })
+
   it('keeps source form drafts across Save and leave without persisting credential URLs', async () => {
     await mount('/setup')
     await click('TV')

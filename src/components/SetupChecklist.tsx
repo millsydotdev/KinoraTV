@@ -51,7 +51,10 @@ export function SetupChecklist({ variant = 'header', title = 'Setup checklist', 
                 aria-current={current ? 'step' : undefined}
                 aria-label={`${step.title}: ${status}. Open this step and highlight its next action.`}
                 onClick={() => {
-                  store.saveSetupStep(step.id)
+                  if (!store.saveSetupStep(step.id)) {
+                    if (variant === 'home') onSelect?.(step.id)
+                    return
+                  }
                   onSelect?.(step.id)
                   window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: `setup-step-${step.id}`, profileId: store.activeProfile.id } }))
                 }}
