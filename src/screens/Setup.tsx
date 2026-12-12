@@ -79,6 +79,33 @@ export function Setup() {
     return () => query.removeListener?.(update)
   }, [compactWelcomeQuery])
   const setupBodyRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const orientation = window.matchMedia?.('(orientation: landscape)')
+    if (!orientation?.addEventListener) return
+    let frame = 0
+    const keepActiveFieldInView = () => {
+      window.cancelAnimationFrame(frame)
+      const field = document.activeElement
+      if (window.innerWidth > 1024 || !(field instanceof HTMLElement) ||
+        !field.matches('input:not([type="hidden"]), select, textarea') || !setupBodyRef.current?.contains(field)) return
+      // Wait for the orientation-specific layout before checking the focused field.
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          if (document.activeElement !== field || !setupBodyRef.current?.contains(field)) return
+          const viewport = window.visualViewport
+          const top = viewport?.offsetTop ?? 0
+          const bottom = top + (viewport?.height ?? window.innerHeight)
+          const rect = field.getBoundingClientRect()
+          if (rect.top < top || rect.bottom > bottom) field.scrollIntoView({ block: 'center', inline: 'nearest' })
+        })
+      })
+    }
+    orientation.addEventListener('change', keepActiveFieldInView)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      orientation.removeEventListener('change', keepActiveFieldInView)
+    }
+  }, [])
   const operationEpoch = useRef(0)
   const setupFetchIds = useRef(new Set<string>())
   const setupProfileId = useRef(store.activeProfile.id)
