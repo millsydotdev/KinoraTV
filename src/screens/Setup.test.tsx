@@ -106,6 +106,7 @@ async function mount(path: string, withProfiles = false) {
       <Route path="/" element={<Home />} />
       <Route path="/live" element={<LiveTV />} />
       <Route path="/movies/:ref" element={<div>Sample title route</div>} />
+      <Route path="/series/:ref" element={<div>Sample series route</div>} />
       <Route path="/podcasts" element={<PodcastsScreen />} />
       <Route path="/books" element={<BooksScreen />} />
       <Route path="/music" element={<MusicScreen />} />
@@ -214,18 +215,23 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').theme).toBe('light')
   })
 
-  it('keeps the sample preview action inside the Welcome composition', async () => {
+  it('puts sample choices behind the deliberate Welcome action without saving on open or Back', async () => {
     await mount('/setup')
-
-    expect(document.querySelector('.setup-welcome .setup-sample-preview')).not.toBeNull()
-  })
-
-  it('defers setup before opening sample content', async () => {
-    await mount('/setup')
-    await click('Sample preview')
-
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
-    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
+    const checkpoint = localStorage.getItem('kinora.onboarding.v2')
+    const preferences = localStorage.getItem('kinora.prefs.v2')
+    expect(document.querySelector('.setup-welcome .setup-sample-preview')).toBeNull()
+    await click('Explore sample content')
+    const samples = document.querySelector('dialog[open]')!
+    expect(samples.querySelector('h2')?.textContent).toBe('Explore sample content')
+    expect(Array.from(samples.querySelectorAll('.setup-preview-sample strong'), (item) => item.textContent))
+      .toEqual(['Glasshouse', 'The Ninth Ward', 'Low Orbit'])
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(checkpoint)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(preferences)
+    await click('Back to setup')
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    expect(text()).toContain('Welcome to Kinora')
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(checkpoint)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(preferences)
     expect(native.fetchPlaylist).not.toHaveBeenCalled()
   })
 
@@ -680,8 +686,9 @@ describe('a new user', () => {
 
     expect(text()).toContain('Welcome to Kinora')
     expect(text()).toContain('Spatial Configuration Studio')
-    expect(text()).toContain('SAMPLE CATALOGUE')
-    expect(document.querySelectorAll('.setup-preview-sample')).toHaveLength(3)
+    expect(document.querySelector('.setup-studio-preview')?.textContent).toContain('Path: Advanced Setup')
+    expect(document.querySelector('.setup-studio-preview')?.textContent).not.toContain('SAMPLE CATALOGUE')
+    expect(document.querySelector('.setup-studio-preview .setup-preview-sample')).toBeNull()
     expect(document.querySelector('.setup-checklist--studio')).not.toBeNull()
     expect(document.querySelector('.setup-checklist--studio h2')?.textContent).toBe('What happens next')
 
@@ -1031,6 +1038,7 @@ describe('a new user', () => {
   it('sample data is a choice, labelled, and opens a sample title', async () => {
     await mount('/setup')
     await click('Explore sample content')
+    await click('Low Orbit')
     expect(text()).toContain('Sample title route')
     expect(text()).not.toContain('Welcome to Kinora')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
@@ -1042,8 +1050,11 @@ describe('a new user', () => {
     await mount('/setup')
     await click('Advanced Setup')
     expect(text()).toContain('Spatial Configuration Studio')
+    const checkpoint = localStorage.getItem('kinora.onboarding.v2')
     await click('Explore sample content')
-    expect(text()).toContain('Sample title route')
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(checkpoint)
+    await click('The Ninth Ward')
+    expect(text()).toContain('Sample series route')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites).toEqual([])

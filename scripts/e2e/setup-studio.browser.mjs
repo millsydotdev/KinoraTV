@@ -58,27 +58,39 @@ try {
       assert.equal(await actions.nth(4).evaluate((element) => element === document.activeElement), true, 'The last TV action must be a finite navigation edge')
     }
     if (mode === 'desktop' && width === 780) {
-      const previewLayout = await page.locator('.setup--welcome').evaluate((welcome) => {
-        const preview = welcome.querySelector('.setup-sample-preview')
-        const previewRect = preview.getBoundingClientRect()
-        const overlaps = [...welcome.querySelectorAll('.setup-interest')].filter((interest) => {
-          const rect = interest.getBoundingClientRect()
-          return previewRect.left < rect.right && previewRect.right > rect.left &&
-            previewRect.top < rect.bottom && previewRect.bottom > rect.top
-        }).map((interest) => interest.dataset.interest)
-        return { visible: previewRect.width > 0 && previewRect.height > 0, overlaps }
+      const welcome = page.locator('.setup--welcome')
+      assert.equal(await welcome.locator('.setup-sample-preview').count(), 0, 'The artwork must not repeat the deliberate sample action')
+      const restore = welcome.getByRole('link', { name: 'Restore a backup', exact: true })
+      const explore = welcome.getByRole('button', { name: 'Explore sample content', exact: true })
+      const defer = welcome.getByRole('button', { name: 'Set up later', exact: true })
+      const placement = await explore.evaluate((button) => {
+        const sampleRect = button.getBoundingClientRect()
+        const overlaps = [...button.closest('.setup--welcome').querySelectorAll('.setup-interest')].some((item) => {
+          const rect = item.getBoundingClientRect()
+          return sampleRect.left < rect.right && sampleRect.right > rect.left &&
+            sampleRect.top < rect.bottom && sampleRect.bottom > rect.top
+        })
+        return { visible: sampleRect.width > 0 && sampleRect.height > 0, overlaps }
       })
-      assert.equal(previewLayout.visible, true, 'Keep Sample preview available at 780px')
-      assert.deepEqual(previewLayout.overlaps, [], 'Sample preview must not cover an interest choice at 780px')
-      const defer = page.getByRole('button', { name: 'Set up later', exact: true })
-      const preview = page.getByRole('button', { name: 'Sample preview', exact: true })
-      await defer.focus()
+      assert.deepEqual(placement, { visible: true, overlaps: false }, 'The deliberate sample action must be reachable and must not cover an interest')
+      await restore.focus()
       await page.keyboard.press('Tab')
-      assert.equal(await preview.evaluate((button) => button === document.activeElement), true, 'Tab from Set up later must reach Sample preview')
+      assert.equal(await explore.evaluate((element) => element === document.activeElement && element.matches(':focus-visible')), true, 'Explore sample content must receive visible keyboard focus')
+      await page.keyboard.press('Tab')
+      assert.equal(await defer.evaluate((element) => element === document.activeElement), true, 'Tab from Explore sample content must reach Set up later')
       await page.keyboard.press('Shift+Tab')
-      assert.equal(await defer.evaluate((button) => button === document.activeElement), true, 'Shift+Tab from Sample preview must return to Set up later')
-      await page.keyboard.press('Tab')
-      assert.equal(await preview.evaluate((button) => button.matches(':focus-visible')), true, 'Sample preview must show keyboard focus')
+      assert.equal(await explore.evaluate((element) => element === document.activeElement), true, 'Shift+Tab must return to the deliberate sample action')
+      const saved = () => page.evaluate(() => [localStorage.getItem('kinora.onboarding.v2'), localStorage.getItem('kinora.prefs.v2')])
+      const snapshot = await saved()
+      await page.keyboard.press('Enter')
+      const chooser = page.getByRole('dialog', { name: 'Explore sample content', exact: true })
+      await chooser.waitFor()
+      assert.deepEqual(await chooser.locator('.setup-preview-sample strong').allTextContents(), ['Glasshouse', 'The Ninth Ward', 'Low Orbit'])
+      assert.equal(await chooser.evaluate((dialog) => dialog.contains(document.activeElement)), true, 'Opening the sample chooser must focus inside it')
+      await page.keyboard.press('Escape')
+      await chooser.waitFor({ state: 'hidden' })
+      assert.equal(await explore.evaluate((element) => element === document.activeElement), true, 'Escape must return focus to the sample doorway')
+      assert.deepEqual(await saved(), snapshot, 'Opening and dismissing the chooser must not save anything')
     }
     if (mode === 'tv' && width === 3840) {
       const background = await page.locator('.setup--tv').evaluate((welcome) => {

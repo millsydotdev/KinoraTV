@@ -5,6 +5,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
+import { Dialog } from '../components/Dialog'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import { Logo } from '../components/Sidebar'
 import { SetupChecklist } from '../components/SetupChecklist'
@@ -50,6 +51,12 @@ import './Setup.css'
 
 type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks' | 'appearance' | 'household' | 'devices' | 'done'
 type SetupOperationKind = 'playlist' | 'index' | 'guide'
+
+const setupSamples = [
+  { title: 'Glasshouse', type: 'Sample film', art: '/art/glasshouse.jpg', route: '/movies/glasshouse' },
+  { title: 'The Ninth Ward', type: 'Sample series', art: '/art/ninth-ward.jpg', route: '/series/ninth-ward' },
+  { title: 'Low Orbit', type: 'Sample film', art: '/art/low-orbit.jpg', route: '/movies/low-orbit' },
+] as const
 
 function createSetupOperationId(kind: SetupOperationKind) {
   return `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -133,11 +140,14 @@ export function Setup() {
     invalidateSetupOperations()
     if (store.cancelSetup()) navigate('/', { replace: true })
   }
-  const exploreSample = () => {
+  const [sampleChooser, setSampleChooser] = useState<{ profileId: string; step: Step } | null>(null)
+  const showSampleChooser = () => setSampleChooser({ profileId: store.activeProfile.id, step })
+  const closeSampleChooser = () => setSampleChooser(null)
+  const exploreSample = (route: typeof setupSamples[number]['route'] = '/movies/low-orbit') => {
     invalidateSetupOperations()
     if (!store.deferSetup()) return
     store.setPref('demoMode', true)
-    navigate('/movies/low-orbit', { replace: true })
+    navigate(route, { replace: true })
   }
 
   useEffect(() => () => { invalidateSetupOperations() }, [])
@@ -207,7 +217,7 @@ export function Setup() {
                   <p>Bring together your own media, TV sources, music, podcasts, books and optional services in one comfortable experience.</p>
                   <span className="setup-tv-privacy">No Kinora account is required. Optional services connect only when you choose.</span>
                 </div>
-                <button type="button" className="setup-sample-preview" onClick={exploreSample}><Icon name="play" size={15} />Sample preview</button>
+                <button type="button" className="setup-sample-preview" onClick={() => exploreSample()}><Icon name="play" size={15} />Sample preview</button>
               </div>
               <div className="setup-tv-action-region">
                 <div className="setup-tv-action-heading">
@@ -218,7 +228,7 @@ export function Setup() {
                 <button type="button" className="is-primary" onClick={() => beginSetup('easy')}><Icon name="rocket" size={34} /><strong>Easy Setup</strong><span>Get started quickly with recommended settings.</span><Icon name="right" size={20} /></button>
                 <button type="button" onClick={() => beginSetup('advanced', 'advanced')}><Icon name="adjustments" size={34} /><strong>Advanced Setup</strong><span>Choose your sources, libraries and options.</span><Icon name="right" size={20} /></button>
                 <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={34} /><strong>Restore a backup</strong><span>Inspect and restore an encrypted Kinora backup.</span><Icon name="right" size={20} /></Link>
-                <button type="button" onClick={exploreSample}><Icon name="pip" size={34} /><strong>Explore sample content</strong><span>Try Kinora with a small set of sample media and sources.</span><Icon name="right" size={20} /></button>
+                <button type="button" onClick={() => exploreSample()}><Icon name="pip" size={34} /><strong>Explore sample content</strong><span>Try Kinora with a small set of sample media and sources.</span><Icon name="right" size={20} /></button>
                 <button type="button" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}><Icon name="clock" size={34} /><strong>Set up later</strong><span>Skip setup for now and explore Kinora.</span><Icon name="right" size={20} /></button>
                 </div>
               </div>
@@ -247,17 +257,16 @@ export function Setup() {
                   </div>
                   <div className="setup-secondary-actions">
                     <Link to="/settings/data?restore=encrypted" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}><Icon name="history" size={17} />Restore a backup</Link>
-                    <button type="button" onClick={exploreSample}><Icon name="playOutline" size={17} />Explore sample content</button>
+                    <button type="button" onClick={showSampleChooser}><Icon name="playOutline" size={17} />Explore sample content</button>
                     <button type="button" className="setup-defer" onClick={() => { if (store.deferSetup()) navigate('/', { replace: true }) }}>Set up later</button>
                   </div>
                 </Fragment>
               ))}
             </div>}
-            {store.prefs.viewMode !== 'tv' && <button type="button" className="setup-sample-preview" onClick={exploreSample}><Icon name="play" size={15} />Sample preview</button>}
           </section>
           </>
         )}
-        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} onExploreSample={exploreSample} />}
+        {step === 'advanced' && <AdvancedStep workflow={workflow} onBack={() => setStep('welcome')} onContinue={startWorkflow} onFinish={() => setStep('done')} onChooseStep={(id) => setStep(id as Step)} onExploreSample={showSampleChooser} />}
         {step === 'channels' && (
           <ChannelsStep operationEpoch={operationEpoch} setupFetchIds={setupFetchIds} onNext={() => advance('channels', store.playlists.length > 0 ? 'completed' : 'deferred')} onBack={() => goBack('channels')} />
         )}
@@ -341,6 +350,23 @@ export function Setup() {
           </section>
         )}
       </div>
+      <Dialog
+        open={sampleChooser !== null && sampleChooser.profileId === store.activeProfile.id && sampleChooser.step === step}
+        title="Explore sample content"
+        onClose={closeSampleChooser}
+        footer={<button type="button" className="btn btn-secondary" onClick={closeSampleChooser}>Back to setup</button>}
+      >
+        <p className="muted">Choose a sample title to leave setup and explore Kinora. Your setup progress is kept, and sample content is separate from your own library.</p>
+        <div className="setup-preview-samples">
+          {setupSamples.map((sample) => (
+            <button type="button" className="setup-preview-sample" key={sample.route} onClick={() => exploreSample(sample.route)}>
+              <img src={sample.art} alt="" loading="lazy" />
+              <span><strong>{sample.title}</strong><small>{sample.type}</small></span>
+              <Icon name="right" size={18} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      </Dialog>
     </div>
   )
 }
@@ -472,24 +498,7 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
         <p>This shows the steps selected for this setup. Optional work stays optional.</p>
         <div className="setup-preview-path"><Icon name={store.setupPath === 'easy' ? 'sparkles' : 'adjustments'} size={17} />Path: {store.setupPath === 'easy' ? 'Easy Setup' : 'Advanced Setup'}</div>
         <SetupPlan steps={workflow} unresolvedRequirements={store.setupUnresolvedRequirements} />
-        <div className="setup-preview-divider" />
-        <p className="setup-preview-label setup-preview-catalogue-heading">SAMPLE CATALOGUE <span>SAMPLE</span></p>
-        <p className="setup-preview-footnote setup-preview-description">Preview of sample content you can explore during setup.</p>
-        <div className="setup-preview-samples">
-          {[
-            { id: 'glasshouse', title: 'Glasshouse', type: 'Sample Film', art: '/art/glasshouse.jpg', route: '/movies/glasshouse' },
-            { id: 'ninth-ward', title: 'The Ninth Ward', type: 'Sample Series', art: '/art/ninth-ward.jpg', route: '/series/ninth-ward' },
-            { id: 'low-orbit', title: 'Low Orbit', type: 'Sample Film', art: '/art/low-orbit.jpg', route: '/movies/low-orbit' },
-          ].map((sample) => <Link className="setup-preview-sample" key={sample.id} to={sample.route} aria-label={`Explore sample: ${sample.title}`} onClick={(event) => {
-            if (!store.deferSetup()) { event.preventDefault(); return }
-            store.setPref('demoMode', true)
-          }}>
-            <img src={sample.art} alt="" loading="lazy" />
-            <span><strong>{sample.title}</strong><small>{sample.type}</small></span>
-            <Icon name="playOutline" size={18} aria-hidden="true" />
-          </Link>)}
-        </div>
-        <p className="setup-preview-footnote">More sample content will be available in the library.</p>
+        <p className="setup-preview-footnote">Choose an optional activity to add its steps to this preview. You can return to unfinished steps later.</p>
       </aside>
     </section>
   )
