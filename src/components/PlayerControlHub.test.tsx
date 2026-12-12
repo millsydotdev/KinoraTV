@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PICTURE_SETTINGS, DEFAULT_AB_LOOP } from '../lib/videoGeometry'
 import { DEFAULT_SUBTITLE_STYLES } from '../lib/subtitles'
 import type { ControlHubCategoryId } from '../lib/playerOverlayController'
-import { PlayerControlHub } from './PlayerControlHub'
+import { PlayerControlHub, type PlayerControlHubProps } from './PlayerControlHub'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-describe('PlayerControlHub (all 11 bespoke player categories)', () => {
+describe('PlayerControlHub context and capability groups', () => {
   let host: HTMLDivElement
   let root: Root
 
@@ -26,7 +26,7 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
     host.remove()
   })
 
-  function baseProps(activeCategory: ControlHubCategoryId | null = null) {
+  function baseProps(activeCategory: ControlHubCategoryId | null = null): PlayerControlHubProps {
     return {
       activeCategory,
       onSelectCategory: vi.fn(),
@@ -80,6 +80,8 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
       onSeekTo: vi.fn(),
       sleepTimerMinutes: null,
       onSelectSleepTimer: vi.fn(),
+      livePlaybackStatus: 'playing' as const satisfies NonNullable<PlayerControlHubProps['livePlaybackStatus']>,
+      canJumpToLive: true,
       isTimeshiftDelayed: false,
       timeshiftOffsetSecs: 0,
       onJumpToLive: vi.fn(),
@@ -87,6 +89,7 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
       onOpenBroadcastHub: vi.fn(),
       onOpenMiniGuide: vi.fn(),
       isRecording: false,
+      onToggleRecord: vi.fn(),
       streamOptions: [],
       onOpenServersDrawer: vi.fn(),
       cinemaMode: false,
@@ -109,7 +112,7 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
     }
   }
 
-  it('renders all 11 distinct root categories and distinct bespoke submenus for each one', async () => {
+  it('renders all 11 categories and their submenus only for a capable live setup', async () => {
     const categories: ControlHubCategoryId[] = [
       'video', 'audio', 'subtitles', 'playback', 'livetv',
       'recording', 'sources', 'display', 'devices', 'tools', 'a11y',
@@ -134,11 +137,60 @@ describe('PlayerControlHub (all 11 bespoke player categories)', () => {
   it('labels categories honestly when a sample title has no connected stream', async () => {
     const props = baseProps(null)
     props.hasRealStream = false
+    props.isLive = false
+    props.onToggleRecord = undefined
     await act(async () => root.render(<PlayerControlHub {...props} />))
     expect(host.querySelector('[data-testid="pch-cat-playback"]')?.getAttribute('aria-label')).toContain('No stream')
     expect(host.querySelector('[data-testid="pch-cat-audio"]')?.getAttribute('aria-label')).toContain('No stream')
-    expect(host.querySelector('[data-testid="pch-cat-recording"]')?.getAttribute('aria-label')).toContain('Unavailable')
+    expect(host.querySelector('[data-testid="pch-cat-livetv"]')).toBeNull()
+    expect(host.querySelector('[data-testid="pch-cat-recording"]')).toBeNull()
+    expect(host.textContent).not.toContain('Live Edge')
     expect(host.textContent).not.toContain('Diagnostics available')
+  })
+
+  it('unwinds a selected live category on a transition to playing on-demand media', async () => {
+    const onSelectCategory = vi.fn()
+    await act(async () => root.render(<PlayerControlHub {...baseProps('livetv')} onSelectCategory={onSelectCategory} />))
+    expect(host.querySelector('[data-testid="pch-sub-livetv"]')).not.toBeNull()
+    await act(async () => root.render(<PlayerControlHub {...baseProps('livetv')} onSelectCategory={onSelectCategory} isLive={false} />))
+    expect(onSelectCategory).toHaveBeenCalledOnce()
+    expect(onSelectCategory).toHaveBeenCalledWith(null)
+    expect(host.querySelector('[data-testid="pch-sub-livetv"]')).toBeNull()
+    expect(host.querySelector('[data-testid="pch-cat-recording"]')).toBeNull()
+    expect(host.querySelector('[data-testid="pch-cat-playback"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="pch-cat-sources"]')).not.toBeNull()
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="pch-cat-video"]'))
+  })
+
+  it.each([
+    [false, 'demo', false, 'Sample channel'],
+    [true, 'connecting', false, 'Connecting'],
+    [true, 'buffering', false, 'Buffering'],
+    [true, 'failed', false, 'Unavailable'],
+    [true, 'playing', false, 'Playing channel'],
+    [true, undefined, false, 'Position unknown'],
+    [true, 'playing', true, 'Live Edge'],
+  ] as const)('reflects live capability and status without claiming a false live edge (%s, %s, %s)', async (hasRealStream, livePlaybackStatus, canJumpToLive, label) => {
+    const onJumpToLive = vi.fn()
+    await act(async () => root.render(
+      <PlayerControlHub {...baseProps('livetv')} {...{ hasRealStream, livePlaybackStatus, canJumpToLive, onJumpToLive }} />,
+    ))
+    expect(host.querySelector('.pch-card-box')?.textContent).toContain(label)
+    expect(Boolean(host.querySelector('.pch-card-box .badge-live'))).toBe(label === 'Live Edge')
+    const jump = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.startsWith('Jump to Live'))
+    expect(jump?.disabled).toBe(!canJumpToLive)
+    await act(async () => jump?.click())
+    expect(onJumpToLive).toHaveBeenCalledTimes(canJumpToLive ? 1 : 0)
+    expect(Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.startsWith('Full Mini Guide'))?.disabled).toBe(false)
+  })
+
+  it('shows recording only when the current channel can record or already is recording', async () => {
+    const props = baseProps()
+    props.onToggleRecord = undefined
+    await act(async () => root.render(<PlayerControlHub {...props} />))
+    expect(host.querySelector('[data-testid="pch-cat-recording"]')).toBeNull()
+    await act(async () => root.render(<PlayerControlHub {...props} isRecording />))
+    expect(host.querySelector('[data-testid="pch-cat-recording"]')?.getAttribute('aria-label')).toContain('Recording')
   })
 
   it('hides frame stepping when the media has no seekable range', async () => {

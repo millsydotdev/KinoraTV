@@ -122,7 +122,7 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     expect(host.querySelector('[data-testid="vod-dual-timeline"]')).toBeNull()
   })
 
-  it('opens the 11-category PlayerControlHub, drills into Audio 5-Band EQ, and unwinds deterministically on Escape', async () => {
+  it('opens film controls without live or recording actions and unwinds Audio EQ on Escape', async () => {
     await mountPlayer('/watch/movie%3Aharbour-lights')
 
     const hubBtn = host.querySelector<HTMLButtonElement>('[data-testid="player-control-hub-btn"]')
@@ -132,9 +132,11 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
       hubBtn!.click()
     })
 
-    // Root lists all 11 bespoke categories
+    // On-demand playback does not offer broadcast or recording controls.
     expect(host.querySelector('[data-testid="player-control-hub"]')).not.toBeNull()
-    expect(host.querySelectorAll('.pch-category-tile').length).toBe(11)
+    expect(host.querySelectorAll('.pch-category-tile').length).toBe(9)
+    expect(host.querySelector('[data-testid="pch-cat-livetv"]')).toBeNull()
+    expect(host.querySelector('[data-testid="pch-cat-recording"]')).toBeNull()
 
     // Drill into Audio, 5-Band EQ & Lip-Sync submenu
     const audioCat = host.querySelector<HTMLButtonElement>('[data-testid="pch-cat-audio"]')
@@ -144,18 +146,34 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     })
     expect(host.querySelector('[data-testid="pch-eq-curve"]')).not.toBeNull()
 
-    // First Escape unwinds from submenu back to 11-category root (drawer stays open)
+    // First Escape unwinds from the submenu back to the film controls.
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(host.querySelector('[data-testid="player-control-hub"]')).not.toBeNull()
-    expect(host.querySelectorAll('.pch-category-tile').length).toBe(11)
+    expect(host.querySelectorAll('.pch-category-tile').length).toBe(9)
 
     // Second Escape closes the drawer completely
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(host.querySelector('[data-testid="player-control-hub"]')).toBeNull()
+  })
+
+  it('shows Guide access on a sample channel without implying it is live or recordable', async () => {
+    await mountPlayer('/watch/channel%3Anorthlight-one')
+    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="player-control-hub-btn"]')
+    await act(async () => trigger?.click())
+    const live = host.querySelector<HTMLButtonElement>('[data-testid="pch-cat-livetv"]')
+    expect(live?.getAttribute('aria-label')).toContain('Sample channel')
+    expect(host.querySelector('[data-testid="pch-cat-recording"]')).toBeNull()
+    await act(async () => live?.click())
+    const panel = host.querySelector('[data-testid="pch-sub-livetv"]')
+    expect(panel?.textContent).toContain('Sample channel')
+    expect(panel?.textContent).not.toContain('Live Edge')
+    expect(Array.from(panel?.querySelectorAll('button') ?? []).find((button) => button.textContent?.startsWith('Jump to Live'))?.disabled).toBe(true)
+    const guide = Array.from(panel?.querySelectorAll('button') ?? []).find((button) => button.textContent?.startsWith('Full Mini Guide'))
+    expect(guide?.disabled).toBe(false)
   })
 
   it('keeps keyboard focus inside the Control Hub drawer and returns it to the Controls trigger on close', async () => {

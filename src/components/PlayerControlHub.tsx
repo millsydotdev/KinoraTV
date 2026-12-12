@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { ControlHubCategoryId } from '../lib/playerOverlayController'
+import type { HubStreamStatus } from './BroadcastHub'
 import type { AspectRatioMode, PictureCalibrationSettings, AbLoopPoints } from '../lib/videoGeometry'
 import type { EqPreset } from '../lib/audioEnhancer'
 import type { SubtitleStyleSettings } from '../lib/subtitles'
@@ -76,6 +77,8 @@ export interface PlayerControlHubProps {
   sleepTimerMinutes: number | null
   onSelectSleepTimer: (mins: number | null, mode?: 'minutes' | 'programme') => void
   // Live TV & DVR
+  livePlaybackStatus?: HubStreamStatus
+  canJumpToLive?: boolean
   isTimeshiftDelayed: boolean
   timeshiftOffsetSecs: number
   onJumpToLive: () => void
@@ -126,9 +129,16 @@ const EQ_BAND_META: { key: keyof EqBandsState; hz: string }[] = [
 const SUB_COLORS = ['#ffffff', '#fde047', '#67e8f9', '#86efac']
 
 export function PlayerControlHub(props: PlayerControlHubProps) {
-  const { activeCategory, onSelectCategory, onClose } = props
+  const { activeCategory: requestedCategory, onSelectCategory, onClose } = props
+  const showRecording = props.isLive && Boolean(props.isRecording || props.onToggleRecord)
+  const activeCategory = (requestedCategory === 'livetv' && !props.isLive) ||
+    (requestedCategory === 'recording' && !showRecording) ? null : requestedCategory
   const rootRef = useRef<HTMLDivElement | null>(null)
   const prevCategoryRef = useRef<ControlHubCategoryId | null>(null)
+
+  useEffect(() => {
+    if (requestedCategory !== activeCategory) onSelectCategory(activeCategory)
+  }, [activeCategory, onSelectCategory, requestedCategory])
 
   // Deterministic keyboard/remote focus restoration across nested submenu drill-down and unwind
   useEffect(() => {
@@ -140,24 +150,42 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
       const backBtn = root.querySelector<HTMLButtonElement>('[data-testid="pch-back-btn"]')
       backBtn?.focus()
     } else if (activeCategory === null && prev !== null) {
-      const catBtn = root.querySelector<HTMLButtonElement>(`[data-testid="pch-cat-${prev}"]`)
+      const catBtn = root.querySelector<HTMLButtonElement>(`[data-testid="pch-cat-${prev}"]`) ??
+        root.querySelector<HTMLButtonElement>('.pch-category-tile')
       catBtn?.focus()
     }
   }, [activeCategory])
 
-  const categories: CategoryDef[] = [
+  const liveStatus = props.hasRealStream ? (props.livePlaybackStatus ?? 'unknown') : 'demo'
+  const livePositionKnown = Boolean(props.hasRealStream && props.canJumpToLive && (liveStatus === 'playing' || liveStatus === 'paused'))
+  const delayed = livePositionKnown && props.isTimeshiftDelayed
+  const atLiveEdge = livePositionKnown && liveStatus === 'playing' && !delayed
+  const liveStatusText = delayed
+    ? `${liveStatus === 'paused' ? 'Paused · ' : ''}-${timecode(props.timeshiftOffsetSecs)}`
+    : {
+        playing: atLiveEdge ? 'Live Edge' : 'Playing channel',
+        paused: 'Paused',
+        connecting: 'Connecting',
+        buffering: 'Buffering',
+        reconnecting: 'Reconnecting',
+        failed: 'Unavailable',
+        demo: 'Sample channel',
+        unknown: 'Position unknown',
+      }[liveStatus]
+
+  const categories = ([
     { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', shortLabel: 'Picture', meta: props.hasRealStream ? `${props.qualityLabel} · ${props.aspectRatio}` : 'No stream' },
     { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: !props.hasRealStream ? 'No stream' : props.isAudioEnhancerEnabled ? `EQ ${props.eqPreset}` : 'DSP Disabled' },
     { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', shortLabel: 'Subtitles', meta: `${props.subStyles.fontSizePercent}%` },
     { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: props.hasRealStream ? `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` : 'No stream' },
-    { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', shortLabel: 'Live TV', meta: props.isLive ? (props.isTimeshiftDelayed ? `-${timecode(props.timeshiftOffsetSecs)}` : 'Live Edge') : 'VOD' },
-    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'Recording' : props.hasRealStream && props.onToggleRecord ? 'Available' : 'Unavailable' },
+    { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', shortLabel: 'Live TV', meta: liveStatusText },
+    { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'Recording' : 'Available' },
     { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', shortLabel: 'Sources', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
     { id: 'display', icon: 'fullscreen', label: 'Display, PiP & Overlay Prefs', shortLabel: 'Display', meta: props.cinemaMode ? 'Cinema' : 'Standard' },
     { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', shortLabel: 'Devices', meta: props.isDlnaCastingEnabled ? 'Casting supported' : 'Unavailable' },
     { id: 'tools', icon: 'activity', label: 'Tools, Snapshot & SyncPlay', shortLabel: 'Tools', meta: props.statsHudOpen ? 'HUD on' : 'Tools available' },
     { id: 'a11y', icon: 'keyboard', label: 'Accessibility & Conflict-Free Keys', shortLabel: 'Accessibility', meta: 'Shortcuts' },
-  ]
+  ] satisfies CategoryDef[]).filter(({ id }) => id === 'livetv' ? props.isLive : id === 'recording' ? showRecording : true)
 
   const currentMeta = categories.find((c) => c.id === activeCategory)
 
@@ -182,7 +210,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
               <Icon name="left" size={16} />
             </button>
           )}
-          <h3 className="pch-title">{currentMeta ? currentMeta.label : 'Playback Control Hub (11)'}</h3>
+          <h3 className="pch-title">{currentMeta ? currentMeta.label : `Playback Control Hub (${categories.length})`}</h3>
         </div>
         <button type="button" className="pch-icon-btn" onClick={onClose} aria-label="Close Playback Control Hub" data-autofocus="true">
           <Icon name="close" size={15} />
@@ -190,7 +218,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
       </div>
 
       <div className="pch-body">
-        {/* Root 11-Category Menu */}
+        {/* Show only the controls that apply to the current media. */}
         {activeCategory === null && (
           <div className="pch-category-grid" role="group" aria-label="Player control categories">
             {categories.map((cat) => (
@@ -590,14 +618,14 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
           <div className="pch-section-stack" data-testid="pch-sub-livetv">
             <div className="pch-card-box">
               <div className="pch-row-between">
-                <span>Broadcast Position</span>
-                <span className={props.isTimeshiftDelayed ? 'badge-delay tnum' : 'badge-live'}>
-                  {props.isTimeshiftDelayed ? `-${timecode(props.timeshiftOffsetSecs)}` : 'Live Edge'}
+                <span>{livePositionKnown ? 'Broadcast position' : 'Channel status'}</span>
+                <span className={delayed ? 'badge-delay tnum' : atLiveEdge ? 'badge-live' : 'pch-pill-neutral'}>
+                  {liveStatusText}
                 </span>
               </div>
             </div>
             <div className="pch-grid-2">
-              <button type="button" className="pch-opt-btn" onClick={props.onJumpToLive} disabled={!props.isLive}>Jump to Live (Shift+L)</button>
+              <button type="button" className="pch-opt-btn" onClick={props.onJumpToLive} disabled={!livePositionKnown}>Jump to Live (Shift+L)</button>
               <button type="button" className="pch-opt-btn" onClick={props.onRecallPreviousChannel} disabled={!props.isLive}>Previous Channel (Q)</button>
               <button type="button" className="pch-opt-btn" onClick={props.onOpenBroadcastHub} disabled={!props.isLive}>Broadcast Hub (I)</button>
               <button type="button" className="pch-opt-btn" onClick={props.onOpenMiniGuide} disabled={!props.isLive}>Full Mini Guide (G)</button>

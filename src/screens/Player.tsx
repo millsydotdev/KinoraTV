@@ -3638,6 +3638,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   toast(`Sleep timer set for ${mins} minutes`)
                 }
               }}
+              livePlaybackStatus={
+                hubStreamStatus === 'playing' && (!playback.ready || !activeStream?.isLive || activeStream.ref !== item?.ref)
+                  ? 'connecting'
+                  : hubStreamStatus
+              }
+              canJumpToLive={Boolean(liveWindow)}
               isTimeshiftDelayed={isTimeshiftDelayed}
               timeshiftOffsetSecs={timeshiftOffsetSecs}
               onJumpToLive={() => {
