@@ -645,6 +645,7 @@
 
 /* Guide grid */
 .guide-scroll {
+  --guide-header-height: 44px;
   position: relative;
   overflow: auto;
   overscroll-behavior: contain;
@@ -680,7 +681,7 @@
   top: 0;
   z-index: 8;
   display: flex;
-  height: 44px;
+  height: var(--guide-header-height);
   background: var(--bg);
   border-bottom: 1px solid var(--line-strong);
 }
@@ -1923,3 +1924,41 @@
 }
 .is-timetable > .state :is(h3, p, a, button) { grid-column: 2; }
 .is-timetable > .state :is(a, button) { margin-top: 6px; }
+
+/* On short landscape screens, normal route scrolling keeps controls accessible
+   without collapsing the Guide beneath them. The grid keeps its own axes and
+   sticky headers, but its top/bottom allow a touch to continue to the page. */
+@media (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
+  .main.is-live-page:has(> .is-timetable .guide-scroll) {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  .main.is-live-page:has(.guide-scroll) > .page.live.is-timetable {
+    flex: 1 0 auto;
+    height: auto;
+  }
+  .main.is-live-page:has(.guide-scroll) .is-timetable .guide {
+    flex: 0 0 auto;
+  }
+  .main.is-live-page:has(.guide-scroll) .is-timetable .guide-scroll {
+    flex: 0 0 auto;
+    height: clamp(208px, 55dvh, 300px);
+    scroll-padding-block-start: var(--guide-header-height);
+    overscroll-behavior-y: auto;
+  }
+}
+
+/* At usable landscape widths keep the regular Guide controls on one line.
+   Handoff links keep the existing wrap instead of squeezing other controls. */
+@media (orientation: landscape) and (min-width: 641px) and (max-width: 960px) and (max-height: 500px) {
+  .is-timetable:has(.guide-scroll):has(.guide-overview) .live-utility-bar:not(:has(.live-utility-right > a)) .live-utility-right {
+    flex: 1 1 0;
+  }
+  .is-timetable:has(.guide-scroll):has(.guide-overview) .live-utility-bar:not(:has(.live-utility-right > a)) .live-search-box {
+    min-width: 0;
+  }
+  .is-timetable:has(.guide-scroll):has(.guide-overview) .live-utility-bar:not(:has(.live-utility-right > a)) .live-search-box input {
+    min-width: 0;
+  }
+}
