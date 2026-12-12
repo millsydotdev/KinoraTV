@@ -192,6 +192,7 @@
 .setup-version { display: inline-flex; gap: 10px; align-items: center; padding: 7px 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font-size: .875rem; }
 .setup-version span { color: var(--text-2); }
 .setup--welcome .setup-version { margin-bottom: 11px; padding: 4.5px 13px; font-size: 1rem; }
+.setup--welcome .setup-version .setup-version-brand { color: var(--accent-text); }
 .setup-version .setup-version-brand { color: var(--accent); }
 .setup-version-brand { color: var(--accent); }
 .setup--welcome .setup-body, .setup--tv .setup-body { min-height: calc(100dvh - 92px); align-items: center; justify-content: flex-start; padding: 16px clamp(24px, 4.7vw, 72px) 48px; }
