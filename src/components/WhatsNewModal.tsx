@@ -2,12 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { Icon } from './Icon'
-import { APP_VERSION } from '../lib/native'
+import { APP_VERSION, inNativeShell } from '../lib/native'
 import {
   categoryBadgeTone,
   getAllReleases,
   getReleaseByVersion,
-  getReleaseCategories,
   getReleaseEntries,
   type ChangelogEntry,
 } from '../lib/changelog'
@@ -40,7 +39,12 @@ function interveningReleases({ from, to }: ReleaseUpgrade) {
   return releases.slice(releases.findIndex((entry) => entry.version === to) + 1, releases.findIndex((entry) => entry.version === from))
 }
 
-function ReleaseLink({ to, onClose, label }: { to: '/series' | '/help'; onClose: () => void; label: string }) {
+const releaseDestinations = ['/', '/series', '/help', '/sources', '/settings', '/movies', '/live', '/books', '/discover', '/podcasts'] as const
+type ReleaseDestination = typeof releaseDestinations[number]
+const isReleaseDestination = (screen: string | undefined): screen is ReleaseDestination =>
+  releaseDestinations.some((route) => route === screen)
+
+function ReleaseLink({ to, onClose, label }: { to: ReleaseDestination; onClose: () => void; label: string }) {
   const inRouter = useInRouterContext()
   return inRouter ? <Link to={to} onClick={onClose}>{label}</Link> : <a href={to} onClick={onClose}>{label}</a>
 }
@@ -237,6 +241,8 @@ export function WhatsNewModal({
   const [selectedVersion, setSelectedVersion] = useState<string>(initialRelease.version)
   const [selectedCategory, setSelectedCategory] = useState<string>('All')
   const [showTechnical, setShowTechnical] = useState(false)
+  const [showPlatformHistory, setShowPlatformHistory] = useState(false)
+  const nativeRuntime = inNativeShell()
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
   const [seenVersions, setSeenVersions] = useState(() => new Set(readSeenState(profileId).versions))
   const [seenFeatures, setSeenFeatures] = useState(() => new Set(readSeenState(profileId).features))
@@ -271,6 +277,7 @@ export function WhatsNewModal({
     if (open) {
       setSelectedVersion(initialRelease.version)
       setSelectedCategory('All')
+      setShowPlatformHistory(false)
       setSeenVersions(new Set(readSeenState(profileId).versions))
       setSeenFeatures(new Set(readSeenState(profileId).features))
     }
@@ -328,34 +335,55 @@ export function WhatsNewModal({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [open, onClose])
 
-  const categories = useMemo(
-    () => getReleaseCategories(activeRelease, showTechnical),
-    [activeRelease, showTechnical],
-  )
-
-  const entries: ChangelogEntry[] = useMemo(
-    () =>
-      getReleaseEntries(activeRelease, {
-        includeDeveloper: showTechnical,
-        category: selectedCategory === 'All' ? null : selectedCategory,
-      }),
-    [activeRelease, showTechnical, selectedCategory],
-  )
+  const releaseEntries = useMemo(() => getReleaseEntries(activeRelease, { includeDeveloper: showTechnical }), [activeRelease, showTechnical])
+  const platformOnly = !nativeRuntime && releaseEntries.some((item) => item.availability === 'native-app')
+  const relevantEntries = useMemo(() => releaseEntries.filter((item) =>
+    nativeRuntime || showPlatformHistory || item.availability !== 'native-app'
+  ), [releaseEntries, nativeRuntime, showPlatformHistory])
+  const categories = useMemo(() => [...new Set(relevantEntries.map((item) => item.category))], [relevantEntries])
+  const entries: ChangelogEntry[] = useMemo(() => selectedCategory === 'All'
+    ? relevantEntries : relevantEntries.filter((item) => item.category === selectedCategory)
+  , [relevantEntries, selectedCategory])
 
   useEffect(() => {
     if (!open || typeof IntersectionObserver === 'undefined' || !listRef.current) return
+    const pending = new Map<Element, number>()
+    const clear = (target: Element) => {
+      const timer = pending.get(target)
+      if (timer !== undefined) window.clearTimeout(timer)
+      pending.delete(target)
+    }
+    const clearAll = () => pending.forEach((_, target) => clear(target))
     const observer = new IntersectionObserver((items) => {
       for (const item of items) {
-        if (!item.isIntersecting) continue
         const featureId = (item.target as HTMLElement).dataset.featureId
-        const key = featureId ? featureKey(featureId, activeRelease.version) : null
-        if (!featureId || !key || seenFeatures.has(key)) continue
-        markFeatureSeen(featureId, activeRelease.version, profileId)
-        setSeenFeatures((seen) => new Set([...seen, key]))
+        if (!item.isIntersecting || item.intersectionRatio < 0.25 || document.visibilityState === 'hidden' || !featureId) {
+          clear(item.target)
+          continue
+        }
+        const key = featureKey(featureId, activeRelease.version)
+        if (seenFeatures.has(key) || pending.has(item.target)) continue
+        pending.set(item.target, window.setTimeout(() => {
+          pending.delete(item.target)
+          if (!item.target.isConnected || !modalRef.current?.open || document.visibilityState === 'hidden') return
+          markFeatureSeen(featureId, activeRelease.version, profileId)
+          setSeenFeatures((seen) => seen.has(key) ? seen : new Set([...seen, key]))
+        }, 700))
       }
     }, { root: listRef.current.closest('.whats-new-content'), threshold: 0.25 })
-    listRef.current.querySelectorAll('[data-feature-id]').forEach((item) => observer.observe(item))
-    return () => observer.disconnect()
+    const cards = listRef.current.querySelectorAll('[data-feature-id]')
+    const onVisibility = () => {
+      clearAll()
+      observer.disconnect()
+      if (document.visibilityState === 'visible') cards.forEach((item) => observer.observe(item))
+    }
+    cards.forEach((item) => observer.observe(item))
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearAll()
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [open, entries, activeRelease.version, profileId, seenFeatures])
 
   const toggleExpanded = (id: string) => {
@@ -443,7 +471,7 @@ export function WhatsNewModal({
                 className={`whats-new-cat-chip ${selectedCategory === 'All' ? 'is-active' : ''}`}
                 onClick={() => setSelectedCategory('All')}
               >
-                All ({getReleaseEntries(activeRelease, { includeDeveloper: showTechnical }).length})
+                All ({relevantEntries.length})
               </button>
               {categories.map((cat) => (
                 <button
@@ -470,6 +498,16 @@ export function WhatsNewModal({
             </label>
           </div>
 
+          {platformOnly && (
+            <label className="whats-new-tech-toggle">
+              <input type="checkbox" checked={showPlatformHistory} onChange={(event) => {
+                setShowPlatformHistory(event.currentTarget.checked)
+                setSelectedCategory('All')
+              }} />
+              <span>Include desktop-app-only history</span>
+            </label>
+          )}
+
           {showUpgradeContext && upgrade && (
             <section className="whats-new-online-banner whats-new-upgrade-note" aria-label="Notes from skipped versions">
               <strong>Updated from v{upgrade.from} to v{upgrade.to}</strong>
@@ -493,6 +531,9 @@ export function WhatsNewModal({
                     <h4 className="whats-new-item-title">{item.title}</h4>
                     {!seenFeatures.has(featureKey(item.id, activeRelease.version)) && <span className="whats-new-new-label">New for this profile</span>}
                     <p className="whats-new-item-desc">{item.description}</p>
+                    {!nativeRuntime && item.availability === 'native-app'
+                      ? <p className="whats-new-item-desc">This change requires the native Kinora app.</p>
+                      : isReleaseDestination(item.screen) && <ReleaseLink to={item.screen} label="Open feature" onClose={close} />}
                     {item.details && (
                       <div className="whats-new-details-wrap">
                         <button

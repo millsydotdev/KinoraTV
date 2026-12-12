@@ -44,6 +44,7 @@
       "entries": [
         {
           "id": "v061-universal-source-index",
+          "availability": "native-app",
           "category": "New Features",
           "title": "Universal User-Supplied Source Index Discovery (Zero Hardcoded Providers)",
           "description": "Replaced all hardcoded third-party IPTV/EPG catalogues with a universal Source Index engine that parses user-supplied GitHub repositories, Markdown tables, JSON manifests, or M3U/XMLTV lists through Kinora's guarded Rust fetcher.",
@@ -53,6 +54,7 @@
         },
         {
           "id": "v061-media-servers-stalker",
+          "availability": "native-app",
           "category": "New Features",
           "title": "Jellyfin/Emby/Plex HLS Transcoding & Stalker/MAG Portal Engine",
           "description": "Completed native HLS transcoding session management for Jellyfin, Emby, and Plex media servers alongside full Stalker/MAG portal authentication, catalogue browsing, and guarded playback.",

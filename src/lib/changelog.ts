@@ -38,6 +38,7 @@ export interface ChangelogEntry {
   screen?: string
   docLink?: string
   audience?: 'user' | 'developer'
+  availability?: 'native-app'
 }
 
 export interface ChangelogRelease {
