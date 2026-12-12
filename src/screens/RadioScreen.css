@@ -1,0 +1,69 @@
+/* Radio's full-size wash has no hard internal edge on tall, narrow heroes.
+   Other category pages retain their original banner treatment. */
+.media-hero-banner.radio-hero::after {
+  inset: 0;
+  width: auto;
+  height: auto;
+  background: none;
+}
+:root[data-material-style='optical'][data-material-capability='backdrop'][data-material-accessibility-fallback='inactive']:is([data-material-tier='full'], [data-material-tier='balanced']) .media-hero-banner.radio-hero::after {
+  background: radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 72%);
+}
+
+.radio-hero .media-hero-stats { flex-wrap: wrap; gap: 6px 16px; }
+.radio-hero .media-stat-item { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.radio-hero .media-stat-separator { display: none; }
+.radio-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-block-start: 12px; }
+.radio-custom-stream {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+.radio-custom-stream .input { flex: 1 1 12rem; min-inline-size: 0; }
+.radio-custom-stream .input[type='url'] { flex-basis: 18rem; }
+.radio-custom-stream :is(.input, .btn) { min-block-size: 44px; }
+.radio-recents { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
+.radio-recents-label { color: var(--text-2); font-size: .8125rem; font-weight: 600; }
+.radio-recents .chip { min-inline-size: 0; max-inline-size: 100%; }
+.radio-recents .chip span { overflow-wrap: anywhere; }
+
+.radio-visualizer-stage {
+  margin-block-start: 12px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.radio-visualizer-summary { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; }
+.radio-visualizer-summary + * { margin-block-start: 10px; }
+.radio-playback-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.radio-status-mark {
+  align-self: flex-start;
+  flex: 0 0 8px;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-block-start: .36em;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.radio-status-mark[data-confirmed='true'] { background: var(--ok); }
+.radio-spectrum-status { color: var(--text-2); font-size: .75rem; }
+
+@media (max-width: 600px) {
+  .radio-hero-actions .btn, .radio-recents .chip { min-block-size: 44px; }
+  .radio-custom-stream > * { flex: 1 1 100%; }
+  .radio-recents-label { flex-basis: 100%; }
+  .radio-visualizer-summary { flex-direction: column; align-items: stretch; }
+  .radio-spectrum-status { padding-inline-start: 16px; }
+}

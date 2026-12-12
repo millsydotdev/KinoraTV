@@ -8,6 +8,7 @@ import { AudioVisualizer } from '../components/AudioVisualizer'
 import { resolveMotion } from '../lib/motion'
 import { filterKidSafeResources } from '../lib/kidsMode'
 import { canLinkRadioStation, isRadioStationLinkId } from '../lib/radioStationLinks'
+import './RadioScreen.css'
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
@@ -119,7 +120,7 @@ export function RadioScreen() {
           </span>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
+        <div className="radio-hero-actions">
           <button
             type="button"
             className="btn btn-secondary btn-small"
@@ -132,22 +133,22 @@ export function RadioScreen() {
         </div>
 
         {customOpen && (
-          <form onSubmit={handlePlayCustomStation} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+          <form className="radio-custom-stream" onSubmit={handlePlayCustomStation}>
             <input
               type="text"
               className="input"
+              aria-label="Station name (optional)"
               placeholder="Station name (optional)"
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
-              style={{ width: 200 }}
             />
             <input
               type="url"
               className="input"
+              aria-label="Radio stream URL"
               placeholder="https://stream.example.org/radio.mp3"
               value={customUrl}
               onChange={(e) => setCustomUrl(e.target.value)}
-              style={{ flex: 1, minWidth: 240 }}
               required
             />
             <button type="submit" className="btn btn-primary btn-small">
@@ -158,8 +159,8 @@ export function RadioScreen() {
         )}
 
         {recentlyPlayedStations.length > 0 && (
-          <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="faint" style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Recently played:</span>
+          <div className="radio-recents">
+            <span className="radio-recents-label">Recently played:</span>
             {recentlyPlayedStations.slice(0, 6).map((st) => (
               <button
                 key={st.id}
@@ -176,39 +177,13 @@ export function RadioScreen() {
         )}
 
         {isRadioSelected && currentAudio && (
-          <div
-            className="radio-visualizer-stage"
-            style={{
-              marginTop: '1.25rem',
-              padding: '1rem 1.25rem',
-              background: 'var(--surface)',
-              borderRadius: '12px',
-              border: '1px solid var(--line)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '0.75rem',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span
-                  style={{
-                    width: '8px',
-                    height: '8px',
-                    borderRadius: '50%',
-                    backgroundColor: radioPlaybackConfirmed ? 'var(--ok)' : 'var(--text-3)',
-                    display: 'inline-block',
-                  }}
-                />
-                <span role="status" style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text)' }}>
-                  {radioStatus}: {currentAudio.name}
-                </span>
-              </div>
-              {radioPlaybackConfirmed && <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>{spectrumStatus}</span>}
+          <div className="radio-visualizer-stage">
+            <div className="radio-visualizer-summary">
+              <span className="radio-playback-status" role="status">
+                <span aria-hidden="true" className="radio-status-mark" data-confirmed={radioPlaybackConfirmed} />
+                <span>{radioStatus}: {currentAudio.name}</span>
+              </span>
+              {radioPlaybackConfirmed && <span className="radio-spectrum-status">{spectrumStatus}</span>}
             </div>
             {showLiveSpectrum && <AudioVisualizer analyserNode={radioAnalyser} isPlaying height={72} showControls defaultMode="bars" />}
           </div>
