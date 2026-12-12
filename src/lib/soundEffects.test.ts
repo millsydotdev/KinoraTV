@@ -119,6 +119,25 @@ describe('soundEffects', () => {
     expect(context.createOscillator).not.toHaveBeenCalled()
   })
 
+  it('does not interrupt interface actions when an exposed AudioContext cannot start', async () => {
+    AudioContextMock.mockImplementation(() => { throw new Error('Audio output unavailable') })
+    const { playChannelSwitchSound, playNavTickSound, isSoundFeedbackAvailable } = await loadService()
+    expect(isSoundFeedbackAvailable()).toBe(true)
+    expect(() => playNavTickSound()).not.toThrow()
+    expect(isSoundFeedbackAvailable()).toBe(false)
+    expect(() => playChannelSwitchSound()).not.toThrow()
+    expect(AudioContextMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('contains graph errors and does not keep retrying optional audio', async () => {
+    context.createOscillator.mockImplementation(() => { throw new Error('Could not allocate audio graph') })
+    const { playChannelSwitchSound, playNavTickSound, isSoundFeedbackAvailable } = await loadService()
+    expect(() => playChannelSwitchSound()).not.toThrow()
+    expect(isSoundFeedbackAvailable()).toBe(false)
+    expect(() => playNavTickSound()).not.toThrow()
+    expect(context.createOscillator).toHaveBeenCalledTimes(1)
+  })
+
   it('safely handles missing AudioContext without throwing', async () => {
     vi.stubGlobal('AudioContext', undefined)
     const { playChannelSwitchSound, playNavTickSound, playFavoriteSound } = await loadService()

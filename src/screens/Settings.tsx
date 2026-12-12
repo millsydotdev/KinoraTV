@@ -1,3 +1,4 @@
+import { isSoundFeedbackAvailable } from '../lib/soundEffects'
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
@@ -1799,7 +1800,9 @@ function Section({ id }: { id: string }) {
               {['English', 'French', 'German', 'Spanish', 'Welsh', 'Original language'].map((l) => <option key={l}>{l}</option>)}
             </select>
           </Row>
-          {toggle('soundFeedback', 'Interface sounds', 'Plays a short tone when you change channel. Turn it off to silence every interface tone.')}
+          {toggle('soundFeedback', 'Interface sounds', isSoundFeedbackAvailable()
+            ? 'Plays a short tone on channel changes and a quiet tick when moving focus in TV mode. Turn it off to silence interface sounds.'
+            : 'Interface sounds are unavailable in this session. Channel changes and focus still work, and your sound preference is kept.')}
         </Group>
       )
     case 'subtitles':
