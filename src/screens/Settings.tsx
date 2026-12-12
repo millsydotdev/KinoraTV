@@ -3422,7 +3422,12 @@ function DataSection() {
   const needsSetupRecovery = store.setupStatus === 'recovery_required'
   const navigate = useNavigate()
   const toast = useToast()
-  const [confirm, setConfirm] = useState<null | { title: string; body: string; action: string; run: () => void | Promise<void> }>(null)
+  const [confirm, setConfirm] = useState<null | {
+    title: string; body: string; action: string
+    run: () => void | boolean | Promise<void>
+    preferenceResetProfileId?: string
+  }>(null)
+  const [preferenceResetError, setPreferenceResetError] = useState('')
   const importFileInput = useRef<HTMLInputElement>(null)
   const portableImportFileInput = useRef<HTMLInputElement>(null)
   const currentBackupReader = useRef<FileReader | null>(null)
@@ -4211,7 +4216,16 @@ function DataSection() {
           <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Empty the library?', 'Favourites, watchlist, collections, progress and history are all removed from this device.', 'Empty library', () => store.resetLibrary('empty'))}>Empty</button>
         </Row>
         <Row title="Reset all settings" hint="Every preference on this page goes back to its default.">
-          <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Reset all settings?', 'Appearance, playback, subtitle and guide preferences return to their defaults. Your library is not touched.', 'Reset settings', () => store.resetPrefs())}>Reset</button>
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => {
+            setPreferenceResetError('')
+            setConfirm({
+              title: 'Reset all settings?',
+              body: 'Appearance, playback, subtitle and guide preferences return to their defaults. Your library is not touched.',
+              action: 'Reset settings',
+              run: store.resetProfilePrefs,
+              preferenceResetProfileId: store.activeProfile.id,
+            })
+          }}>Reset</button>
         </Row>
         <Row title="Erase all data (Factory reset)" hint="Permanently deletes all playlists, guides, preferences, personal library, and cached credentials on this device. Restarts into first-run setup.">
           <button type="button" className="btn btn-ghost btn-small" style={{ color: 'var(--red, #f44)' }} onClick={() => ask('Erase all data on this device?', 'This will permanently remove all playlists, EPG guides, preferences, personal collections, watch history, and cached metadata. Kinora will return to its clean initial state.', 'Erase everything', async () => {
@@ -4236,7 +4250,16 @@ function DataSection() {
           <button type="button" className="btn btn-secondary" onClick={() => setConfirm(null)}>Cancel</button>
           <button type="button" className="btn btn-danger" onClick={async () => {
             try {
-              await confirm?.run()
+              const resetProfileId = confirm?.preferenceResetProfileId
+              if (resetProfileId !== undefined && resetProfileId !== store.activeProfile.id) {
+                setPreferenceResetError('The active profile changed. Cancel and open Reset again for the current profile.')
+                return
+              }
+              const result = await confirm?.run()
+              if (resetProfileId !== undefined && result === false) {
+                setPreferenceResetError('Could not reset settings. Your preferences are unchanged. Check storage and try again.')
+                return
+              }
               toast('Done')
               setConfirm(null)
             } catch {
@@ -4246,6 +4269,7 @@ function DataSection() {
         </>}
       >
         <p className="muted">{confirm?.body}</p>
+        {confirm?.preferenceResetProfileId !== undefined && preferenceResetError && <p className="field-error" role="alert">{preferenceResetError}</p>}
       </Dialog>
       <EncryptedBackupModal
         open={encModalMode !== null}

@@ -1828,6 +1828,18 @@ function useStoreValue(
   const keepHistory = prefs.keepHistory
   const setPref = useCallback(<K extends keyof Prefs>(key: K, value: Prefs[K]) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs])
 
+  const persistCheckedProfilePrefs = useCallback((value: Prefs) => {
+    const next = sanitizePrefs(value)
+    try {
+      localStorage.setItem(profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`, JSON.stringify(next))
+    } catch {
+      return false
+    }
+    // The active profile's value is already accepted; do not write it a second time.
+    setPrefsState({ profileId, value: next })
+    return true
+  }, [profileId])
+
   const actions = useMemo(() => ({
     toggleFavourite: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') => {
       setLibrary((l) => {
@@ -1953,16 +1965,8 @@ function useStoreValue(
       setLibrary(lib)
       return true
     },
-    importPrefs: (p: Partial<Prefs>) => {
-      const next = sanitizePrefs({ ...prefs, ...p })
-      try {
-        localStorage.setItem(profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`, JSON.stringify(next))
-      } catch {
-        return false
-      }
-      setPrefs(next)
-      return true
-    },
+    importPrefs: (p: Partial<Prefs>) => persistCheckedProfilePrefs({ ...prefs, ...p }),
+    resetProfilePrefs: () => persistCheckedProfilePrefs(defaultPrefs),
     importPortableSettings: (sections: { prefs?: Partial<Prefs>; library?: Library; userPreferences?: object; streamOffsets?: object }) => {
       const nextPrefs = sections.prefs ? sanitizePrefs({ ...prefs, ...sections.prefs }) : undefined
       const writes: [string, unknown][] = []
@@ -1990,7 +1994,7 @@ function useStoreValue(
     removeSource: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.filter((s) => s.id !== id) })),
     queueRefresh: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.map((s) => (s.id === id ? { ...s, status: 'queued' as const } : s)) })),
     resetSources: () => setSrc({ sources: demoSources(Date.now()) }),
-  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory])
+  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs])
 
   // DVR State & Actions
   const [recordings, setRecordings] = useState<Recording[]>([])

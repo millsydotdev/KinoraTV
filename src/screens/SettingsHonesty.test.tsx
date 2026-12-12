@@ -148,6 +148,51 @@ function SettingsLocationProbe() {
 }
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+  it('keeps ordinary preference reset open on storage failure and only acknowledges a saved retry', async () => {
+    const key = 'kinora.prefs.v2'
+    const peer = key + '.sibling'
+    const library = 'kinora.library.v2'
+    const initial = { ...defaultPrefs, autoplayNext: false, audioLanguage: 'Welsh', subtitles: true, guideZoom: 2 }
+    const raw = JSON.stringify(initial)
+    const sibling = JSON.stringify({ ...initial, audioLanguage: 'French' })
+    localStorage.setItem(key, raw)
+    localStorage.setItem(peer, sibling)
+    localStorage.setItem(library, JSON.stringify({ favourites: ['movie:fixture-saved'] }))
+    await renderSettingsLocalMediaFlow('/settings/data')
+    const libraryBefore = localStorage.getItem(library)
+    const write = localStorage.setItem.bind(localStorage)
+    let deny = true
+    let resetWrites = 0
+    vi.spyOn(localStorage, 'setItem').mockImplementation((target, value) => {
+      if (target === key && JSON.parse(value).autoplayNext === true) {
+        resetWrites++
+        if (deny) throw new Error('Authored reset storage refusal')
+      }
+      write(target, value)
+    })
+    const trigger = document.querySelector<HTMLButtonElement>('#set-reset-all-settings button')!
+    await act(async () => trigger.click())
+    const submit = () => Array.from(document.querySelectorAll<HTMLButtonElement>('dialog[open] button'))
+      .find(button => button.textContent?.trim() === 'Reset settings')!
+    expect(submit()).toBeDefined()
+    await act(async () => submit().click())
+    expect(document.querySelector('dialog[open] [role="alert"]')?.textContent).toContain('Your preferences are unchanged')
+    expect(document.body.textContent).not.toContain('Done')
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(localStorage.getItem(peer)).toBe(sibling)
+    expect(localStorage.getItem(library)).toBe(libraryBefore)
+    expect(resetWrites).toBe(1)
+
+    deny = false
+    await act(async () => submit().click())
+    expect(submit()).toBeUndefined()
+    expect(document.body.textContent).toContain('Done')
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(sanitizePrefs(defaultPrefs))
+    expect(localStorage.getItem(peer)).toBe(sibling)
+    expect(localStorage.getItem(library)).toBe(libraryBefore)
+    expect(resetWrites).toBe(2)
+  })
+
   it('opens the portable backup chooser through its own visible native button', async () => {
     await renderSettingsLocalMediaFlow('/settings/data')
     const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
