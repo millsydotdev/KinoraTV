@@ -26,6 +26,19 @@ On revision `039d0b47`, the 35 typed surface IDs in `MATERIAL_SURFACES` match th
 
 A dense role's guidance avoids blur on repeated items. A bounded parent panel can still have sampling within the effective tier; the role name alone does not disable the backdrop. Component-specific tint and overlay/precision constraints stay contextual and do not recalculate the platform cap. The independent mounted adoption, native measurements and Workgroup approvals remain separately tracked.
 
+## Source trace across the current application
+
+Original #138/P02.1, source lines 512–534, traced against cloud revision `0d1a58b6`. Investigation only; no compositor changes.
+
+| Stage | Current owner and boundary |
+| --- | --- |
+| Preference and draft | `src/state/store.tsx` supplies sanitised active-profile preferences. Settings and Setup keep their drafts separate and reuse the same appearance, geometry, motion and material functions; closing temporary previews does not introduce a second persisted model. |
+| Requested inputs | `src/lib/theme.ts` resolves semantic colours; `geometry.ts`, `typography.ts` and `motion.ts` resolve layout, type and motion tokens. `material.ts` resolves roles, overrides and permitted sampling; requested values remain separately available. |
+| Runtime approval of effects | `readMaterialEnvironment` detects supported CSS filters and OS transparency, forced-colour and contrast preferences; it does not inspect native pixels, GPU budgets or decoder state. `src/App.tsx` publishes effective material and capability indicators and responds to preference or media-query changes. Reduced motion is resolved separately. |
+| CSS and component paint | `src/styles/presentation.css` supplies shared geometry and presentation tokens. `global.css` composes optical surfaces using their declared effective values. `src/components/design-system/` supplies reusable semantic controls; a Card declares the shared content role and keeps its own interaction. Material paint is not focus or command authority. |
+| Video boundary | `src/screens/Player.tsx` declares independent playback control and video-dock material roles. `src/components/PersistentPlayerDock.tsx` owns its actual video element. Cinematic CSS draws the shell over playback, does not capture or read the decoded media and does not imply that every native/WebView composition samples visible video identically. |
+| Existing verification | The neighbouring resolver tests cover material, theme, geometry, typography and motion contracts. The [fallback](MATERIAL-FALLBACKS.md), [performance](MATERIAL-PERFORMANCE.md) and [browser Lab](MATERIAL-LAB-REPORT.md) records explain effective constraints and measured limits. Existing Chromium moving-video evidence tests readability over authored video, not native compositor throughput or protected-content readback. |
+
 ## Verification scope
 
 Resolver tests cover preset/tier constraints, per-surface values, legibility limits and effective tokens. Production Chromium computed styles are recorded in the Stage 02B evidence. Native WebKitGTK, WebView2, macOS WebKit, Android WebView and television hardware are not claimed as verified in that report.
