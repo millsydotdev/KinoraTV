@@ -1,0 +1,433 @@
+#!/usr/bin/env node
+// Actual built-app regression: scoped Guide receipts and Catch-Up admission, with an owned local video.
+// Only the native data boundary is a fixture. All controls, requests, state labels and playback are product code.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const dist = path.join(root, 'dist')
+const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
+const require = createRequire(path.join(tools, '..', 'package.json'))
+const { chromium } = require('playwright-core')
+const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromium')
+const binary = bundled?.default ?? bundled
+const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
+const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
+const scenes = ['guide', 'catch-up'].filter((scene) => onlyScene === 'all' || scene === onlyScene)
+const sizes = [[1440, 900], [390, 844], [320, 720]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up and one of 1440/390/320, or omit those options.')
+
+const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
+const sha = (data) => createHash('sha256').update(data).digest('hex')
+const revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+const expected = process.env.KINORA_E2E_EXPECTED_SHA
+if (expected) assert.equal(revision, expected, 'wrong checkout for this evidence run')
+const sourceDelta = execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])
+const index = await fs.readFile(path.join(dist, 'index.html')).catch((error) => {
+  throw new Error('Run npm run build from this checkout before the Guide/Catch-Up check.', { cause: error })
+})
+const { version } = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
+await fs.mkdir(output, { recursive: true })
+const report = {
+  revision, sourceDiffSha256: sha(sourceDelta), distIndexSha256: sha(index),
+  engine: 'Chromium with authored Tauri IPC fixtures', runs: [], failures: [],
+}
+
+const videoRoute = '/__guide_qa/owned-replay.webm'
+const mediaRequests = []
+let movie
+if (scenes.includes('catch-up')) {
+  const clip = path.join(output, 'owned-replay.webm')
+  execFileSync('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24',
+    '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000',
+    '-t', '22', '-vf', 'drawgrid=w=12:h=12:t=1:c=white@0.36', '-pix_fmt', 'yuv420p',
+    '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '6', '-b:v', '0', '-crf', '32',
+    '-c:a', 'libopus', '-b:a', '32k', clip,
+  ], { stdio: 'inherit', timeout: 120_000 })
+  movie = await fs.readFile(clip)
+  assert.ok(movie.length > 20_000, 'expected an authored moving clip')
+  report.fixtureMediaSha256 = sha(movie)
+}
+const types = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.avif': 'image/avif',
+  '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.webm': 'video/webm',
+}
+
+const server = createServer(async (request, response) => {
+  try {
+    const { pathname } = new URL(request.url, 'http://127.0.0.1')
+    const isReplay = pathname === videoRoute && movie
+    const file = path.resolve(dist, '.' + decodeURIComponent(pathname))
+    if (file !== dist && !file.startsWith(dist + path.sep)) {
+      response.writeHead(404).end()
+      return
+    }
+    const ext = isReplay ? '.webm' : path.extname(file)
+    const bytes = isReplay ? movie : ext ? await fs.readFile(file) : index
+    if (isReplay) mediaRequests.push(request.method)
+    response.writeHead(200, {
+      'content-type': types[ext || '.html'] ?? 'application/octet-stream',
+      'content-length': bytes.length, 'cache-control': 'no-store',
+    })
+    response.end(request.method === 'HEAD' ? undefined : bytes)
+  } catch {
+    if (!response.headersSent) response.writeHead(404)
+    response.end()
+  }
+})
+await new Promise((resolve, reject) => {
+  server.once('error', reject)
+  server.listen(0, '127.0.0.1', resolve)
+})
+const origin = 'http://127.0.0.1:' + server.address().port
+
+// Transferred as code into a new disposable browser context; no Store mutation or injected UI.
+function seedGuide({ version, videoRoute }) {
+  const boot = Date.now()
+  const day = (offset) => {
+    const date = new Date(boot)
+    date.setHours(0, 0, 0, 0)
+    date.setDate(date.getDate() + offset)
+    return date.getTime()
+  }
+  const target = day(-1)
+  const playlist = 'pl-replay-owned'
+  const guide = 'gd-replay-owned'
+  const stations = Array.from({ length: 122 }, (_, i) => ({
+    key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
+    name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
+    group: 'Replay QA', logo: null, language: null, country: null,
+    streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
+    catchup: 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
+    catchupSource: '?start=${start}',
+  }))
+  const summary = {
+    channels: stations.length, programmes: stations.length, first: day(-7), last: day(2),
+    fetchedAt: boot - 60_000, skipped: 0, duplicates: 0, warnings: [],
+  }
+  let phase = 'hold'
+  const requests = [], admissions = [], holds = []
+  window.guideFixture = {
+    target, requests, admissions,
+    release(next) { phase = next; holds.splice(0).forEach((resolve) => resolve()) },
+  }
+  const programme = (id, from) => {
+    const index = Number(id.slice(3))
+    // A broadcaster's one-day archive is already expired at the fixture clock, local noon.
+    const start = from + (index === 2 ? 0 : 4) * 60 * 60 * 1000
+    return {
+      channel: id, start, stop: start + 20 * 60_000, stopEstimated: false,
+      title: 'Authored Archive ' + String(index).padStart(3, '0'),
+      subtitle: null, desc: 'Locally authored catch-up fixture.', category: 'Fixture', episode: null,
+    }
+  }
+  localStorage.setItem('kinora.version.v1', version)
+  localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+    version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['tv'],
+    completedSteps: ['channels'], pendingOperations: [], unresolvedRequirements: [],
+    startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
+  }))
+  localStorage.setItem('kinora.prefs.v2', JSON.stringify({
+    demoMode: false, viewMode: 'desktop', layoutMode: 'standard', refreshSchedule: 'manual',
+  }))
+  localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
+    version: 1, hiddenItems: ['channel:pl-replay-owned~replay-3'],
+  }))
+  const mediaHandle = 'kstream://localhost/cccccccccccccccccccccccccccccccc'
+  const fetchImpl = window.fetch
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : input instanceof Request || input instanceof URL ? (input.url ?? input.href) : ''
+    return fetchImpl.call(window, url === mediaHandle ? location.origin + videoRoute : input, init)
+  }
+  window.isTauri = true
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+    transformCallback: () => 0,
+    convertFileSrc: (value) => value,
+    async invoke(command, args = {}) {
+      switch (command) {
+        case 'app_info': return { version, os: 'linux', arch: 'x86_64', tauriVersion: '2.0.0' }
+        case 'load_sources': return {
+          sources: [{
+            id: playlist, name: 'Owned archives', origin: 'url', url: 'https://fixture.invalid/replay.m3u',
+            label: 'Authored fixture', addedAt: boot - 120_000, lastSuccess: boot - 60_000, skipped: 0, duplicates: 0,
+            channels: stations.map(({ key, tvgId, name, chno, group, logo }) => ({ key, tvgId, name, chno, group, logo })),
+          }],
+          guides: [{
+            id: guide, origin: 'url', name: 'Owned archive guide', url: 'https://fixture.invalid/replay.xml',
+            label: 'Authored guide', addedAt: boot - 120_000, lastSuccess: boot - 60_000, playlists: [playlist],
+          }],
+          mappings: [], xtreamSources: [], notice: null,
+        }
+        case 'fetch_playlist': return { channels: stations, skipped: 0, duplicates: 0, warnings: [], host: 'fixture.invalid' }
+        case 'load_guide':
+        case 'fetch_guide': return summary
+        case 'guide_channels': return []
+        case 'guide_programmes': {
+          const ids = args.queries.flatMap((query) => query.ids)
+          const entry = { from: args.from, ids, phase: 'pending' }
+          requests.push(entry)
+          if (args.from === target && phase === 'hold') await new Promise((resolve) => holds.push(resolve))
+          const result = args.from === target ? phase : 'empty'
+          entry.phase = result
+          if (result === 'reject') throw { code: 'storage', message: 'Authored scope refusal' }
+          return args.queries.map((query) => {
+            const answered = result === 'omit' ? query.ids.filter((id) => id !== 'rc-5') : query.ids
+            return {
+              guide: query.guide, loaded: true, matches: answered.map((id) => ({ id, channel: id })),
+              programmes: result === 'titles' || result === 'omit' ? answered.map((id) => programme(id, args.from)) : [],
+            }
+          })
+        }
+        case 'open_m3u_catchup':
+          admissions.push({ command, ...args })
+          if (args.streamUrl !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected replay' }
+          return { url: mediaHandle, session: 32, format: 'direct' }
+        case 'open_stream':
+        case 'open_xtream_catchup':
+        case 'dvr_start_recording':
+        case 'dvr_schedule_recording':
+          admissions.push({ command })
+          throw { code: 'network', message: 'A browse action unexpectedly invoked playback or DVR' }
+        case 'dvr_get_recordings':
+        case 'dvr_get_rules':
+        case 'get_local_libraries': return []
+        default: return null
+      }
+    },
+  }
+}
+
+const release = (page, phase) => page.evaluate((next) => window.guideFixture.release(next), phase)
+const receipt = (page) => page.evaluate(() => {
+  const { target, requests, admissions } = window.guideFixture
+  return { target, requests, admissions }
+})
+const waitPastReceipt = (page, phase, ids) => page.waitForFunction(({ phase, ids }) => {
+  const { target, requests } = window.guideFixture
+  return requests.some((request) => request.from === target && request.phase === phase && ids.every((id) => request.ids.includes(id)))
+}, { phase, ids })
+const exactPast = (trace, phase, id) => trace.requests.some((result) =>
+  result.from === trace.target && result.phase === phase && result.ids.length === 1 && result.ids[0] === id)
+
+async function checkGuide({ page, hit, capture }) {
+  const channel = 'Fixture Replay Station 005'
+  const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: new RegExp(channel) }) })
+  const status = (label) => row.locator('.guide-noinfo').getByText(label, { exact: true })
+  const retry = row.getByRole('button', { name: 'Retry guide for ' + channel, exact: true })
+  const rematch = row.getByRole('button', { name: 'Match ' + channel + ' to an XMLTV guide', exact: true })
+  await hit(page.getByRole('button', { name: 'Previous day', exact: true }))
+  await waitPastReceipt(page, 'pending', ['rc-5'])
+  await status('Loading guide…').waitFor()
+  assert.equal(await retry.count(), 0)
+  await release(page, 'omit')
+  await waitPastReceipt(page, 'omit', ['rc-0', 'rc-5'])
+  await status('Guide request failed').waitFor()
+  assert.equal(await rematch.count(), 0, 'an omitted receipt is not a settled guide mismatch')
+  await retry.scrollIntoViewIfNeeded()
+  await capture('omitted-receipt')
+  await release(page, 'empty')
+  await hit(retry)
+  await status('No listings in this period').waitFor()
+  assert.equal(await retry.count(), 0)
+  assert.equal(await rematch.count(), 0)
+  const trace = await receipt(page)
+  assert.ok(exactPast(trace, 'empty', 'rc-5'), 'retry must read only the omitted owner')
+  assert.deepEqual(trace.admissions, [])
+  await capture('checked-empty')
+  return { trace }
+}
+
+async function checkCatchUp({ page, touch, hit, capture }) {
+  const tools = page.getByRole('button', { name: 'Live TV tools', exact: true })
+  const open = async () => {
+    await hit(tools)
+    await hit(page.getByRole('menuitem', { name: 'Open Catch-up TV Hub', exact: true }))
+    const dialog = page.getByRole('dialog', { name: 'Catch-up TV Hub', exact: true })
+    await dialog.waitFor()
+    return dialog
+  }
+  const dialog = await open()
+  const today = dialog.getByRole('tab', { name: /^Today\b/ })
+  const yesterday = dialog.getByRole('tab', { name: /^Yesterday\b/ })
+  await today.focus()
+  await page.keyboard.press('PageDown')
+  await page.keyboard.press('PageUp')
+  // Give the real browser a frame and then require zero admissions for the whole browsing path below.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual((await receipt(page)).admissions, [], 'mapped channel inputs must not leak through the dialog')
+  if (touch) await hit(yesterday)
+  else await page.keyboard.press('ArrowRight')
+  assert.equal(await yesterday.getAttribute('aria-selected'), 'true')
+  await waitPastReceipt(page, 'pending', ['rc-5'])
+  await dialog.getByText('Checking replay listings', { exact: true }).waitFor()
+  assert.equal(await dialog.getByText('No broadcasts to replay', { exact: true }).count(), 0)
+  assert.doesNotMatch(await dialog.getByRole('combobox').innerText(), /Fixture Replay Station 003/)
+  await capture('held')
+
+  await release(page, 'omit')
+  const card = (id) => dialog.locator('.catchup-programme-card').filter({ hasText: 'Authored Archive ' + id })
+  const watch = card('000').getByRole('button', { name: 'Watch Replay', exact: true })
+  const unknown = card('001')
+  await watch.waitFor()
+  await unknown.getByRole('button', { name: 'Try Replay', exact: true }).waitFor()
+  assert.match(await unknown.innerText(), /Catch-up window not reported by source/)
+  assert.equal(await card('002').count(), 0, 'expired archive must not appear')
+  assert.equal(await card('003').count(), 0, 'profile-hidden archive must not appear')
+
+  const retry = dialog.getByRole('button', { name: 'Retry guide', exact: true })
+  await retry.waitFor()
+  await release(page, 'hold')
+  await hit(retry)
+  await waitPastReceipt(page, 'pending', ['rc-5'])
+  assert.equal(await retry.isDisabled(), true)
+  await release(page, 'reject')
+  await waitPastReceipt(page, 'reject', ['rc-5'])
+  await retry.and(dialog.locator('button:not(:disabled)')).waitFor()
+  assert.equal(await yesterday.evaluate((element) => document.activeElement === element), true)
+  await release(page, 'titles')
+  await hit(retry)
+  await card('005').getByRole('button', { name: 'Watch Replay', exact: true }).waitFor()
+  await retry.waitFor({ state: 'hidden' })
+
+  const next = dialog.getByRole('button', { name: 'Next channels', exact: true })
+  const previous = dialog.getByRole('button', { name: 'Previous channels', exact: true })
+  const search = dialog.getByRole('searchbox', { name: 'Search catch-up programmes' })
+  assert.equal(await search.getAttribute('placeholder'), 'Search this channel page')
+  const measures = {}
+  for (const [name, control] of [['date', yesterday], ['next', next], ['replay', watch]]) {
+    await control.scrollIntoViewIfNeeded()
+    const rect = await control.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const target = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      return { width: box.width, height: box.height, hit: Boolean(target && element.contains(target)) }
+    })
+    if (touch) assert.ok(rect.width >= 44 && rect.height >= 44, name + ' must remain touch-reachable')
+    assert.ok(rect.hit, name + ' is covered by another surface')
+    measures[name] = rect
+  }
+  const overflow = await dialog.locator('.catchup-modal-content').evaluate((element) => element.scrollWidth - element.clientWidth)
+  assert.ok(overflow <= 1, 'catch-up content must not scroll horizontally')
+  await capture('available-unknown-expired')
+  await hit(next)
+  await dialog.getByText('Channels 37–72 of 121', { exact: true }).waitFor()
+  await card('042').waitFor()
+  assert.equal(await card('000').count(), 0)
+  await hit(previous)
+  await watch.waitFor()
+  await search.fill('000')
+  await watch.waitFor()
+  assert.equal(await unknown.count(), 0)
+  await search.fill('')
+  await hit(dialog.getByRole('tab', { name: /^6 days ago\b/ }))
+  await dialog.getByText('No broadcasts to replay', { exact: true }).waitFor()
+  await capture('checked-empty')
+
+  const browse = await receipt(page)
+  assert.ok(browse.requests.every((entry) => entry.ids.length <= 100), 'bound each native guide request')
+  assert.ok(browse.requests.filter((entry) => entry.from === browse.target).every((entry) => !entry.ids.includes('rc-3')))
+  assert.ok(exactPast(browse, 'reject', 'rc-5') && exactPast(browse, 'titles', 'rc-5'), 'only the incomplete channel may be retried')
+  assert.deepEqual(browse.admissions, [])
+  await hit(yesterday)
+  await watch.waitFor()
+  if (touch) await hit(dialog.getByRole('button', { name: 'Close Catch-up TV browser', exact: true }))
+  else await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await tools.evaluate((element) => document.activeElement === element), true)
+  await open()
+  if ((await yesterday.getAttribute('aria-selected')) !== 'true') await hit(yesterday)
+  const requestCount = mediaRequests.length
+  await hit(watch)
+  await page.locator('.player').waitFor()
+  const viewport = page.viewportSize()
+  await page.mouse.move(viewport.width * 0.45, viewport.height * 0.65)
+  const play = page.getByRole('button', { name: 'Play', exact: true })
+  if (await play.count() === 1 && await play.isVisible() && await play.isEnabled()) await hit(play)
+
+  const readVideo = () => {
+    const video = [...document.querySelectorAll('video')].find((element) => element.videoWidth === 640 && element.readyState >= 2)
+    return video ? { time: video.currentTime, frames: video.getVideoPlaybackQuality().totalVideoFrames } : null
+  }
+  await page.waitForFunction(() => [...document.querySelectorAll('video')].some((video) =>
+    video.currentTime > 0.45 && video.videoWidth === 640 && video.videoHeight === 360 && !video.paused))
+  const first = await page.evaluate(readVideo)
+  assert.ok(first?.frames > 0)
+  await page.waitForFunction((before) => [...document.querySelectorAll('video')].some((video) =>
+    !video.paused && video.videoWidth === 640 && video.currentTime > before.time + 0.35 &&
+    video.getVideoPlaybackQuality().totalVideoFrames > before.frames), first)
+  const after = await page.evaluate(readVideo)
+  assert.ok(after.time > first.time && after.frames > first.frames)
+  assert.ok(mediaRequests.slice(requestCount).includes('GET'), 'owned clip must really be served')
+  assert.ok(new URL(page.url()).pathname.startsWith('/watch/'))
+  const played = await receipt(page)
+  assert.equal(played.admissions.length, 1)
+  const [admission] = played.admissions
+  assert.equal(admission.command, 'open_m3u_catchup')
+  assert.equal(admission.durationMins, 20)
+  assert.equal(admission.startTimestamp, (played.target + 4 * 60 * 60 * 1000) / 1000)
+  assert.equal(admission.stopTimestamp, admission.startTimestamp + 1200)
+  await capture('decoded-owned-replay')
+  return { trace: played, measures, overflow, decoder: { first, after } }
+}
+
+let browser
+try {
+  browser = await chromium.launch({
+    executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(),
+    args: binary?.args, headless: true,
+  })
+  for (const scene of scenes) {
+    for (const [width, height] of sizes) {
+      const touch = width < 600
+      const context = await browser.newContext({
+        viewport: { width, height }, hasTouch: touch, timezoneId: 'Europe/London',
+        reducedMotion: 'reduce', serviceWorkers: 'block',
+      })
+      const page = await context.newPage()
+      const faults = []
+      page.on('pageerror', (error) => faults.push(error.message))
+      const capture = (label) => page.screenshot({
+        path: path.join(output, scene + '-' + width + '-' + label + '.png'), animations: 'disabled',
+      })
+      try {
+        await context.route('**/*', (route) => {
+          const url = route.request().url()
+          return url.startsWith(origin + '/') || url.startsWith('blob:' + origin + '/') || url.startsWith('data:')
+            ? route.continue() : route.abort()
+        })
+        await context.addInitScript(seedGuide, { version, videoRoute })
+        // Tests archive eligibility without depending on the operator's wall clock.
+        await page.clock.setFixedTime(new Date('2026-12-12T12:00:00Z'))
+        page.setDefaultTimeout(12_000)
+        const hit = (target) => touch ? target.tap() : target.click()
+        await page.goto(origin + '/live')
+        await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
+        const run = await (scene === 'guide' ? checkGuide : checkCatchUp)({ page, touch, hit, capture })
+        assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
+        report.runs.push({ scene, width, height, ...run })
+      } catch (error) {
+        report.failures.push({ scene, width, height, error: String(error), faults, trace: await receipt(page).catch(() => null) })
+        await capture('failure').catch(() => {})
+      } finally {
+        await context.close()
+      }
+    }
+  }
+} finally {
+  await browser?.close()
+  await new Promise((resolve) => server.close(resolve))
+  await fs.writeFile(path.join(output, 'receipt.json'), JSON.stringify(report, null, 2) + '\n')
+}
+assert.deepEqual(report.failures.map(({ scene, width, error }) => ({ scene, width, error })), [],
+  'Guide/Catch-Up user-path regression; see the evidence receipt.')
+console.log('Guide/Catch-Up: ' + report.runs.length + ' user-path cases passed. Evidence: ' + output)
