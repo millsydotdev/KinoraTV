@@ -6,6 +6,8 @@ import { useToast } from '../components/Toast'
 import { StateBlock } from '../components/ui'
 import { recordingRef } from '../data/refs'
 import { isTauri, type Recording, type SeriesRule } from '../lib/native'
+import { useNow } from '../lib/time'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import { useStore } from '../state/store'
 import './Recordings.css'
 
@@ -39,13 +41,31 @@ function formatBytes(bytes: number | null | undefined): string {
 }
 
 function formatDuration(secs: number): string {
-  const mins = Math.max(1, Math.round(secs / 60))
+  if (secs < 60) return Math.max(1, Math.floor(secs)).toString() + 's'
+  const mins = Math.round(secs / 60)
   if (mins >= 60) {
     const h = Math.floor(mins / 60)
     const m = mins % 60
     return m > 0 ? `${h}h ${m}m` : `${h}h`
   }
   return `${mins}m`
+}
+
+function captureStart(rec: Recording): number {
+  const start = rec.startTime - Math.max(0, rec.paddingStartMins) * 60
+  return Number.isFinite(start) && start > 0 ? start : Number.POSITIVE_INFINITY
+}
+
+function scheduledOrder(nowSecs: number) {
+  return (a: Recording, b: Recording) => {
+    const aStart = captureStart(a)
+    const bStart = captureStart(b)
+    const band = (time: number) => !Number.isFinite(time) ? 2 : time >= nowSecs ? 0 : 1
+    const byBand = band(aStart) - band(bStart)
+    if (byBand) return byBand
+    if (aStart !== bStart) return aStart < bStart ? -1 : 1
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  }
 }
 
 function formatDateTime(unixSecs: number): string {
@@ -66,6 +86,7 @@ export function Recordings() {
   const store = useStore()
   const toast = useToast()
   const navigate = useNavigate()
+  const nowSecs = Math.floor(useNow() / 1000)
 
   const [tab, setTab] = useState<TabKind>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -81,6 +102,8 @@ export function Recordings() {
   const [ruleSaveError, setRuleSaveError] = useState(false)
   const ruleFormTitle = editingRule ? 'Edit Series Recording Rule' : 'New Series Recording Rule'
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
+  const deleteDialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(deleteDialogRef, deleteTarget !== null)
   const [manualDiagnosticId, setManualDiagnosticId] = useState<string | null>(null)
   const [routeParams, setRouteParams] = useSearchParams()
   const linkedDiagnosticId = routeParams.get('diagnostic')
@@ -173,6 +196,9 @@ export function Recordings() {
     setDeleteFailure(null)
     try {
       await store.deleteRecording(rec.id, true)
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true })
+      })
       toast(`Deleted "${rec.title}"`)
       setDeleteTarget(null)
     } catch {
@@ -205,7 +231,7 @@ export function Recordings() {
 
   const filteredRecordings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return recordings.filter((r) => {
+    const matches = recordings.filter((r) => {
       if (tab === 'recording' && r.status !== 'recording') return false
       if (tab === 'scheduled' && r.status !== 'scheduled') return false
       if (tab === 'completed' && r.status !== 'completed') return false
@@ -217,7 +243,8 @@ export function Recordings() {
       }
       return true
     })
-  }, [recordings, tab, searchQuery])
+    return tab === 'scheduled' ? matches.sort(scheduledOrder(nowSecs)) : matches
+  }, [recordings, tab, searchQuery, nowSecs])
 
   const filteredRules = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -616,9 +643,10 @@ export function Recordings() {
                       </span>
                     )}
                   </div>
-                  <span className="recording-duration">
-                    {formatDuration(rec.durationSecs)}
-                  </span>
+                  {rec.filePath && Number.isFinite(rec.durationSecs) && rec.durationSecs > 0 &&
+                    (rec.status === 'completed' || rec.status === 'recording' || rec.status === 'failed') && (
+                    <span className="recording-duration">{formatDuration(rec.durationSecs)}</span>
+                  )}
                 </div>
 
                 <h3 className="recording-title" style={{ marginTop: '10px' }}>{rec.title}</h3>
@@ -853,6 +881,7 @@ export function Recordings() {
 
       {deleteTarget && (
         <div
+          ref={deleteDialogRef}
           className="series-rule-modal-backdrop"
           role="dialog"
           aria-modal="true"
@@ -875,7 +904,7 @@ export function Recordings() {
                 : 'This will remove the file from your local storage. This action cannot be undone.'}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn btn-secondary" disabled={Boolean(deletingRecordingId)} onClick={dismissDelete}>
+              <button type="button" className="btn btn-secondary" disabled={Boolean(deletingRecordingId)} onClick={dismissDelete} data-autofocus="true">
                 Cancel
               </button>
               <button

@@ -66,6 +66,22 @@ afterEach(() => {
 })
 
 describe('Recordings action recovery', () => {
+  it('puts the nearest padded future capture first without hiding older schedules', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const { host, unmount } = mount(storeWith([
+      { ...recording, id: 'later', startTime: now + 3600 },
+      { ...recording, id: 'next-padded', startTime: now + 3720, paddingStartMins: 5 },
+      { ...recording, id: 'stale', startTime: now - 700 },
+    ]))
+    const scheduled = [...host.querySelectorAll('button')].find(button => /^Scheduled/.test(button.textContent?.trim() ?? ''))!
+    await act(async () => scheduled.click())
+    expect([...host.querySelectorAll<HTMLElement>('[data-testid^="recording-card-"]')].map(card => card.dataset.testid)).toEqual([
+      'recording-card-next-padded', 'recording-card-later', 'recording-card-stale',
+    ])
+    expect(host.querySelector('.recording-duration')).toBeNull()
+    unmount()
+  })
+
   it('recovers a search miss in recordings and rules without leaving or claiming rules are absent', async () => {
     const rule: SeriesRule = {
       id: 'rule-1', title: 'Saved Rule', channelId: null, recordType: 'all_episodes', paddingStartMins: 0,
@@ -162,6 +178,8 @@ describe('Recordings action recovery', () => {
     const failure = host.querySelector('[data-testid="recording-card-rec-fixture"]')!
     const play = [...failure.querySelectorAll('button')].find(button => button.textContent?.includes('Watch saved portion'))!
     expect(failure.textContent).toContain('failed')
+    expect(failure.querySelector('.recording-duration')?.textContent).toBe('25s')
+    expect(host.querySelector('[data-testid="recording-card-rec-empty"] .recording-duration')).toBeNull()
     expect(host.querySelector('[data-testid="recording-card-rec-empty"]')?.textContent).not.toContain('Watch')
     await act(async () => play.click())
     expect(host.textContent).toContain('Opened recording playback')
@@ -227,10 +245,13 @@ describe('Recordings action recovery', () => {
     const exactCard = () => host.querySelector('[data-testid="recording-card-rec-fixture"]')
     const exactControls = () => [...(exactCard()?.querySelectorAll('button') ?? [])].map(button => button.textContent?.trim())
 
+    deleteButton().focus()
     await act(async () => deleteButton().click())
+    expect(document.activeElement).toBe(dialogButton('Cancel'))
     expect(dialog()?.textContent).toContain('stop the capture')
     await act(async () => dialogButton('Cancel').click())
     expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(deleteButton())
     expect(store.deleteRecording).not.toHaveBeenCalled()
 
     await act(async () => deleteButton().click())
