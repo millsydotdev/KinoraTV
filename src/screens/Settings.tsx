@@ -14,7 +14,7 @@ import { useToast } from '../components/Toast'
 import { NotificationContext } from '../components/Notifications'
 import { PageHeader } from '../components/PageHeader'
 import { Segmented, Switch } from '../components/ui'
-import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, retryFailedArtwork, type ArtworkCacheStats, APP_VERSION, getVersionChannel, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources, openLocalMediaFolder } from '../lib/native'
+import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, retryFailedArtwork, type ArtworkCacheStats, APP_VERSION, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources, openLocalMediaFolder } from '../lib/native'
 import { useClientSync } from '../lib/clientSync'
 import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
@@ -204,7 +204,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Restore from backup', section: 'data', rowId: 'set-restore-from-backup', keywords: 'backup import restore data json portable', description: 'Import settings and library data from a valid JSON backup.' },
   { label: 'Encrypted Vault Backup', section: 'data', rowId: 'set-encrypted-vault-backup', keywords: 'backup export encrypted vault password kinorabackup', description: 'Create a password-protected copy of your existing configuration.' },
   { label: 'Restore Encrypted Vault', section: 'data', rowId: 'set-restore-encrypted-vault', keywords: 'backup restore import encrypted vault password kinorabackup', description: 'Inspect a password-protected backup before restoring selected data.' },
-  { label: 'Diagnostic report', section: 'data', rowId: 'set-diagnostic-report', keywords: 'diagnostics export support troubleshoot logs version source counts', description: 'Download technical information in a local diagnostic report.' },
+  { label: 'Diagnostic report', section: 'data', rowId: 'set-diagnostic-report', keywords: 'diagnostics export support troubleshoot logs version source counts', description: 'Review technical information before downloading a local diagnostic report.' },
   { label: 'Feature flags', section: 'labs', rowId: 'set-feature-flags', keywords: 'labs feature flag beta experimental mosaic rollout' },
   { label: 'Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour' },
 ]
@@ -3433,56 +3433,84 @@ function DataSection() {
     }
   }
 
-  const exportDiagnostics = async () => {
-    let appInfo = null
+  const [diagnosticPreview, setDiagnosticPreview] = useState<{ profileId: string; text: string } | null>(null)
+  const diagnosticRequest = useRef(0)
+  const [diagnosticPendingProfile, setDiagnosticPendingProfile] = useState<string | null>(null)
+  const diagnosticsProfile = store.activeProfile.id
+  const diagnosticProfileRef = useRef(diagnosticsProfile)
+  diagnosticProfileRef.current = diagnosticsProfile
+  useEffect(() => {
+    setDiagnosticPendingProfile(null)
+    setDiagnosticPreview(null)
+    return () => { diagnosticRequest.current += 1 }
+  }, [diagnosticsProfile])
+  const closeDiagnosticPreview = () => {
+    diagnosticRequest.current += 1
+    setDiagnosticPreview(null)
+  }
+
+  const reviewDiagnostics = async () => {
+    const request = ++diagnosticRequest.current
+    setDiagnosticPendingProfile(diagnosticsProfile)
+    const sourceCounts = {
+      playlists: store.playlists.length,
+      channels: store.channels.length,
+      guides: store.guides.length,
+      manualMappings: store.mappings?.length ?? 0,
+    }
+    const display = {
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      pixelRatio: window.devicePixelRatio,
+      reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
+      colourScheme: window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+    }
+    let appInfo: Awaited<ReturnType<typeof getAppInfo>> = null
+    let deadline: ReturnType<typeof setTimeout> | undefined
     try {
-      appInfo = await getAppInfo()
-    } catch {}
-    try {
-      const report = {
+      appInfo = await Promise.race([
+        getAppInfo(),
+        new Promise<null>((resolve) => { deadline = setTimeout(() => resolve(null), 2500) }),
+      ])
+    } catch { /* Browser preview or unavailable native metadata. */ }
+    finally { clearTimeout(deadline) }
+    if (request !== diagnosticRequest.current || diagnosticProfileRef.current !== diagnosticsProfile) return
+    setDiagnosticPendingProfile(null)
+    const safeValue = (value: unknown, permitted: RegExp) =>
+      typeof value === 'string' && permitted.test(value) ? value : 'unknown'
+    const ver = safeValue(appInfo?.version, /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-z0-9.]{1,24})?$/i)
+    const report = {
       generatedAt: new Date().toISOString(),
       app: {
         name: 'Kinora',
-        version: appInfo?.version ?? APP_VERSION,
-        buildProfile: appInfo?.profile ?? 'unknown',
-        targetOs: appInfo?.os ?? 'unknown',
-        targetArch: appInfo?.arch ?? 'unknown',
-        commitHash: appInfo?.commitHash ?? 'dev',
-        dataDir: appInfo?.dataDir ?? 'default',
-        channel: getVersionChannel(appInfo?.version ?? APP_VERSION, appInfo?.profile),
-        profileSchema: 2,
+        version: ver === 'unknown' ? APP_VERSION : ver,
+        buildProfile: safeValue(appInfo?.profile, /^(debug|release|development|production|staging)$/i),
+        targetOs: safeValue(appInfo?.os, /^(android|linux|windows|macos|ios|freebsd)$/i),
+        targetArch: safeValue(appInfo?.arch, /^(x86|x86_64|arm|aarch64|arm64|riscv64)$/i),
+        commitHash: safeValue(appInfo?.commitHash, /^[0-9a-f]{7,40}$/i),
       },
-      system: {
-        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
-        platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
-        screen: typeof window !== 'undefined' ? `${window.screen.width}x${window.screen.height}` : 'unknown',
-        viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown',
-        devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
-        reducedMotion: typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false,
-        colorScheme: typeof window !== 'undefined' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : 'dark',
-      },
-      sourcesSummary: {
-        playlistsCount: store.playlists.length,
-        channelsCount: store.channels.length,
-        guidesCount: store.guides.length,
-        manualMappingsCount: store.mappings ? store.mappings.length : 0,
-      },
-      librarySummary: {
-        watchlistCount: store.library.watchlist.length,
-        favouritesCount: store.library.favourites.length,
-        historyCount: store.library.history.length,
-        collectionsCount: store.library.collections.length,
-      },
-      }
-      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })
+      display,
+      sourceCounts,
+    }
+    setDiagnosticPreview({ profileId: diagnosticsProfile, text: JSON.stringify(report, null, 2) })
+  }
+
+  const downloadDiagnosticPreview = () => {
+    if (!diagnosticPreview || diagnosticPreview.profileId !== diagnosticsProfile) return
+    let url: string | null = null
+    try {
+      url = URL.createObjectURL(new Blob([diagnosticPreview.text], { type: 'application/json' }))
       const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = `kinora-diagnostics-${new Date().toISOString().slice(0, 10)}.json`
+      a.href = url
+      a.download = 'kinora-diagnostics-' + new Date().toISOString().slice(0, 10) + '.json'
       a.click()
-      URL.revokeObjectURL(a.href)
       toast('Diagnostic report downloaded')
+      closeDiagnosticPreview()
     } catch {
       toast('Could not download the diagnostic report')
+    } finally {
+      const downloadUrl = url
+      if (downloadUrl) window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0)
     }
   }
 
@@ -3639,8 +3667,11 @@ function DataSection() {
         <Row title="Clear viewing history" hint={`${store.library.history.length} items and all resume points.`}>
           <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Clear viewing history?', 'Recently watched and resume points are removed. Favourites, watchlist and collections stay.', 'Clear history', () => store.clearHistory())}>Clear</button>
         </Row>
-        <Row title="Diagnostic report" hint="Scrubbed technical diagnostics (OS, display, version, source counts, no credentials).">
-          <button type="button" className="btn btn-ghost btn-small" onClick={exportDiagnostics}><Icon name="activity" size={16} />Export report</button>
+        <Row title="Diagnostic report" hint="Review the app build, display and source counts before saving a local report.">
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => void reviewDiagnostics()}
+            disabled={diagnosticPendingProfile === diagnosticsProfile} aria-busy={diagnosticPendingProfile === diagnosticsProfile}>
+            <Icon name="activity" size={16} />{diagnosticPendingProfile === diagnosticsProfile ? 'Preparing report…' : 'Review report'}
+          </button>
         </Row>
       </Group>
 
@@ -4209,6 +4240,17 @@ function DataSection() {
         <p className="muted">{confirm?.body}</p>
         {confirm?.preferenceResetProfileId !== undefined && preferenceResetError && <p className="field-error" role="alert">{preferenceResetError}</p>}
       </Dialog>
+      <Dialog open={Boolean(diagnosticPreview?.profileId === diagnosticsProfile)} onClose={closeDiagnosticPreview}
+        title="Review diagnostic report" wide describedBy="settings-diagnostic-summary"
+        footer={<>
+          <button type="button" className="btn btn-secondary" onClick={closeDiagnosticPreview}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={downloadDiagnosticPreview}>Download report</button>
+        </>}>
+        <p id="settings-diagnostic-summary">This stays on your device unless you choose to share it. The report does not include your library, viewing history, account paths, source addresses or credentials.</p>
+        <pre tabIndex={0} aria-label="Exact diagnostic report contents"
+          style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 'min(24rem, 46vh)', overflow: 'auto' }}>{diagnosticPreview?.text}</pre>
+      </Dialog>
+
       <EncryptedBackupModal
         open={encModalMode !== null}
         onClose={() => {

@@ -371,19 +371,24 @@ try {
     }
     return true
   })()`)
-  await waitFor(() => evaluate('[...document.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Export report")'), 'Settings diagnostic report button')
+  await waitFor(() => evaluate('[...document.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Review report")'), 'Settings diagnostic report button')
   const exportFound = await evaluate(`(() => {
-    const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Export report')
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Review report')
     if (!button) return false
     button.click()
     return true
   })()`)
   assert.ok(exportFound, 'Settings Data offers the diagnostic report')
+  await waitFor(() => evaluate(`!!document.querySelector('dialog[open] [aria-label="Exact diagnostic report contents"]')`), 'review dialog')
+  const reviewed = await evaluate(`document.querySelector('dialog[open] [aria-label="Exact diagnostic report contents"]').textContent`)
+  assert.equal(await evaluate('window.__kinoraDiagnosticReport'), null, 'review does not save a file')
+  await evaluate(`[...document.querySelectorAll('dialog[open] button')].find((item) => item.textContent.trim() === 'Download report').click()`)
   await waitFor(() => evaluate('!!window.__kinoraDiagnosticReport'), 'diagnostic report payload')
   const reportText = await evaluate('window.__kinoraDiagnosticReport')
   const report = JSON.parse(reportText)
-  assert.ok(report.app && report.system && report.sourcesSummary && report.librarySummary, 'the report carries app, system, source and library sections')
-  assert.ok(!/"(password|token|streamUrl|credential|credentials)"/i.test(reportText), 'the diagnostic report carries no credential fields')
+  assert.deepEqual(Object.keys(report).sort(), ['app', 'display', 'generatedAt', 'sourceCounts'])
+  assert.equal(reportText, reviewed, 'download bytes match the review')
+  assert.ok(!/"(password|token|streamUrl|credential|credentials|dataDir|userAgent|historyCount|librarySummary)"/i.test(reportText), 'the diagnostic report carries no credential fields')
   await waitFor(() => evaluate('document.body.textContent.includes("Diagnostic report downloaded")'), 'diagnostic download toast')
   console.log(`MEASURE diagnostic report: ${Object.keys(report).join(', ')}; ${reportText.length} bytes; no credential fields`)
 
