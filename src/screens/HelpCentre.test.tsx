@@ -143,7 +143,7 @@ describe('Help and Learning Centre actions', () => {
     await mount()
     const launch = document.getElementById('help-guide-tour-live-tv')
     expect(launch?.textContent).toBe('Resume Live TV tour')
-    expect(document.getElementById('help-guide-tour-live-tv-step')?.textContent).toBe('Step 2 of 2: Try a channel')
+    expect(document.getElementById('help-guide-tour-live-tv-step')?.textContent).toBe('Deferred. Step 2 of 2: Try a channel')
     expect(document.getElementById('help-guide-tour-appearance')?.textContent).toBe('Guided tour: Appearance and accessibility')
     const callback = vi.fn()
     window.addEventListener('kinora:start-tour', callback)
@@ -155,8 +155,14 @@ describe('Help and Learning Centre actions', () => {
       saveGuidedTourProgress('default', 'live-tv', { step: 1, stepId: 'try-channel', status: 'completed' })
       window.dispatchEvent(new CustomEvent('kinora:guided-tour-progress-changed', { detail: { profileId: 'default' } }))
     })
-    expect(launch?.textContent).toBe('Guided tour: Live TV')
-    expect(document.getElementById('help-guide-tour-live-tv-step')).toBeNull()
+    expect(launch?.textContent).toBe('Replay Live TV tour')
+    expect(document.getElementById('help-guide-tour-live-tv-step')?.textContent).toBe('Completed')
+    await act(async () => {
+      saveGuidedTourProgress('default', 'live-tv', { step: 1, stepId: 'try-channel', status: 'paused', replayOf: 'completed' })
+      window.dispatchEvent(new CustomEvent('kinora:guided-tour-progress-changed', { detail: { profileId: 'default' } }))
+    })
+    expect(launch?.textContent).toBe('Resume Live TV tour')
+    expect(document.getElementById('help-guide-tour-live-tv-step')?.textContent).toBe('Paused (replay). Step 2 of 2: Try a channel')
   })
 
   it('hands version history and tour actions to their owning flows', async () => {

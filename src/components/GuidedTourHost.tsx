@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { getGuidedTour, GUIDED_TOURS, HELP_ARTICLES, loadGuidedTourProgress, saveGuidedTourProgress } from '../lib/onboardingLearning'
+import { getGuidedTour, GUIDED_TOURS, HELP_ARTICLES, isGuidedTourTerminal, loadGuidedTourProgress, saveGuidedTourProgress, type GuidedTourTerminal } from '../lib/onboardingLearning'
 import { useStore } from '../state/store'
 import type { OnboardingInterest } from '../lib/onboarding'
 import './GuidedTourHost.css'
@@ -42,6 +42,8 @@ export function GuidedTourHost() {
   const [ownerProfileId, setOwnerProfileId] = useState('default')
   const [tourInterests, setTourInterests] = useState<OnboardingInterest[]>([])
   const [tourContext, setTourContext] = useState<string | undefined>()
+  const [replayOf, setReplayOf] = useState<GuidedTourTerminal>()
+  const sessionGeneration = useRef(0)
   const [target, setTarget] = useState<HTMLElement | null>(null)
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
   const [targetResolved, setTargetResolved] = useState(false)
@@ -67,14 +69,17 @@ export function GuidedTourHost() {
       const context = selected.id === 'first-run' ? interests.join(',') : undefined
       const stepIds = selected.steps.map((step) => step.id ?? '')
       const saved = loadGuidedTourProgress(profileId, selected.id, context, stepIds)
+      sessionGeneration.current += 1
       pendingRouteRef.current = null
       restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setOwnerProfileId(profileId)
       setTourInterests(interests)
       setTourContext(context)
-      const resumable = saved && ['in_progress', 'paused', 'deferred'].includes(saved.status)
-      const startStep = resumable ? Math.min(saved.step, selected.steps.length - 1) : 0
-      saveGuidedTourProgress(profileId, selected.id, { step: startStep, stepId: selected.steps[startStep]?.id, status: 'in_progress', context })
+      const resumable = saved && !isGuidedTourTerminal(saved.status) ? saved : null
+      const replay = resumable?.replayOf ?? (saved && isGuidedTourTerminal(saved.status) ? saved.status : undefined)
+      const startStep = resumable ? Math.min(resumable.step, selected.steps.length - 1) : 0
+      setReplayOf(replay)
+      saveGuidedTourProgress(profileId, selected.id, { step: startStep, stepId: selected.steps[startStep]?.id, status: 'in_progress', context, replayOf: replay })
       setTourStep(startStep)
       setTourId(selected.id)
     }
@@ -90,9 +95,9 @@ export function GuidedTourHost() {
     if (!currentStep?.nextRoute || pendingRouteRef.current !== currentStep.nextRoute || pathname !== currentStep.nextRoute) return
     pendingRouteRef.current = null
     const next = tourStep + 1
-    saveGuidedTourProgress(ownerProfileId, tourId!, { step: next, stepId: tour?.steps[next]?.id, status: 'in_progress', context: tourContext })
+    saveGuidedTourProgress(ownerProfileId, tourId!, { step: next, stepId: tour?.steps[next]?.id, status: 'in_progress', context: tourContext, replayOf })
     setTourStep(next)
-  }, [currentStep, ownerProfileId, pathname, tourContext, tourId, tourStep])
+  }, [currentStep, ownerProfileId, pathname, replayOf, tourContext, tourId, tourStep])
 
   useEffect(() => {
     targetRef.current = null
@@ -206,12 +211,15 @@ export function GuidedTourHost() {
       requestAnimationFrame(() => refreshTargetRef.current?.())
       if (currentStep.interaction === 'activate') {
         pendingRouteRef.current = '__finish__'
-        window.setTimeout(() => finish(), 0)
+        const generation = sessionGeneration.current
+        window.setTimeout(() => {
+          if (generation === sessionGeneration.current) finish()
+        }, 0)
       }
     }
     target.addEventListener('click', activate)
     return () => target.removeEventListener('click', activate)
-  }, [currentStep, target])
+  }, [currentStep, target, ownerProfileId, replayOf, tourContext, tourId, tourStep])
 
   useLayoutEffect(() => {
     if (!tourId || !calloutRef.current) return
@@ -261,15 +269,16 @@ export function GuidedTourHost() {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [tourId, tourStep, ownerProfileId])
+  }, [tourId, tourStep, ownerProfileId, replayOf])
 
   useEffect(() => {
     if (!tourId || ownerProfileId === store.activeProfile.id) return
-    saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'paused', context: tourContext })
+    saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'paused', context: tourContext, replayOf })
     close()
-  }, [ownerProfileId, store.activeProfile.id, tourContext, tourId, tourStep])
+  }, [ownerProfileId, replayOf, store.activeProfile.id, tourContext, tourId, tourStep])
 
   const close = () => {
+    sessionGeneration.current += 1
     pendingRouteRef.current = null
     if (tourId) window.dispatchEvent(new CustomEvent('kinora:guided-tour-progress-changed', { detail: { profileId: ownerProfileId } }))
     setTourId(null)
@@ -281,19 +290,19 @@ export function GuidedTourHost() {
     })
   }
   const pause = () => {
-    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'paused', context: tourContext })
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'paused', context: tourContext, replayOf })
     close()
   }
   const defer = () => {
-    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'deferred', context: tourContext })
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'deferred', context: tourContext, replayOf })
     close()
   }
   const dismiss = () => {
-    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'dismissed', context: tourContext })
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'dismissed', context: tourContext, replayOf })
     close()
   }
-  const finish = () => {
-    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'completed', context: tourContext })
+  const finish = (status: 'completed' | 'skipped' = 'completed') => {
+    if (tourId) saveGuidedTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status, context: tourContext, replayOf })
     close()
   }
   const move = (next: number) => {
@@ -301,7 +310,7 @@ export function GuidedTourHost() {
     pendingRouteRef.current = null
     if (next >= tour.steps.length) return finish()
     const bounded = Math.max(0, next)
-    saveGuidedTourProgress(ownerProfileId, tour.id, { step: bounded, stepId: tour.steps[bounded]?.id, status: 'in_progress', context: tourContext })
+    saveGuidedTourProgress(ownerProfileId, tour.id, { step: bounded, stepId: tour.steps[bounded]?.id, status: 'in_progress', context: tourContext, replayOf })
     setTourStep(bounded)
   }
 
@@ -321,7 +330,7 @@ export function GuidedTourHost() {
     >
       <div className="guided-tour-callout-body">
         <div className="guided-tour-topline">
-          <span>{tour.title}</span>
+          <span>{replayOf ? 'Replay: ' : ''}{tour.title}</span>
           <span>Step {tourStep + 1} of {tour.steps.length}</span>
         </div>
         <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
@@ -332,9 +341,12 @@ export function GuidedTourHost() {
         {target && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
         <div className="guided-tour-actions">
           <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
-          <button type="button" className="btn btn-primary" onClick={() => move(tourStep + 1)}>
+          <button type="button" className="btn btn-primary" onClick={() => {
+            if (currentStep.interaction === 'activate' && tourStep === tour.steps.length - 1) finish('skipped')
+            else move(tourStep + 1)
+          }}>
             {currentStep.interaction === 'activate'
-              ? 'Finish without trying'
+              ? (tourStep === tour.steps.length - 1 ? 'Finish without trying' : 'Skip this step')
               : currentStep.interaction === 'navigate' && target
                 ? 'Skip this step'
                 : tourStep === tour.steps.length - 1 ? 'Finish tour' : 'Next'}

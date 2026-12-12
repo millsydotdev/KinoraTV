@@ -26,11 +26,16 @@ export interface GuidedTour {
   }>
 }
 
+export type GuidedTourTerminal = 'completed' | 'skipped' | 'dismissed'
+export const isGuidedTourTerminal = (value: unknown): value is GuidedTourTerminal =>
+  value === 'completed' || value === 'skipped' || value === 'dismissed'
+
 export interface GuidedTourProgress {
   step: number
   stepId?: string
   status: 'in_progress' | 'paused' | 'deferred' | 'skipped' | 'dismissed' | 'completed'
   context?: string
+  replayOf?: GuidedTourTerminal
 }
 
 const setupChecklistGuides = [
@@ -152,7 +157,7 @@ export function loadGuidedTourProgress(profileId: string, tourId: string, expect
     if (current && typeof value.stepId === 'string' && !stepIds.includes(value.stepId)) return null
     const stepId = typeof value.stepId === 'string' && stepIds.includes(value.stepId) ? value.stepId : stepIds[value.step!]
     const step = stepId ? stepIds.indexOf(stepId) : value.step!
-    return { step, ...(stepId ? { stepId } : {}), status: value.status as GuidedTourProgress['status'], ...(typeof value.context === 'string' ? { context: value.context } : {}) }
+    return { step, ...(stepId ? { stepId } : {}), status: value.status as GuidedTourProgress['status'], ...(typeof value.context === 'string' ? { context: value.context } : {}), ...(isGuidedTourTerminal(value.replayOf) ? { replayOf: value.replayOf } : {}) }
   } catch {
     return null
   }

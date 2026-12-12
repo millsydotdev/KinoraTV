@@ -38,8 +38,13 @@ function GuideRow({ article, setupDone, profileId, setupInterests, onLeaveViaGui
     profileId, tour.id, tour.id === 'first-run' ? setupInterests.join(',') : undefined, tour.steps.map((step) => step.id ?? ''),
   ) : null
   const step = tour && progress && ['in_progress', 'paused', 'deferred'].includes(progress.status) ? tour.steps[progress.step] : undefined
-  const resumeTitle = step ? `Resume ${article.title.replace(/^Guided tour: /, '')} tour` : article.title
-  const resumeDetail = step && tour && progress ? `Step ${progress.step + 1} of ${tour.steps.length}: ${step.title}` : null
+  const tourName = article.title.replace(/^Guided tour: /, '')
+  const outcome = progress?.status === 'completed' ? 'Completed' : progress?.status === 'skipped' ? 'Skipped' : progress?.status === 'dismissed' ? 'Dismissed' : null
+  const resumeTitle = step ? `Resume ${tourName} tour` : outcome ? `Replay ${tourName} tour` : article.title
+  const activeStatus = progress?.status === 'paused' ? 'Paused' : progress?.status === 'deferred' ? 'Deferred' : 'In progress'
+  const resumeDetail = step && tour && progress
+    ? `${activeStatus}${progress.replayOf ? ' (replay)' : ''}. Step ${progress.step + 1} of ${tour.steps.length}: ${step.title}`
+    : outcome
   const accessibleDetails = resumeDetail ? `${titleId}-step ${descriptionId}` : descriptionId
   const copy = (
     <span className="help-guide-copy">

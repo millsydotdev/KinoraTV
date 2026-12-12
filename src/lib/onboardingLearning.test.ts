@@ -33,6 +33,21 @@ describe('Help and Learning Centre content', () => {
     expect(loadGuidedTourProgress('profile_other', 'getting-started', undefined, stepIds)).toBeNull()
   })
 
+  it('preserves a valid replay origin without replacing a resumable state', () => {
+    const steps = getGuidedTour('live-tv')!.steps.map((step) => step.id!)
+    saveGuidedTourProgress('profile_a', 'live-tv', { step: 1, stepId: steps[1], status: 'paused', replayOf: 'skipped' })
+    expect(loadGuidedTourProgress('profile_a', 'live-tv', undefined, steps)).toEqual({
+      step: 1, stepId: steps[1], status: 'paused', replayOf: 'skipped',
+    })
+    localStorage.setItem('kinora.guided_tour.v2.profile_a.live-tv', JSON.stringify({
+      step: 1, stepId: steps[1], status: 'deferred', replayOf: 'in_progress',
+    }))
+    expect(loadGuidedTourProgress('profile_a', 'live-tv', undefined, steps)).toEqual({
+      step: 1, stepId: steps[1], status: 'deferred',
+    })
+    expect(loadGuidedTourProgress('profile_b', 'live-tv', undefined, steps)).toBeNull()
+  })
+
   it('builds the first-run tour around only the selected media areas', () => {
     const tour = getGuidedTour('first-run', ['tv', 'podcasts'])
     expect(tour?.steps.map(({ id }) => id)).toEqual([
