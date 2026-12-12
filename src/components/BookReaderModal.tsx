@@ -62,6 +62,7 @@ export function BookReaderModal({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const localFileGeneration = useRef(0)
   const chapterRefs = useRef<(HTMLElement | null)[]>([])
   const restorePositionRef = useRef<{ chapterIndex: number; paragraphIndex: number } | null>(null)
 
@@ -83,6 +84,13 @@ export function BookReaderModal({
   const [loadingFile, setLoadingFile] = useState(false)
   const [readerStatus, setReaderStatus] = useState('')
   const [readerFullscreen, setReaderFullscreen] = useState(false)
+
+  // A file read may outlast the modal, shelf selection, or active profile.
+  // Invalidate it on the commit, before old results can reach the new reader.
+  useLayoutEffect(() => {
+    setLoadingFile(false)
+    return () => { localFileGeneration.current += 1 }
+  }, [initialBook, isOpen, profileId])
 
   const [currentPage, setCurrentPage] = useState(0)
   const [paragraphIndex, setParagraphIndex] = useState(0)
@@ -122,7 +130,7 @@ export function BookReaderModal({
     setReaderStatus('')
     setBookSearch('')
     setPdfPageCount(0)
-  }, [initialBook, isOpen])
+  }, [initialBook, isOpen, profileId])
 
   useEffect(() => {
     const sync = () => setReaderFullscreen(document.fullscreenElement === dialogRef.current)
@@ -261,11 +269,14 @@ export function BookReaderModal({
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
+    const generation = ++localFileGeneration.current
+    const isCurrent = () => generation === localFileGeneration.current
     setLoadingFile(true)
     setLoadError(null)
     setReaderStatus('')
     try {
       const parsed = await parseLocalBookFile(file)
+      if (!isCurrent()) return
       setLoadedBook(parsed)
       setUseSamplePreview(false)
       setCurrentPage(0)
@@ -273,10 +284,11 @@ export function BookReaderModal({
       restorePositionRef.current = null
       setReaderStatus(`Opened "${parsed.title}" (${parsed.format.toUpperCase()})`)
     } catch (err) {
+      if (!isCurrent()) return
       const msg = err instanceof Error ? err.message : 'Could not parse selected book file.'
       setLoadError(msg)
     } finally {
-      setLoadingFile(false)
+      if (isCurrent()) setLoadingFile(false)
     }
   }
 
@@ -382,6 +394,7 @@ export function BookReaderModal({
   }
 
   const closeReader = () => {
+    localFileGeneration.current += 1
     if (document.fullscreenElement === dialogRef.current) void document.exitFullscreen?.().catch(() => {}).finally(onClose)
     else onClose()
   }

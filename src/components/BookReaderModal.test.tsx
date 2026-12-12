@@ -74,6 +74,40 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  it.each(['success', 'failure'])('ignores a %s from a local file selected in a previous reader session', async (outcome) => {
+    const first = { id: 'txt:first-reader', title: 'First reader', author: 'Author', format: 'txt' as const, chapters }
+    const second = { id: 'txt:second-reader', title: 'Second reader', author: 'Author', format: 'txt' as const, chapters }
+    const render = (isOpen: boolean, book = first) => act(async () => {
+      root.render(<BookReaderModal isOpen={isOpen} onClose={() => {}} title={book.title} initialBook={book} />)
+    })
+    let release!: (bytes: ArrayBuffer) => void
+    let fail!: (error: Error) => void
+    const pending = new Promise<ArrayBuffer>((resolve, reject) => { release = resolve; fail = reject })
+    await render(true)
+    const file = new File(['# Stale chapter\n\nText not belonging to the new session.'], 'Stale edition.txt', { type: 'text/plain' })
+    const staleBytes = await file.arrayBuffer()
+    vi.spyOn(file, 'arrayBuffer').mockReturnValueOnce(pending)
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    const openFile = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.title.startsWith('Open a local'))
+    expect(openFile()?.disabled).toBe(true)
+
+    await render(false)
+    await render(true, second)
+    expect(openFile()?.disabled).toBe(false)
+    await act(async () => {
+      if (outcome === 'success') release(staleBytes)
+      else fail(new Error('Old session file failed.'))
+    })
+    const contents = container.querySelector('dialog[aria-label="Reading: Second reader"]')
+    expect(contents?.textContent).toContain('First chapter text.')
+    expect(contents?.textContent).not.toMatch(/Stale edition|Old session file failed/)
+    expect(openFile()?.disabled).toBe(false)
+    expect(localStorage.getItem('kinora.reading_progress.v1') ?? '').not.toContain('Stale edition')
+  })
+
   it('renders EPUB illustrations with their accessible alternative text', async () => {
     await act(async () => root.render(
       <BookReaderModal
