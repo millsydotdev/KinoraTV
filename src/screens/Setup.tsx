@@ -1005,12 +1005,11 @@ function ArtworkStep({
     <section className="setup-card setup-wide" aria-labelledby="setup-title">
       <h1 id="setup-title" className="title-l">Logos & Artwork Privacy</h1>
       <p className="muted">
-        Kinora can retrieve channel logos and programme stills to provide rich visuals. Images are verified for safety,
-        converted to local raster formats, and stored in an on-device cache. Stream tokens are never saved.
+        Kinora can show channel logos and programme stills. Source credentials are managed separately from these artwork settings.
       </p>
       <p className="muted" style={{ fontSize: '0.8125rem', borderLeft: '2px solid var(--line-strong)', paddingLeft: '10px' }}>
-        Privacy disclosure: When Kinora fetches an image, the hosting server sees your IP address. You can disable remote images
-        here to keep Kinora completely local-only.
+        Privacy disclosure: When Kinora fetches an image, its host sees your IP address. Turning off programme artwork
+        does not disconnect your sources or turn off optional metadata lookups.
       </p>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
