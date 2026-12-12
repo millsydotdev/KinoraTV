@@ -7,6 +7,7 @@ import { ToastProvider } from '../components/Toast'
 import { StoreProvider, useStore } from '../state/store'
 import { PODCAST_EPISODES_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from '../state/podcastSubscriptions'
 import { RadioScreen } from './RadioScreen'
+import { OPEN_AUDIO_NOW_PLAYING, type AudioNowPlayingRequest } from '../lib/audioNowPlaying'
 import { MusicScreen } from './MusicScreen'
 import { PodcastsScreen } from './PodcastsScreen'
 import { AudiobooksScreen } from './AudiobooksScreen'
@@ -72,9 +73,12 @@ describe('Media Category Screens', () => {
     const group = document.querySelector('section.media-result-section')!
     expect(group.textContent).toContain('These listings are sources, not individual items.')
     expect(group.querySelector('button[aria-label="Play stream"]')).toBeNull()
-    const hero = document.querySelector('.media-hero-banner')?.textContent ?? ''
-    expect(hero).not.toMatch(/verified direct streams|commercial-free|high-fidelity feeds/i)
-    expect(hero).toContain('availability and supported formats depend on each source')
+    const browse = host.querySelector('header.radio-browse')
+    expect(browse?.querySelector('h2')?.textContent).toBe('Internet Radio & Broadcasters')
+    expect(browse?.textContent).not.toMatch(/verified direct streams|commercial-free|high-fidelity feeds/i)
+    expect(browse?.textContent).toMatch(/availability and supported formats depend on the source/i)
+    expect(host.querySelector('section[aria-label="Selected radio station"]')).toBeNull()
+    expect(host.querySelector('.radio-page-start canvas')).toBeNull()
     expect([...document.querySelectorAll('a')].some((item) => item.textContent?.includes('Return to setup'))).toBe(false)
   })
 
@@ -96,7 +100,9 @@ describe('Media Category Screens', () => {
     await mount(<RadioScreen />, '/radio')
     const toggle = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Tune Custom Radio URL'))
     expect(toggle).toBeDefined()
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
     await act(async () => { toggle?.click() })
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
 
     await typeInto('input[placeholder="Station name (optional)"]', 'Owned Radio')
     await typeInto('input[type="url"]', 'ftp://fixture.invalid/owned.mp3')
@@ -111,7 +117,20 @@ describe('Media Category Screens', () => {
 
     await typeInto('input[type="url"]', 'http://127.0.0.1/owned.mp3')
     await submit()
-    expect(host.querySelector('.radio-visualizer-stage [role="status"]')?.textContent).toBe('Tuning into: Owned Radio')
+    const station = host.querySelector('section[aria-label="Selected radio station"]')
+    expect(station?.querySelector('[role="status"]')?.textContent).toBe('Tuning into: Owned Radio')
+    expect(station?.querySelector('canvas')).toBeNull()
+    const opener = station?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
+    expect(opener?.textContent).toBe('Open Now Playing')
+    const requests: AudioNowPlayingRequest[] = []
+    const capture = (event: Event) => requests.push((event as CustomEvent<AudioNowPlayingRequest>).detail)
+    window.addEventListener(OPEN_AUDIO_NOW_PLAYING, capture)
+    try {
+      await act(async () => { opener?.click() })
+      expect(requests).toEqual([{ trackId: expect.stringMatching(/^custom-radio-\d+$/), opener }])
+    } finally {
+      window.removeEventListener(OPEN_AUDIO_NOW_PLAYING, capture)
+    }
     expect(toasts?.textContent).not.toContain('Tuning into Owned Radio')
     expect(localStorage.getItem('kinora.notifications.v1')).not.toContain('Tuning into Owned Radio')
   })

@@ -14,6 +14,7 @@ import { moveAudioQueueOccurrence, type QueueMove } from '../lib/audioQueueOrder
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
+import { OPEN_AUDIO_NOW_PLAYING, type AudioNowPlayingRequest } from '../lib/audioNowPlaying'
 import './AudioPlayerBar.css'
 
 const AUDIO_OPEN_FALLBACK = 'Stream playback unavailable or blocked by network.'
@@ -175,6 +176,22 @@ export function AudioPlayerBar({
   const phoneMoreRef = useRef<HTMLButtonElement>(null)
   const phoneMenuRef = useRef<HTMLDivElement>(null)
   const phoneOpenerRef = useRef<HTMLButtonElement | null>(null)
+  const pageOpenerRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    const openFromPage = (event: Event) => {
+      const request = (event as CustomEvent<AudioNowPlayingRequest>).detail
+      if (!track || (track.mediaType && track.mediaType !== 'radio') || request?.trackId !== track.id ||
+        !(request.opener instanceof HTMLButtonElement) || !request.opener.isConnected) return
+      setPhoneMenu(false)
+      setQueueOpen(false)
+      setTimerOpen(false)
+      if (phone) phoneOpenerRef.current = request.opener
+      else pageOpenerRef.current = request.opener
+      setNowPlayingExpanded(true)
+    }
+    window.addEventListener(OPEN_AUDIO_NOW_PLAYING, openFromPage)
+    return () => window.removeEventListener(OPEN_AUDIO_NOW_PLAYING, openFromPage)
+  }, [track, phone])
   const phoneActionRef = useRef<HTMLButtonElement | null>(null)
   const phoneMenuId = useId()
   useEffect(() => {
@@ -1117,7 +1134,13 @@ export function AudioPlayerBar({
   const modalNode = nowPlayingExpanded || phonePane ? (
     <AudioNowPlayingModal
       isOpen
-      onClose={phone ? closePhoneSheet : () => setNowPlayingExpanded(false)}
+      onClose={phone ? closePhoneSheet : () => {
+        setNowPlayingExpanded(false)
+        const opener = pageOpenerRef.current
+        pageOpenerRef.current = null
+        if (opener) requestAnimationFrame(() => opener.isConnected && opener.focus({ preventScroll: true }))
+      }}
+      focusDesktopClose={!phone && pageOpenerRef.current !== null}
       phone={phone}
       phonePane={phonePane}
       phonePaneContent={phonePane === 'queue' ? queueContent : phonePane === 'timer' ? timerContent : undefined}
@@ -1286,6 +1309,7 @@ export function AudioPlayerBar({
                 setPhoneMenu(false)
                 phoneOpenerRef.current = event.currentTarget
               }
+              pageOpenerRef.current = null
               setNowPlayingExpanded(true)
             }}
             style={{ cursor: 'pointer' }}
@@ -1516,7 +1540,10 @@ export function AudioPlayerBar({
             <button
               type="button"
               className="audio-player-btn audio-player-btn-secondary audio-player-expand"
-              onClick={() => setNowPlayingExpanded(true)}
+              onClick={() => {
+                pageOpenerRef.current = null
+                setNowPlayingExpanded(true)
+              }}
               aria-label="Expand Now Playing visualizer"
               title="Expand visualizer"
             >

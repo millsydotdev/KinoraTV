@@ -1,16 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { useStore } from '../state/store'
 import { useToast } from '../components/Toast'
-import { AudioVisualizer } from '../components/AudioVisualizer'
-import { resolveMotion } from '../lib/motion'
+import { requestAudioNowPlaying } from '../lib/audioNowPlaying'
 import { filterKidSafeResources } from '../lib/kidsMode'
 import { canLinkRadioStation, isRadioStationLinkId } from '../lib/radioStationLinks'
 import './RadioScreen.css'
-
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 export function RadioScreen() {
   const store = useStore()
@@ -40,24 +37,10 @@ export function RadioScreen() {
     heroHeading.current?.focus({ preventScroll: true })
   }, [hasStationLink])
   const toast = useToast()
-  const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, radioAnalyser, recentlyPlayedStations, playAudio } = mediaLibrary
-  const [systemReducedMotion, setSystemReducedMotion] = useState(() =>
-    typeof window !== 'undefined' && Boolean(window.matchMedia?.(REDUCED_MOTION_QUERY).matches),
-  )
-  useEffect(() => {
-    const query = window.matchMedia?.(REDUCED_MOTION_QUERY)
-    if (!query) return
-    const sync = () => setSystemReducedMotion(query.matches)
-    sync()
-    query.addEventListener?.('change', sync)
-    return () => query.removeEventListener?.('change', sync)
-  }, [])
-  const { motion, reduceMotion, animatedTransitions } = store.prefs
-  const spectrumReduced = resolveMotion(motion, { reduceMotion, animatedTransitions, systemReducedMotion }).reduced
-  const showLiveSpectrum = radioPlaybackConfirmed && Boolean(radioAnalyser) && !spectrumReduced
-  const spectrumStatus = spectrumReduced ? 'Spectrum hidden by reduced motion' : showLiveSpectrum ? 'Live audio spectrum' : 'Audio spectrum unavailable'
+  const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, recentlyPlayedStations, playAudio } = mediaLibrary
   const isRadioSelected = Boolean(currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
-  const radioStatus = radioPlaybackConfirmed ? 'Now playing' : isAudioPlaying ? 'Tuning into' : 'Not playing'
+  const stationStatus = radioPlaybackConfirmed ? 'Now playing' : isAudioPlaying ? 'Tuning into' : 'Not playing'
+  const tuneFormId = useId()
   const [customOpen, setCustomOpen] = useState(false)
   const [customName, setCustomName] = useState('')
   const [customUrl, setCustomUrl] = useState('')
@@ -90,110 +73,85 @@ export function RadioScreen() {
     setCustomOpen(false)
   }
 
-  const customHero = (
-    <div className="media-hero-banner radio-hero">
-      <div className="media-hero-content">
-        {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
-        <span className="media-hero-kicker">LIVE AUDIO & BROADCAST</span>
-        <h2 ref={heroHeading} tabIndex={-1} data-preserve-route-focus className="media-hero-title">Internet Radio & Broadcasters</h2>
-        {hasStationLink && store.restored && !linkedStation && (
-          <div>
-            <p role="status">This station is not available in your current profile.</p>
-            <button type="button" className="btn btn-secondary btn-small" onClick={closeStationLink}>Dismiss station link</button>
-          </div>
-        )}
-        <p className="media-hero-subtitle">
-          Browse station directories, broadcaster sources and community radio. Stream availability and supported formats depend on each source.
-        </p>
-
-        <div className="media-hero-stats">
-          <span className="media-stat-item">
-            <Icon name="radar" size={14} /> <strong>Station</strong> Directories
-          </span>
-          <span className="media-stat-separator" aria-hidden="true">·</span>
-          <span className="media-stat-item">
-            <Icon name="audio" size={14} /> <strong>Public & Independent</strong> Sources
-          </span>
-          <span className="media-stat-separator" aria-hidden="true">·</span>
-          <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>Source</strong> Availability Varies
-          </span>
+  const radioHeader = (
+    <div className="radio-page-start">
+      <header className="radio-browse">
+        <div>
+          {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
+          <h2 ref={heroHeading} tabIndex={-1} data-preserve-route-focus>Internet Radio &amp; Broadcasters</h2>
+          <p>Find stations or play a direct stream. Availability and supported formats depend on the source.</p>
         </div>
+        <button
+          type="button"
+          className="btn btn-secondary btn-small"
+          onClick={() => setCustomOpen((open) => !open)}
+          aria-expanded={customOpen}
+          aria-controls={customOpen ? tuneFormId : undefined}
+          data-tour="radio-custom"
+        >
+          <Icon name={customOpen ? 'minus' : 'plus'} size={15} />
+          <span>{customOpen ? 'Close Custom Stream' : 'Tune Custom Radio URL'}</span>
+        </button>
+      </header>
 
-        <div className="radio-hero-actions">
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            onClick={() => setCustomOpen((o) => !o)}
-            data-tour="radio-custom"
-          >
-            <Icon name="plus" size={15} />
-            <span>{customOpen ? 'Close Custom Stream' : 'Tune Custom Radio URL'}</span>
+      {hasStationLink && store.restored && !linkedStation && (
+        <div className="radio-unavailable-station">
+          <p role="status">This station is not available in your current profile.</p>
+          <button type="button" className="btn btn-secondary btn-small" onClick={closeStationLink}>Dismiss station link</button>
+        </div>
+      )}
+
+      {customOpen && (
+        <form id={tuneFormId} className="radio-custom-stream" aria-label="Tune a custom station" onSubmit={handlePlayCustomStation}>
+          <label><span>Station name <span className="radio-field-optional">(optional)</span></span>
+            <input type="text" className="input" placeholder="Station name (optional)" value={customName}
+              onChange={(event) => setCustomName(event.target.value)} />
+          </label>
+          <label>Radio stream URL
+            <input type="url" className="input" placeholder="https://stream.example.org/radio.mp3" value={customUrl}
+              onChange={(event) => setCustomUrl(event.target.value)} required />
+          </label>
+          <button type="submit" className="btn btn-primary btn-small">
+            <Icon name="play" size={14} />
+            <span>Play Stream</span>
           </button>
-        </div>
+        </form>
+      )}
 
-        {customOpen && (
-          <form className="radio-custom-stream" onSubmit={handlePlayCustomStation}>
-            <input
-              type="text"
-              className="input"
-              aria-label="Station name (optional)"
-              placeholder="Station name (optional)"
-              value={customName}
-              onChange={(e) => setCustomName(e.target.value)}
-            />
-            <input
-              type="url"
-              className="input"
-              aria-label="Radio stream URL"
-              placeholder="https://stream.example.org/radio.mp3"
-              value={customUrl}
-              onChange={(e) => setCustomUrl(e.target.value)}
-              required
-            />
-            <button type="submit" className="btn btn-primary btn-small">
-              <Icon name="play" size={14} />
-              <span>Play Stream</span>
-            </button>
-          </form>
-        )}
-
-        {recentlyPlayedStations.length > 0 && (
-          <div className="radio-recents">
-            <span className="radio-recents-label">Recently played:</span>
-            {recentlyPlayedStations.slice(0, 6).map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                className="chip"
-                onClick={() => playAudio(st)}
-                title={`Play ${st.name}`}
-              >
-                <Icon name="radio" size={13} />
-                <span>{st.name}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {isRadioSelected && currentAudio && (
-          <div className="radio-visualizer-stage">
-            <div className="radio-visualizer-summary">
-              <span className="radio-playback-status" role="status">
+      {isRadioSelected && currentAudio && (
+        <section className="radio-listening" aria-label="Selected radio station">
+          <div className="radio-station-identity">
+            <div className="radio-playback-status" role="status">
+              <span className="radio-state-label">
                 <span aria-hidden="true" className="radio-status-mark" data-confirmed={radioPlaybackConfirmed} />
-                <span>{radioStatus}: {currentAudio.name}</span>
+                <span>{stationStatus}<span className="sr-only">: </span></span>
               </span>
-              {radioPlaybackConfirmed && <span className="radio-spectrum-status">{spectrumStatus}</span>}
+              <strong>{currentAudio.name}</strong>
             </div>
-            {showLiveSpectrum && <AudioVisualizer analyserNode={radioAnalyser} isPlaying height={72} showControls defaultMode="bars" />}
           </div>
-        )}
-      </div>
+          <button type="button" className="btn btn-secondary btn-small" aria-haspopup="dialog"
+            onClick={(event) => requestAudioNowPlaying(currentAudio.id, event.currentTarget)}>
+            Open Now Playing
+          </button>
+        </section>
+      )}
+
+      {recentlyPlayedStations.length > 0 && (
+        <section className="radio-recents" aria-label="Recently played radio stations">
+          <span className="radio-recents-label">Recently played</span>
+          {recentlyPlayedStations.slice(0, 6).map((station) => (
+            <button key={station.id} type="button" className="chip" onClick={() => playAudio(station)} title={`Play ${station.name}`}>
+              <Icon name="radio" size={13} />
+              <span>{station.name}</span>
+            </button>
+          ))}
+        </section>
+      )}
     </div>
   )
 
   const featured = ['res-rad-radio-browser', 'res-rad-somafm-groovesalad', 'res-rad-bbc-world-service', 'res-rad-kexp', 'res-rad-somafm-dronezone', 'res-rad-fip']
 
-  return <MediaCategoryPage categoryId="radio" customBannerHero={customHero} featuredIds={featured}
+  return <MediaCategoryPage categoryId="radio" customBannerHero={radioHeader} featuredIds={featured}
     linkedDetails={hasStationLink ? { resource: linkedStation ?? null, onClose: closeStationLink } : undefined} />
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { LyricsViewer } from './LyricsViewer'
@@ -15,6 +15,14 @@ const GlassCard = lazy<ComponentType<GlassCardOptions>>(() => import('../vendor/
   (module) => ({ default: module.GlassCard }),
   () => ({ default: (props) => <div className={props.className} data-material-surface="audioExpanded">{props.children}</div> }),
 ))
+const getReducedMotion = () => typeof document !== 'undefined' && document.documentElement.dataset.motion === 'reduce'
+const reduceMotionServerSnapshot = () => false
+function observeReducedMotion(onChange: () => void) {
+  const observer = new MutationObserver(onChange)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] })
+  return () => observer.disconnect()
+}
+
 const METADATA_CLASS = 'anp-meta material-surface force-dark rounded-anp-card'
 const CARD_OPTICS = { cursorLight: false }
 
@@ -45,6 +53,7 @@ export interface AudioNowPlayingModalProps {
   eqPreset?: EqualizerPreset
   onSelectEqPreset?: (preset: EqualizerPreset) => void
   analyserNode?: AnalyserNode | null
+  focusDesktopClose?: boolean
   sampleRate?: number | null
   currentTime?: number
   duration?: number
@@ -103,6 +112,7 @@ export function AudioNowPlayingModal({
   eqPreset: externalEqPreset,
   onSelectEqPreset: onExternalSelectEqPreset,
   analyserNode,
+  focusDesktopClose,
   sampleRate,
   currentTime = 0,
   duration = 0,
@@ -134,6 +144,11 @@ export function AudioNowPlayingModal({
 
   const dialogRef = useRef<HTMLDialogElement>(null)
   const phoneCloseRef = useRef<HTMLButtonElement>(null)
+  const desktopCloseRef = useRef<HTMLButtonElement>(null)
+  const reducedMotion = useSyncExternalStore(observeReducedMotion, getReducedMotion, reduceMotionServerSnapshot)
+  useLayoutEffect(() => {
+    if (isOpen && !phone && focusDesktopClose) desktopCloseRef.current?.focus({ preventScroll: true })
+  }, [isOpen, phone, focusDesktopClose])
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   useLayoutEffect(() => {
@@ -251,6 +266,8 @@ export function AudioNowPlayingModal({
                     <div className="anp-lyrics-wrapper">
                       <LyricsViewer currentTime={currentTime} duration={duration} lyricsText={track.lyrics} onSeek={onSeek} onLyricsLoaded={onUpdateLyrics} trackTitle={track.name} trackArtist={track.provider} />
                     </div>
+                  ) : radio && reducedMotion ? (
+                    <p className="anp-visualizer-unavailable" role="status">Spectrum hidden by reduced motion.</p>
                   ) : analyserNode ? (
                     <>
                       <span className="sr-only" role="status">Audio analysis active</span>
@@ -373,6 +390,7 @@ export function AudioNowPlayingModal({
           <div className="anp-heading"><Icon name="music" size={18} /> Now Playing</div>
           <button
             type="button"
+            ref={desktopCloseRef}
             className="anp-close-btn"
             onClick={onClose}
             aria-label="Close now playing overlay"
