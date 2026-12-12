@@ -1674,11 +1674,17 @@
 
 /* Dedicated Mobile Portrait Presentation (<= 640px) */
 @media (max-width: 640px) {
+  .player {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .player-top {
     padding: calc(12px + var(--safe-top, 0px)) 12px 8px;
   }
+  .player-top > .player-heading {
+    min-width: 0;
+  }
   .player-header-capsule {
-    max-width: calc(100vw - 110px);
+    max-width: min(100%, calc(100vw - 110px));
     padding: 6px 10px 6px 6px;
     gap: 8px;
   }
@@ -1687,11 +1693,16 @@
   }
   .player-bottom {
     padding: 0 10px calc(12px + var(--safe-bottom, 0px));
+    grid-template-columns: minmax(0, 1fr);
   }
   .player-dock {
     padding: 10px 12px;
     border-radius: 18px;
     gap: 8px;
+  }
+  .live-status-action {
+    flex: none;
+    white-space: nowrap;
   }
   .player-dock .player-controls {
     flex-wrap: wrap;

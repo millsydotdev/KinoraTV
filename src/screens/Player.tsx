@@ -2123,6 +2123,18 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               ? 'failed'
           : 'playing'
 
+  // A schedule or a previous channel's decoder cannot prove that this channel is playing.
+  const isCurrentLiveDecoder = activeStream?.isLive && activeStream.ref === item?.ref && playback.ready
+  const dockStreamStatus = (hubStreamStatus === 'playing' || hubStreamStatus === 'paused') && !isCurrentLiveDecoder
+    ? 'connecting'
+    : hubStreamStatus
+  const dockIsDelayed = Boolean(liveWindow && isTimeshiftDelayed)
+  const dockShowsViewer = dockStreamStatus === 'playing' || dockIsDelayed
+  const dockStatusTone = dockIsDelayed ? 'is-delayed' : dockStreamStatus === 'playing' ? 'is-live' : 'is-status'
+  const dockStatusText = dockIsDelayed
+    ? `${dockStreamStatus === 'paused' ? 'PAUSED · ' : 'DELAYED '}-${timecode(timeshiftOffsetSecs)}`
+    : dockStreamStatus === 'playing' ? 'LIVE' : dockStreamStatus === 'demo' ? 'SAMPLE' : dockStreamStatus === 'failed' ? 'OFFLINE' : dockStreamStatus.toUpperCase()
+
   const showCentralRecovery = Boolean(
     hasRealStream &&
     (unavailable ||
@@ -2277,10 +2289,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 return (
                   <p className="muted player-heading-sub">
                     {item.kind === 'channel' && (
-                      isTimeshiftDelayed ? (
+                      dockIsDelayed ? (
                         <>
                           <span className="live-dot player-live-badge is-delayed" data-testid="timeshift-delay-badge">
-                            {hubStreamStatus === 'paused' ? `Paused · -${timecode(timeshiftOffsetSecs)}` : `-${timecode(timeshiftOffsetSecs)}`}
+                            {dockStreamStatus === 'paused' ? `Paused · -${timecode(timeshiftOffsetSecs)}` : `-${timecode(timeshiftOffsetSecs)}`}
                           </span>
                           <button
                             type="button"
@@ -2291,17 +2303,17 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                             Jump to Live
                           </button>
                         </>
-                      ) : hubStreamStatus === 'playing' || hubStreamStatus === 'demo' ? (
-                        <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">
-                          {hubStreamStatus === 'playing' ? 'Live' : 'Sample Live'}
-                        </span>
-                      ) : hubStreamStatus === 'paused' ? (
+                      ) : dockStreamStatus === 'playing' ? (
+                        <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">Live</span>
+                      ) : dockStreamStatus === 'demo' ? (
+                        <span className="player-live-badge">Sample channel</span>
+                      ) : dockStreamStatus === 'paused' ? (
                         <span className="player-live-badge is-paused" data-testid="paused-badge">Paused</span>
-                      ) : hubStreamStatus === 'connecting' || hubStreamStatus === 'buffering' ? (
+                      ) : dockStreamStatus === 'connecting' || dockStreamStatus === 'buffering' ? (
                         <span className="player-live-badge is-connecting">
-                          {hubStreamStatus === 'buffering' ? 'Buffering' : 'Connecting'}
+                          {dockStreamStatus === 'buffering' ? 'Buffering' : 'Connecting'}
                         </span>
-                      ) : hubStreamStatus === 'reconnecting' ? (
+                      ) : dockStreamStatus === 'reconnecting' ? (
                         <span className="player-live-badge is-delayed">Reconnecting</span>
                       ) : (
                         <span className="player-live-badge is-offline">Offline</span>
@@ -2532,47 +2544,50 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
         <div className="player-dock material-surface" data-material-surface="videoDock" data-testid="player-control-dock">
           {/* Contextual Timeline Zone: Live Dual-Track (with EPG) / Live Status Strip (without EPG) / VOD Dual-Layer */}
           {channelItem && programme && (
-            <div className="live-dual-timeline" data-testid="live-dual-timeline" aria-label="Live broadcast and timeshift timeline">
+            <div className="live-dual-timeline" data-testid="live-dual-timeline" role="group" aria-label="Programme schedule and channel playback">
               <span className="live-dual-clock tnum">{clock(programme.start, prefs.timeFormat)}</span>
-              <div className="live-dual-rail">
+              <div className="live-dual-rail" role="meter" aria-label="Programme schedule progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(liveProgPct)}>
                 <div
                   className="live-dual-broadcast-fill"
                   style={{ width: `${liveProgPct}%` }}
-                  title={`Broadcast live edge (${Math.round(liveProgPct)}%)`}
-                />
-                <div
-                  className={`live-dual-viewer-fill${isTimeshiftDelayed ? ' is-delayed' : ''}`}
-                  style={{ width: `${liveViewerPct}%` }}
-                />
-                <span
-                  className="live-dual-edge-pin"
-                  style={{ left: `${liveProgPct}%` }}
+                  title={`Programme schedule progress (${Math.round(liveProgPct)}%)`}
                   aria-hidden="true"
                 />
-                {isTimeshiftDelayed && (
-                  <span
-                    className="live-dual-viewer-pin"
-                    style={{ left: `${liveViewerPct}%` }}
-                    aria-hidden="true"
-                  />
+                {dockShowsViewer && (
+                  <>
+                    <div
+                      className={`live-dual-viewer-fill${dockIsDelayed ? ' is-delayed' : ''}`}
+                      style={{ width: `${liveViewerPct}%` }}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="live-dual-edge-pin"
+                      style={{ left: `${liveProgPct}%` }}
+                      aria-hidden="true"
+                    />
+                    {dockIsDelayed && (
+                      <span
+                        className="live-dual-viewer-pin"
+                        style={{ left: `${liveViewerPct}%` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </>
                 )}
               </div>
               <span className="live-dual-clock tnum">{clock(programme.stop, prefs.timeFormat)}</span>
-              {isTimeshiftDelayed ? (
+              {dockIsDelayed ? (
                 <button
                   type="button"
                   className="live-dual-pill is-delayed"
+                  aria-label={`Jump to Live (${timecode(timeshiftOffsetSecs)} behind live)`}
                   onClick={jumpToLiveEdge}
                   title="Jump back to live broadcast edge (Shift+L)"
                 >
-                  -{timecode(timeshiftOffsetSecs)} · Live
+                  {dockStatusText}
                 </button>
-              ) : hubStreamStatus === 'playing' || hubStreamStatus === 'demo' ? (
-                <span className="live-dual-pill is-live">LIVE</span>
               ) : (
-                <span className="live-dual-pill is-status">
-                  {hubStreamStatus === 'failed' ? 'OFFLINE' : hubStreamStatus.toUpperCase()}
-                </span>
+                <span className={`live-dual-pill ${dockStatusTone}`}>{dockStatusText}</span>
               )}
             </div>
           )}
@@ -2617,36 +2632,28 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           )}
 
           {channelItem && !programme && (
-            <div className="live-status-strip" data-testid="live-no-epg-timeline" aria-label="Live stream status">
-              <span className={`live-dual-pill ${isTimeshiftDelayed ? 'is-delayed' : hubStreamStatus === 'playing' || hubStreamStatus === 'demo' ? 'is-live' : 'is-status'}`}>
-                {isTimeshiftDelayed
-                  ? `${hubStreamStatus === 'paused' ? 'PAUSED · ' : 'DELAYED '}-${timecode(timeshiftOffsetSecs)}`
-                  : hubStreamStatus === 'playing'
-                    ? 'LIVE'
-                    : hubStreamStatus === 'demo'
-                      ? 'SAMPLE'
-                      : hubStreamStatus === 'failed' ? 'OFFLINE' : hubStreamStatus.toUpperCase()}
-              </span>
+            <div className="live-status-strip" data-testid="live-no-epg-timeline" role="group" aria-label="Channel playback status">
+              <span className={`live-dual-pill ${dockStatusTone}`}>{dockStatusText}</span>
               <span className="live-status-copy">
-                {isTimeshiftDelayed
-                  ? hubStreamStatus === 'paused'
+                {dockIsDelayed
+                  ? dockStreamStatus === 'paused'
                     ? 'Playback paused · Press Jump to Live to rejoin the broadcast edge'
                     : 'Timeshift active · Press Jump to Live to rejoin the broadcast edge'
-                  : hubStreamStatus === 'paused'
+                  : dockStreamStatus === 'paused'
                     ? 'Playback paused · Press Play to resume'
-                    : hubStreamStatus === 'buffering'
+                    : dockStreamStatus === 'buffering'
                       ? 'Waiting for live media'
-                      : hubStreamStatus === 'connecting'
+                      : dockStreamStatus === 'connecting'
                         ? 'Connecting to the live stream'
-                        : hubStreamStatus === 'reconnecting'
+                        : dockStreamStatus === 'reconnecting'
                           ? 'Reconnecting to the live stream'
-                          : hubStreamStatus === 'failed'
+                          : dockStreamStatus === 'failed'
                             ? 'Live stream unavailable'
-                            : hubStreamStatus === 'demo'
-                              ? 'Sample stream · Programme schedule unavailable'
+                            : dockStreamStatus === 'demo'
+                              ? 'Sample channel · No playback or programme schedule'
                               : 'Continuous live feed · Programme schedule unavailable'}
               </span>
-              {isTimeshiftDelayed && (
+              {dockIsDelayed && (
                 <button type="button" className="live-status-action" onClick={jumpToLiveEdge}>
                   Jump to Live
                 </button>

@@ -160,6 +160,16 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     expect(host.querySelector('[data-testid="player-control-hub"]')).toBeNull()
   })
 
+  it('shows only programme schedule progress on a sample channel, not a decoded live position', async () => {
+    await mountPlayer('/watch/channel%3Anorthlight-one')
+    const schedule = host.querySelector('[data-testid="live-dual-timeline"]')
+    expect(schedule?.querySelector('[role="meter"]')?.getAttribute('aria-label')).toBe('Programme schedule progress')
+    expect(schedule?.querySelector('.live-dual-pill.is-status')?.textContent).toBe('SAMPLE')
+    expect(schedule?.querySelector('.live-dual-pill.is-live, .live-dual-viewer-fill, .live-dual-edge-pin, button')).toBeNull()
+    expect(host.querySelector('[data-testid="live-edge-badge"], .live-retained-control')).toBeNull()
+    expect(host.querySelector('.player-heading-sub .player-live-badge')?.textContent).toBe('Sample channel')
+  })
+
   it('shows Guide access on a sample channel without implying it is live or recordable', async () => {
     await mountPlayer('/watch/channel%3Anorthlight-one')
     const trigger = host.querySelector<HTMLButtonElement>('[data-testid="player-control-hub-btn"]')
