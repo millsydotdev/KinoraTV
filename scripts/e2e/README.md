@@ -74,3 +74,7 @@ node scripts/e2e/reader-local-format-matrix.browser.mjs
 ```
 
 The runner hosts the built app locally and uses authored, temporary EPUB, TXT, Markdown, HTML and CBZ files. It checks exact editions, chapter and paragraph progress, bookmarks, profile isolation, and decoded image page state at desktop and phone widths. This complements the separate PDF evidence.
+
+## Shared tour guidance material
+
+With a production preview bound to loopback, run `node scripts/e2e/tour-guidance-material.browser.mjs`. It opens a real Appearance tour, waits for the actual look controls to settle, and checks shared role styling, Classic preview and Discard, and forced-colors readability. Set `KINORA_E2E_EVIDENCE_DIR` to save the settled captures for visual review.
