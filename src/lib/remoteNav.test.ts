@@ -11,7 +11,7 @@ import {
   restoreRouteFocus,
   saveRouteFocus,
 } from './remoteNav'
-import { getLastInputSource, reportInputActivity, resetInputModality } from './inputManager'
+import { getEffectiveInputProfile, getLastInputSource, loadInputConfig, reportInputActivity, resetInputModality } from './inputManager'
 
 vi.mock('./soundEffects', () => ({ playNavTickSound: vi.fn() }))
 
@@ -331,6 +331,32 @@ describe('Kinora Universal Spatial Navigation', () => {
     expect(target.getAttribute('data-tv-focused')).toBe('true')
     expect(getLastInputSource()).toBe('remote')
     cleanup()
+  })
+
+  it.each(['mouse', 'touch'])('changes stale Auto controller prompts on trusted %s input without overriding manual styles', (pointerType) => {
+    const previousPlatform = document.documentElement.dataset.platform
+    delete document.documentElement.dataset.platform
+    const subscribe = vi.spyOn(window, 'addEventListener')
+    const cleanup = initGlobalRemoteNav()
+    try {
+      const onPointerDown = subscribe.mock.calls.find(([name]) => name === 'pointerdown')?.[1] as EventListener
+      expect(onPointerDown).toBeTypeOf('function')
+      const config = { ...loadInputConfig(), profile: 'auto' as const }
+      reportInputActivity({ action: 'down', source: 'gamepad', profile: 'xbox', deviceLabel: 'Xbox', rawInput: 'D-Pad Down' })
+      expect(getEffectiveInputProfile(config)).toBe('xbox')
+
+      // Unit-drive the registered handler; real trusted browser input is verified separately.
+      onPointerDown({ isTrusted: true, pointerType, type: 'pointerdown' } as PointerEvent)
+      expect(getLastInputSource()).toBe(pointerType === 'touch' ? 'touch' : 'pointer')
+      expect(getEffectiveInputProfile(config)).toBe('keyboard')
+      expect(getEffectiveInputProfile({ ...config, profile: 'xbox' })).toBe('xbox')
+      document.documentElement.dataset.platform = 'android-tv'
+      expect(getEffectiveInputProfile(config)).toBe('firestick')
+    } finally {
+      if (previousPlatform === undefined) delete document.documentElement.dataset.platform
+      else document.documentElement.dataset.platform = previousPlatform
+      cleanup()
+    }
   })
 
   it('restores route focus without a stale remote marker after pointer takeover', () => {

@@ -654,7 +654,8 @@ export function initGlobalRemoteNav(_options: RemoteNavOptions = {}): () => void
     reportInputActivity({
       action: null,
       source: touch ? 'touch' : 'pointer',
-      profile: getEffectiveInputProfile(),
+      // Pointer and touch have no own button glyphs. Do not carry old hardware prompts into Auto.
+      profile: 'keyboard',
       deviceLabel: touch ? 'Touch' : 'Pointer',
       rawInput: event.type,
     })
