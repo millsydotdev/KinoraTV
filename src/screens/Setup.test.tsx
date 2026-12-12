@@ -1151,16 +1151,31 @@ describe('a new user', () => {
 
   it('opens sample content from within the Advanced Studio, not ordinary Home', async () => {
     await mount('/setup')
+    await click('TV')
     await click('Advanced Setup')
+    await click('Continue setup')
+    await setInput('input[placeholder*="channels.m3u"]', 'https://sample-draft.invalid/owned.m3u')
+    await setInput('input[placeholder="My Live TV"]', 'Unsubmitted local draft')
+    await click('Back')
     expect(text()).toContain('Spatial Configuration Studio')
     const checkpoint = localStorage.getItem('kinora.onboarding.v2')
     await click('Explore sample content')
     expect(localStorage.getItem('kinora.onboarding.v2')).toBe(checkpoint)
     await click('The Ninth Ward')
     expect(text()).toContain('Sample series route')
-    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({
+      status: 'paused', step: 'advanced', path: 'advanced', interests: ['tv'],
+    })
+    expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('sample-draft.invalid')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites).toEqual([])
+    await click('Resume setup')
+    expect(text()).toContain('Spatial Configuration Studio')
+    await click('Continue setup')
+    expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value)
+      .toBe('https://sample-draft.invalid/owned.m3u')
+    expect((document.querySelector('input[placeholder="My Live TV"]') as HTMLInputElement).value)
+      .toBe('Unsubmitted local draft')
   })
 
   it('offers appearance, household and device settings when no media interest is selected', async () => {

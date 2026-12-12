@@ -183,7 +183,10 @@ export function Setup() {
   const closeSampleChooser = () => setSampleChooser(null)
   const exploreSample = (route: typeof setupSamples[number]['route'] = '/movies/low-orbit') => {
     invalidateSetupOperations()
-    if (!store.deferSetup()) return
+    // An in-progress Studio visit is resumable. Unlike explicitly setting
+    // setup aside, a sample detour must keep unsaved drafts for this session.
+    const saved = step === 'advanced' ? store.pauseSetup() : store.deferSetup()
+    if (!saved) return
     store.setPref('demoMode', true)
     navigate(route, { replace: true })
   }
@@ -413,7 +416,8 @@ export function Setup() {
         onClose={closeSampleChooser}
         footer={<button type="button" className="btn btn-secondary" onClick={closeSampleChooser}>Back to setup</button>}
       >
-        <p className="muted">Choose a sample title to leave setup and explore Kinora. Your setup progress is kept, and sample content is separate from your own library.</p>
+        <p className="muted">Choose a sample title to explore Kinora. Sample titles are separate from your own library.</p>
+        {step === 'advanced' && <p className="muted">Setup will pause. You can resume it in Settings, and any unsaved entries stay in this session only.</p>}
         <div className="setup-preview-samples">
           {setupSamples.map((sample) => (
             <button type="button" className="setup-preview-sample" key={sample.route} onClick={() => exploreSample(sample.route)}>
