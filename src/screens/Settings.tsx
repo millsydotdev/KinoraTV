@@ -728,6 +728,7 @@ function AppearanceSection({
   const setPref = applyDraftValue
   const draftKey = JSON.stringify(draft)
   const savedAppearanceKey = JSON.stringify(appearanceLookSettings(savedPrefs))
+  const restoreSavedPreview = useRef<(() => void) | null>(null)
   const dirty = draftKey !== (editedLook ? JSON.stringify(editedLook.settings) : savedAppearanceKey)
   const { textSize, reduceMotion, animatedTransitions, reduceTransparency } = savedPrefs
   const opticalDisplaySettings = useOpticalLayerSettings('command')
@@ -784,11 +785,14 @@ function AppearanceSection({
       applyTokens(motion.tokens)
       applyTokens(material.tokens)
     }
-    // The profile store can rehydrate an identical settings object on entry.
-    // Only the rendered appearance values should restart this preview.
+    // Track the newest committed saved appearance, but don't restore it between draft renders.
+    restoreSavedPreview.current = () => apply(JSON.parse(savedAppearanceKey) as AppearanceLookSettings)
     apply(JSON.parse(draftKey) as AppearanceLookSettings)
-    return () => apply(JSON.parse(savedAppearanceKey) as AppearanceLookSettings)
   }, [draftKey, savedAppearanceKey, textSize, reduceMotion, animatedTransitions, reduceTransparency, systemTheme, profileId])
+  useLayoutEffect(() => () => {
+    restoreSavedPreview.current?.()
+    restoreSavedPreview.current = null
+  }, [])
   const commitLooks = (update: (current: AppearanceLook[]) => AppearanceLook[]) => {
     if (latestLooks.current.profileId !== profileId) return false
     const next = update(latestLooks.current.looks)
@@ -1678,7 +1682,7 @@ function Section({ id }: { id: string }) {
 
   switch (id) {
     case 'appearance':
-      return <AppearanceSection prefs={prefs} applyPrefs={store.importPrefs} profileId={store.activeProfile.id} />
+      return <AppearanceSection key={profileId} prefs={prefs} applyPrefs={store.importPrefs} profileId={profileId} />
     case 'playback':
       return (
         <>
