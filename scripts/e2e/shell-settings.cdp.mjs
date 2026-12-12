@@ -262,7 +262,7 @@ try {
     await delay(400)
   }
   const opened = await evaluate(`(() => {
-    const button = [...document.querySelectorAll('.sidebar-section-wrap button[title="Live TV"]')][0]
+    const button = [...document.querySelectorAll('.sidebar-section-wrap button[aria-label="Live TV"]')][0]
     if (!button) return null
     button.focus()
     button.click()
@@ -300,7 +300,7 @@ try {
   await pressEscape()
   await waitFor(() => evaluate(`!document.querySelector('#sidebar-flyout-live')`), 'Escape closes the Live TV flyout')
   const closed = await waitFor(() => evaluate(`(() => {
-    const trigger = document.querySelector('.sidebar-section-wrap button[title="Live TV"]')
+    const trigger = document.querySelector('.sidebar-section-wrap button[aria-label="Live TV"]')
     return trigger && document.activeElement === trigger ? { focus: trigger.title } : false
   })()`), 'Escape returns focus to the Live TV trigger')
   console.log(`MEASURE compact flyout: ${flyout.links.length} destinations, unique ${flyout.unique}, Escape focus ${JSON.stringify(closed.focus)}`)

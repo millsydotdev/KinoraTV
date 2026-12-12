@@ -177,7 +177,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     const collapseButton = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!
     await act(async () => collapseButton.click())
 
-    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[title="Live TV"]')!
+    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[aria-label="Live TV"]')!
     expect(liveButton.getAttribute('aria-expanded')).toBe('false')
 
     await act(async () => liveButton.click())
@@ -215,13 +215,13 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     rootStyle.setProperty('--audio-bar-height', '136px')
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.id === 'sidebar-flyout-discover') return new DOMRect(241, 0, 232, 420)
-      if (this.title === 'Discover') return new DOMRect(16, 455, 210, 44)
+      if (this.getAttribute('aria-label') === 'Discover') return new DOMRect(16, 455, 210, 44)
       return getRect.call(this)
     })
     try {
       await mount('/archives')
       await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
-      const trigger = container.querySelector<HTMLButtonElement>('button[title="Discover"]')!
+      const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Discover"]')!
       await act(async () => trigger.click())
       const flyout = document.querySelector<HTMLElement>('#sidebar-flyout-discover')!
       expect(flyout.style.top).toBe('76px')
@@ -233,6 +233,43 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       if (priorReservation) rootStyle.setProperty('--audio-bar-height', priorReservation)
       else rootStyle.removeProperty('--audio-bar-height')
     }
+  })
+
+  it('shows a real tooltip on compact keyboard focus and keeps the same trigger through Escape and expand', async () => {
+    await mount('/')
+    const toggle = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!
+    await act(async () => toggle.click())
+    const sources = container.querySelector<HTMLAnchorElement>('a[aria-label="Sources"]')!
+    expect(sources.hasAttribute('title')).toBe(false)
+    await act(async () => sources.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Sources')
+    expect(sources.getAttribute('aria-describedby')).toBe(document.querySelector('[role="tooltip"]')?.id)
+    await act(async () => sources.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    expect(document.activeElement).toBe(sources)
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', {key:'b',ctrlKey:true})))
+    expect(container.querySelector('a[aria-label="Sources"]')).toBe(sources)
+    expect(document.activeElement).toBe(sources)
+  })
+
+  it('applies the saved order, favourites and visibility to the icon dock flyout, retaining an active item', async () => {
+    localStorage.setItem('kinora.sidebar.customization.v1.default', JSON.stringify({
+      order: ['live:/recordings', 'live:/live?tab=catchup', 'live:/live'],
+      favorites: ['live:/recordings'],
+      hidden: ['sources', 'help', 'live:/live?view=channels', 'live:/live'],
+      density: 'compact',
+    }))
+    await mount('/live')
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Live TV"]')!
+    await act(async () => trigger.click())
+    const flyout = document.querySelector<HTMLElement>('#sidebar-flyout-live')!
+    expect([...flyout.querySelectorAll<HTMLAnchorElement>('a')].map((link) => link.getAttribute('href'))).toEqual(['/recordings', '/live?tab=catchup', '/live'])
+    expect(flyout.querySelector('a[href="/recordings"] .sidebar-favorite-mark')).not.toBeNull()
+    expect(flyout.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/live')
+    expect(container.querySelector('a[aria-label="Sources"]')).not.toBeNull()
+    expect(container.querySelector('a[aria-label="Help & Learning"]')).not.toBeNull()
+    expect(container.querySelector('a[aria-label="Settings"]')).not.toBeNull()
   })
 
   it('does not duplicate inline routes when a compact overlay flyout is open', async () => {
@@ -247,7 +284,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       dispatchEvent: () => false,
     }))
     await mount('/live')
-    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[title="Live TV"]')!
+    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[aria-label="Live TV"]')!
 
     await act(async () => liveButton.focus())
     await act(async () => liveButton.click())
@@ -261,7 +298,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
   it('returns focus to the dock trigger when its active flyout route is selected', async () => {
     await mount('/live')
     await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
-    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[title="Live TV"]')!
+    const liveButton = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[aria-label="Live TV"]')!
     await act(async () => liveButton.click())
     const activeLink = document.querySelector<HTMLAnchorElement>('#sidebar-flyout-live a[aria-current="page"]')!
 
@@ -311,7 +348,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     await mount('/music')
 
     const sidebar = container.querySelector<HTMLElement>('.sidebar')!
-    const audioButton = container.querySelector<HTMLButtonElement>('button[title="Audio"]')!
+    const audioButton = container.querySelector<HTMLButtonElement>('button[aria-label="Audio"]')!
     await act(async () => sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
 
     expect(sidebar.classList.contains('is-compact-overlay')).toBe(true)
@@ -361,7 +398,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     }))
     await mount('/')
     const sidebar = container.querySelector<HTMLElement>('.sidebar')!
-    const trigger = sidebar.querySelector<HTMLButtonElement>('button[title="Live TV"]')!
+    const trigger = sidebar.querySelector<HTMLButtonElement>('button[aria-label="Live TV"]')!
     const flyout = () => document.querySelector<HTMLElement>('#sidebar-flyout-live')
     const moveIn = () => act(async () => { sidebar.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })) })
     const moveOut = () => act(async () => { sidebar.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })) })
@@ -473,7 +510,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(saved.hidden).toContain('live:/live?view=channels')
     expect(saved.order.indexOf('library')).toBeLessThan(saved.order.indexOf('movies-series'))
     expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('compact')
-    expect(container.querySelector('button[title="Discover"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Discover"]')).toBeNull()
     expect(container.querySelector('a[title^="Sources"]')).not.toBeNull()
     expect(container.querySelector('a[href="/live?view=channels"]')).toBeNull()
     expect(container.querySelector('a[href="/live"] .sidebar-favorite-mark')).not.toBeNull()
@@ -483,12 +520,12 @@ describe('Kinora Premium Sidebar Component Suite', () => {
       resetBtn.click()
     })
     expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('comfortable')
-    expect(container.querySelector('button[title="Discover"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Discover"]')).not.toBeNull()
 
     const primaryOrder = () => [...panel.querySelectorAll<HTMLElement>('.settings-navigation-group:first-of-type .settings-navigation-row:not(.is-child)')]
       .map((row) => row.dataset.navigationItem)
     const shellPrimaryOrder = () => [...container.querySelectorAll<HTMLElement>('.sidebar-group-block:first-child .sidebar-root-btn')]
-      .map((button) => button.getAttribute('title'))
+      .map((button) => button.getAttribute('aria-label'))
     const moveHome = (direction: 'up' | 'down') => panel.querySelector<HTMLButtonElement>(`[aria-label="Move Home ${direction}"]`)!
     expect(primaryOrder().slice(0, 3)).toEqual(['home', 'live', 'movies-series'])
     expect(moveHome('up').disabled).toBe(true)
@@ -533,7 +570,7 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     }))
     await mount('/')
     const rail = container.querySelector<HTMLElement>('.sidebar-scrollable')!
-    const discover = rail.querySelector<HTMLButtonElement>('button[title="Discover"]')!
+    const discover = rail.querySelector<HTMLButtonElement>('button[aria-label="Discover"]')!
 
     // Focusing an initially clipped trigger scrolls the rail synchronously;
     // Chromium may deliver that scroll notification after activation.

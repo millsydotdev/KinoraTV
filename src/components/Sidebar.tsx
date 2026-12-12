@@ -8,6 +8,7 @@ import { loadSavedStalkerPortals } from '../lib/stalker'
 import { focusAndReveal } from '../lib/remoteNav'
 import { Icon, type IconName } from './Icon'
 import { KPlayMark } from './KPlayMark'
+import { Tooltip } from './design-system/Tooltip'
 import './Sidebar.css'
 
 export function Logo() {
@@ -162,6 +163,7 @@ const STORAGE_KEY = 'kinora.sidebar.sections.v2'
 const COMPACT_PINNED_KEY = 'kinora.sidebar.pinned.v1.'
 const WIDTH_KEY = 'kinora.sidebar.width.v1.'
 const CUSTOMIZATION_KEY = 'kinora.sidebar.customization.v1.'
+const PROTECTED_ROOT_DESTINATIONS = new Set(['home', 'sources', 'help'])
 const MIN_SIDEBAR_WIDTH = 244
 const MAX_SIDEBAR_WIDTH = 360
 const childId = (section: NavSection, leaf: NavLeaf) => `${section.id}:${leaf.to}`
@@ -197,7 +199,7 @@ function loadCustomization(profileId: string): SidebarCustomization {
     return {
       order: valid(saved.order),
       favorites: valid(saved.favorites),
-      hidden: valid(saved.hidden),
+      hidden: valid(saved.hidden).filter((id) => !PROTECTED_ROOT_DESTINATIONS.has(id)),
       density: saved.density === 'compact' ? 'compact' : 'comfortable',
     }
   } catch {
@@ -296,7 +298,7 @@ export function SidebarCustomizationSettings() {
           type="button"
           aria-label={`${customization.hidden.includes(id) ? 'Show' : 'Hide'} ${label}`}
           aria-pressed={customization.hidden.includes(id)}
-          disabled={['home', 'sources', 'help'].includes(id)}
+          disabled={PROTECTED_ROOT_DESTINATIONS.has(id)}
           onClick={() => update({
             ...customization,
             hidden: customization.hidden.includes(id)
@@ -492,6 +494,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   // The compact desktop breakpoint is a visual icon dock too, even when the
   // user has not explicitly pinned the sidebar closed.
   const iconDock = (collapsed || isCompactViewport) && !isMobileViewport && !open
+  // Responsive compact navigation already reveals its inline labels on hover/focus.
+  const glyphHints = collapsed && !isCompactViewport && !isMobileViewport
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -908,22 +912,25 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           <Link to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home" onClick={isMobileViewport && pathname === '/' ? onClose : undefined}>
             <Logo />
           </Link>
-          <button
-            type="button"
-            className="sidebar-collapse-btn"
-            onClick={() => isCompactViewport
-              ? setCompactPinned(!compactPinned)
-              : setCollapsed((c) => !c)}
-            aria-label={isCompactViewport
-              ? compactPinned ? 'Unpin sidebar' : 'Pin sidebar open'
-              : collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-            aria-pressed={isCompactViewport ? compactPinned : undefined}
-            title={isCompactViewport
-              ? compactPinned ? 'Unpin navigation' : 'Pin navigation open'
-              : collapsed ? 'Expand navigation (Ctrl+B)' : 'Collapse navigation (Ctrl+B)'}
-          >
-            <Icon name="layoutSidebar" size={18} />
-          </button>
+          <Tooltip content="Expand navigation" shortcut="Ctrl/⌘+B" position="right" suppress={!glyphHints || Boolean(flyout)}>
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              onClick={() => isCompactViewport
+                ? setCompactPinned(!compactPinned)
+                : setCollapsed((c) => !c)}
+              aria-label={isCompactViewport
+                ? compactPinned ? 'Unpin sidebar' : 'Pin sidebar open'
+                : collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
+              aria-keyshortcuts="Control+B Meta+B"
+              aria-pressed={isCompactViewport ? compactPinned : undefined}
+              title={glyphHints ? undefined : isCompactViewport
+                ? compactPinned ? 'Unpin navigation' : 'Pin navigation open'
+                : 'Collapse navigation (Ctrl+B)'}
+            >
+              <Icon name="layoutSidebar" size={18} />
+            </button>
+          </Tooltip>
           <button
             type="button"
             className="sidebar-mobile-close"
@@ -957,84 +964,93 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   const inlineChildrenOpen = !collapsed && isExpanded && !flyoutOpen
 
                   if (!hasChildren) {
+                    const hint = section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label
                     return (
                       <div key={section.id} className="sidebar-item-wrap" data-tour={section.id === 'reading' ? 'nav-group-reading' : undefined}>
-                        <NavLink
-                          to={section.to ?? '/'}
-                          end={section.to === '/'}
-                          className={({ isActive }) => `sidebar-root-btn ${isActive ? 'is-active material-surface' : ''}`}
-                          data-tour={section.id === 'reading' ? 'nav-books' : section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
-                          data-material-surface="sidebarSelection"
-                          title={section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label}
-                          onClick={isMobileViewport && pathname === (section.to ?? '/') ? onClose : undefined}
-                        >
-                          <span className="sidebar-icon-box">
-                            <Icon name={section.icon} size={20} className="sidebar-icon" />
-                          </span>
-                          {!collapsed && <span className="sidebar-label">{section.label}</span>}
-                          {!collapsed && customization.favorites.includes(section.id) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
-                          {!collapsed && section.id === 'sources' && totalSources > 0 && (
-                            <span className="sidebar-badge">{totalSources}</span>
-                          )}
-                        </NavLink>
+                        <Tooltip content={hint} position="right" suppress={!glyphHints || Boolean(flyout)}>
+                          <NavLink
+                            to={section.to ?? '/'}
+                            end={section.to === '/'}
+                            className={`sidebar-root-btn${active ? ' is-active material-surface' : ''}`}
+                            data-tour={section.id === 'reading' ? 'nav-books' : section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
+                            data-material-surface="sidebarSelection"
+                            aria-label={section.label}
+                            title={glyphHints ? undefined : hint}
+                            onClick={isMobileViewport && pathname === (section.to ?? '/') ? onClose : undefined}
+                          >
+                            <span className="sidebar-icon-box">
+                              <Icon name={section.icon} size={20} className="sidebar-icon" />
+                            </span>
+                            {!collapsed && <span className="sidebar-label">{section.label}</span>}
+                            {!collapsed && customization.favorites.includes(section.id) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
+                            {!collapsed && section.id === 'sources' && totalSources > 0 && (
+                              <span className="sidebar-badge">{totalSources}</span>
+                            )}
+                          </NavLink>
+                        </Tooltip>
                       </div>
                     )
                   }
 
                   // If expanded and not collapsed, the parent button should not look selected when a child is active
                   const isHeaderActive = active && (!isExpanded || collapsed)
+                  const children = visibleChildren(section)
 
                   return (
                     <div key={section.id} className={`sidebar-section-wrap ${active ? 'is-active-parent' : ''}`}>
                       <div className="sidebar-group-header-row">
-                        <button
-                          type="button"
-                          className={`sidebar-root-btn ${isHeaderActive ? 'is-active material-surface' : ''}`}
-                          data-tour={section.id === 'live' ? 'nav-group-live' : section.id === 'movies-series' ? 'nav-group-films' : section.id === 'audio' ? 'nav-group-audio' : section.id === 'reading' ? 'nav-group-reading' : undefined}
-                          data-material-surface="sidebarSelection"
-                          onClick={(event) => {
-                            if (iconDock) {
-                              openFlyout(section, event.currentTarget)
-                            } else if (collapsed) {
-                              setExpandedSections((previous) => ({ ...previous, [section.id]: true }))
-                              setCollapsed(false)
-                            } else {
-                              toggleSection(section.id)
-                            }
-                          }}
-                          title={section.label}
-                          aria-expanded={flyoutOpen || inlineChildrenOpen}
-                          aria-controls={flyoutOpen ? `sidebar-flyout-${section.id}` : inlineChildrenOpen ? `sidebar-children-${section.id}` : undefined}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Escape' && flyout?.sectionId === section.id) {
-                              event.preventDefault()
-                              closeFlyout(true)
-                            }
-                          }}
-                        >
-                          <span className="sidebar-icon-box">
-                            <Icon name={section.icon} size={20} className="sidebar-icon" />
-                          </span>
-                          {!collapsed && <span className="sidebar-label">{section.label}</span>}
-                          {!collapsed && customization.favorites.includes(section.id) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
-                          {!collapsed && section.id === 'live' && isAnyRecording && (
-                            <span className="sidebar-badge is-rec" title="Recording active">
-                              <span className="sidebar-rec-dot" /> REC
+                        <Tooltip content={section.label} position="right" suppress={!glyphHints || Boolean(flyout)}>
+                          <button
+                            type="button"
+                            className={`sidebar-root-btn ${isHeaderActive ? 'is-active material-surface' : ''}`}
+                            data-tour={section.id === 'live' ? 'nav-group-live' : section.id === 'movies-series' ? 'nav-group-films' : section.id === 'audio' ? 'nav-group-audio' : section.id === 'reading' ? 'nav-group-reading' : undefined}
+                            data-material-surface="sidebarSelection"
+                            onClick={(event) => {
+                              if (iconDock) {
+                                openFlyout(section, event.currentTarget)
+                              } else if (collapsed) {
+                                setExpandedSections((previous) => ({ ...previous, [section.id]: true }))
+                                setCollapsed(false)
+                              } else {
+                                toggleSection(section.id)
+                              }
+                            }}
+                            aria-label={section.label}
+                            title={glyphHints ? undefined : section.label}
+                            disabled={children.length === 0}
+                            aria-expanded={children.length > 0 && (flyoutOpen || inlineChildrenOpen)}
+                            aria-controls={children.length === 0 ? undefined : flyoutOpen ? `sidebar-flyout-${section.id}` : inlineChildrenOpen ? `sidebar-children-${section.id}` : undefined}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Escape' && flyout?.sectionId === section.id) {
+                                event.preventDefault()
+                                closeFlyout(true)
+                              }
+                            }}
+                          >
+                            <span className="sidebar-icon-box">
+                              <Icon name={section.icon} size={20} className="sidebar-icon" />
                             </span>
-                          )}
-                          {!collapsed && (
-                            <Icon
-                              name="chevronRight"
-                              size={14}
-                              className={`sidebar-chevron ${isExpanded ? 'is-open' : ''}`}
-                            />
-                          )}
-                        </button>
+                            {!collapsed && <span className="sidebar-label">{section.label}</span>}
+                            {!collapsed && customization.favorites.includes(section.id) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
+                            {!collapsed && section.id === 'live' && isAnyRecording && (
+                              <span className="sidebar-badge is-rec" title="Recording active">
+                                <span className="sidebar-rec-dot" /> REC
+                              </span>
+                            )}
+                            {!collapsed && (
+                              <Icon
+                                name="chevronRight"
+                                size={14}
+                                className={`sidebar-chevron ${isExpanded ? 'is-open' : ''}`}
+                              />
+                            )}
+                          </button>
+                        </Tooltip>
                       </div>
 
-                      {inlineChildrenOpen && visibleChildren(section).length > 0 && (
+                      {inlineChildrenOpen && children.length > 0 && (
                         <div id={`sidebar-children-${section.id}`} className={`sidebar-children-list ${section.id === 'discover' ? 'sidebar-nav-explore' : ''}`}>
-                          {visibleChildren(section).map((child) => {
+                          {children.map((child) => {
                             const childActive = isLeafActive(child)
                             const favorite = customization.favorites.includes(childId(section, child))
                             return (
@@ -1069,25 +1085,30 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         <div className="sidebar-bottom">
           <div className="sidebar-section-divider sidebar-bottom-divider" aria-hidden="true" />
           <div className="sidebar-settings-card">
-            <NavLink
-              to="/settings"
-              className={`sidebar-root-btn settings-root-btn ${isSettingsActive ? 'is-active' : ''}`}
-              data-tour="nav-settings"
-              title="Settings"
-              onClick={isMobileViewport && pathname === '/settings' ? onClose : undefined}
-            >
-              <span className="sidebar-icon-box">
-                <Icon name="settings" size={20} className="sidebar-icon" />
-              </span>
-              {!collapsed && <span className="sidebar-label">Settings</span>}
-            </NavLink>
+            <Tooltip content="Settings" position="right" suppress={!glyphHints || Boolean(flyout)}>
+              <NavLink
+                to="/settings"
+                className={`sidebar-root-btn settings-root-btn ${isSettingsActive ? 'is-active' : ''}`}
+                data-tour="nav-settings"
+                aria-label="Settings"
+                title={glyphHints ? undefined : 'Settings'}
+                onClick={isMobileViewport && pathname === '/settings' ? onClose : undefined}
+              >
+                <span className="sidebar-icon-box">
+                  <Icon name="settings" size={20} className="sidebar-icon" />
+                </span>
+                {!collapsed && <span className="sidebar-label">Settings</span>}
+              </NavLink>
+            </Tooltip>
           </div>
         </div>
       </aside>
 
       {iconDock && flyout && (() => {
         const section = navGroups.flatMap((group) => group.sections).find((item) => item.id === flyout.sectionId)
-        if (!section?.children?.length) return null
+        if (!section) return null
+        const children = visibleChildren(section)
+        if (children.length === 0) return null
         return createPortal(
           <nav
             ref={flyoutRef}
@@ -1117,9 +1138,9 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
             }}
           >
             <div className="sidebar-flyout-title">{section.label}</div>
-            {section.children.map((child) => (
+            {children.map((child) => (
               <Link
-                key={child.to + child.label}
+                key={childId(section, child)}
                 to={child.to}
                 className={`sidebar-flyout-link${isLeafActive(child) ? ' is-active' : ''}`}
                 aria-current={isLeafActive(child) ? 'page' : undefined}
@@ -1127,6 +1148,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               >
                 <Icon name={child.icon} size={17} className="sidebar-child-icon" />
                 <span className="sidebar-child-label">{child.label}</span>
+                {customization.favorites.includes(childId(section, child)) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
                 {child.to === '/recordings' && isAnyRecording && (
                   <span className="sidebar-rec-dot" title="Active recording" />
                 )}
