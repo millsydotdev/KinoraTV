@@ -9,7 +9,6 @@ import { normalizeProgressPercent } from '../../components/design-system/Feedbac
 import { evaluateServerCompatibility, useClientSync } from '../../lib/clientSync'
 import { useAllFeatureFlags, type FlagCategory } from '../../lib/featureFlags'
 import {
-  APP_ENV,
   APP_VERSION,
   checkForUpdates,
   formatChannelName,
@@ -233,21 +232,21 @@ function BuildRow() {
   if (state === 'loading') return <Row title={appDisplayName}><span className="muted">Reading build details…</span></Row>
   if ('error' in state) return <Row title={appDisplayName} hint={state.error}><span className="pending-tag">Unavailable</span></Row>
   if (!state.info) {
-    const channelName = formatChannelName(getVersionChannel(APP_VERSION, 'preview'))
+    const releaseMaturity = formatChannelName(getVersionChannel(APP_VERSION, 'preview'))
     return (
-      <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Channel: ${channelName}.`}>
+      <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Release maturity: ${releaseMaturity}. App updates are unavailable in a browser preview.`}>
         <span className="muted tnum">v{APP_VERSION} ({envLabel} Preview)</span>
       </Row>
     )
   }
   const { name, version, profile, os, arch, tauriVersion, commitHash, dataDir } = state.info
   const effectiveName = name || appDisplayName
-  const channelName = formatChannelName(getVersionChannel(version, profile))
+  const releaseMaturity = formatChannelName(getVersionChannel(version, profile))
   const devBuildNotice = profile === 'debug' ? ' [Source / Development Build]' : ''
   const commitText = commitHash ? ` Commit: ${commitHash.slice(0, 7)}.` : ''
   return (
     <>
-      <Row title={effectiveName} hint={`Native shell: Tauri ${tauriVersion} on ${os} (${arch}). Channel: ${channelName}.${commitText} Environment: ${APP_ENV}.`}>
+      <Row title={effectiveName} hint={`Native shell: Tauri ${tauriVersion} on ${os} (${arch}). Release maturity: ${releaseMaturity}.${commitText} Build mode: ${envLabel}.`}>
         <span className="muted tnum">v{version} ({profile}) [{envLabel}]{devBuildNotice}</span>
       </Row>
       {dataDir && (
