@@ -23,6 +23,7 @@ export function ViewingHabitsTab() {
     const channelMap = new Map(store.channels.map((c) => [c.id, c]))
     const xtMovieMap = new Map((store.xtreamCatalogue?.movies ?? []).map((m) => [`xt:${m.sourceId}:${m.id}`, m]))
     const xtSeriesMap = new Map((store.xtreamCatalogue?.series ?? []).map((s) => [`xt:${s.sourceId}:${s.id}`, s]))
+    const enabledXtreamIds = new Set(store.xtreamSources.filter((source) => source.enabled !== false).map((source) => source.id))
     const localMovieMap = new Map((localMedia.catalogue?.movies ?? []).map((m) => [m.id, m]))
     const localSeriesMap = new Map((localMedia.catalogue?.series ?? []).map((s) => [s.id, s]))
     const localEpMap = new Map<string, { title: string; seriesTitle: string }>()
@@ -51,6 +52,22 @@ export function ViewingHabitsTab() {
       if (ref.startsWith('series:xt:')) {
         const s = xtSeriesMap.get(ref.slice('series:'.length))
         if (s) return { title: s.name, genres: ['Series'], format: 'Series' }
+      }
+      if (ref.startsWith('episode:xt:')) {
+        // The same bare episode ID can legitimately belong to more than one source.
+        // Use only the existing visible series catalogue and exact, already cached episode.
+        const stored = /^episode:xt:([^:/]+):([^/]+)\/([^/]+)$/.exec(ref)
+        const sourceId = stored?.[1]
+        const seriesId = stored?.[2]
+        const episodeId = stored?.[3]
+        if (sourceId && seriesId && episodeId && enabledXtreamIds.has(sourceId)) {
+          const show = xtSeriesMap.get('xt:' + sourceId + ':' + seriesId)
+          const episode = show ? store.findXtreamEpisode(sourceId, seriesId, episodeId) : undefined
+          if (show && episode?.title.trim()) {
+            return { title: show.name + ': ' + episode.title, genres: ['Series'], format: 'Series' }
+          }
+        }
+        return undefined
       }
       if (ref.startsWith('movie:stalker:')) {
         const vod = findStalkerVodItem(ref.slice('movie:stalker:'.length))
@@ -86,7 +103,7 @@ export function ViewingHabitsTab() {
       }
       return undefined
     }
-  }, [store.channels, store.xtreamCatalogue, localMedia.catalogue])
+  }, [store.channels, store.xtreamCatalogue, store.xtreamSources, store.findXtreamEpisode, localMedia.catalogue])
 
   const report = useMemo(
     () => calculateViewingAnalytics(store.library, Math.max(now, Date.now()), resolver),
