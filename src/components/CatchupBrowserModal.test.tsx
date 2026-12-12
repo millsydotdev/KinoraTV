@@ -53,6 +53,7 @@ describe('CatchupBrowserModal UI Component', () => {
   const mockStore = {
     channels: [testChannel],
     schedule: (_c: Channel, _day: number) => [getTestProgramme()],
+    guideWindowReadiness: () => 'ready',
   } as unknown as Parameters<typeof StoreContext.Provider>[0]['value']
 
   it('renders catch-up browser with day tabs and broadcasts', () => {
@@ -208,13 +209,13 @@ describe('CatchupBrowserModal UI Component', () => {
     act(() => root.unmount())
   })
 
-  it('provides an exact retry for failed listings instead of claiming an empty day', () => {
+  it('provides an exact retry for failed listings instead of claiming an empty day', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
     const requestGuideDay = vi.fn()
     const store = {
-      ...mockStore, schedule: () => [], guideDayFailed: () => true, requestGuideDay,
+      ...mockStore, schedule: () => [], guideWindowReadiness: () => 'failed', requestGuideDay, requestGuideWindow: requestGuideDay,
     } as unknown as Parameters<typeof StoreContext.Provider>[0]['value']
 
     act(() => root.render(
@@ -228,9 +229,39 @@ describe('CatchupBrowserModal UI Component', () => {
     expect(host.querySelector('[role="status"]')?.textContent).toContain('Guide data could not be loaded')
     const retry = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Retry guide')
     expect(retry).toBeDefined()
-    act(() => retry?.click())
+    await act(async () => { retry?.click() })
     expect(requestGuideDay).toHaveBeenLastCalledWith(expect.any(Number), [testChannel.id], true)
     expect(document.activeElement?.getAttribute('aria-selected')).toBe('true')
+    act(() => root.unmount())
+  })
+
+  it('waits for the exact visible channel alias and keeps profile-hidden replay unavailable', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const requestGuideDay = vi.fn()
+    const hiddenChannel = { ...testChannel, id: 'hidden-channel', name: 'Hidden Archive' }
+    const store = {
+      ...mockStore,
+      channels: [{ ...testChannel, memberIds: ['alias-a','alias-b'] }, hiddenChannel],
+      userPreferences: { preferences: { hiddenItems: ['channel:hidden-channel'] } },
+      guideDayLoaded: () => true,
+      guideWindowReadiness: () => 'loading',
+      schedule: () => [],
+      requestGuideDay,
+    } as unknown as Parameters<typeof StoreContext.Provider>[0]['value']
+
+    act(() => root.render(
+      <MemoryRouter>
+        <StoreContext.Provider value={store}>
+          <CatchupBrowserModal open onClose={() => undefined} />
+        </StoreContext.Provider>
+      </MemoryRouter>,
+    ))
+    expect(host.textContent).toContain('Checking replay listings')
+    expect(host.textContent).not.toContain('No broadcasts to replay')
+    expect(host.textContent).not.toContain('Hidden Archive')
+    expect(requestGuideDay).toHaveBeenCalledWith(expect.any(Number), ['alias-a','alias-b'])
     act(() => root.unmount())
   })
 

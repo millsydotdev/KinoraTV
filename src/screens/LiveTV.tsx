@@ -2163,6 +2163,10 @@ export function LiveTV() {
                   const cleanName = c.cleanName || cleanChannelTitle(c.name)
                   const badges = c.badges ?? parseChannelMetadata(c.name).badges
                   const failure = store.getStreamFailure(c.id)
+                  const listingReadiness = programmes.length === 0 && c.sourceId !== null
+                    ? store.guideWindowReadiness(dayStart, c)
+                    : null
+                  const guideMatch = listingReadiness ? store.guideMatch(c) : undefined
                   return (
                     <div key={c.id} id={`guide-row-${c.id}`} className={`guide-row${isTuned ? ' is-tuned' : ''}${playbackLabel ? ` is-${playbackLabel.toLowerCase()}` : ''}`} role="row" aria-rowindex={(isVirtualised ? startRowIdx : 0) + idx + 2}>
                       <div
@@ -2250,16 +2254,16 @@ export function LiveTV() {
                             />
                             <span className="guide-noinfo faint">
                               <span>{c.sourceId === null ? 'No guide information' : noListingsText(
-                                store.guideMatch(c),
-                                !store.guideDayLoaded(dayStart) && store.guideMatch(c)?.state === 'matched',
-                                store.guideDayFailed(dayStart, c),
+                                listingReadiness === 'unavailable' && guideMatch?.state === 'matched' ? undefined : guideMatch,
+                                listingReadiness === 'loading',
+                                listingReadiness === 'failed',
                               )}</span>
-                              {c.sourceId !== null && store.guideDayFailed(dayStart, c) && (
+                              {listingReadiness === 'failed' && (
                                 <button type="button" className="text-link guide-match-btn" onClick={() => store.requestGuideDay(dayStart, c.memberIds ?? [c.id], true)} aria-label={`Retry guide for ${c.name}`}>
                                   Retry
                                 </button>
                               )}
-                              {c.sourceId !== null && store.guides.some((g) => g.summary) && ['unmatched', 'no-id', 'match-lost'].includes(store.guideMatch(c)?.state ?? '') && (
+                              {c.sourceId !== null && store.guides.some((g) => g.summary) && listingReadiness !== 'loading' && listingReadiness !== 'failed' && ['unmatched', 'no-id', 'match-lost'].includes(guideMatch?.state ?? '') && (
                                 <button type="button" className="text-link guide-match-btn" onClick={() => setMatchingChannel(c)} aria-label={`Match ${c.name} to an XMLTV guide`}>
                                   Match guide
                                 </button>

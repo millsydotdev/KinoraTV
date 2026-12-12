@@ -4,6 +4,8 @@ import { Icon } from './Icon'
 import { StoreContext } from '../state/store'
 import { startOfDay } from '../data/channels'
 import type { Channel, Programme } from '../data/types'
+import { channelRef } from '../data/refs'
+import type { GuideWindowReadiness } from '../state/guideScope'
 import {
   collectCatchupProgrammes,
   getCatchupDayBuckets,
@@ -15,6 +17,8 @@ import { getTopOverlay } from '../lib/overlayFocus'
 import { focusAndReveal } from '../lib/remoteNav'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import './CatchupBrowserModal.css'
+
+const CHANNELS_PER_PAGE = 36
 
 export interface CatchupBrowserModalProps {
   open: boolean
@@ -47,6 +51,8 @@ export function CatchupBrowserModal({
   const [selectedDayOffset, setSelectedDayOffset] = useState<number>(0)
   const [selectedChannelId, setSelectedChannelId] = useState<string>(initialChannelId || 'all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [channelPage, setChannelPage] = useState(0)
+  const [retry, setRetry] = useState<symbol | null>(null)
 
   useEffect(() => {
     if (initialChannelId) {
@@ -62,6 +68,10 @@ export function CatchupBrowserModal({
       if (event.defaultPrevented || getTopOverlay() !== dialogRef.current) return
       const detail = (event as CustomEvent<{ action?: string; source?: InputSourceKind }>).detail
       const action = detail?.action
+      if (action === 'channelUp' || action === 'channelDown' || action === 'recall') {
+        event.preventDefault()
+        return
+      }
       if (action !== 'left' && action !== 'right') return
       const index = dateRefs.current.findIndex((button) => button === document.activeElement)
       if (index < 0) return
@@ -90,24 +100,36 @@ export function CatchupBrowserModal({
   )
 
   const allChannels: Channel[] = useMemo(() => store?.channels || [], [store?.channels])
-  const catchupChannels = useMemo(
-    () => allChannels.filter(isCatchupSupportedChannel),
-    [allChannels],
-  )
+  const hiddenItems = store?.userPreferences?.preferences.hiddenItems
+  const orderGuideChannelsBySource = store?.orderGuideChannelsBySource
+  const catchupChannels = useMemo(() => {
+    const hidden = new Set(hiddenItems ?? [])
+    const eligible = allChannels.filter(channel => !hidden.has(channelRef(channel.id)) && isCatchupSupportedChannel(channel))
+    // An incomplete guide reply must not move its own channel off this page.
+    return orderGuideChannelsBySource?.(eligible) ?? eligible
+  }, [allChannels, hiddenItems, orderGuideChannelsBySource])
 
   const activeChannelId = catchupChannels.some((channel) => channel.id === selectedChannelId)
     ? selectedChannelId
     : 'all'
-  const targetChannels = useMemo(() => catchupChannels.filter(
-    (channel) => activeChannelId === 'all' || channel.id === activeChannelId,
-  ), [catchupChannels, activeChannelId])
-  const targetIds = useMemo(() => targetChannels.map((channel) => channel.id), [targetChannels])
+  const pageCount = Math.max(1, Math.ceil(catchupChannels.length / CHANNELS_PER_PAGE))
+  const pageIndex = Math.min(channelPage, pageCount - 1)
+  const pageStart = pageIndex * CHANNELS_PER_PAGE
+  const targetChannels = useMemo(() => activeChannelId === 'all'
+    ? catchupChannels.slice(pageStart, pageStart + CHANNELS_PER_PAGE)
+    : catchupChannels.filter(channel => channel.id === activeChannelId),
+  [activeChannelId, catchupChannels, pageStart])
+  const targetScope = JSON.stringify([...new Set(targetChannels.flatMap(channel => channel.memberIds ?? [channel.id]))])
+  const targetIds = useMemo(() => JSON.parse(targetScope) as string[], [targetScope])
   const dayStart = startOfDay(selectedBucket.startOfDay)
   const requestGuideDay = store?.requestGuideDay
+  const requestGuideWindow = store?.requestGuideWindow
 
   useEffect(() => {
-    if (open && targetIds.length) requestGuideDay?.(dayStart, targetIds)
+    if (!open) return
+    for (let i = 0; i < targetIds.length; i += 100) requestGuideDay?.(dayStart, targetIds.slice(i, i + 100))
   }, [open, dayStart, targetIds, requestGuideDay])
+  useEffect(() => { setRetry(null) }, [open, dayStart, activeChannelId, pageIndex])
 
   // Fetch schedules for eligible channels for the selected bucket day
   const schedulesByChannel = useMemo(() => {
@@ -133,23 +155,46 @@ export function CatchupBrowserModal({
     })
   }, [catchupChannels, schedulesByChannel, selectedDayOffset, activeChannelId, searchQuery, now])
 
-  const failedChannels = targetChannels.filter((channel) => store?.guideDayFailed?.(dayStart, channel))
-  const hasScopedGuide = targetChannels.some((channel) => {
-    const match = store?.guideMatch?.(channel)
-    return match?.state === 'matched' || match?.state === 'no-data'
-  })
-  const waiting = hasScopedGuide && store?.guideDayLoaded?.(dayStart) === false && failedChannels.length === 0
+  const readiness = new Map(targetChannels.map(channel => [
+    channel.id, store?.guideWindowReadiness(dayStart, channel) ?? 'unavailable',
+  ] as const))
+  const failedChannels = targetChannels.filter(channel => readiness.get(channel.id) === 'failed')
+  const waiting = targetChannels.some(channel => readiness.get(channel.id) === 'loading')
+  const unavailable = targetChannels.some(channel => readiness.get(channel.id) === 'unavailable')
   const hasSearch = Boolean(searchQuery.trim())
+  const outcome = waiting || failedChannels.length > 0 || unavailable
   const emptyHeading = !catchupChannels.length
     ? 'No connected channels offer catch-up'
-    : failedChannels.length ? 'Guide data could not be loaded'
-      : waiting ? 'Checking replay listings' : hasSearch ? 'No matches' : 'No broadcasts to replay'
+    : retry !== null ? 'Checking failed listings again…'
+      : failedChannels.length ? 'Guide data could not be loaded'
+        : waiting ? 'Checking replay listings'
+          : unavailable ? 'Replay listings unavailable'
+            : hasSearch ? 'No matches' : 'No broadcasts to replay'
   const emptyText = !catchupChannels.length
     ? 'Replay listings appear here when a connected source advertises a catch-up channel.'
     : failedChannels.length ? 'Some listings for this date are unavailable. Try loading them again.'
       : waiting ? 'Loading programmes for this date.'
-        : hasSearch ? 'Try a different search or clear the current search.'
-          : 'This selection has no past programmes eligible for replay. Choose another date or channel.'
+        : unavailable ? 'A connected guide has not supplied verified listings for one or more selected channels.'
+          : hasSearch ? 'Try a different search, another channel page or an individual channel.'
+            : 'The checked listings on this channel page have no eligible past programmes.'
+  const retryFailed = async () => {
+    const ids = [...new Set(failedChannels.flatMap(channel => channel.memberIds ?? [channel.id]))]
+    const ticket = Symbol('catch-up-retry')
+    setRetry(ticket)
+    dateRefs.current.find(button => button?.tabIndex === 0)?.focus({ preventScroll: true })
+    try {
+      const requests: (Promise<void> | undefined)[] = []
+      for (let i = 0; i < ids.length; i += 100) requests.push(requestGuideWindow?.(dayStart, ids.slice(i, i + 100), true))
+      await Promise.allSettled(requests)
+    } finally {
+      setRetry(current => current === ticket ? null : current)
+    }
+  }
+  const retryControl = failedChannels.length > 0 && (
+    <button type="button" className="btn btn-secondary" disabled={retry !== null} onClick={() => { void retryFailed() }}>
+      Retry guide
+    </button>
+  )
 
   if (!open) return null
 
@@ -238,10 +283,10 @@ export function CatchupBrowserModal({
             {!!catchupChannels.length && (
               <div className="catchup-modal-filters">
                 <input ref={searchRef} type="search" className="catchup-search-input"
-                  placeholder="Find a programme or channel" value={searchQuery}
+                  placeholder={activeChannelId === 'all' ? 'Search this channel page' : 'Search this channel'} value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)} aria-label="Search catch-up programmes" />
                 <select className="catchup-select-filter" value={activeChannelId}
-                  onChange={(e) => setSelectedChannelId(e.target.value)} aria-label="Filter catch-up by channel">
+                  onChange={(e) => { setSelectedChannelId(e.target.value); setChannelPage(0) }} aria-label="Filter catch-up by channel">
                   <option value="all">All catch-up channels ({catchupChannels.length})</option>
                   {catchupChannels.map((c) => (
                     <option key={c.id} value={c.id}>{c.number ? `${c.number}. ` : ''}{c.name}</option>
@@ -252,15 +297,8 @@ export function CatchupBrowserModal({
             {programmes.length === 0 ? (
               <div className="catchup-empty-state">
                 <div role="status"><h3>{emptyHeading}</h3><p>{emptyText}</p></div>
-                {failedChannels.length > 0 ? (
-                  <button type="button" className="btn btn-secondary"
-                    onClick={() => {
-                      requestGuideDay?.(dayStart, failedChannels.map((channel) => channel.id), true)
-                      dateRefs.current.find((button) => button?.tabIndex === 0)?.focus()
-                    }}>
-                    Retry guide
-                  </button>
-                ) : hasSearch && !waiting && catchupChannels.length > 0 && (
+                {retryControl}
+                {hasSearch && !outcome && catchupChannels.length > 0 && (
                   <button type="button" className="btn btn-secondary" onClick={() => {
                     setSearchQuery('')
                     searchRef.current?.focus()
@@ -269,7 +307,14 @@ export function CatchupBrowserModal({
               </div>
             ) : (
               <div className="catchup-programme-list">
+                {outcome && (
+                  <div className="catchup-scope-status">
+                    <div role="status">{emptyHeading}. {emptyText}</div>
+                    {retryControl}
+                  </div>
+                )}
                 {programmes.map((item) => {
+                  const rowReadiness: GuideWindowReadiness = readiness.get(item.channelId) ?? 'unavailable'
                   const tf = store?.prefs?.timeFormat ?? '24h'
                   const timeRange = `${formatClock(item.start, tf)} to ${formatClock(item.stop, tf)}`
                   return (
@@ -290,19 +335,30 @@ export function CatchupBrowserModal({
                       </div>
 
                       <div className="catchup-card-right">
-                        <button
-                          type="button"
-                          className={`btn ${item.availability === 'unknown' ? 'btn-secondary' : 'btn-primary'} catchup-replay-button`}
-                          onClick={() => handlePlay(item.ref)}
-                        >
-                          <Icon name="play" size={14} />
-                          {item.availability === 'unknown' ? 'Try Replay' : 'Watch Replay'}
-                        </button>
+                        {rowReadiness === 'ready' ? (
+                          <button
+                            type="button"
+                            className={`btn ${item.availability === 'unknown' ? 'btn-secondary' : 'btn-primary'} catchup-replay-button`}
+                            onClick={() => handlePlay(item.ref)}
+                          >
+                            <Icon name="play" size={14} />
+                            {item.availability === 'unknown' ? 'Try Replay' : 'Watch Replay'}
+                          </button>
+                        ) : <span className="catchup-card-unconfirmed">Last known listing · Replay unchecked</span>}
                       </div>
                     </div>
                   )
                 })}
               </div>
+            )}
+            {pageCount > 1 && activeChannelId === 'all' && (
+              <nav className="catchup-channel-pages" aria-label="Catch-up channel pages">
+                <button type="button" className="btn btn-secondary" disabled={pageIndex === 0}
+                  onClick={() => { dateRefs.current.find(button => button?.tabIndex === 0)?.focus(); setChannelPage(pageIndex - 1) }}>Previous channels</button>
+                <span aria-live="polite">Channels {pageStart + 1}–{pageStart + targetChannels.length} of {catchupChannels.length}</span>
+                <button type="button" className="btn btn-secondary" disabled={pageIndex + 1 >= pageCount}
+                  onClick={() => { dateRefs.current.find(button => button?.tabIndex === 0)?.focus(); setChannelPage(pageIndex + 1) }}>Next channels</button>
+              </nav>
             )}
           </section>
         </div>
