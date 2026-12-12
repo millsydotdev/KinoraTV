@@ -1949,6 +1949,42 @@
   }
 }
 
+
+/* A medium-width landscape Guide gives its clock scale its own line. Keep the
+   chosen date and the range being viewed together, without stacking labels over
+   the rail or requiring smaller touch targets. The Guide rows still scroll. */
+@media (orientation: landscape) and (min-width: 641px) and (max-width: 820px) and (max-height: 500px) {
+  .is-timetable .guide-overview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'date range' 'clock clock';
+    gap: 4px 12px;
+    padding-block-end: 18px;
+  }
+  .is-timetable .guide-overview .guide-overview-date {
+    grid-area: date;
+    flex-wrap: wrap;
+  }
+  .is-timetable .guide-overview .guide-overview-readout {
+    grid-area: range;
+    flex-wrap: wrap;
+    row-gap: 2px;
+    text-align: end;
+  }
+  .is-timetable .guide-overview .guide-overview-navigator {
+    grid-area: clock;
+  }
+  .is-timetable .guide-overview :is(.guide-overview-step, .date-select-dropdown .ds-dropdown-trigger) {
+    min-height: 44px;
+  }
+  .is-timetable .guide-overview .guide-overview-step {
+    flex: 0 0 44px;
+    width: 44px;
+  }
+  .is-timetable .guide-overview .guide-overview-scale {
+    min-height: max(16px, 1.2em);
+  }
+}
+
 /* At usable landscape widths keep the regular Guide controls on one line.
    Handoff links keep the existing wrap instead of squeezing other controls. */
 @media (orientation: landscape) and (min-width: 641px) and (max-width: 960px) and (max-height: 500px) {
