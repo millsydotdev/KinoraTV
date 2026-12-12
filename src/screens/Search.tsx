@@ -38,6 +38,7 @@ import { useMediaServers } from '../state/mediaServers'
 import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { useToast } from '../components/Toast'
 import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { loadFeedAudiobooks, type FeedAudiobook } from '../lib/audiobookFeed'
 import { loadBookshelf } from '../state/bookshelf'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
@@ -337,7 +338,21 @@ export function Search() {
         }
       })
     groups.audio = findAudio('music')
-    groups.audiobooks = findAudio('audiobook')
+    let feedBooks: FeedAudiobook[] = []
+    if (!store.isKidsMode) {
+      try { feedBooks = loadFeedAudiobooks(localStorage, profileId) } catch { /* Unreadable shelf is not indexed. */ }
+    }
+    groups.audiobooks = [
+      ...feedBooks.filter((book) => has(book.title, book.author, book.narrator)).map((book) => ({
+        key: `audiobook-feed:${book.id}`,
+        to: `/audiobooks?${new URLSearchParams({ book: book.id })}`,
+        thumb: <Art src="" alt={book.title} contentId={`audiobook-feed:${book.id}`} fitMode="cover" fallbackIcon="book" />,
+        title: book.title,
+        sub: [book.author && `Credited: ${book.author}`, book.narrator && `Narrated by ${book.narrator}`].filter(Boolean).join(' · ') || 'Saved audiobook feed',
+        badge: <span className="res-provenance-pill">Audiobook shelf</span>,
+      })),
+      ...findAudio('audiobook'),
+    ]
 
     const savedBooks = loadBookshelf(profileId).filter((book) =>
       has(book.title, book.author, book.fileName) &&

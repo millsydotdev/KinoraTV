@@ -12,20 +12,20 @@ import { useAudiobookOfflineDownloads } from './useAudiobookOfflineDownloads'
 import { useStore } from '../state/store'
 import './AudiobookFeedShelf.css'
 
-export function AudiobookFeedShelf() {
+export function AudiobookFeedShelf({ requestedBookId }: { requestedBookId: string | null }) {
   const { activeProfile, isKidsMode } = useStore()
   if (isKidsMode) return null
-  return <ProfileAudiobookShelf key={activeProfile.id} profileId={activeProfile.id} />
+  return <ProfileAudiobookShelf key={activeProfile.id} profileId={activeProfile.id} requestedBookId={requestedBookId} />
 }
 
-function ProfileAudiobookShelf({ profileId }: { profileId: string }) {
+function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: string; requestedBookId: string | null }) {
   const { mediaLibrary } = useStore()
   const id = useId()
   const [books, setBooks] = useState<FeedAudiobook[] | null>(() => {
     try { return loadFeedAudiobooks(localStorage, profileId) } catch { return null }
   })
   const [address, setAddress] = useState('')
-  const [active, setActive] = useState<string | null>(null)
+  const [active, setActive] = useState<string | null>(() => books?.some((book) => book.id === requestedBookId) ? requestedBookId : null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [announcement, setAnnouncement] = useState('')
@@ -38,6 +38,15 @@ function ProfileAudiobookShelf({ profileId }: { profileId: string }) {
   const offline = useAudiobookOfflineDownloads(profileId, book?.id ?? null)
   const openDownloads = () => window.dispatchEvent(new CustomEvent('kinora:open-downloads'))
   useEffect(() => () => { generation.current++ }, [])
+  const previousRequestedBookId = useRef(requestedBookId)
+  useEffect(() => {
+    if (previousRequestedBookId.current === requestedBookId) return
+    previousRequestedBookId.current = requestedBookId
+    if (!requestedBookId) return
+    setActive(books?.some((book) => book.id === requestedBookId) ? requestedBookId : null)
+    setConfirmRemove(false)
+    setLimit(20)
+  }, [books, requestedBookId])
   useEffect(() => { if (active) chapterHeading.current?.focus() }, [active])
 
   function commit(items: FeedAudiobook[]) {
@@ -100,6 +109,8 @@ function ProfileAudiobookShelf({ profileId }: { profileId: string }) {
       </form>
       {books.length >= MAX_FEED_BOOKS && <p>Your shelf is full. Remove a book before adding another.</p>}
       {error && <p role="alert">{error}</p>}
+      {requestedBookId && !books.some((entry) => entry.id === requestedBookId) &&
+        <p role="status">This audiobook is not on this profile’s shelf.</p>}
       {announcement && <p role="status">{announcement}</p>}
       {books.length === 0 ? <p>No audiobook feeds added to this profile.</p> : <>
         <label htmlFor={`${id}-books`}>Your audiobooks</label>

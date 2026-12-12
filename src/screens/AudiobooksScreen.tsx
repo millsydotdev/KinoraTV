@@ -38,5 +38,5 @@ export function AudiobooksScreen() {
     </div>
   )
 
-  return <MediaCategoryPage categoryId="audiobooks" customBannerHero={<>{customHero}<AudiobookFeedShelf /></>} cardVariant="compact" />
+  return <MediaCategoryPage categoryId="audiobooks" customBannerHero={<>{customHero}<AudiobookFeedShelf requestedBookId={searchParams.get('book')} /></>} cardVariant="compact" />
 }
