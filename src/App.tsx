@@ -53,7 +53,7 @@ import { AudioPlayerBar } from './components/AudioPlayerBar'
 import { OfflineBanner } from './components/OfflineBanner'
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
 import { GuidedTourHost } from './components/GuidedTourHost'
-import { WhatsNewModal, hasSeenWhatsNew, prepareWhatsNewForStartup } from './components/WhatsNewModal'
+import { WhatsNewModal, isWhatsNewAnnouncementResolved, prepareWhatsNewForStartup } from './components/WhatsNewModal'
 import { AmbientScreensaver } from './components/AmbientScreensaver'
 import { RemoteHintBar } from './components/RemoteHintBar'
 import { channelRef, downloadRef } from './data/refs'
@@ -240,7 +240,11 @@ function Shell() {
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null)
-  const [whatsNewOpen, setWhatsNewOpen] = useState(false)
+  const [whatsNewRequest, setWhatsNewRequest] = useState<{ profileId: string; mode: 'automatic' | 'quiet' | 'explicit' } | null>(null)
+  const whatsNewProfile = store.activeProfile.id
+  const profileWhatsNewRequest = whatsNewRequest?.profileId === whatsNewProfile ? whatsNewRequest : null
+  const openWhatsNew = useCallback(() => setWhatsNewRequest({ profileId: whatsNewProfile, mode: 'explicit' }), [whatsNewProfile])
+  const closeWhatsNew = useCallback(() => setWhatsNewRequest(null), [])
   const [remoteModalOpen, setRemoteModalOpen] = useState(false)
   const remoteReturnFocusRef = useRef<HTMLElement | null>(null)
   const [traktModalOpen, setTraktModalOpen] = useState(false)
@@ -267,6 +271,41 @@ function Shell() {
     }
     return false
   }, [])
+
+  const [releaseNoticeDomPlaying, setReleaseNoticeDomPlaying] = useState(false)
+  useEffect(() => {
+    let disposed = false
+    const recalculate = () => {
+      queueMicrotask(() => {
+        if (!disposed) setReleaseNoticeDomPlaying(hasLiveDomMediaPlaying())
+      })
+    }
+    const events = ['playing', 'pause', 'ended', 'emptied'] as const
+    for (const event of events) document.addEventListener(event, recalculate, true)
+    recalculate()
+    return () => {
+      disposed = true
+      for (const event of events) document.removeEventListener(event, recalculate, true)
+    }
+  }, [pathname, hasLiveDomMediaPlaying])
+
+  const releaseNoticeSafe = !mediaActivelyPlaying && !releaseNoticeDomPlaying && !paletteOpen && !shortcutsOpen && !remoteModalOpen &&
+    !traktModalOpen && !downloadsModalOpen && !screensaverActive
+  const whatsNewOpen = !isSetupRoute && (profileWhatsNewRequest?.mode === 'explicit' ||
+    (profileWhatsNewRequest?.mode === 'automatic' && releaseNoticeSafe))
+  const offerReleaseNotes = profileWhatsNewRequest?.mode === 'quiet' && releaseNoticeSafe
+  const releaseNoticeSafety = useRef(releaseNoticeSafe)
+  releaseNoticeSafety.current = releaseNoticeSafe && (pathname === '/' || pathname === '/help')
+
+  useEffect(() => {
+    const protectPlayback = () => {
+      setWhatsNewRequest((request) => request?.mode === 'automatic' ? { ...request, mode: 'quiet' } : request)
+    }
+    if (!releaseNoticeSafe || hasLiveDomMediaPlaying()) protectPlayback()
+    // Native DOM media can start independently of the React transport state.
+    document.addEventListener('playing', protectPlayback, true)
+    return () => document.removeEventListener('playing', protectPlayback, true)
+  }, [releaseNoticeSafe, hasLiveDomMediaPlaying])
 
   const resetScreensaverTimer = useCallback(() => {
     if (screensaverTimerRef.current !== null) {
@@ -318,12 +357,17 @@ function Shell() {
       const lastVersion = localStorage.getItem('kinora.version.v1')
       const profileId = store.activeProfile.id
       const announcement = prepareWhatsNewForStartup(lastVersion, APP_VERSION, profileId)
-      if (announcement.open) setWhatsNewOpen(true)
+      setWhatsNewRequest((request) => {
+        if (request?.profileId === profileId && request.mode === 'explicit') return request
+        return announcement.open
+          ? { profileId, mode: releaseNoticeSafety.current && !hasLiveDomMediaPlaying() ? 'automatic' : 'quiet' }
+          : null
+      })
       if (announcement.canRecordInstalledVersion) localStorage.setItem('kinora.version.v1', APP_VERSION)
     } catch {
       // Ignore storage errors
     }
-  }, [store.activeProfile.id])
+  }, [store.activeProfile.id, hasLiveDomMediaPlaying])
 
   useEffect(() => {
     const profileId = store.activeProfile.id
@@ -490,7 +534,7 @@ function Shell() {
     window.addEventListener('kinora:open-trakt-sync', handleOpenTraktSync)
     const handleOpenDownloads = () => setDownloadsModalOpen(true)
     window.addEventListener('kinora:open-downloads', handleOpenDownloads)
-    const handleOpenWhatsNew = () => setWhatsNewOpen(true)
+    const handleOpenWhatsNew = () => setWhatsNewRequest({ profileId: store.activeProfile.id, mode: 'explicit' })
     window.addEventListener('kinora:open-whats-new', handleOpenWhatsNew)
     const handleRemoteColor = (e: Event) => {
       const custom = e as CustomEvent<{ color: string }>
@@ -824,8 +868,10 @@ function Shell() {
   }, [navigate, prefs.viewMode, setPref, openCommandPalette, closeCommandPalette])
 
   useEffect(() => {
-    if (updater.state.stage === 'updated' && !hasSeenWhatsNew(APP_VERSION, store.activeProfile.id)) {
-      setWhatsNewOpen(true)
+    if (updater.state.stage === 'updated' && !isWhatsNewAnnouncementResolved(APP_VERSION, store.activeProfile.id)) {
+      const profileId = store.activeProfile.id
+      setWhatsNewRequest((request) => request?.profileId === profileId
+        ? request : { profileId, mode: 'quiet' })
     }
   }, [updater.state.stage, store.activeProfile.id])
 
@@ -903,7 +949,12 @@ function Shell() {
       <div className={isSetupRoute ? 'shell is-setup' : inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
       {!inPlayer && !isSetupRoute && <Sidebar open={navOpen} onClose={closeNav} />}
       <main id="main" className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>
-        {!inPlayer && !isSetupRoute && <UpdateNotificationBanner onViewReleaseNotes={() => setWhatsNewOpen(true)} />}
+        {!inPlayer && !isSetupRoute && <UpdateNotificationBanner onViewReleaseNotes={openWhatsNew} />}
+        {offerReleaseNotes && pathname === '/' && (
+          <aside className="whats-new-return-offer" aria-label="Release notes available">
+            <button type="button" className="btn btn-secondary" onClick={openWhatsNew}>Review what’s new</button>
+          </aside>
+        )}
         <ErrorBoundary key={pathname}>
           <Suspense fallback={<RouteSkeleton pathname={pathname} />}>
             <Routes>
@@ -998,8 +1049,10 @@ function Shell() {
       {paletteOpen && <Suspense fallback={null}><CommandPalette open onClose={closeCommandPalette} /></Suspense>}
       {shortcutsOpen && <Suspense fallback={null}><ShortcutsModal open onClose={closeShortcuts} /></Suspense>}
       <WhatsNewModal
-        open={whatsNewOpen && !isSetupRoute}
-        onClose={() => setWhatsNewOpen(false)}
+        key={whatsNewProfile}
+        open={whatsNewOpen}
+        onClose={closeWhatsNew}
+        returningPresentation
         profileId={store.activeProfile.id}
         onlineReleaseNotice={
           updater.state.stage === 'available' && updater.state.targetVersion

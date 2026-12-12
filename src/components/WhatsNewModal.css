@@ -196,6 +196,7 @@
 }
 
 .whats-new-actions {
+  flex-wrap: wrap;
   display: flex;
   gap: 0.5rem;
 }
@@ -366,4 +367,10 @@
   font-size: 0.78rem;
   line-height: 1.45;
   color: var(--text-3);
+}
+
+.whats-new-return-offer {
+  display: flex;
+  justify-content: flex-end;
+  padding: .5rem var(--page-padding, 1rem);
 }

@@ -23,6 +23,7 @@ interface WhatsNewSeenState {
   features: string[]
   pendingVersions: string[]
   deferredVersions: string[]
+  dismissedVersions?: string[]
   upgrade?: ReleaseUpgrade
 }
 
@@ -72,6 +73,7 @@ function readSeenState(profileId = 'default'): WhatsNewSeenState {
         features: qualifyLegacyFeatures(Array.isArray(value.features) ? value.features.filter((item): item is string => typeof item === 'string') : []),
         pendingVersions: Array.isArray(value.pendingVersions) ? value.pendingVersions.filter((item): item is string => typeof item === 'string') : [],
         deferredVersions: Array.isArray(value.deferredVersions) ? value.deferredVersions.filter((item): item is string => typeof item === 'string') : [],
+        dismissedVersions: Array.isArray(value.dismissedVersions) ? value.dismissedVersions.filter((item): item is string => typeof item === 'string') : [],
       }
     }
     if (profileId === 'default') {
@@ -115,6 +117,26 @@ export function hasSeenWhatsNew(version: string = CURRENT_RELEASE_VERSION, profi
   return readSeenState(profileId).versions.includes(version)
 }
 
+function announcementResolved(seen: WhatsNewSeenState, version: string): boolean {
+  return seen.versions.includes(version) || seen.deferredVersions.includes(version) || Boolean(seen.dismissedVersions?.includes(version))
+}
+
+export function isWhatsNewAnnouncementResolved(version = CURRENT_RELEASE_VERSION, profileId = 'default'): boolean {
+  return announcementResolved(readSeenState(profileId), version)
+}
+
+function dismissWhatsNew(version: string, profileId: string): void {
+  try {
+    const seen = readSeenState(profileId)
+    localStorage.setItem(storageKey(profileId), JSON.stringify({
+      ...seen,
+      pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
+      deferredVersions: seen.deferredVersions.filter((pending) => pending !== version),
+      dismissedVersions: [...new Set([...(seen.dismissedVersions ?? []), version])],
+    }))
+  } catch { /* A failed write must not create a dismissal receipt. */ }
+}
+
 export function hasPendingWhatsNew(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): boolean {
   return readSeenState(profileId).pendingVersions.includes(version)
 }
@@ -134,10 +156,10 @@ export function deferWhatsNew(version: string = CURRENT_RELEASE_VERSION, profile
 
 export function prepareWhatsNewForStartup(lastVersion: string | null, version = CURRENT_RELEASE_VERSION, profileId = 'default'): { open: boolean; canRecordInstalledVersion: boolean } {
   const seen = readSeenState(profileId)
-  const pendingVersions = seen.pendingVersions.filter((pending) => !seen.versions.includes(pending) && !seen.deferredVersions.includes(pending))
+  const pendingVersions = seen.pendingVersions.filter((pending) => !announcementResolved(seen, pending))
   const upgrade = Boolean(lastVersion && lastVersion !== version)
   const newProfile = lastVersion === version && profileId !== 'default'
-  const needsPending = !seen.versions.includes(version) && !seen.deferredVersions.includes(version) && (upgrade || newProfile)
+  const needsPending = !announcementResolved(seen, version) && (upgrade || newProfile)
   if (needsPending && !pendingVersions.includes(version)) {
     pendingVersions.push(version)
   }
@@ -148,7 +170,7 @@ export function prepareWhatsNewForStartup(lastVersion: string | null, version = 
     } catch { /* Re-open only in this session when storage is unavailable. */ }
   }
   const durablePending = hasPendingWhatsNew(version, profileId)
-  const acknowledged = seen.versions.includes(version) || seen.deferredVersions.includes(version)
+  const acknowledged = announcementResolved(seen, version)
   return {
     open: pendingVersions.length > 0 || needsPending,
     canRecordInstalledVersion: !upgrade || acknowledged || durablePending,
@@ -182,6 +204,7 @@ export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION, prof
       features: seen.features,
       pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
       deferredVersions: seen.deferredVersions.filter((deferred) => deferred !== version),
+      dismissedVersions: seen.dismissedVersions?.filter((dismissed) => dismissed !== version),
     }
     localStorage.setItem(storageKey(profileId), JSON.stringify(next))
     if (profileId === 'default') localStorage.setItem(STORAGE_KEY, JSON.stringify(next.versions))
@@ -195,6 +218,7 @@ interface WhatsNewModalProps {
   onClose: () => void
   version?: string
   profileId?: string
+  returningPresentation?: boolean
   /** Optional fresh online release note banner fetched from the trusted updater manifest. */
   onlineReleaseNotice?: { version: string; releaseDate?: string | null; notes?: string | null } | null
 }
@@ -205,6 +229,7 @@ export function WhatsNewModal({
   version = CURRENT_RELEASE_VERSION,
   profileId = 'default',
   onlineReleaseNotice = null,
+  returningPresentation = false,
 }: WhatsNewModalProps) {
   const releases = useMemo(() => getAllReleases(), [])
   const initialRelease = useMemo(() => getReleaseByVersion(version) ?? releases[0]!, [version, releases])
@@ -501,11 +526,16 @@ export function WhatsNewModal({
             </a>
           </div>
           <div className="whats-new-actions">
+            {returningPresentation && (
+              <button type="button" className="btn btn-secondary" onClick={() => { dismissWhatsNew(version, profileId); onClose() }}>
+                Dismiss
+              </button>
+            )}
             <button type="button" className="btn btn-secondary" onClick={remindLater}>
               Remind me later
             </button>
             <button type="button" className="btn btn-primary" onClick={acknowledgeInstalledRelease}>
-              Got It
+              {returningPresentation ? 'Continue' : 'Got It'}
             </button>
           </div>
         </footer>
