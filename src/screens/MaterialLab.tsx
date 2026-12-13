@@ -343,7 +343,7 @@ export function MaterialLab() {
             </label>
           })}
         </div>
-        <p className="material-lab-capability">Requested tier: {config.values.tier}. Effective tier: {componentResolved.effective.tier}. Preview role: {selectedComponentSurface.role}. Renderer: {selectedComponentSurface.renderingCapabilities.backdropSampling ? 'CSS backdrop filter' : 'opaque fallback'}.</p>
+        <p className="material-lab-capability">Requested tier: {config.values.tier}. Effective tier: {componentResolved.effective.tier}. Preview role: {selectedComponentSurface.role}. Renderer: {selectedComponentSurface.renderingCapabilities.backdropSampling ? 'CSS backdrop filter' : 'CSS surface without backdrop sampling'}.</p>
         <Checkbox checked={showConstraints} label="Show resolver constraints" onChange={(event) => setShowConstraints(event.target.checked)} />
         {showConstraints && selectedComponentSurface.constraints.length > 0 && <ul className="material-lab-constraints">{selectedComponentSurface.constraints.map((constraint) => <li key={constraint}>{constraint}</li>)}</ul>}
       </Card>
