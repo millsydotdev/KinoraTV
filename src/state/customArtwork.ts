@@ -231,18 +231,24 @@ export function deleteCustomArtwork(contentId: string): boolean {
     return true
   }
 
-  const normalized = contentId.replace(/^(channel|tvg|movie|series|episode):/, '').toLowerCase()
-  for (const [key, record] of Object.entries(records)) {
-    const recNorm = record.contentId.replace(/^(channel|tvg|movie|series|episode):/, '').toLowerCase()
-    if (recNorm === normalized) {
-      delete records[key]
-      if (!persistCustomArtworks(records)) return false
-      void deleteFromIDB(record.contentId)
-      return true
-    }
-  }
+  // Only channel-logo aliases are interchangeable. A missing typed title is
+  // never authority to remove another media role with the same bare ID.
+  const channelPrefix = /^(channel|tvg):/i
+  if (contentId.includes(':') && !channelPrefix.test(contentId)) return false
+  const normalized = contentId.replace(channelPrefix, '').toLowerCase()
+  if (!normalized) return false
 
-  return false
+  const aliases = Object.entries(records).filter(([, record]) =>
+    record.artworkType === 'channel-logo' && channelPrefix.test(record.contentId) &&
+    record.contentId.replace(channelPrefix, '').toLowerCase() === normalized,
+  )
+  if (aliases.length !== 1) return false
+
+  const [key, alias] = aliases[0]!
+  delete records[key]
+  if (!persistCustomArtworks(records)) return false
+  void deleteFromIDB(alias.contentId)
+  return true
 }
 
 export const removeCustomArtwork = deleteCustomArtwork

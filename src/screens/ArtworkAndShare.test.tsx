@@ -108,6 +108,44 @@ describe('Personal Artwork Library and Share Dialog', () => {
     expect(listCustomArtworks().length).toBe(0)
   })
 
+  it('ART-04: a missing typed assignment cannot delete another title sharing its bare ID', () => {
+    const fixture = {
+      title: 'Shared identity fixture', aspectRatio: '2:3' as const,
+      dataUrl: 'data:image/png;base64,abc==', fileName: 'authored.png',
+      fileSize: 10, width: 2, height: 3, mimeType: 'image/png',
+    }
+    const movie = saveCustomArtwork({ ...fixture, contentId: 'movie:echo', artworkType: 'movie-poster' })
+    const series = saveCustomArtwork({ ...fixture, contentId: 'series:echo', artworkType: 'series-poster' })
+    const before = listCustomArtworks()
+    expect(restoreAutomaticArtwork('episode:echo')).toBe(false)
+    expect(restoreAutomaticArtwork('channel:echo')).toBe(false)
+    expect(restoreAutomaticArtwork('echo')).toBe(false)
+    expect(listCustomArtworks()).toEqual(before)
+    expect(getCustomArtwork('movie:echo', 'movie-poster')).toEqual(movie)
+    expect(getCustomArtwork('series:echo', 'series-poster')).toEqual(series)
+
+    expect(restoreAutomaticArtwork('movie:echo')).toBe(true)
+    expect(restoreAutomaticArtwork('movie:echo')).toBe(false)
+    expect(listCustomArtworks()).toEqual([series])
+  })
+
+  it('ART-05: keeps one channel-logo alias compatible but will not pick amongst multiple assignments', () => {
+    const fixture = {
+      title: 'Shared station fixture', artworkType: 'channel-logo' as const, aspectRatio: '1:1' as const,
+      dataUrl: 'data:image/png;base64,abc==', fileName: 'authored.png',
+      fileSize: 10, width: 2, height: 2, mimeType: 'image/png',
+    }
+    saveCustomArtwork({ ...fixture, contentId: 'channel:station-one' })
+    expect(restoreAutomaticArtwork('tvg:STATION-ONE')).toBe(true)
+    expect(listCustomArtworks()).toEqual([])
+    const exact = saveCustomArtwork({ ...fixture, contentId: 'channel:station-two' })
+    const independentAlias = saveCustomArtwork({ ...fixture, contentId: 'tvg:station-two' })
+    expect(restoreAutomaticArtwork('STATION-TWO')).toBe(false)
+    expect(listCustomArtworks()).toEqual(expect.arrayContaining([exact, independentAlias]))
+    expect(restoreAutomaticArtwork('tvg:station-two')).toBe(true)
+    expect(listCustomArtworks()).toEqual([exact])
+  })
+
   it('SHARE-01: renders verified IMDb ID and official page link when available', () => {
     const html = renderToStaticMarkup(
       <ToastProvider>
