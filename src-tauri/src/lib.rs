@@ -785,14 +785,14 @@ mod desktop {
     #[tauri::command]
     async fn get_download_storage_capacity(
         downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
-    ) -> downloader::DownloadStorageCapacity {
-        downloader
+    ) -> Result<downloader::DownloadStorageCapacity, ingest::IngestError> {
+        Ok(downloader
             .inner()
             .read_storage_capacity(
                 cfg!(any(unix, windows)).then_some(local_media::query_disk_metrics),
                 std::time::Duration::from_secs(2),
             )
-            .await
+            .await)
     }
 
     /// Discovers DLNA / UPnP MediaRenderer devices across the local subnet.
