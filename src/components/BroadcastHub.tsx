@@ -911,12 +911,19 @@ export function BroadcastHub({
               </div>
               <div className="bh-context-card">
                 <span className="bh-context-label">Channel Actions &amp; Recovery</span>
+                {isPreviewingOther && (
+                  <p className="bh-context-preview-note">
+                    Tune {displayName} to switch its stream source{onOpenDiagnostics ? ' or view its stream diagnostics' : ''}.
+                  </p>
+                )}
                 <div className="bh-context-actions">
-                  <button type="button" className="bh-mini-action" onClick={onOpenSources}>
-                    <Icon name="sources" size={13} />
-                    <span>Switch Stream Source</span>
-                  </button>
-                  {onOpenDiagnostics && (
+                  {!isPreviewingOther && (
+                    <button type="button" className="bh-mini-action" onClick={onOpenSources}>
+                      <Icon name="sources" size={13} />
+                      <span>Switch Stream Source</span>
+                    </button>
+                  )}
+                  {!isPreviewingOther && onOpenDiagnostics && (
                     <button type="button" className="bh-mini-action" onClick={onOpenDiagnostics}>
                       <Icon name="activity" size={13} />
                       <span>Stream Diagnostics</span>
@@ -928,10 +935,6 @@ export function BroadcastHub({
                       <span>Guide &amp; EPG Settings</span>
                     </button>
                   )}
-                  <button type="button" className="bh-mini-action" onClick={() => onOpenFullGuide(previewChannel, focusedProg, query)}>
-                    <Icon name="tv" size={13} />
-                    <span>Open Full Guide</span>
-                  </button>
                 </div>
               </div>
             </div>
@@ -991,10 +994,12 @@ export function BroadcastHub({
                   <span>{previewRecordingAction === 'stop' ? 'Stop REC' : 'Record'}</span>
                 </button>
               )}
-              <button type="button" className="bh-mini-action" onClick={onOpenSources}>
-                <Icon name="sources" size={13} />
-                <span>Sources{serverCount > 0 ? ` (${serverCount})` : ''}</span>
-              </button>
+              {!isPreviewingOther && level !== 'context' && (
+                <button type="button" className="bh-mini-action" onClick={onOpenSources}>
+                  <Icon name="sources" size={13} />
+                  <span>Sources{serverCount > 0 ? ` (${serverCount})` : ''}</span>
+                </button>
+              )}
             </div>
             <button type="button" className="bh-mini-action" onClick={() => onOpenFullGuide(previewChannel, focusedProg, query)}>
               <Icon name="guide" size={13} />

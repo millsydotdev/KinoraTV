@@ -79,6 +79,60 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(onTuneChannel).toHaveBeenCalledWith(second)
   })
 
+  it('keeps stream controls with the tuned owner and the preview Guide action with its channel', async () => {
+    const active = demoChannels[0]!
+    const other = demoChannels[1]!
+    const openSources = vi.fn()
+    const openDiagnostics = vi.fn()
+    const openGuide = vi.fn()
+    const configureGuide = vi.fn()
+    const tune = vi.fn()
+    const now = Date.now()
+    function Fixture() {
+      const [channel, setChannel] = useState(active)
+      const [level, setLevel] = useState<Exclude<BroadcastHubLevel, 'hidden'>>('context')
+      return <BroadcastHub level={level} activeChannel={channel} channels={[active, other]}
+        recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" streamStatus="playing"
+        programmeAt={() => undefined} nextProgramme={() => undefined} scheduleFor={() => []}
+        onTuneChannel={(target) => { tune(target.id); setChannel(target) }}
+        onOpenFullGuide={openGuide} onOpenSources={() => openSources(channel.id)}
+        onOpenDiagnostics={() => openDiagnostics(channel.id)} onConfigureGuide={configureGuide}
+        onSetLevel={setLevel} onClose={vi.fn()} />
+    }
+    const buttons = (name: RegExp) => [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .filter((button) => name.test(button.textContent?.trim() ?? ''))
+    await act(async () => root.render(<Fixture />))
+    expect(buttons(/^(Switch Stream Source|Sources(?: \(\d+\))?)$/)).toHaveLength(1)
+    expect(buttons(/^Stream Diagnostics$/)).toHaveLength(1)
+    expect(buttons(/^(Open )?Full Guide$/)).toHaveLength(1)
+    await act(async () => buttons(/^Switch Stream Source$/)[0]!.click())
+    expect(openSources).toHaveBeenLastCalledWith(active.id)
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Preview next channel"]')!.click())
+    expect(host.querySelector('[data-testid="bh-preview-badge"]')).not.toBeNull()
+    expect(host.querySelector('.bh-context-preview-note')?.textContent).toContain('view its stream diagnostics')
+    expect(buttons(/^(Switch Stream Source|Sources(?: \(\d+\))?|Stream Diagnostics)$/)).toHaveLength(0)
+    expect(buttons(/^Guide & EPG Settings$/)).toHaveLength(1)
+    await act(async () => buttons(/^Full Guide$/)[0]!.click())
+    expect(openGuide).toHaveBeenCalledWith(other, undefined, '')
+    expect(tune).not.toHaveBeenCalled()
+    expect(openSources).toHaveBeenCalledTimes(1)
+    expect(openDiagnostics).not.toHaveBeenCalled()
+
+    await act(async () => buttons(/^Now & Next$/)[0]!.click())
+    expect(buttons(/^Sources(?: \(\d+\))?$/)).toHaveLength(0)
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="bh-tune-btn"]')!.click())
+    expect(tune).toHaveBeenCalledExactlyOnceWith(other.id)
+    expect(buttons(/^Sources(?: \(\d+\))?$/)).toHaveLength(1)
+    await act(async () => buttons(/^Channel$/)[0]!.click())
+    expect(host.querySelector('.bh-context-preview-note')).toBeNull()
+    expect(buttons(/^(Switch Stream Source|Sources(?: \(\d+\))?)$/)).toHaveLength(1)
+    await act(async () => buttons(/^Switch Stream Source$/)[0]!.click())
+    await act(async () => buttons(/^Stream Diagnostics$/)[0]!.click())
+    expect(openSources).toHaveBeenLastCalledWith(other.id)
+    expect(openDiagnostics).toHaveBeenCalledExactlyOnceWith(other.id)
+  })
+
   it('opens the exact programme across midnight even without reminder support and focuses its title', async () => {
     const active = demoChannels[0]!
     const now = Date.parse('2026-12-11T23:46:00Z')
