@@ -1,4 +1,15 @@
-import type { OnboardingInterest, OnboardingPath } from './onboarding'
+import type { OnboardingInterest, OnboardingPath, OnboardingStatus } from './onboarding'
+
+/** A route hint is only a return affordance for this profile's existing paused step. */
+export function isPausedOnboardingHandoff(
+  params: URLSearchParams,
+  expected: OnboardingInterest,
+  status: OnboardingStatus,
+  step: string,
+): boolean {
+  const markers = params.getAll('onboarding')
+  return status === 'paused' && step === expected && markers.length === 1 && markers[0] === expected
+}
 
 type WorkflowPath = Exclude<OnboardingPath, null>
 
@@ -27,13 +38,13 @@ const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
   films: {
     id: 'films', title: 'Films and series',
     description: 'A local folder is a source on this device. A media server supplies its own catalogue and may ask you to sign into that server. Neither adding a folder nor signing in checks which formats will play here. Return to this step after opening your chosen source.',
-    destinations: [{ label: 'Connect a local media folder', to: '/library?tab=local&onboarding=films' }, { label: 'Connect a media server', to: '/sources' }],
+    destinations: [{ label: 'Connect a local media folder', to: '/library?tab=local&onboarding=films' }, { label: 'Connect a media server', to: '/sources?onboarding=films' }],
   },
   music: { id: 'music', title: 'Music', description: 'Save a catalogue or archive to My Sources, then return to confirm. Saving adds a profile-scoped reference; it does not confirm that the source is connected or playable.', destinations: [{ label: 'Choose a music catalogue or archive', to: '/music?onboarding=music' }] },
   radio: { id: 'radio', title: 'Radio', description: 'Browse station directories or try a custom stream. A listing or playback attempt does not prove that a station works for you; return to confirm manually.', destinations: [{ label: 'Browse radio stations', to: '/radio?onboarding=radio' }] },
   podcasts: { id: 'podcasts', title: 'Podcasts', description: 'Add an RSS or Atom feed, or import OPML. Kinora validates the feed before saving the subscription to this profile.', destinations: [{ label: 'Open Podcasts', to: '/podcasts?onboarding=podcasts' }] },
   books: { id: 'books', title: 'Books', description: 'Open a local book or connect an OPDS catalogue. Kinora saves your bookshelf and reading progress to this profile.', destinations: [{ label: 'Open Books', to: '/books?onboarding=books' }] },
-  audiobooks: { id: 'audiobooks', title: 'Audiobooks', description: 'Review the audiobook area. Audiobook sources and playback depend on supported content already available in Kinora.', destinations: [{ label: 'Open Audiobooks', to: '/audiobooks' }] },
+  audiobooks: { id: 'audiobooks', title: 'Audiobooks', description: 'Review the audiobook area. Audiobook sources and playback depend on supported content already available in Kinora.', destinations: [{ label: 'Open Audiobooks', to: '/audiobooks?onboarding=audiobooks' }] },
 }
 
 const appearanceStep: OnboardingWorkflowStep = {

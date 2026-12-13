@@ -22,6 +22,7 @@ import { loadNewsFeed, newsUrl } from '../lib/newsFeeds'
 import { isSportsPublisherFeed, publisherFeedHostname, SPORTS_PUBLISHER_FEED } from '../lib/publisherFeeds'
 import { EDUCATION_LESSON_TAG, educationLessonUrl } from '../lib/educationLessons'
 import { useFeatureFlag } from '../lib/featureFlags'
+import { isPausedOnboardingHandoff } from '../lib/onboardingWorkflow'
 import { focusAndReveal } from '../lib/remoteNav'
 import { getTopOverlay } from '../lib/overlayFocus'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
@@ -75,6 +76,7 @@ export function Sources() {
   const [params, setParams] = useSearchParams()
   const tabsRef = useRef<HTMLDivElement>(null)
   const tabParam = params.get('tab')
+  const fromFilmsSetup = isPausedOnboardingHandoff(params, 'films', store.setupStatus, store.setupStep)
   const highlightId = params.get('highlight')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [removeId, setRemoveId] = useState<string | null>(null)
@@ -160,7 +162,11 @@ export function Sources() {
     ...(isSourceDiscoveryEnabled ? [{ id: 'discovery', label: 'Discovery' }] : []),
     { id: 'technical', label: 'Technical & EPG' },
   ]
-  const selectTab = useCallback((id: string) => setParams(id === 'active' ? {} : { tab: id }, { replace: true }), [setParams])
+  const selectTab = useCallback((id: string) => {
+    const next = new URLSearchParams(id === 'active' ? {} : { tab: id })
+    if (fromFilmsSetup) next.set('onboarding', 'films')
+    setParams(next, { replace: true })
+  }, [fromFilmsSetup, setParams])
   const moveTab = useCallback((command: 'previous' | 'next' | 'first' | 'last', source?: 'remote' | 'gamepad') => {
     const buttons = [...(tabsRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])]
     const currentIndex = buttons.findIndex((button) => button === document.activeElement)
@@ -236,8 +242,9 @@ export function Sources() {
         }
       />
       <div className="page sources" id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`}>
-        {(isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
+        {(fromFilmsSetup || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
           <div className="sources-tools-bar" role="toolbar" aria-label="Source tools and connectors">
+            {fromFilmsSetup && <Link className="btn btn-secondary" to="/setup">Return to setup</Link>}
             {isDeadStreamTrackerEnabled && store.channels.length > 0 && (
               <button
                 type="button"
@@ -269,6 +276,10 @@ export function Sources() {
               </button>
             )}
           </div>
+        )}
+
+        {fromFilmsSetup && !isMediaServersEnabled && (
+          <p className="muted" role="status">Personal media servers are turned off. You can return to setup without connecting a server.</p>
         )}
 
         {store.storageNotice && (
