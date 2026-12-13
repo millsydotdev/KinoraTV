@@ -200,6 +200,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone', description: 'Choose the button labels shown in the on-screen hint bar.' },
   { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
   { label: 'Privacy and security information', section: 'privacy', rowId: 'set-privacy', keywords: 'privacy security telemetry permissions policy pin encryption', description: 'Read about network protection, credential storage, and telemetry.' },
+  { label: 'AI & Voice Services', section: 'data', rowId: 'set-ai-voice-services', keywords: 'voice microphone push-to-talk typed commands assistant provider', description: 'Review optional push-to-talk and typed commands.' },
   { label: 'Export a backup', section: 'data', rowId: 'set-export-a-backup', keywords: 'backup export data json portable', description: 'Export a JSON copy of settings and library data.' },
   { label: 'Restore from backup', section: 'data', rowId: 'set-restore-from-backup', keywords: 'backup import restore data json portable', description: 'Import settings and library data from a valid JSON backup.' },
   { label: 'Encrypted Vault Backup', section: 'data', rowId: 'set-encrypted-vault-backup', keywords: 'backup export encrypted vault password kinorabackup', description: 'Create a password-protected copy of your existing configuration.' },
@@ -3862,6 +3863,7 @@ function DataSection() {
           </Row>
         )}
         <Row
+          id="set-ai-voice-services"
           title="AI & Voice Services"
           hint="Capability-scoped natural command engine and opt-in push-to-talk voice controls. Microphone hardware remains inactive unless you explicitly turn it on and press Push-to-Talk."
         >
@@ -3869,6 +3871,7 @@ function DataSection() {
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <input
                 type="text"
+                aria-label="Type a Kinora command"
                 placeholder="Try: 'what is on TV', 'open guide', or 'tune to 101'"
                 value={testAgentCommand}
                 onChange={(e) => setTestAgentCommand(e.target.value)}

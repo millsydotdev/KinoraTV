@@ -30,8 +30,11 @@ try {
     await delay(125)
   }
   browser = await chromium.launch({ args: bin?.args, executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath(), headless: true })
-  await testCheckpoint(browser)
-  await testStudioStatuses(browser)
+  if (process.env.KINORA_SETUP_VOICE_BOUNDARY061 === '1') await testVoiceBoundary061(browser)
+  else {
+    await testCheckpoint(browser)
+    await testStudioStatuses(browser)
+  }
 } finally {
   await browser?.close()
   preview.kill('SIGTERM')
@@ -153,4 +156,129 @@ const actual=[]
   }
   assert.equal(actual.length,4)
   console.log('testStudioStatuses',JSON.stringify(actual))
+}
+
+async function testVoiceBoundary061(browser) {
+  const red = process.env.KINORA_SETUP_VOICE_BOUNDARY061_RED === '1'
+  const actual = []
+  for (const [w,h,touch] of [[1440,900,false],[390,844,true]]) {
+    const ctx = await browser.newContext({viewport:{width:w,height:h},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+    const blocked = []
+    await ctx.route('**/*',r=>{
+      if(r.request().url().startsWith(origin+'/')) return r.continue()
+      if(/^https?:/.test(r.request().url()))blocked.push(r.request().resourceType())
+      return r.abort()
+    })
+    const p = await ctx.newPage()
+    const errors=[]
+    p.on('pageerror',e=>errors.push(String(e)))
+    p.setDefaultTimeout(8500)
+    await p.addInitScript(()=>{
+      if(!localStorage.getItem('kinora.onboarding.v2')) localStorage.setItem('kinora.onboarding.v2',JSON.stringify({
+        version:2,status:'in_progress',path:'advanced',step:'devices',interests:['tv'],
+        completedSteps:['channels','guide','artwork','appearance'],pendingOperations:[],unresolvedRequirements:[],
+        startedAt:1,updatedAt:1,completedAt:null,legacyConfigured:false
+      }))
+      if(localStorage.getItem('kinora.settings.group.server-companion-sync-architecture')===null) {
+        localStorage.setItem('kinora.settings.group.server-companion-sync-architecture','false')
+      }
+      window.fixture061={stream:0,speech:0,writes:0}
+      window.fixture061Pause={deny:false, writes:[]}
+      if(navigator.mediaDevices) Object.defineProperty(navigator.mediaDevices,'getUserMedia',{
+        value:()=>{window.fixture061.stream++;return Promise.reject(new DOMException('Disposable fixture forbids a mic request','NotAllowedError'))},
+        configurable:true
+      });
+      const api=window.SpeechRecognition??window.webkitSpeechRecognition;
+      if(api?.prototype?.start) Object.defineProperty(api.prototype,'start',{
+        value:()=>{window.fixture061.speech++;throw Error('Disposable fixture forbids speech capture')},
+        configurable:true
+      });
+      const store=Storage.prototype.setItem
+      Storage.prototype.setItem=function(k,v) {
+        if(this===localStorage&&k==='kinora.ai_voice_config.v1')window.fixture061.writes++
+        if(this===localStorage&&k==='kinora.onboarding.v2'){
+          const next=JSON.parse(v)
+          if(next.step==='devices'&&next.status==='paused'){
+            window.fixture061Pause.writes.push(window.fixture061Pause.deny?'refused':'accepted')
+            if(window.fixture061Pause.deny)throw new DOMException('Authored fixture: pause write refused','QuotaExceededError')
+          }
+        }
+        return store.call(this,k,v)
+      }
+    })
+    const tap=el=>touch?el.tap():el.click()
+    const nativeState=()=>p.evaluate(()=>({input:window.fixture061,setup:JSON.parse(localStorage.getItem('kinora.onboarding.v2')),voice:localStorage.getItem('kinora.ai_voice_config.v1')}))
+    try {
+      await p.goto(origin+'/setup')
+      await p.getByRole('heading',{name:'Devices and controls',exact:true}).waitFor()
+      const start=await nativeState()
+      assert.equal(start.setup.step,'devices')
+      assert.equal(start.voice,null)
+      const link=p.getByRole('link',{name:red?'Audio':'Voice settings',exact:true})
+      const activateVoiceLink=async()=>{
+        if(touch)await tap(link)
+        else{await link.focus();await p.keyboard.press('Enter')}
+      }
+      if(!red){
+        await p.evaluate(()=>{window.fixture061Pause.deny=true})
+        await activateVoiceLink()
+        await p.getByRole('heading',{name:'Setup needs attention',exact:true}).waitFor()
+        assert.equal(new URL(p.url()).pathname,'/setup','a refused save must not open any settings')
+        assert.deepEqual(await nativeState(),start,'no voice or Setup bytes may be committed by a refused save')
+        assert.deepEqual(await p.evaluate(()=>window.fixture061Pause.writes),['refused'])
+        if(evidence)await p.screenshot({path:evidence+'/'+w+'-pause-refused-before-settings.png',animations:'disabled'})
+        await p.evaluate(()=>{window.fixture061Pause.deny=false})
+        await tap(p.getByRole('button',{name:'Retry saving progress',exact:true}))
+        await p.getByRole('heading',{name:'Devices and controls',exact:true}).waitFor()
+        assert.equal(new URL(p.url()).pathname,'/setup','retrying save must not re-run navigation or a potential permission grant')
+        assert.equal((await nativeState()).setup.status,'paused')
+        assert.equal((await nativeState()).voice,null)
+        assert.deepEqual(await p.evaluate(()=>window.fixture061Pause.writes),['refused','accepted'])
+      }
+      await activateVoiceLink()
+      await p.waitForURL(u=>red?u.pathname==='/settings/audio':u.pathname==='/settings/data'&&u.searchParams.get('highlight')==='set-ai-voice-services')
+      const voice=p.getByRole('group',{name:'AI & Voice Services',exact:true})
+      if (red) {
+        await p.getByRole('region',{name:'Audio & Sound',exact:true}).waitFor()
+        assert.equal(await voice.count(),0)
+        if(evidence) await p.screenshot({path:evidence+'/'+w+'-red-wrong-setting.png',animations:'disabled'})
+      } else {
+        await voice.waitFor({state:'visible'})
+        const owned=await voice.elementHandle()
+        await p.waitForFunction(el=>el===document.activeElement,owned)
+        const enclosing=p.getByRole('button',{name:'Server, Companion & Sync Architecture',exact:true})
+        assert.equal(await enclosing.getAttribute('aria-expanded'),'true')
+        const mic=voice.getByRole('checkbox',{name:'Opt-in Push-to-Talk Mic',exact:true})
+        assert.equal(await mic.isChecked(),false)
+        assert.equal(await voice.getByRole('button',{name:'Push-to-Talk',exact:true}).count(),0)
+        const find=p.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
+        await find.fill('push-to-talk')
+        await p.getByRole('option',{name:/^AI & Voice Services/}).waitFor()
+        await find.press('Enter')
+        await p.waitForFunction(el=>el===document.activeElement,owned)
+        if(evidence)await p.screenshot({path:evidence+'/'+w+'-green-exact-voice-row.png',animations:'disabled'})
+        const typed=voice.getByRole('textbox',{name:'Type a Kinora command',exact:true})
+        const beforeTyped=await nativeState()
+        assert.equal(new URL(p.url()).searchParams.get('highlight'),'set-ai-voice-services')
+        await typed.fill('open guide')
+        await tap(voice.getByRole('button',{name:'Execute',exact:true}))
+        await p.waitForURL(u=>u.pathname==='/live')
+        await p.getByRole('heading',{name:/^Live TV/}).waitFor()
+        assert.deepEqual((await nativeState()).input,beforeTyped.input)
+        assert.equal(blocked.filter(value=>value==='fetch'||value==='xhr').length,0)
+      }
+      const finish=await nativeState()
+      assert.equal(finish.setup.status,'paused')
+      assert.equal(finish.setup.step,'devices')
+      assert.equal(finish.setup.completedSteps.includes('devices'),false)
+      assert.deepEqual(finish.input,{stream:0,speech:0,writes:0})
+      assert.equal(finish.voice,null)
+      assert.deepEqual(errors,[])
+      actual.push({w,red,confirmedDestination:new URL(p.url()).pathname,unchangedVoiceDefault:true, setupStatus:finish.setup.status, pauseAttempts:await p.evaluate(()=>window.fixture061Pause.writes)})
+    } finally {
+      await ctx.close()
+    }
+  }
+  assert.equal(actual.length,2)
+  console.log('testVoiceBoundary061',JSON.stringify(actual))
 }

@@ -1434,12 +1434,12 @@ function DevicesStep({
             <strong>Voice search &amp; microphone</strong>
             <span className="faint">
               {isNative || hasSpeechApi
-                ? 'Optional and permission-gated. Kinora never listens in the background; microphone access starts only when you press Voice Search.'
+                ? 'Voice is optional. Review supported options in Settings. Kinora only listens when you explicitly start it.'
                 : 'Speech recognition is unavailable in this browser runtime. Typed search and on-screen keyboard are always available.'}
             </span>
           </div>
-          <Link className="btn btn-secondary btn-small" to="/settings/audio" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
-            Audio
+          <Link className="btn btn-secondary btn-small" to="/settings/data?highlight=set-ai-voice-services" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
+            Voice settings
           </Link>
         </div>
       </div>
