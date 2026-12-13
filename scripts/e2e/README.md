@@ -41,6 +41,8 @@ node scripts/e2e/settings-plain-backup.browser.mjs
 
 Both start an isolated loopback server. The Guide check needs FFmpeg on PATH to make a disposable WebM clip. It checks missing schedule responses, archive refusal and retry, input isolation, and decoded archive replay at 1440px, 390px and 320px. The backup check uses the actual download and file picker at desktop and phone widths, and verifies that restoring portable settings preserves the receiving profile's private source settings and keeps Guest data separate.
 
+For the Live TV guided tour's disappearing-target regression only, use `KINORA_GUIDE_E2E_SCENE=tour-target node scripts/e2e/guide-catch-up.browser.mjs`. It starts in Help and uses the real Guide filter to remove and then restore the channel target on the same saved step. Restoring focus does not start playback. Only the operator's explicit selection opens the same authored 640×360 clip, and the app stores the completed tour without altering the unrelated saved tour. This is browser verification of tour behavior, not a native stream test.
+
 For audio rotation, start a preview bound to loopback, then run:
 
 ```sh

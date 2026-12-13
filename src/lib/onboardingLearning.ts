@@ -70,7 +70,7 @@ export const GUIDED_TOURS: GuidedTour[] = [
   ] },
   { id: 'live-tv', title: 'Live TV basics', steps: [
     { id: 'find-channel', interaction: 'explore', title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
-    { id: 'try-channel', interaction: 'activate', title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], fallbackDescription: 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.' },
+    { id: 'try-channel', interaction: 'activate', title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], fallbackDescription: 'No channels are visible. Clear the search or try another category. If the list is still empty, check your sources.' },
   ] },
   { id: 'first-run', title: 'Your Kinora tour', steps: [] },
   ...setupChecklistGuides.map((guide) => ({

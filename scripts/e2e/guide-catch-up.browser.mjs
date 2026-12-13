@@ -26,10 +26,10 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases) :
-  ['guide', 'catch-up', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+  ['guide', 'catch-up', 'tour-target', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
     (onlyScene === 'all' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844], [320, 720]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
-assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/time/the named time case and one of 1440/390/320, or omit those options.')
+assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
 const sha = (data) => createHash('sha256').update(data).digest('hex')
@@ -50,7 +50,7 @@ const report = {
 const videoRoute = '/__guide_qa/owned-replay.webm'
 const mediaRequests = []
 let movie
-if (scenes.includes('catch-up')) {
+if (scenes.includes('catch-up') || scenes.includes('tour-target')) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -99,7 +99,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute }) {
+function seedGuide({ version, videoRoute, scene }) {
   const boot = Date.now()
   const day = (offset) => {
     const date = new Date(boot)
@@ -150,6 +150,12 @@ function seedGuide({ version, videoRoute }) {
   localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
     version: 1, hiddenItems: ['channel:pl-replay-owned~replay-3'],
   }))
+  if (scene === 'tour-target') {
+    // An unrelated, authored checkpoint must survive the actual Live TV tour.
+    localStorage.setItem('kinora.guided_tour.v2.default.getting-started', JSON.stringify({
+      step: 1, stepId: 'add-source', status: 'paused',
+    }))
+  }
   const mediaHandle = 'kstream://localhost/cccccccccccccccccccccccccccccccc'
   const fetchImpl = window.fetch
   window.fetch = function (input, init) {
@@ -202,6 +208,12 @@ function seedGuide({ version, videoRoute }) {
           if (args.streamUrl !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected replay' }
           return { url: mediaHandle, session: 32, format: 'direct' }
         case 'open_stream':
+          if (scene === 'tour-target') {
+            admissions.push({ command, url: args.url })
+            if (args.url !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected tour tune' }
+            return { url: mediaHandle, session: 33, format: 'direct' }
+          }
+          // Keep treating it as an unexpected admission in other Guide scenes.
         case 'open_xtream_catchup':
         case 'dvr_start_recording':
         case 'dvr_schedule_recording':
@@ -388,6 +400,107 @@ async function checkCatchUp({ page, touch, hit, capture }) {
   return { trace: played, measures, overflow, decoder: { first, after } }
 }
 
+async function checkTourTarget({ page, touch, hit, capture }) {
+  const filter = page.getByRole('searchbox', { name: 'Filter channels or programmes', exact: true })
+  const callout = page.locator('[data-material-surface="tourGuidance"]')
+  const marker = page.locator('.guide-channel-tune[data-tour="live-channel"]')
+  const spotlight = page.locator('[data-tour-spotlight]')
+  const progress = page.getByRole('progressbar', { name: 'Tour progress', exact: true })
+  const progressKey = 'kinora.guided_tour.v2.default.live-tv'
+  const outsideProgressBefore = await page.evaluate((key) => Object.entries(localStorage)
+    .filter(([name]) => name.startsWith('kinora.guided_tour.v2.') && name !== key).sort(), progressKey)
+  const readProgress = () => page.evaluate((key) => localStorage.getItem(key), progressKey)
+  const missed = 'zz-authorized-test-no-match'
+  const mediaRequestStart = mediaRequests.length
+  const title = (name) => callout.getByRole('heading', { name, exact: true })
+  const step = async (number, name) => {
+    await title(name).waitFor()
+    assert.equal(await progress.getAttribute('aria-valuenow'), String(number))
+  }
+  const parked = async () => {
+    const trace = await receipt(page)
+    assert.deepEqual(trace.admissions, [], 'finding and restoring the tour target must not tune or schedule media')
+    assert.equal(mediaRequests.length, mediaRequestStart, 'the owned clip must not be fetched without activation')
+    assert.equal(new URL(page.url()).searchParams.has('channel'), false, 'tour targeting must not add a tune route')
+  }
+
+  // Start through the product, then temporarily make the expected action genuinely unavailable.
+  await hit(page.getByRole('button', { name: 'Guided tour: Live TV', exact: true }))
+  await page.waitForURL((url) => url.pathname === '/live')
+  await step(1, 'Find a channel')
+  await page.waitForFunction(() => document.activeElement?.matches('[data-tour="live-filter"]'))
+  await marker.filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
+  if (touch) await hit(filter)
+  await filter.pressSequentially(missed)
+  await page.getByText('No matching channels', { exact: true }).waitFor()
+  await page.waitForURL((url) => url.searchParams.get('q') === missed)
+  await hit(callout.getByRole('button', { name: 'Next', exact: true }))
+  await step(2, 'Try a channel')
+  const hint = process.env.KINORA_086_OBSERVE_UNCORRECTED_HINT === '1'
+    ? 'There is no visible channel to highlight. Add a source from Sources, then return to Live TV.'
+    : 'No channels are visible. Clear the search or try another category. If the list is still empty, check your sources.'
+  await callout.getByText(hint, { exact: true }).waitFor()
+  assert.equal(await callout.getAttribute('data-target-missing'), 'true')
+  assert.equal(await marker.count(), 0)
+  assert.equal(await spotlight.count(), 0)
+  await parked()
+  const savedMissing = await readProgress()
+  assert.deepEqual(JSON.parse(savedMissing), { step: 1, stepId: 'try-channel', status: 'in_progress' })
+  await capture('tour-target-missing')
+
+  // Use the actual Guide's clear-filter action; it reveals the normal channel button again.
+  // On the narrow view the header icon can sit underneath the centered callout.
+  // The Guide's real empty-results Clear search button remains outside it.
+  const clearControl = (page.viewportSize()?.width ?? 0) <= 320 ? 'Clear search' : 'Clear filter'
+  await hit(page.getByRole('button', { name: clearControl, exact: true }))
+  await page.waitForURL((url) => !url.searchParams.has('q'))
+  const restored = marker.filter({ hasText: 'Fixture Replay Station 000' })
+  await restored.waitFor()
+  await spotlight.waitFor()
+  await page.waitForFunction(() => document.activeElement?.matches('.guide-channel-tune[data-tour="live-channel"]'))
+  await step(2, 'Try a channel')
+  assert.equal(await callout.getAttribute('data-target-missing'), null)
+  assert.equal(await readProgress(), savedMissing, 'recovery must keep the same owner, exact tour step and state')
+  const reachable = await restored.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    const top = document.elementFromPoint(x + width / 2, y + height / 2)
+    return { focused: element === document.activeElement, hit: !!top && element.contains(top), width, height }
+  })
+  assert.ok(reachable.focused && reachable.hit, 'the real channel must take focus and not be covered by tour guidance')
+  if (touch) assert.ok(reachable.width >= 44 && reachable.height >= 44, 'restored target must be large enough for the touch journey')
+  await parked()
+  await capture('tour-target-restored')
+
+  if (touch) await hit(restored)
+  else await page.keyboard.press('Enter')
+  await callout.waitFor({ state: 'detached' })
+  await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key) ?? 'null')?.status === 'completed', progressKey)
+  const video = page.locator('video.pip-video-element')
+  await video.waitFor()
+  // Do not mistake a transport acknowledgement for watched media.
+  const first = await page.waitForFunction(() => {
+    const wish = document.querySelector('video.pip-video-element')
+    if (!wish || wish.paused || wish.videoWidth !== 640 || wish.videoHeight !== 360 || wish.currentTime < 0.4) return
+    return { time: wish.currentTime, frames: wish.getVideoPlaybackQuality().totalVideoFrames }
+  }).then((handle) => handle.jsonValue())
+  const decoded = await page.waitForFunction((before) => {
+    const wish = document.querySelector('video.pip-video-element')
+    if (!wish || wish.paused || wish.videoWidth !== 640 || wish.currentTime <= before.time + 0.36 ||
+        wish.getVideoPlaybackQuality().totalVideoFrames <= before.frames) return
+    return { time: wish.currentTime, frames: wish.getVideoPlaybackQuality().totalVideoFrames }
+  }, first).then((handle) => handle.jsonValue())
+  const { admissions } = await receipt(page)
+  assert.deepEqual(admissions, [{ command: 'open_stream', url: 'https://fixture.invalid/rc-0.webm' }])
+  assert.ok(mediaRequests.slice(mediaRequestStart).includes('GET'))
+  const finished = JSON.parse(await readProgress())
+  assert.deepEqual(finished, { step: 1, stepId: 'try-channel', status: 'completed' })
+  const outsideProgressAfter = await page.evaluate((key) => Object.entries(localStorage)
+    .filter(([name]) => name.startsWith('kinora.guided_tour.v2.') && name !== key).sort(), progressKey)
+  assert.deepEqual(outsideProgressAfter, outsideProgressBefore, 'the journey cannot rewrite sibling-tour or profile checkpoints')
+  await capture('tour-playback')
+  return { missing: JSON.parse(savedMissing), missingHint: hint, recoveredSameStep: true, reachable, finished, admissions, decoder: { first, after: decoded } }
+}
+
 async function checkTime({ page, touch, hit, capture, scene }) {
   const expectedDay = timeCases[scene].expectedDay
   const trigger = page.getByRole('button', { name: 'Time jump and timeline zoom' })
@@ -455,14 +568,18 @@ try {
           return url.startsWith(origin + '/') || url.startsWith('blob:' + origin + '/') || url.startsWith('data:')
             ? route.continue() : route.abort()
         })
-        await context.addInitScript(seedGuide, { version, videoRoute })
+        await context.addInitScript(seedGuide, { version, videoRoute, scene })
         // Tests archive eligibility without depending on the operator's wall clock.
         await page.clock.setFixedTime(new Date(timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z'))
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
-        await page.goto(origin + (timeCases[scene]?.startRoute ?? '/live'))
-        await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
-        const run = await (timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide : checkCatchUp)({ page, touch, hit, capture, scene })
+        await page.goto(origin + (scene === 'tour-target' ? '/help' : timeCases[scene]?.startRoute ?? '/live'))
+        if (scene !== 'tour-target') {
+          await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
+        }
+        const check = timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
+          scene === 'tour-target' ? checkTourTarget : checkCatchUp
+        const run = await check({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {
