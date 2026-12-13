@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
@@ -41,9 +41,22 @@ export function RadioScreen() {
   const isRadioSelected = Boolean(currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
   const stationStatus = radioPlaybackConfirmed ? 'Now playing' : isAudioPlaying ? 'Tuning into' : 'Not playing'
   const tuneFormId = useId()
+  const selectedStatusId = useId()
+  const nowPlayingButton = useRef<HTMLButtonElement>(null)
+  const tuneFocusRequest = useRef<{ id: string; url: string; opener: HTMLElement } | null>(null)
   const [customOpen, setCustomOpen] = useState(false)
   const [customName, setCustomName] = useState('')
   const [customUrl, setCustomUrl] = useState('')
+
+  useLayoutEffect(() => {
+    const request = tuneFocusRequest.current
+    if (customOpen || !request) return
+    tuneFocusRequest.current = null
+    if (!currentAudio || request.id !== currentAudio.id || request.url !== currentAudio.streamUrl) return
+    const active = document.activeElement
+    if (active?.isConnected && active !== document.body && active !== request.opener) return
+    nowPlayingButton.current?.focus({ preventScroll: true })
+  }, [customOpen, currentAudio])
 
   const handlePlayCustomStation = (e: React.FormEvent) => {
     e.preventDefault()
@@ -60,8 +73,11 @@ export function RadioScreen() {
       return
     }
     const name = customName.trim() || parsedUrl.hostname
+    const id = `custom-radio-${Date.now()}`
+    const opener = document.activeElement
+    tuneFocusRequest.current = opener instanceof HTMLElement && e.currentTarget.contains(opener) ? { id, url, opener } : null
     playAudio({
-      id: `custom-radio-${Date.now()}`,
+      id,
       name,
       provider: 'Custom Radio Stream',
       streamUrl: url,
@@ -121,7 +137,7 @@ export function RadioScreen() {
       {isRadioSelected && currentAudio && (
         <section className="radio-listening" aria-label="Selected radio station">
           <div className="radio-station-identity">
-            <div className="radio-playback-status" role="status">
+            <div id={selectedStatusId} className="radio-playback-status" role="status">
               <span className="radio-state-label">
                 <span aria-hidden="true" className="radio-status-mark" data-confirmed={radioPlaybackConfirmed} />
                 <span>{stationStatus}<span className="sr-only">: </span></span>
@@ -129,8 +145,8 @@ export function RadioScreen() {
               <strong>{currentAudio.name}</strong>
             </div>
           </div>
-          <button type="button" className="btn btn-secondary btn-small" aria-haspopup="dialog"
-            onClick={(event) => requestAudioNowPlaying(currentAudio.id, event.currentTarget)}>
+          <button ref={nowPlayingButton} type="button" className="btn btn-secondary btn-small" aria-haspopup="dialog"
+            aria-describedby={selectedStatusId} onClick={(event) => requestAudioNowPlaying(currentAudio.id, event.currentTarget)}>
             Open Now Playing
           </button>
         </section>

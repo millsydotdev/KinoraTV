@@ -111,7 +111,11 @@ describe('Media Category Screens', () => {
     const submit = async () => act(async () => {
       form?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
     })
+    const tuneButton = form?.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    tuneButton.focus()
     await submit()
+    expect(document.activeElement).toBe(tuneButton)
+    expect(host.querySelector('section[aria-label="Selected radio station"]')).toBeNull()
     const toasts = host.querySelector('.ds-toast-stack')
     expect(toasts?.textContent).toContain('Enter a valid http:// or https:// radio stream address.')
 
@@ -122,6 +126,8 @@ describe('Media Category Screens', () => {
     expect(station?.querySelector('canvas')).toBeNull()
     const opener = station?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
     expect(opener?.textContent).toBe('Open Now Playing')
+    expect(document.activeElement).toBe(opener)
+    expect(document.getElementById(opener?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Tuning into: Owned Radio')
     const requests: AudioNowPlayingRequest[] = []
     const capture = (event: Event) => requests.push((event as CustomEvent<AudioNowPlayingRequest>).detail)
     window.addEventListener(OPEN_AUDIO_NOW_PLAYING, capture)
