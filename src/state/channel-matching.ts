@@ -80,7 +80,9 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
   // through two guides stays one channel). The only split is a genuine conflict: a channel
   // whose tvg-id group already resolved to a different guide channel is kept apart.
   const parent = new Map<string, string>()
-  const identities = new Map<string, Set<string>>()
+  // Every component has zero or one resolved Guide identity: two different
+  // non-empty identities cannot be unioned. Don't allocate a Set per channel.
+  const identities = new Map<string, string>()
   const find = (key: string): string => {
     let root = key
     while (parent.get(root) !== root) root = parent.get(root)!
@@ -95,18 +97,17 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
   const add = (key: string, identity?: string) => {
     if (parent.has(key)) return
     parent.set(key, key)
-    identities.set(key, new Set(identity ? [identity] : []))
+    if (identity) identities.set(key, identity)
   }
-  const compatible = (a: Set<string>, b: Set<string>) => a.size === 0 || b.size === 0 || [...a].some((id) => b.has(id))
   const union = (a: string, b: string): boolean => {
     const ra = find(a)
     const rb = find(b)
     if (ra === rb) return true
-    const ia = identities.get(ra)!
-    const ib = identities.get(rb)!
-    if (!compatible(ia, ib)) return false
+    const ia = identities.get(ra)
+    const ib = identities.get(rb)
+    if (ia !== undefined && ib !== undefined && ia !== ib) return false
     parent.set(rb, ra)
-    for (const id of ib) ia.add(id)
+    if (ia === undefined && ib !== undefined) identities.set(ra, ib)
     identities.delete(rb)
     return true
   }

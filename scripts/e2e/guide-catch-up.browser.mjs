@@ -26,8 +26,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases) :
-  ['guide', 'catch-up', 'tour-target', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && !Object.hasOwn(timeCases, scene)))
+  ['guide', 'catch-up', 'tour-target', 'guide-residency', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== 'guide-residency' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844], [320, 720]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -99,8 +99,8 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, scene }) {
-  const boot = Date.now()
+function seedGuide({ version, videoRoute, scene, fixtureClock }) {
+  const boot = fixtureClock
   const day = (offset) => {
     const date = new Date(boot)
     date.setHours(0, 0, 0, 0)
@@ -110,7 +110,7 @@ function seedGuide({ version, videoRoute, scene }) {
   const target = day(-1)
   const playlist = 'pl-replay-owned'
   const guide = 'gd-replay-owned'
-  const stations = Array.from({ length: 122 }, (_, i) => ({
+  const stations = Array.from({ length: scene === 'guide-residency' ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: 'Replay QA', logo: null, language: null, country: null,
@@ -124,9 +124,17 @@ function seedGuide({ version, videoRoute, scene }) {
   }
   let phase = 'hold'
   const requests = [], admissions = [], holds = []
+  const residentHolds = new Map()
+  let targetRound = 0, currentResidencyReads = 0
   window.guideFixture = {
-    target, requests, admissions,
+    target, requests, admissions, residencyCore: [day(0), day(1)], residencyPeak: 0,
     release(next) { phase = next; holds.splice(0).forEach((resolve) => resolve()) },
+    releaseResident(slot) {
+      const resume = residentHolds.get(slot)
+      if (!resume) throw new Error('Owned date response is not waiting: ' + slot)
+      residentHolds.delete(slot)
+      resume()
+    },
   }
   const programme = (id, from) => {
     const index = Number(id.slice(3))
@@ -191,6 +199,31 @@ function seedGuide({ version, videoRoute, scene }) {
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
+          if (scene === 'guide-residency') {
+            const targetOwner = args.from === target && ids.includes('rc-0')
+            currentResidencyReads++
+            window.guideFixture.residencyPeak = Math.max(window.guideFixture.residencyPeak, currentResidencyReads)
+            try {
+              if (targetOwner) {
+                entry.slot = ++targetRound
+                entry.phase = 'held'
+                await new Promise((resolve) => residentHolds.set(entry.slot, resolve))
+              } else await new Promise((resolve) => setTimeout(resolve, 12))
+              const label = entry.slot === 1 ? 'Evicted old window' : entry.slot === 2 ? 'Rechecked current window'
+                : 'Owned calendar window ' + new Date(args.from).toISOString().slice(0, 10)
+              entry.phase = entry.slot === 1 ? 'late' : entry.slot === 2 ? 'current' : 'ready'
+              return args.queries.map((query) => ({
+                guide: query.guide, loaded: true,
+                matches: query.ids.map((id) => ({ id, channel: id })),
+                programmes: query.ids.map((id) => ({
+                  ...programme(id, args.from), start: args.from, stop: args.to,
+                  title: id === 'rc-0' ? label : 'Other owned station ' + id,
+                })),
+              }))
+            } finally {
+              currentResidencyReads--
+            }
+          }
           if (args.from === target && phase === 'hold') await new Promise((resolve) => holds.push(resolve))
           const result = args.from === target ? phase : 'empty'
           entry.phase = result
@@ -501,6 +534,85 @@ async function checkTourTarget({ page, touch, hit, capture }) {
   return { missing: JSON.parse(savedMissing), missingHint: hint, recoveredSameStep: true, reachable, finished, admissions, decoder: { first, after: decoded } }
 }
 
+async function checkGuideResidency({ page, hit, capture }) {
+  const older = process.env.KINORA_GUIDE_RESIDENCY_RED === '1'
+  const coordinator = process.env.KINORA_GUIDE_RESIDENCY_COORDINATOR === '1'
+  const trace = () => page.evaluate(() => ({
+    starts: window.guideFixture.requests.map((entry) => ({ ...entry })),
+    peak: window.guideFixture.residencyPeak, target: window.guideFixture.target,
+    core: window.guideFixture.residencyCore,
+  }))
+  const row = page.getByRole('row').filter({ has: page.locator('.guide-channel-tune')
+    .filter({ hasText: 'Fixture Replay Station 000' }) })
+  const cell = (label) => row.getByRole('gridcell', { name: new RegExp('^' + label + ',') })
+  const runCount = (value, at, id = 'rc-0') =>
+    value.starts.filter((entry) => entry.from === at && entry.ids.includes(id)).length
+  const pressDay = async (button, offset) => {
+    await hit(page.getByRole('button', { name: button, exact: true }))
+    await page.waitForURL((address) => Number(address.searchParams.get('guideDay') ?? 0) === offset)
+  }
+  const releaseTicket = async (index) => page.evaluate((ticket) => window.guideFixture.releaseResident(ticket), index)
+  const targetPhase = (number, phase) => page.waitForFunction(({ n, phase }) => window.guideFixture.requests
+    .some((entry) => entry.slot === n && entry.phase === phase), { n: number, phase })
+  const dateLabel = 'Owned calendar window 2026-12-'
+  const checkCalendar = (date) => cell(dateLabel + String(date).padStart(2, '0')).waitFor()
+
+  await checkCalendar(12)
+  const initial = await trace()
+  await pressDay('Previous day', -1)
+  await targetPhase(1, 'held')
+  await capture('old-day-request-held')
+
+  for (let day = -2; day >= -6; day--) {
+    await pressDay('Previous day', day)
+    await checkCalendar(12 + day)
+  }
+  await capture('six-days-back-still-operable')
+  for (let day = -5; day <= -1; day++) {
+    await pressDay('Next day', day)
+    if (day < -1) await checkCalendar(12 + day)
+  }
+  if (older) {
+    const receiptBeforeRelease = await trace()
+    assert.equal(runCount(receiptBeforeRelease, receiptBeforeRelease.target), 1,
+      'baseline unexpectedly discarded the old date ticket; inspect exact product before claiming RED')
+    await releaseTicket(1)
+    await targetPhase(1, 'late')
+    await cell('Evicted old window').waitFor()
+    await capture('baseline-stale-date-adopted')
+    assert.deepEqual((await receipt(page)).admissions, [], 'date navigation must not trigger playback or DVR')
+    return { red: true, initial, final: await trace() }
+  }
+
+  await targetPhase(2, 'held')
+  assert.equal(await cell('Evicted old window').count(), 0)
+  await releaseTicket(2)
+  await targetPhase(2, 'current')
+  await cell('Rechecked current window').waitFor()
+  await releaseTicket(1)
+  await targetPhase(1, 'late')
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await cell('Evicted old window').count(), 0, 'evicted completion cannot replace or append to its re-admitted day')
+  await cell('Rechecked current window').waitFor()
+  await hit(cell('Rechecked current window'))
+  const details = page.locator('dialog[open][data-input-scope="live-guide-programme"]')
+  await details.getByRole('heading', { name: 'Rechecked current window', exact: true }).waitFor()
+  await capture('replacement-remains-authoritative-in-details')
+  await page.keyboard.press('Escape')
+  await details.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Rechecked current window,'))
+  await pressDay('Next day', 0)
+  await checkCalendar(12)
+  await pressDay('Next day', 1)
+  await checkCalendar(13)
+  const final = await trace()
+  assert.equal(runCount(final, final.target), 2)
+  for (const day of final.core) assert.equal(runCount(final, day), 1, 'calendar pin must avoid a second read of its known channel')
+  if (coordinator) assert.ok(final.peak <= 2, 'native-shaped local Guide read concurrency must be bounded')
+  assert.deepEqual((await receipt(page)).admissions, [], 'date navigation must not trigger playback or DVR')
+  return { red: false, initial, final }
+}
+
 async function checkTime({ page, touch, hit, capture, scene }) {
   const expectedDay = timeCases[scene].expectedDay
   const trigger = page.getByRole('button', { name: 'Time jump and timeline zoom' })
@@ -568,9 +680,9 @@ try {
           return url.startsWith(origin + '/') || url.startsWith('blob:' + origin + '/') || url.startsWith('data:')
             ? route.continue() : route.abort()
         })
-        await context.addInitScript(seedGuide, { version, videoRoute, scene })
-        // Tests archive eligibility without depending on the operator's wall clock.
-        await page.clock.setFixedTime(new Date(timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z'))
+        const fixtureClock = Date.parse(timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z')
+        await page.clock.setFixedTime(new Date(fixtureClock))
+        await context.addInitScript(seedGuide, { version, videoRoute, scene, fixtureClock })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         await page.goto(origin + (scene === 'tour-target' ? '/help' : timeCases[scene]?.startRoute ?? '/live'))
@@ -578,7 +690,7 @@ try {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
         const check = timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
-          scene === 'tour-target' ? checkTourTarget : checkCatchUp
+          scene === 'tour-target' ? checkTourTarget : scene === 'guide-residency' ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })

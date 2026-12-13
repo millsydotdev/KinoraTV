@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { addDays, GUIDE_DAYS, startOfDay } from '../data/channels'
 import { channelRef } from '../data/refs'
@@ -32,7 +32,7 @@ function guideReturn(raw: unknown): string {
 export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const {
     channels, channelMode, guideWindowReadiness, library, orderGuideChannelsBySource,
-    playlists, prefs, requestGuideDay, requestGuideWindow, schedule, storageNotice, userPreferences,
+    playlists, prefs, requestGuideDay, requestGuideWindow, retainGuideDays, schedule, storageNotice, userPreferences,
   } = useStore()
   const { activeProfile } = useProfiles()
   const { activeStream, playbackState, ready } = useUniversalPlayback()
@@ -45,6 +45,7 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const offset = !nowNext && Number.isInteger(requested) ? Math.max(-6, Math.min(GUIDE_DAYS - 1, requested)) : 0
   const day = addDays(today, offset)
   const nextDay = addDays(day, 1)
+  useLayoutEffect(() => retainGuideDays?.(nowNext ? [day, nextDay] : [day]), [retainGuideDays, day, nextDay, nowNext])
   const favouritesOnly = params.get('channels') === 'favourites'
   const actor = JSON.stringify([activeProfile?.id ?? 'default', activeProfile?.createdAt ?? null])
   const [search, setSearch] = useState('')

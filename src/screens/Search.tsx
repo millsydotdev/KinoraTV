@@ -43,7 +43,6 @@ import { loadBookshelf } from '../state/bookshelf'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
   filterKidSafeChannels,
-  filterKidSafeProgrammes,
   filterKidSafeResources,
   filterKidSafeTitles,
   filterKidSafeXtreamTitles,
@@ -433,17 +432,19 @@ export function Search() {
       badge: <span className="res-provenance-pill">Podcast</span>,
     }))
 
+    const libraryChannelRefs = scope === 'library' ? new Set(library.favourites) : null
     groups.channels = eligibleLiveChannels
-      .filter((c) => has(c.name, ...c.categories, String(c.number)))
+      .filter((c) => (!libraryChannelRefs || libraryChannelRefs.has(channelRef(c.id))) && has(c.name, ...c.categories, String(c.number)))
       .map((c) => {
       const displayName = cleanChannelTitle(c.name)
+      const programme = store.programmeAt(c, now)
       return {
         key: c.id,
         ref: channelRef(c.id),
         to: `/live?channel=${c.id}`,
         thumb: <ChannelMark channel={c} size={44} />,
         title: displayName,
-        sub: `${c.number} · ${categoryLabel(c)}${c.hd ? ' · HD' : ''}${store.programmeAt(c, now) ? ` · Now: ${store.programmeAt(c, now)?.title}` : ''}`,
+        sub: `${c.number} · ${categoryLabel(c)}${c.hd ? ' · HD' : ''}${programme ? ` · Now: ${programme.title}` : ''}`,
         badge: (
           <span
             className={`res-provenance-pill ${store.demoTitles ? 'provenance-dev-fixture' : 'provenance-live-broadcast'}`}
@@ -455,12 +456,9 @@ export function Search() {
       }
     })
     const seen = new Set<string>()
-    groups.tv = eligibleLiveChannels
-      .flatMap((c) => {
-        const schedule = store.schedule(c, startOfDay(now))
-        const safeSchedule = store.isKidsMode ? filterKidSafeProgrammes(schedule, store.isKidsMode) : schedule
-        return safeSchedule.filter((p) => p.stop > now && has(p.title, p.category)).map((p) => ({ c, p }))
-      })
+    const guideDay = startOfDay(now)
+    groups.tv = libraryChannelRefs ? [] : eligibleLiveChannels
+      .flatMap((c) => store.schedule(c, guideDay, (p) => p.stop > now && has(p.title, p.category)).map((p) => ({ c, p })))
       .sort((a, b) => a.p.start - b.p.start)
       .filter(({ c, p }) => !seen.has(c.id + p.title) && !!seen.add(c.id + p.title))
       .map(({ c, p }) => ({
@@ -942,8 +940,6 @@ export function Search() {
           h.key.startsWith('series:ms:')
         )
       }
-      groups.channels = groups.channels.filter((c) => library.favourites.includes(c.ref ?? c.key))
-      groups.tv = []
       groups.episodes = groups.episodes.filter(inLibrary)
       groups.films = groups.films.filter(inLibrary)
       groups.series = groups.series.filter(inLibrary)

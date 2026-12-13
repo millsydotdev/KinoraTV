@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { StoreContext } from '../state/store'
@@ -124,6 +124,10 @@ export function CatchupBrowserModal({
   const dayStart = startOfDay(selectedBucket.startOfDay)
   const requestGuideDay = store?.requestGuideDay
   const requestGuideWindow = store?.requestGuideWindow
+  const retainGuideDays = store?.retainGuideDays
+  useLayoutEffect(() => {
+    if (open) return retainGuideDays?.([dayStart])
+  }, [open, dayStart, retainGuideDays])
 
   useEffect(() => {
     if (!open) return

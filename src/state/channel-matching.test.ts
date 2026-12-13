@@ -164,6 +164,29 @@ describe('automatic channel matching', () => {
     expect(combineChannels([generic1, generic2], sources, new Map())).toHaveLength(2)
   })
 
+  it('keeps the one Guide identity through unbound aliases and refuses a late conflicting identity in a mixed large source', () => {
+    const first = channel('pl-uk', 'first', 'actual-one.uk', 'First [UK]')
+    const alias = channel('pl-world', 'alias', 'actual-one.uk', 'Alias [UK]')
+    const sameGuide = channel('pl-world', 'same-guide', 'another-one.uk', 'Same Guide Alias [UK]')
+    const conflict = channel('pl-world', 'conflict', 'actual-one.uk', 'Conflicting [UK]')
+    // IDs and names are distinct; keep the real second-source path active.
+    const unrelated = Array.from({ length: 1024 }, (_, i) =>
+      channel('pl-uk', 'ordinary-' + i, 'outside-' + i + '.uk', 'Outside ' + i))
+    const claims = new Map<string, GuideMatch>([
+      [first.id, { state: 'matched', guide: 'gd-first', channel: 'verified-a.uk', manual: false }],
+      [sameGuide.id, { state: 'matched', guide: 'gd-second', channel: 'verified-a.uk', manual: true }],
+      [conflict.id, { state: 'matched', guide: 'gd-second', channel: 'verified-b.uk', manual: true }],
+    ])
+
+    const result = combineChannels([alias, first, sameGuide, conflict, ...unrelated], sources, claims)
+    const combined = result.find((item) => item.id === first.id)
+    expect(result).toHaveLength(unrelated.length + 2)
+    expect(combined?.memberIds).toEqual([first.id, alias.id, sameGuide.id])
+    expect(combined?.streamOptions?.map((item) => item.channelId)).toEqual([first.id, alias.id, sameGuide.id])
+    expect(result.find((item) => item.id === conflict.id)).toBe(conflict)
+    expect(result.at(-1)).toBe(unrelated.at(-1))
+  })
+
   it('reuses single-member channel objects directly without eager StreamVariant bloat at scale', () => {
     const singleSource = [{ id: 'pl-big', name: 'Big' }] as PlaylistSource[]
     const single = channel('pl-big', 'ch-1', 'ch1.uk', 'Channel One')

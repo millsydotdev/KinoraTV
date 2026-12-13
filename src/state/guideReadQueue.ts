@@ -1,0 +1,120 @@
+import type { GuideQuery } from '../lib/native'
+
+export const GUIDE_MAX_NATIVE_READS = 2
+
+/** The rendered rows are logical stations; requests must cover their owned raw members. */
+export function guideMemberBatches(
+  rows: readonly { id: string; memberIds?: string[] }[], start: number, end: number, size: number,
+): string[][] {
+  const seen = new Set<string>()
+  const batches: string[][] = []
+  let batch: string[] = []
+  for (let index = start; index < Math.min(end, rows.length); index++) {
+    const row = rows[index]!
+    for (const id of row.memberIds?.length ? row.memberIds : [row.id]) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      batch.push(id)
+      if (batch.length === size) {
+        batches.push(batch)
+        batch = []
+      }
+    }
+  }
+  if (batch.length) batches.push(batch)
+  return batches
+}
+
+type Ticket = Set<string>
+type Read<T> = {
+  valid: () => boolean
+  run: () => Promise<T | null>
+  resolve: (value: T | null) => void
+  reject: (reason: unknown) => void
+}
+
+function signature(queries: GuideQuery[]): string {
+  return JSON.stringify(queries.map(({ guide, ids }) => [guide, [...new Set(ids)].sort()] as const)
+    .sort(([left], [right]) => left.localeCompare(right)))
+}
+
+/** Only local day-window reads. A retired read is no longer eligible to start. */
+export function createGuideReadQueue<T>() {
+  let active = 0
+  let scheduled = false
+  const waiting: Read<T>[] = []
+  const exactReads = new WeakMap<Ticket, Map<string, Promise<T | null>>>()
+  const ownerReads = new WeakMap<Ticket, Map<string, Promise<void>>>()
+
+  const pump = () => {
+    scheduled = false
+    // Release invalidated jobs even while both launch slots are busy.
+    for (let index = waiting.length - 1; index >= 0; index--) {
+      const next = waiting[index]!
+      if (!next.valid()) {
+        waiting.splice(index, 1)
+        next.resolve(null)
+      }
+    }
+    while (active < GUIDE_MAX_NATIVE_READS && waiting.length) {
+      const next = waiting.shift()!
+      if (!next.valid()) {
+        next.resolve(null)
+        continue
+      }
+      active++
+      const done = () => {
+        active--
+        reconsider()
+      }
+      // Check the scope again immediately before IPC, not just at enqueue.
+      void Promise.resolve().then(() => next.valid() ? next.run() : null).then(
+        (value) => { done(); next.resolve(value) },
+        (error: unknown) => { done(); next.reject(error) },
+      )
+    }
+  }
+  const reconsider = () => {
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(pump)
+  }
+
+  return {
+    reconsider,
+    read(ticket: Ticket, queries: GuideQuery[], valid: Read<T>['valid'], run: Read<T>['run']): Promise<T | null> {
+      if (!valid()) return Promise.resolve(null)
+      let table = exactReads.get(ticket)
+      if (!table) {
+        table = new Map()
+        exactReads.set(ticket, table)
+      }
+      const key = signature(queries)
+      const existing = table.get(key)
+      if (existing) return existing
+      const result = new Promise<T | null>((resolve, reject) => { waiting.push({ valid, run, resolve, reject }) })
+      table.set(key, result)
+      const clear = () => { if (table.get(key) === result) table.delete(key) }
+      void result.then(clear, clear)
+      reconsider()
+      return result
+    },
+    matchingOwners(ticket: Ticket, ids: string[]): Promise<void>[] {
+      const table = ownerReads.get(ticket)
+      if (!table) return []
+      return [...new Set(ids.map((id) => table.get(id)).filter((item): item is Promise<void> => Boolean(item)))]
+    },
+    trackOwners(ticket: Ticket, ids: string[], result: Promise<void>): void {
+      let table = ownerReads.get(ticket)
+      if (!table) {
+        table = new Map()
+        ownerReads.set(ticket, table)
+      }
+      for (const id of ids) table.set(id, result)
+      const clear = () => {
+        for (const id of ids) if (table.get(id) === result) table.delete(id)
+      }
+      void result.then(clear, clear)
+    },
+  }
+}

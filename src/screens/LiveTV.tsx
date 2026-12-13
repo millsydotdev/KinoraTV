@@ -33,6 +33,7 @@ import { loadBouquetConfig, applyCategoryPreferences, type BouquetConfig } from 
 import { useProfiles } from '../state/profiles'
 import { useOptionalUIState } from '../state/uiState'
 import { useStore } from '../state/store'
+import { guideMemberBatches } from '../state/guideReadQueue'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
@@ -1079,17 +1080,17 @@ export function LiveTV() {
   const guideRequestEnd = isVirtualised
     ? Math.ceil(endRowIdx / GUIDE_PAGE) * GUIDE_PAGE
     : endRowIdx
-  const guideRequestBatches = useMemo(() => {
-    const batches: string[][] = []
-    // The rendered viewport can cross a batch boundary while its buffered first row is still in
-    // the previous batch. Request each intersecting batch; keep individual IPC payloads bounded.
-    for (let start = guideRequestStart; start < guideRequestEnd && start < visible.length; start += GUIDE_PAGE) {
-      batches.push(visible.slice(start, Math.min(start + GUIDE_PAGE, guideRequestEnd)).map((c) => c.id))
-    }
-    return batches
-  }, [visible, guideRequestStart, guideRequestEnd])
+  // Rows are logical stations, and the viewport may straddle two pages.
+  // Query all raw owners in the rendered range, within the existing IPC limit.
+  const guideRequestBatches = useMemo(() => guideMemberBatches(visible, guideRequestStart, guideRequestEnd, GUIDE_PAGE),
+    [visible, guideRequestStart, guideRequestEnd])
   const listingsDay = view === 'channels' ? startOfDay(now) : dayStart
   const followingListingsDay = view === 'channels' ? addDays(listingsDay, 1) : dayEnd
+  const selectionDay = selection?.day
+  const retainGuideDays = store.retainGuideDays
+  useLayoutEffect(() => retainGuideDays?.(selectionDay === undefined
+    ? [listingsDay, followingListingsDay] : [listingsDay, followingListingsDay, selectionDay]),
+  [retainGuideDays, listingsDay, followingListingsDay, selectionDay])
   useEffect(() => {
     const loadListings = () => {
       for (const ids of guideRequestBatches) {
@@ -2852,7 +2853,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const followingLaterDay = addDays(primaryLaterDay, 1)
   const selectedProgrammeDay = startOfDay(p.start)
   const channelScope = useMemo(() => channel ? (channel.memberIds ?? [channel.id]) : [], [channel])
-  const { requestGuideDay } = store
+  const { requestGuideDay, retainGuideDays } = store
   const primaryLaterState = channel ? store.guideWindowReadiness(primaryLaterDay, channel) : 'unavailable'
   const followingLaterState = channel ? store.guideWindowReadiness(followingLaterDay, channel) : 'unavailable'
   const primaryLaterItems = channel && primaryLaterState === 'ready'
@@ -2867,6 +2868,10 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))
     .slice(0, 4)
   const upcomingLoading = primaryLaterState === 'loading' || (needsFollowingDay && followingLaterState === 'loading')
+  useLayoutEffect(() => {
+    if (!channelScope.length) return
+    return retainGuideDays?.(needsFollowingDay ? [primaryLaterDay, followingLaterDay] : [primaryLaterDay])
+  }, [channelScope.length, retainGuideDays, needsFollowingDay, primaryLaterDay, followingLaterDay])
   useEffect(() => {
     for (let i = 0; i < channelScope.length; i += 100) {
       const ids = channelScope.slice(i, i + 100)

@@ -219,6 +219,33 @@ describe('scoped Guide requests through StoreProvider', () => {
     }
   }
 
+  it('keeps member-owned Guide point lookups in the displayed channel identity across local midnight', async () => {
+    const next = new Date(now)
+    next.setHours(0, 0, 0, 0)
+    next.setDate(next.getDate() + 1)
+    const midnight = next.getTime()
+    listings['one.uk']!.programmes.push(show('Next day listing', 0, 0, {
+      start: midnight + 5 * MIN,
+      stop: midnight + 30 * MIN,
+    }))
+    await mount('/live')
+    const raw = activeStore.findChannel(oneId)!
+    const display = { ...raw, id: 'fixture-canonical-one', memberIds: [raw.id] }
+
+    const current = activeStore.programmeAt(display, now)!
+    expect(current).toMatchObject({ title: 'Current Show', channelId: display.id, id: display.id + '@' + (now - 30 * MIN) })
+    expect(activeStore.schedule(display, new Date(now).setHours(0, 0, 0, 0)).find((item) => item.id === current.id)).toEqual(current)
+    const query = vi.fn(({ title }: { title: string }) => title === 'Current Show')
+    expect(activeStore.schedule(display, new Date(now).setHours(0, 0, 0, 0), query)).toEqual([current])
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({ channelId: raw.id, title: 'Current Show' }))
+    const upcoming = activeStore.nextProgramme(display, now)
+    expect(upcoming).toMatchObject({ title: 'Next Show', channelId: display.id, stopEstimated: true })
+    expect(activeStore.nextProgramme(display, midnight - MIN)).toMatchObject({
+      title: 'Next day listing', channelId: display.id, id: display.id + '@' + (midnight + 5 * MIN),
+    })
+    expect(activeStore.programmeAt(raw, now)?.channelId).toBe(raw.id)
+  })
+
   it.each(['rejection', 'partial answer'] as const)('retries only after a %s releases the scope', async (failure) => {
     const secondGuide = { ...savedGuide, id: 'gd-g2', name: 'Second guide' }
     native.loadSources.mockResolvedValue(loaded([savedGuide, secondGuide]))
