@@ -150,31 +150,25 @@ export function executeVoiceAction(
 
     case 'playback':
       if (action.command === 'pause') {
-        dispatchKinoraCommand({ type: 'pausePlayback', payload: {}, source: 'voice' })
-        return true
+        return dispatchKinoraCommand({ type: 'pausePlayback', payload: {}, source: 'voice' }, { requireHandler: true })
       }
       if (action.command === 'play') {
-        dispatchKinoraCommand({ type: 'resumePlayback', payload: {}, source: 'voice' })
-        return true
+        return dispatchKinoraCommand({ type: 'resumePlayback', payload: {}, source: 'voice' }, { requireHandler: true })
       }
       if (action.command === 'mute' || action.command === 'unmute') {
-        dispatchKinoraCommand({ type: 'setMuted', payload: { muted: action.command === 'mute' }, source: 'voice' })
-        return true
+        return dispatchKinoraCommand({ type: 'setMuted', payload: { muted: action.command === 'mute' }, source: 'voice' }, { requireHandler: true })
       }
       if (action.command === 'toggle_mute') {
-        dispatchKinoraCommand({ type: 'toggleMute', payload: {}, source: 'voice' })
-        return true
+        return dispatchKinoraCommand({ type: 'toggleMute', payload: {}, source: 'voice' }, { requireHandler: true })
       }
       if (action.command === 'fullscreen') {
         return false
       }
       if (action.command === 'volume_up') {
-        dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: 0.1 }, source: 'voice' })
-        return true
+        return dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: 0.1 }, source: 'voice' }, { requireHandler: true })
       }
       if (action.command === 'volume_down') {
-        dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: -0.1 }, source: 'voice' })
-        return true
+        return dispatchKinoraCommand({ type: 'adjustVolume', payload: { delta: -0.1 }, source: 'voice' }, { requireHandler: true })
       }
       if (action.command === 'next_episode') return callbacks?.onNextEpisode?.() ?? false
       return false

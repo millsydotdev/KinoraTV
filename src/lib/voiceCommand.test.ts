@@ -132,10 +132,18 @@ describe('Voice Command Subsystem', () => {
       expect(navigate).toHaveBeenCalledWith('/search?q=interstellar')
     })
 
-    it('dispatches kinora command for playback intents', () => {
+    it('acknowledges a playback intent only if an owning handler accepts delivery', () => {
       const navigate = vi.fn()
-      const handled = executeVoiceAction({ type: 'playback', command: 'pause' }, navigate)
-      expect(handled).toBe(true)
+      const intent = { type: 'playback', command: 'pause' } as const
+      expect(executeVoiceAction(intent, navigate)).toBe(false)
+      const pause = vi.fn()
+      const unregister = commands.registerCommandHandler('pausePlayback', pause)
+      try {
+        expect(executeVoiceAction(intent, navigate)).toBe(true)
+        expect(pause).toHaveBeenCalledOnce()
+      } finally {
+        unregister()
+      }
     })
 
     it('uses active episode context for next episode commands', () => {
@@ -160,12 +168,12 @@ describe('Voice Command Subsystem', () => {
         type: 'adjustVolume',
         payload: { delta: 0.1 },
         source: 'voice',
-      })
+      }, { requireHandler: true })
       expect(dispatch).toHaveBeenNthCalledWith(2, {
         type: 'adjustVolume',
         payload: { delta: -0.1 },
         source: 'voice',
-      })
+      }, { requireHandler: true })
       dispatch.mockRestore()
     })
 
@@ -180,12 +188,12 @@ describe('Voice Command Subsystem', () => {
         type: 'setMuted',
         payload: { muted: true },
         source: 'voice',
-      })
+      }, { requireHandler: true })
       expect(dispatch).toHaveBeenNthCalledWith(2, {
         type: 'setMuted',
         payload: { muted: false },
         source: 'voice',
-      })
+      }, { requireHandler: true })
       dispatch.mockRestore()
     })
   })
