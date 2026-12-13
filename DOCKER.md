@@ -1,4 +1,4 @@
-# Kinora Docker Infrastructure Guide (v0.6.0)
+# Kinora Docker Infrastructure Guide
 
 This document specifies the containerized development, testing, and fixture infrastructure for Kinora.
 
@@ -120,6 +120,8 @@ The fixture service (`docker/fixtures/server.py`) is written using standard Pyth
 
 ## 5. Common Docker Commands
 
+Run this optional fixture workflow only on an authorized isolated host; use local fixture data, keep ports off untrusted networks and do not use real provider credentials. Fixture health proves the mock service is ready, not an installed Tauri app, physical device or authorized deployment.
+
 ```bash
 # 1. Start local mock fixtures server in background
 make docker-fixtures
@@ -127,7 +129,7 @@ make docker-fixtures
 docker compose up -d fixtures
 
 # 2. Check fixture health
-curl -s http://localhost:18765/health
+curl -fsS http://127.0.0.1:18765/health
 
 # 3. Start full web development environment (web + fixtures)
 make docker-up

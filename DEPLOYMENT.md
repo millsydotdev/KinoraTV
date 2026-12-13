@@ -1,4 +1,4 @@
-# Kinora Deployment and CI/CD Guide (v0.6.0)
+# Kinora Deployment and CI/CD Guide
 
 This document details the CI/CD pipeline automation, code signing infrastructure, environment variable management, and native packaging deployment workflows.
 
@@ -47,7 +47,7 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
   2. Build native staging packages using `npm run tauri:build:staging` with Minisign signing if secret is present.
   3. Generate SHA-256 checksums per platform.
   4. Consolidate artifacts into `staging-dist/` and generate unified `SHA256SUMS-staging.txt`.
-  5. Publish pre-release on GitHub Releases targeting the `staging-latest` tag.
+  5. Where separately authorized and not a dry run, a gated publication job may target `staging-latest`. Build artifacts and that publication are different outcomes.
 
 ### Multi-Platform Production Release Pipeline (`.github/workflows/release.yml`)
 
@@ -63,7 +63,7 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
   3. Sign binaries and update archives using Minisign and Apple certificates.
   4. Consolidate SHA-256 checksums into `SHA256SUMS.txt`.
   5. Generate `latest.json` updater manifest with platform URLs and signatures.
-  6. Publish draft GitHub Release for final authorization.
+  6. Release artifact verification and any approved production publication are separate. Follow [release approval](RELEASE.md#5-production-release-approval); this guide grants neither dispatch nor publishing authority.
 
 ---
 
@@ -71,7 +71,7 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
 
 ### GitHub Actions Secrets
 
-The following secrets are configured in repository settings:
+These are workflow input names, not claims that the repository currently has them configured. The credential-free local walkthrough does not require them; do not enable, inspect or put genuine values in a development checkout.
 
 | Secret Name | Purpose | Required For |
 |---|---|---|

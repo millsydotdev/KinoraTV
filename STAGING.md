@@ -123,66 +123,20 @@ Developer Feature Branch
  Production Release (main branch tag)
 ```
 
-### Exact Git Commands for Developers
+### Local staging work and owner review
 
-#### Step 1: Create a feature branch
-
-```bash
-git checkout staging
-git pull origin staging
-git checkout -b feature/stream-buffer-optimization
-```
-
-#### Step 2: Implement and verify locally
-
-```bash
-# Verify code quality gates locally
-npm run test:gate
-
-# Build local staging package to test native behavior
-npm run tauri:build:staging -- --no-sign
-```
-
-#### Step 3: Commit using conventional commits
-
-```bash
-git add .
-git commit -m "feat(playback): optimize hls stream buffer threshold"
-git push -u origin feature/stream-buffer-optimization
-```
-
-#### Step 4: Open a Pull Request
-
-Open a pull request on GitHub:
-
-- Base branch: `staging`
-- Compare branch: `feature/stream-buffer-optimization`
-- Ensure all automated PR status checks pass.
-
-#### Step 5: Merge into staging branch
-
-Once approved:
-
-```bash
-git checkout staging
-git pull origin staging
-git merge --ff-only feature/stream-buffer-optimization
-git push origin staging
-```
-
-Pushing to `staging` automatically triggers `.github/workflows/staging.yml`.
-
-#### Step 6: QA Validation of the Staging Build
-
-Download the staging package from the `staging-latest` release on GitHub or inspect the build artifact. Test in an isolated environment as described in Section 6.
-
-#### Step 7: Promotion to Production
-
-Staging success is not production approval. Promote only after explicit owner approval, using the repository's verified protected pull-request and release process. Do not directly merge or push to `main`, create/move a release tag, or publish a production release from this checklist. If the protected promotion path and its required checks have not been verified in the repository, stop and resolve that gap before promotion.
+1. Use the [isolated, credential-free walkthrough](CONTRIBUTING.md#credential-free-local-checkout-and-staging-preparation) and the exact approved revision. Prepare only named changes, keep ordinary gates, and note any environmental blocker.
+2. Build the Web staging bundle for a browser distinction only. For installed behavior, on an authorized native host use the unsigned local command from Section 3. In the staged configuration the wrapper supplies the native override, and the configured `beforeBuildCommand` runs the staging Web build. Do not infer the dev server's mode from the override alone.
+3. For verification from CI, use approved run artifacts of the exact SHA/variant. The existing workflow can publish on a staging branch/tag trigger; do not push or dispatch it as a dry run. Artifact existence or a `staging-latest` name is not proof of identity, live update support or protected release permission.
+4. Inspect matching version/build provenance and hashes, then run the isolated verification below. Keep test and failure notes with the actual package. Review/promotion is a separate owner decision under the existing protected workflow, not a direct merge or tag push.
 
 ---
 
 ## 6. Staging Build Identification and Verification
+
+Local documentation checkpoint: at `270cc512c7ce6df0f70e55708720f72f6741c299` the package/Cargo/Tauri version resolved to 0.6.2, the Web doctor check passed, and `npm run build:staging` served the byte-identical built index over loopback (SHA-256 `92e3d1cd821ea128a0d2b10b5dba2cd9b9a8141ad4ca2197cbd323150411552d`).
+
+The isolated offline `npm ci` could not fetch a missing cache entry; the Web-only run reused compatible existing dependencies. Fresh dependency installation, the full quality gate, Compose fixtures and native package/migration checks were not verified in that environment.
 
 Every staging build provides transparent identification to prevent confusion with production builds:
 

@@ -8,8 +8,8 @@ Whether you want to report a bug, fix a UI issue, improve documentation, test pa
 
 ## 1. Ways to Contribute
 
-- **Report bugs:** Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md) and scrub any private playlist URLs, stream tokens, or credentials before posting.
-- **Suggest features:** Open a [Feature Request](.github/ISSUE_TEMPLATE/feature_request.md) before starting large changes so we can agree on scope and architecture boundaries up front.
+- **Report bugs:** Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.yml) and scrub any private playlist URLs, stream tokens, or credentials before posting.
+- **Suggest features:** Open a [Feature Request](.github/ISSUE_TEMPLATE/feature_request.yml) before starting large changes so we can agree on scope and architecture boundaries up front.
 - **Submit fixes and improvements:** Pick an open issue (or open one first for larger work), fork the repository, and submit a pull request.
 - **Improve docs and platform support:** Clearer setup notes, codec troubleshooting, accessibility fixes, and cross-platform packaging tests are always useful.
 
@@ -38,6 +38,28 @@ All participants agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md). To r
 
    `npm install` also activates the repository Git hooks in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`). See [DEVELOPMENT.md](DEVELOPMENT.md) for OS build dependencies on Linux, macOS, and Windows.
 
+### Credential-free local checkout and staging preparation
+
+Use an isolated checkout of the exact approved revision; do not switch, reset or write over an existing worktree. From an already authorized local repository:
+
+```bash
+git worktree add --detach /path/to/disposable-kinora-worktree APPROVED_SHA
+cd /path/to/disposable-kinora-worktree
+git rev-parse HEAD
+git status --short
+npm ci
+npm run doctor
+npm run lint:markdown
+npm run version:check
+npm run build:staging
+```
+
+Replace the path and revision with the real isolated path and approved SHA. Use the documented [development prerequisites](DEVELOPMENT.md); dependency/cache availability is a separate precondition. The checked-in [example environment](.env.example) is only for local overrides and does not require real accounts or secrets. If needed, copy its non-secret defaults into the disposable checkout only. Use [local synthetic fixtures](DOCKER.md#5-common-docker-commands) and the browser entry `npm run dev` for the ordinary Web app. A Web staging build is not an installed test; use the [staging guide](STAGING.md#6-staging-build-identification-and-verification) to build an unsigned package and verify launch/persistence only on an authorized compatible native host. Do not use a real profile or private provider URL to demonstrate the flow.
+
+For a reproducible bug, use the Bug Report form above with the exact SHA, build type, fixture and shortest observed steps, expected/actual result, and safe screenshot/log. Security reports use the private path in [SECURITY.md](SECURITY.md). Prepare review as an ordinary PR or local owner handoff according to the [contribution review](#4-submitting-a-pull-request) and current owner authorization; this walkthrough performs no push, PR, dispatch or publishing. Obtain authorized staging artifacts only through the exact approved run/version and real release gate. See [RELEASE.md](RELEASE.md#6-rollback-procedures) for the rollback decision path.
+
+Run the full `npm run test:gate` on a host with the project’s Rust toolchain and other required checks. The doctor reports missing native tools separately from Web readiness. A successful Web build does not run the Rust gates or an installed smoke test.
+
 ### Common Commands
 
 | Task | Command | Description |
@@ -54,7 +76,7 @@ All participants agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md). To r
 | Security & licence audits | `make audit` | Runs `npm audit`, `cargo audit`, and `cargo deny` |
 | Mock IPTV / EPG fixtures | `make docker-fixtures` | Starts a local mock streaming and EPG server on port `18765` |
 
-Use `npm run doctor` for a quick preflight, `npm run test:gate` before handing off a change, and `npm run ci` when you need the fuller local CI parity run. For native changes, add the Rust checks in [DEVELOPMENT.md](DEVELOPMENT.md). The doctor is read-only; it does not install software or probe real stream addresses.
+Use `npm run doctor` for a quick preflight, `npm run test:gate` on a host with the required native toolchain before claiming the full gate, and `npm run ci` when you need the fuller local CI parity run. See [native prerequisites](DEVELOPMENT.md). The doctor is read-only; it does not install software or probe real stream addresses.
 
 ---
 

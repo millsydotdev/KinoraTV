@@ -1,4 +1,4 @@
-# Kinora Release Guide (v0.6.0)
+# Kinora Release Guide
 
 This document specifies the authoritative release gate criteria, packaging matrices, signing standards, and distribution procedures for Kinora releases.
 
@@ -96,44 +96,12 @@ Production packages are built for the following target architectures:
 
 ---
 
-## 5. Production Release Procedure
+## 5. Production release approval
 
-1. Verify that the working tree is clean and all quality gates pass:
-
-   ```bash
-   npm run test:gate
-   ```
-
-2. Confirm that staging testing is approved and documented in `docs/RELEASE-READINESS.md`.
-
-3. Create and push the release git tag:
-
-   ```bash
-   git tag -a v0.6.0 -m "Release v0.6.0"
-   git push origin v0.6.0
-   ```
-
-4. Monitor the automated release pipeline in GitHub Actions (`.github/workflows/release.yml`):
-   - Compiles native bundles across the multi-platform matrix.
-   - Generates SHA-256 checksums and updater signatures.
-   - Publishes draft/pre-release on GitHub Releases.
-
-5. Obtain explicit owner approval before publishing the release publicly.
+A completed local or staging walkthrough does not authorize publication. First establish exact approved SHA, the relevant [staging readout](STAGING.md#6-staging-build-identification-and-verification), [release readiness](docs/RELEASE-READINESS.md) and owned artefacts and receipts. Use the normal gated review and independently verified hosted configuration, with explicit owner sign-off on target, audience, timing, release data and rollback. The [release workflow](.github/workflows/release.yml) has separate build and publication controls; do not trigger its tag/dispatch paths just to test a local change. An unsigned install, archived staging artifact or checked-in workflow never certifies a signed release.
 
 ---
 
-## 6. Rollback Procedures
+## 6. Rollback procedures
 
-If a critical flaw is discovered after a release:
-
-1. **Updater Manifest Rollback:**
-   - Revert `latest.json` in the release channel to point back to the previous stable release binaries.
-   - In-app updaters will cease prompting users to install the affected version.
-
-2. **Emergency Hotfix Release:**
-   - If client-side code changes are required, increment the patch version (e.g. `0.6.1`).
-   - Implement the fix, run `npm run test:gate`, and publish the new tag.
-
-3. **Client Data Safety:**
-   - Saved sources and guides are stored in versioned JSON formats (`version: 2` or `version: 3`).
-   - The Rust engine does not destructively alter files during version downgrades.
+Keep the previous known compatible signed artifact, checksum, manifest and isolated recovery evidence. Assess whether the problem requires a scoped hold, update rollback or a separately approved corrective release; use verified exact artifacts and check data safety in an isolated profile before any hosted action. Do not edit a live updater feed, publish an older manifest, retag, or promise universal downgrade compatibility on the strength of a versioned JSON format. Any action requires fresh owner approval and the actual protected rollback procedure.
