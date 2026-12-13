@@ -192,7 +192,7 @@ export function PrivacySection() {
   return (
     <>
       <Group title="Security & Network Boundaries">
-        <Row title="Strict Guarded Resolver" hint="All network connections strictly bypass system proxies and refuse private, loopback, or LAN destinations.">
+        <Row id="set-privacy" title="Strict Guarded Resolver" hint="All network connections strictly bypass system proxies and refuse private, loopback, or LAN destinations.">
           <span className="muted" style={{ color: 'var(--success, #22c55e)' }}>Active (Rust Enforced)</span>
         </Row>
         <Row title="Stream Address Obfuscation" hint="Upstream stream addresses and private tokens are rewritten into opaque 128-bit handles and never exposed to the DOM or logs.">

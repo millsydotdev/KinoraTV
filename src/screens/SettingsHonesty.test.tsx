@@ -1455,6 +1455,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const settingCases = [
       ['restore', 'Restore from backup', 'data', 'set-restore-from-backup'],
       ['diagnostic report', 'Diagnostic report', 'data', 'set-diagnostic-report'],
+      ['privacy and security information', 'Privacy and security information', 'privacy', 'set-privacy'],
+      ['input mode and shortcuts', 'Input mode and shortcuts', 'shortcuts', 'set-input-profile'],
       ['default start padding', 'Default start padding', 'dvr', 'set-default-start-padding'],
       ['default end padding', 'Default end padding', 'dvr', 'set-default-end-padding'],
     ]

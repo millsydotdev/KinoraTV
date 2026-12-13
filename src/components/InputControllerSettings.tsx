@@ -189,7 +189,7 @@ export function InputControllerSettings() {
             </div>
           )}
 
-          <div className="set-row">
+          <div className="set-row" id="set-input-profile">
             <div className="set-text">
               <label htmlFor="input-profile-select" className="set-title">Active Button Prompt Style</label>
               <span className="faint">
