@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+// #241/S05.6 closeout: actual mixed Search card owner/counts and its three exact media handoffs.
+// Disposable browser fixture, real imported TXT and PCM. Local & podcast native leaves are fixture-controlled.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {pathToFileURL} from 'node:url'
+import path from 'node:path'
+const preview=new URL(process.env.KINORA_E2E_ORIGIN||'http://127.0.0.1:4191').origin
+assert.equal(new URL(preview).hostname,'127.0.0.1')
+const tools=path.resolve(process.env.KINORA_BROWSER_TOOLS||'../.kinora-browser-tools/node_modules')
+const {chromium}=await import(pathToFileURL(path.join(tools,'playwright-core/index.mjs')))
+const bin=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/index.js')))).default
+const b=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM||await bin.executablePath(),args:bin?.args,headless:true})
+const ui='http://tauri.localhost'
+const version=JSON.parse(readFileSync('package.json','utf8')).version
+const only=Number(process.env.KINORA_E2E_WIDTH||0)
+assert.ok([0,1440,390].includes(only))
+const token='AuditGem'
+const episode='AuditGem Audio Dispatch',track='AuditGem River Sessions',book='AuditGem Field Book',directory='AuditGem Publisher Directory'
+const artist='Unmatched Stone Quartet',album='Distinct Cobalt Record'
+const feed='https://mixed-search.fixture.invalid/dispatch.xml',enclosure='https://mixed-search.fixture.invalid/dispatch.wav'
+const local='http://kstream.localhost/local/la_auditgem/stream',pod='http://kstream.localhost/24124124124124124124124124124124'
+const xml='<rss version="2.0"><channel><title>Scoped Dispatches</title><description>Authored local audio</description><author>Fixture Announcer</author>'+
+  '<item><title>'+episode+'</title><guid isPermaLink="false">audit-gem-draft-only</guid><enclosure url="'+enclosure+'" type="audio/wav"/></item></channel></rss>'
+function wave(hz){
+  const n=12*12000,q=Buffer.alloc(44+n*2)
+  q.write('RIFF');q.writeUInt32LE(q.length-8,4);q.write('WAVEfmt ',8)
+  q.writeUInt32LE(16,16);q.writeUInt16LE(1,20);q.writeUInt16LE(1,22)
+  q.writeUInt32LE(12000,24);q.writeUInt32LE(24000,28);q.writeUInt16LE(2,32);q.writeUInt16LE(16,34)
+  q.write('data',36);q.writeUInt32LE(n*2,40)
+  for(let i=0;i<n;i++)q.writeInt16LE(Math.round(1400*Math.sin(i*2*Math.PI*hz/12000)),44+i*2)
+  return q
+}
+const bytes = new Map([[local,wave(251)],[pod,wave(389)]])
+const marker='The carved indigo map lay safely beneath the compass.'
+const text=Buffer.from('Chapter 1: Morning Survey\n\n'+marker+'\n\nChapter 2: Another Survey\n\nNothing was missing.')
+
+async function scenario(width){
+  const context=await b.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce',serviceWorkers:'block'})
+  const mediaRequests=[]
+  try{
+    await context.route('**/*',async r=>{
+      const url=r.request().url(), parsed=new URL(url)
+      if(bytes.has(url)){
+        const media=bytes.get(url)
+        const range=r.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)
+        const start=Number(range?.[1]||0),end=Math.min(media.length-1,Number(range?.[2]||media.length-1))
+        const headers={'Content-Type':'audio/wav','Accept-Ranges':'bytes','Access-Control-Allow-Origin':ui}
+        if(end<start)return r.fulfill({status:416,headers:{...headers,'Content-Range':'bytes */'+media.length}})
+        if(range)headers['Content-Range']='bytes '+start+'-'+end+'/'+media.length
+        mediaRequests.push([url,r.request().method()])
+        if(r.request().method()==='HEAD')return r.fulfill({status:200,headers:{...headers,'Content-Length':String(media.length)}})
+        return r.fulfill({status:range?206:200,headers,body:media.subarray(start,end+1)})
+      }
+      if(parsed.origin===ui)return r.fulfill({response:await r.fetch({url:preview+parsed.pathname+parsed.search})})
+      return r.abort()
+    })
+    await context.addInitScript(({version,feed,enclosure,xml,track,artist,album,directory,pod})=>{
+      const seed=(k,v)=>{if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify(v))}
+      seed('kinora.profiles.v1',[{id:'default',name:'Mixed Search Fixture',avatarColor:'#b6384e',avatarIcon:'user',isKids:false,createdAt:1}])
+      seed('kinora.prefs.v2',{demoMode:false})
+      seed('kinora.onboarding.v2',{
+        version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],
+        unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false,
+      })
+      seed('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
+      const external='https://mixed-search.fixture.invalid/archive'
+      const resource={
+        id:'mixed-demo-archive',name:directory,description:'A publisher directory, not a media entry.',
+        category:'archives',subcategory:'catalogues',provider:'Fixture Publisher','dateDiscovered':'2026-01-01',lastVerified:'2026-01-01',
+        url:external,discoveryUrl:external,resourceType:'archive',verificationStatus:'discovered',provides:'Directory',
+        supportedByKinora:false,tags:['personal','directory'],
+      }
+      seed('kinora.personalMediaLibrary.v1',{version:1,items:{[resource.id]:{resourceId:resource.id,addedAt:1,isFavourite:false,enabled:true}},customResources:{[resource.id]:resource},lastUpdated:1})
+      window.__mixed241={requests:[]}
+      window.isTauri=true
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
+      const library='auditgem-music-folder'
+      window.__TAURI_INTERNALS__={
+        metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},
+        transformCallback(){return 0},unregisterCallback(){},convertFileSrc:s=>s,
+        async invoke(cmd,args={}){
+          if(cmd==='app_info')return{version,os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
+          if(cmd==='get_platform_mode')return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+          if(cmd==='load_sources')return{sources:[],guides:[],mappings:[],xtreamSources:[],notice:null}
+          if(cmd==='dvr_get_recordings'||cmd==='dvr_get_rules'||cmd==='get_downloads')return[]
+          if(cmd==='get_local_libraries')return[{id:library,name:'Authored permanent music folder',folders:['/fixture/local-music'],mediaType:'music',lastScannedAt:1,autoScan:false,scanIntervalHours:24}]
+          if(cmd==='get_local_media_catalogue')return{movies:[],series:[],totalMediaBytes:0,music:[{
+            id:'la_auditgem',libraryId:library,title:track,artist,album,trackNumber:1,durationSecs:12,format:'wav',
+          }]}
+          if(cmd==='load_podcast_profile')return sessionStorage.getItem('fixture-241-vault:'+args.profileId)
+          if(cmd==='save_podcast_profile'){sessionStorage.setItem('fixture-241-vault:'+args.profileId,args.data);return null}
+          if(cmd==='fetch_feed_xml'){
+            if(args.url!==feed)throw Error('Unexpected disposable feed request')
+            return xml
+          }
+          if(cmd==='open_stream'){
+            window.__mixed241.requests.push(args.url)
+            if(args.url!==enclosure)throw Error('Unexpected fixture playback request')
+            return{url:pod,session:1,format:'direct'}
+          }
+          return null
+        }
+      }
+    },{version,feed,enclosure,xml,track,artist,album,directory,pod})
+    const p=await context.newPage()
+    const action=loc=>width===390?loc.tap():loc.press('Enter')
+    const fileAction=loc=>width===390?loc.tap():loc.click()
+    await p.goto(ui+'/books')
+    const chooserPromise=p.waitForEvent('filechooser')
+    await fileAction(p.getByRole('button',{name:'Open a local book',exact:true}))
+    const chooser=await chooserPromise
+    await chooser.setFiles({name:book+'.txt',mimeType:'text/plain',buffer:text})
+    let reader=p.getByRole('dialog',{name:/^Reading: .*AuditGem Field Book/})
+    await reader.getByText(marker,{exact:true}).waitFor()
+    await action(reader.getByRole('button',{name:'Close reader',exact:true}))
+    await reader.waitFor({state:'hidden'})
+    await p.goto(ui+'/podcasts')
+    await p.getByRole('textbox',{name:'Podcast RSS feed URL',exact:true}).fill(feed)
+    await action(p.getByRole('button',{name:'Subscribe Feed',exact:true}))
+    await p.getByRole('button',{name:'Play '+episode,exact:true}).waitFor()
+    const groups={episodes:'Episodes',audio:'Music',books:'Books',resources:'Media Resources'}
+    const titles={episodes:episode,audio:track,books:book,resources:directory}
+    const result=(group,title=titles[group])=>p.locator('section[aria-labelledby="group-'+group+'"] a[data-result]').filter({hasText:title})
+    const query=async(q)=>{
+      await p.goto(ui+'/search')
+      const field=p.getByRole('searchbox',{name:'Search the catalogue and guide',exact:true})
+      await field.fill(q)
+      await field.press('Enter')
+    }
+    const mixed=async()=>{
+      await query(token)
+      for(const id of Object.keys(groups))await result(id).waitFor()
+      const group=p.getByRole('group',{name:'Result type',exact:true})
+      await group.getByRole('button',{name:'All 4',exact:true}).waitFor()
+      assert.equal(await p.locator('.result-group').count(),4)
+      for(const [id,name] of Object.entries(groups)){
+        const chip=group.getByRole('button',{name:name+' 1',exact:true})
+        await action(chip)
+        await p.waitForFunction((id)=>new URL(location.href).searchParams.get('type')===id &&
+          document.querySelectorAll('.result-group').length===1,id)
+        await result(id).waitFor()
+        assert.equal(await p.locator('.result-group').count(),1)
+        assert.equal(await p.locator('.result-group a[data-result]').count(),1)
+        await action(group.getByRole('button',{name:'All 4',exact:true}))
+        await p.waitForFunction(()=>!new URL(location.href).searchParams.has('type') &&
+          document.querySelectorAll('.result-group').length===4)
+      }
+      assert.deepEqual(await p.evaluate(()=>window.__mixed241.requests),[])
+      assert.equal(await p.getByRole('complementary',{name:'Audio Playback Bar',exact:true}).count(),0)
+    }
+    await mixed()
+    assert.equal(await result('resources').getAttribute('href'),'/archives')
+    await action(result('resources'))
+    await p.waitForURL(url=>url.pathname==='/archives')
+    assert.deepEqual(mediaRequests,[],'directory View must not start media or resolve feed')
+    await query(token)
+    await action(result('books'))
+    await p.waitForURL(url=>url.pathname==='/books'&&url.searchParams.has('open'))
+    reader=p.getByRole('dialog',{name:/^Reading: .*AuditGem Field Book/})
+    await reader.getByText(marker,{exact:true}).waitFor()
+    await action(reader.getByRole('button',{name:'Close reader',exact:true}))
+    await reader.waitFor({state:'hidden'})
+    const decode=src=>p.waitForFunction(src=>{
+      const a=document.querySelector('aside.audio-player-bar audio')
+      return a?.currentSrc===src && !a.paused && a.currentTime>.35 && a.webkitAudioDecodedByteCount>0
+    },src)
+    await query(token)
+    await action(result('episodes'))
+    await p.waitForURL(url=>url.pathname==='/podcasts')
+    await decode(pod)
+    assert.deepEqual(await p.evaluate(()=>window.__mixed241.requests),[enclosure])
+    await query(artist)
+    await result('audio').waitFor()
+    await query(album)
+    await result('audio').waitFor()
+    const href=await result('audio').getAttribute('href')
+    assert.equal(href,'/music?play=la_auditgem')
+    await action(result('audio'))
+    await p.waitForURL(url=>url.pathname==='/music')
+    await decode(local)
+    assert.deepEqual(await p.evaluate(()=>window.__mixed241.requests),[],'local stream must not use the external podcast transport')
+    assert.ok(mediaRequests.some(([url,method])=>url===pod&&method==='GET'))
+    assert.ok(mediaRequests.some(([url,method])=>url===local&&method==='GET'))
+    console.log(JSON.stringify({width,mixedTypes:Object.keys(groups),actualReopenedText:true,exactPodcastDecoded:true,exactLocalTrackDecoded:true,artistAndAlbumTerms:true,directoryDidNotStartATransport:true}))
+  }finally{await context.close()}
+}
+try{for(const width of [1440,390])if(!only||width===only)await scenario(width)}finally{await b.close()}
