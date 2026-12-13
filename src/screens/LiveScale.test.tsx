@@ -181,7 +181,7 @@ describe('Live TV with a large playlist', () => {
     outside.remove()
   })
 
-  it('jumps two hours ahead within the selected Guide day', async () => {
+  it('scrolls to the relative time and returns focus when the target remains today', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 20, 12).getTime() })
     await mount('/live')
     const scroller = document.querySelector<HTMLElement>('.guide-scroll')!
@@ -190,11 +190,12 @@ describe('Live TV with a large playlist', () => {
     const scrollTo = vi.fn()
     Object.defineProperty(scroller, 'scrollTo', { configurable: true, value: scrollTo })
 
-    await click(document.querySelector('[aria-label="Next day"]')!)
+    expect(document.querySelector('[aria-label="Guide day"]')?.textContent).toContain('Today')
     scrollTo.mockClear()
     await click(button('Time')!)
-    await click(button('+2 Hours')!)
+    await click(button('In 2 hours')!)
 
+    expect(document.querySelector('[aria-label="Guide day"]')?.textContent).toContain('Today')
     expect(scrollTo.mock.lastCall?.[0].left).toBeGreaterThan(0)
     expect(document.querySelector('[aria-label="Timeline controls"]')).toBeNull()
     expect(document.activeElement).toBe(button('Time'))

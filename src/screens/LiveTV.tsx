@@ -506,7 +506,6 @@ export function LiveTV() {
   const shownCount = paged.key === pageKey ? paged.count : pageSize
   const shown = visible.slice(0, shownCount)
   const more = visible.length - shown.length
-  const nowDate = new Date(now)
 
   useEffect(() => {
     if (params.has('guideDay')) return
@@ -1380,13 +1379,14 @@ export function LiveTV() {
                   type="button"
                   className="live-popover-chip"
                   onClick={(event) => {
-                    const target = new Date(dayStart)
-                    target.setHours(nowDate.getHours() + 2, nowDate.getMinutes(), 0, 0)
-                    scrollToTime(target.getTime(), true)
+                    const target = now + 120 * MIN
+                    const targetOffset = target < addDays(startOfDay(now), 1) ? 0 : 1
+                    if (dayOffset === targetOffset) scrollToTime(target, true)
+                    else changeGuideDay(targetOffset, target)
                     closeTimeMenu(event)
                   }}
                 >
-                  +2 Hours
+                  In 2 hours
                 </button>
                 <button
                   type="button"

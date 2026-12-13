@@ -19,9 +19,17 @@ const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromiu
 const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
-const scenes = ['guide', 'catch-up'].filter((scene) => onlyScene === 'all' || scene === onlyScene)
+const timeCases = {
+  'time-midnight': { clock: '2026-12-12T23:10:00Z', startRoute: '/live', expectedDay: 1 },
+  'time-inspected': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1', expectedDay: 0 },
+  'time-spring': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
+  'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
+}
+const scenes = onlyScene === 'time' ? Object.keys(timeCases) :
+  ['guide', 'catch-up', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844], [320, 720]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
-assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up and one of 1440/390/320, or omit those options.')
+assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
 const sha = (data) => createHash('sha256').update(data).digest('hex')
@@ -380,6 +388,48 @@ async function checkCatchUp({ page, touch, hit, capture }) {
   return { trace: played, measures, overflow, decoder: { first, after } }
 }
 
+async function checkTime({ page, touch, hit, capture, scene }) {
+  const expectedDay = timeCases[scene].expectedDay
+  const trigger = page.getByRole('button', { name: 'Time jump and timeline zoom' })
+  await hit(trigger)
+  const action = page.getByRole('button', { name: /^(In 2 hours|\+2 Hours)$/i })
+  const before = await action.innerText()
+  await capture('time-options')
+  if (touch) await hit(action)
+  else {
+    await action.focus()
+    await page.keyboard.press('Enter')
+    assert.equal(await trigger.evaluate((element) => element === document.activeElement), true)
+  }
+  await page.getByRole('region', { name: 'Timeline controls' }).waitFor({ state: 'hidden' })
+  const actualDay = Number(new URL(page.url()).searchParams.get('guideDay') ?? 0)
+  assert.equal(actualDay, expectedDay, 'relative date must follow the target, not the date on screen')
+  const geometry = await page.waitForFunction((offset) => {
+    const wanted = Date.now() + 2 * 60 * 60 * 1000
+    const first = new Date()
+    first.setHours(0, 0, 0, 0)
+    first.setDate(first.getDate() + offset)
+    const last = new Date(first)
+    last.setDate(last.getDate() + 1)
+    const scroller = document.querySelector('.guide-scroll')
+    const inner = document.querySelector('.guide-inner')
+    if (!scroller || !inner) return null
+    const colW = parseFloat(getComputedStyle(scroller).getPropertyValue('--col-w'))
+    const pxPerMin = (inner.clientWidth - colW) / ((last.getTime() - first.getTime()) / 60000)
+    const max = scroller.scrollWidth - scroller.clientWidth
+    if (!(pxPerMin > 0 && max > 0)) return null
+    const expected = Math.max(0, Math.min(max, (((wanted - first.getTime()) / 60000) - 30) * pxPerMin))
+    return Math.abs(scroller.scrollLeft - expected) <= 3 && { actual: scroller.scrollLeft, expected, wanted, day: first.getTime(), dayHours: (last.getTime() - first.getTime()) / 3600000, max }
+  }, actualDay, { timeout: 4500 })
+  const measured = await geometry.jsonValue()
+  if (scene === 'time-spring') assert.equal(measured.dayHours, 23)
+  if (scene === 'time-autumn') assert.equal(measured.dayHours, 25)
+  assert.equal(before.toLowerCase(), 'in 2 hours', 'name must identify the relative shortcut clearly')
+  assert.deepEqual((await receipt(page)).admissions, [], 'time navigation must not tune or schedule')
+  await capture('landed-guide')
+  return { geometry: measured, from: timeCases[scene].clock, actualDay }
+}
+
 let browser
 try {
   browser = await chromium.launch({
@@ -407,12 +457,12 @@ try {
         })
         await context.addInitScript(seedGuide, { version, videoRoute })
         // Tests archive eligibility without depending on the operator's wall clock.
-        await page.clock.setFixedTime(new Date('2026-12-12T12:00:00Z'))
+        await page.clock.setFixedTime(new Date(timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z'))
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
-        await page.goto(origin + '/live')
+        await page.goto(origin + (timeCases[scene]?.startRoute ?? '/live'))
         await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
-        const run = await (scene === 'guide' ? checkGuide : checkCatchUp)({ page, touch, hit, capture })
+        const run = await (timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide : checkCatchUp)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

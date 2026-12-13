@@ -695,6 +695,21 @@ describe('Live TV with a guide', () => {
     expect(document.querySelector('[aria-label="Guide day"]')?.textContent).toContain('Tomorrow')
   })
 
+  it.each([
+    { scene: '23:10 near midnight', date: Date.UTC(2026, 11, 12, 23, 10), route: '/live', offset: '1', expectedDay: 'Tomorrow' },
+    { scene: 'noon while browsing yesterday', date: Date.UTC(2026, 11, 12, 12), route: '/live?guideDay=-1', offset: '0', expectedDay: 'Today' },
+  ])('jumps two hours from the current time on the correct day: $scene', async ({ date, route, offset, expectedDay }) => {
+    vi.setSystemTime(date)
+    await mount(route)
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Time jump and timeline zoom"]')!
+    await click(trigger)
+    await click(button('In 2 hours'))
+    expect(new URLSearchParams(locationKey.split('?')[1]).get('guideDay')).toBe(offset)
+    expect(document.querySelector('[aria-label="Guide day"]')?.textContent).toContain(expectedDay)
+    expect(document.querySelector('.guide-time-popover')).toBeNull()
+    expect(native.openStream).not.toHaveBeenCalled()
+  })
+
   it('uses Now to return from a selected day and closes the separate Time panel', async () => {
     await mount('/live?guideDay=1')
     await click(document.querySelector('[aria-label="Time jump and timeline zoom"]')!)
