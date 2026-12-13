@@ -1147,7 +1147,7 @@ function AppearanceSection({
       <details className="appearance-customize">
         <summary data-tour="appearance-fine-tune">Fine-tune colours, surfaces, type, motion and layout</summary>
         <div className="appearance-customize-content">
-      <section className="settings-section-card material-surface appearance-foundations" data-material-surface="settings" aria-labelledby="appearance-foundations-title">
+      <section className="settings-section-card material-surface appearance-foundations" data-material-surface="settings" id="set-text-scale" tabIndex={-1} aria-labelledby="appearance-foundations-title" data-preserve-route-focus>
         <div className="appearance-foundations-heading">
           <div>
             <h3 className="settings-card-title" id="appearance-foundations-title">Geometry, type and motion</h3>
@@ -1234,14 +1234,14 @@ function AppearanceSection({
         </div>
       </section>
       {/* Theme */}
-      <div className="settings-section-card material-surface" data-material-surface="settings" id="set-curated-visual-presets">
-        <h3 className="settings-card-title">Theme</h3>
+      <div className="settings-section-card material-surface" data-material-surface="settings" id="set-curated-visual-presets" tabIndex={-1} role="region" aria-labelledby="appearance-theme-title" data-preserve-route-focus>
+        <h3 className="settings-card-title" id="appearance-theme-title">Theme</h3>
         <SettingsThemeChoices selected={currentThemeMode} onChoose={chooseThemeMode} />
       </div>
 
       {/* Accent Colour */}
-      <div className="settings-section-card material-surface" data-material-surface="settings" id="set-accent-colour">
-        <h3 className="settings-card-title">Accent Colour</h3>
+      <div className="settings-section-card material-surface" data-material-surface="settings" id="set-accent-colour" tabIndex={-1} role="region" aria-labelledby="appearance-accent-title" data-preserve-route-focus>
+        <h3 className="settings-card-title" id="appearance-accent-title">Accent Colour</h3>
         <div className="settings-swatches-row" role="radiogroup" aria-label="Accent colour">
           {(Object.entries(ACCENTS) as [AccentName, string][]).map(([name, hex]) => {
             const isActive = prefs.accent === name
@@ -1675,7 +1675,11 @@ function Section({ id }: { id: string }) {
     if (!highlight) return
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(highlight)
-      if (!target || target.closest('[inert]') || !target.closest('.settings-center-col')) return
+      if (!target || !target.closest('.settings-center-col')) return
+      // Settings Search can link directly into the closed native Appearance disclosure.
+      const fineTune = id === 'appearance' ? target.closest<HTMLDetailsElement>('details.appearance-customize') : null
+      if (fineTune && !fineTune.open) fineTune.open = true
+      if (target.closest('[inert]')) return
       if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
       target.focus({ preventScroll: true })
       target.scrollIntoView({ behavior: 'instant', block: 'center' })
