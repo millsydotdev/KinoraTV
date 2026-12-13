@@ -92,6 +92,21 @@ export function EncryptedBackupModal({
     restoreStalker: true,
   })
 
+  const hasRestoreSelection = Boolean(decryptedPayload) && (
+    options.restorePrefs ||
+    options.restoreLibrary ||
+    options.restoreSources ||
+    options.restoreBouquets ||
+    options.restoreSmartCollections ||
+    options.restorePersonalMedia ||
+    options.restoreCustomArtwork !== false ||
+    options.restoreDvr !== false ||
+    options.restoreMediaServers !== false ||
+    options.restorePodcasts !== false ||
+    (decryptedPayload?.localMusicPlaylists !== undefined && options.restoreLocalMusicPlaylists !== false) ||
+    options.restoreOpds !== false ||
+    options.restoreStalker !== false
+  )
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const reviewHeadingRef = useRef<HTMLDivElement>(null)
@@ -356,7 +371,7 @@ export function EncryptedBackupModal({
   }
 
   const handleExecuteRestore = async () => {
-    if (!decryptedPayload || !store) return
+    if (!decryptedPayload || !store || !hasRestoreSelection || inspectionReport?.compatibility.isCompatible === false) return
     setErrorMsg(null)
     setBusy(true)
 
@@ -755,6 +770,7 @@ export function EncryptedBackupModal({
                 </label>
               </div>
 
+              {!hasRestoreSelection && <p className="enc-backup-note" role="status" id="restore-selection-required">Select at least one section to restore.</p>}
               {errorMsg && <div role="alert" className="enc-backup-error">{errorMsg}</div>}
             </div>
 
@@ -771,7 +787,8 @@ export function EncryptedBackupModal({
                 type="button"
                 className="btn btn-primary btn-small"
                 onClick={handleExecuteRestore}
-                disabled={busy || inspectionReport?.compatibility.isCompatible === false}
+                disabled={busy || !hasRestoreSelection || inspectionReport?.compatibility.isCompatible === false}
+                aria-describedby={hasRestoreSelection ? undefined : 'restore-selection-required'}
               >
                 {busy ? 'Restoring...' : 'Apply Restoration & Migrate'}
               </button>

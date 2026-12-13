@@ -157,7 +157,20 @@ describe('EncryptedBackupModal UI Component', () => {
       b.textContent?.includes('Apply Restoration & Migrate')
     )
     expect(restoreBtn).toBeDefined()
+    const sections = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    expect(sections.length).toBeGreaterThan(1)
+    for (const section of sections) {
+      if (section.checked) await act(async () => section.click())
+    }
+    expect(restoreBtn?.disabled).toBe(true)
+    expect(host.querySelector('#restore-selection-required')?.textContent).toContain('Select at least one section')
+    await act(async () => restoreBtn?.click())
+    expect(mockImportPrefs).not.toHaveBeenCalled()
+    expect(mockImportLibrary).not.toHaveBeenCalled()
 
+    for (const section of sections) await act(async () => section.click())
+    expect(restoreBtn?.disabled).toBe(false)
+    expect(host.querySelector('#restore-selection-required')).toBeNull()
     await act(async () => {
       restoreBtn?.click()
     })
