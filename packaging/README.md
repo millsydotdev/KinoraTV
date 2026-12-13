@@ -1,41 +1,27 @@
-# Kinora Store & Package Distribution (`packaging/`)
+# Kinora store and package distribution
 
-This directory holds the distribution manifests generated and maintained for Linux package stores:
+This is the S44.1 readiness plan, not a submission or a claim that any store lists v0.6.2. Repository scope checked at `7a832c0129c39a3409f5f1e774bbfc762f14fda5`; vendor references checked on 2026-12-13. The repository owner owns each distributor account, signing identity and ongoing support. No account access, placement, fee, submission, publisher settings, or enabling of workflows is authorized by this document.
 
-- `packaging/aur/`: Arch User Repository (`kinora-bin`) `PKGBUILD` and `.SRCINFO`.
-- `packaging/flathub/`: Flathub (`io.github.millsydotdev.kinora`) Flatpak manifest, desktop entry, AppStream metainfo XML, and `flathub.json`.
+## Prepared channels and held delivery
 
-Both targets are updated automatically by `.github/workflows/store-publish.yml` after every published GitHub Release (or manually via `workflow_dispatch`), using `scripts/generate-store-manifests.mjs`.
+- [AUR packaging](aur/) targets `kinora-bin` with `PKGBUILD` and `.SRCINFO`. Follow the [Arch AUR submission guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines): verify the owner's maintainer account, naming and duplicate rules, input licences, exact versions/checksums, and a clean build before any separately authorized owner action. The repository has no verified account or fee status.
+- [Flathub packaging](flathub/) targets `io.github.millsydotdev.kinora`. The tracked manifest and AppStream release still name v0.6.1; a newer repository branch and historical screenshot URLs are not new published assets. Verify exact package hash, self-contained manifest/launcher, current AppStream release and screenshot provenance, accepted permissions, and approved developer identity. Follow [Flathub requirements](https://docs.flathub.org/docs/for-app-authors/requirements) and [submission policy](https://docs.flathub.org/docs/for-app-authors/submission). In particular, Flathub prohibits AI tools or agents from opening or automating its submission PRs or writing the associated submission/review text. This internal document is not that text. Keep the repository's automated Flathub PR route unused pending the owner's manual policy review and approval; a token or existing manifest is not permission.
+- [Store workflow](../.github/workflows/store-publish.yml) has both release-published and manual triggers. Generation/validation and external writes are different branches; the latter include AUR publication and a Flathub PR job. A historical publication or a release/dispatch event is not a safe local validation command, and remote variables or current protections were not queried. Local dry preparation is limited to authored fixtures, exact build hashes, and lint/clean build evidence. Keep both external delivery jobs untouched.
 
-## Regenerating Manifests Locally
+## Other vendor prerequisites
 
-```bash
-node scripts/generate-store-manifests.mjs \
-  --version 0.6.1 \
-  --deb-sha256 <sha256-of-Kinora_0.6.1_amd64.deb> \
-  --license-sha256 <sha256-of-LICENSE-at-tag>
-```
+| Channel | Owner, published fee information and review prerequisites | Kinora disposition |
+| --- | --- | --- |
+| Microsoft Store | [Partner Center account setup](https://learn.microsoft.com/en-us/windows/apps/publish/prepare-developer-account) requires identity/account verification; Microsoft currently describes free Individual and Company registration in the supported onboarding flow. [Certification](https://learn.microsoft.com/en-us/windows/apps/publish/faq/get-your-app-certified) is separate. Sign the selected supported package and verify exact installer, access, privacy, age ratings and storefront metadata before submission. | No Microsoft Store listing or submitted package established. App signing and operational costs are not implied free. |
+| Apple App Store / Mac App Store / tvOS | [Apple Developer enrollment](https://developer.apple.com/help/account/membership/program-enrollment/) lists standard membership as US$99/year or local equivalent where offered. Use the owner's account, platform signing identity and [App Review](https://developer.apple.com/app-store/review/) requirements; Apple Developer ID/notarization outside the Mac App Store is a distinct distribution path. | No Apple listing, certificates or membership status checked. A macOS artifact is not a tvOS app. Verify region, owner terms and current amount before any commitment. |
+| Google Play (Android and approved TV targets) | [Play account and fees](https://support.google.com/googleplay/android-developer/answer/6112435) currently list US$25 one-time registration. Prepare signed release bundles, applicable test tracks/account requirements, [app content and safety disclosures](https://support.google.com/googleplay/android-developer/answer/9859455), and distinct client and companion identities. | No account or release track checked. Android builds or Leanback metadata do not establish acceptance for TV distribution. |
+| Amazon Appstore / Fire TV | [Amazon submission guide](https://developer.amazon.com/docs/app-submission/getting-started) describes free developer registration and app pre-review. Owner must choose the supported Fire OS or Vega OS target and supply truthful model/device claims, package identity, privacy, and launch/entitlement evidence. | No submission, device support, or expense authorized. |
+| Samsung Smart TV and LG webOS | [Samsung Seller Office](https://developer.samsung.com/tv-seller-office/guides/overview.html) and [LG Seller Lounge approval](https://webostv.developer.lge.com/distribute/app-approval-process) require seller entries and separate certification. Request terms, fees if any, territories, certificates, device groups, privacy and content requirements for the actual offer; no universal price assumed. | No Kinora seller package, agreement, or enrollment verified. |
+| Roku Streaming Store | [Roku developer overview](https://developer.roku.com/dev/docs/roku-overview) describes no developer/publishing fee; use the owner's [publishing account](https://developer.roku.com/dev/docs/channel-publishing-guide) and [certification](https://developer.roku.com/dev/docs/certification). Content agreements, localization, media performance and any commercial model are separate. | No Roku channel or account verified; not inferred from TV/browser code. |
 
-## AUR (`kinora-bin`) Setup & Enablement
+## Evidence and plan before selecting a channel
 
-Automated AUR pushes are gated by the GitHub Actions repository variable `AUR_PUBLISH_ENABLED=true` (disabled by default while AUR registrations/submissions are temporarily closed). Even while paused, every release generates verified `PKGBUILD` and `.SRCINFO` files so Arch Linux users can install directly with `makepkg -si` inside `packaging/aur/`.
-
-When AUR reopens:
-
-1. Create or log into your AUR account at `https://aur.archlinux.org/`.
-2. Open your AUR account profile and paste the generated deploy public key (`~/.config/kinora-release-keys/aur_ed25519.pub`) into the **SSH Public Key** field.
-3. Confirm the matching private key is saved in GitHub Actions secret `AUR_SSH_PRIVATE_KEY`.
-4. Enable automated AUR publishing with `gh variable set AUR_PUBLISH_ENABLED --body true`, then run `.github/workflows/store-publish.yml` with `publish_aur=true` (or publish the next GitHub Release on `main`). The workflow pushes `PKGBUILD` and `.SRCINFO` directly to `ssh://aur@aur.archlinux.org/kinora-bin.git`.
-
-## Flathub (`io.github.millsydotdev.kinora`) Submission & Updates
-
-1. Fork `flathub/flathub` into `millsydotdev/flathub` and push a new branch from `new-pr` containing:
-   - `io.github.millsydotdev.kinora.yml`
-   - `io.github.millsydotdev.kinora.desktop`
-   - `io.github.millsydotdev.kinora.metainfo.xml`
-   - `flathub.json`
-2. Open a pull request against `flathub/flathub` targeting the `new-pr` branch.
-3. Wait for Flathub's automated build bot and maintainer review.
-   - Note: Because Kinora is MIT licensed, a Flathub reviewer may ask for a from-source build using `flatpak-cargo-generator` and `flatpak-node-generator` rather than unpacking the upstream `.deb`. If requested, add the generated offline `cargo-sources.json` and `node-sources.json` to the Flathub repository.
-4. After acceptance, Flathub creates `github.com/flathub/io.github.millsydotdev.kinora`. Ongoing releases are picked up automatically by Flathub's external-data-checker (`x-checker-data`) and can also be synced directly by `.github/workflows/store-publish.yml` when `FLATHUB_TOKEN` is configured.
-5. Verify your developer identity at `https://flathub.org/apps/io.github.millsydotdev.kinora` via your GitHub account (`millsydotdev`) to earn the Flathub Verified badge.
+1. Record exact branch, app version, target package/hash, signatures, device/OS/engine and installed acceptance results; do not copy a prior package's results to a new revision.
+2. Review the actual release's MIT project code, AppStream metadata licence, bundled assets/attribution and dependencies independently from stream/metadata redistribution rights. Audit [privacy disclosures](../docs/PRIVACY.md) against the exact app behavior and permissions; describe optional user-supplied sources and local data truthfully. Check licence, region, age/content policy, reviewer/test access and support ownership for the intended store without exposing an actual library or credentials.
+3. Produce authentic current running-app screenshots, icon/launcher/ID, locale descriptions, appropriate age/privacy fields, support link and licence information for the exact accepted target. Checked-in older assets are references; approval/licence and requested dimensions are reviewed before use. Do not use mock screens or private data in a listing.
+4. Prefer the existing checked-in Linux preparation lanes first, using only local validation; choose additional channels after their installed target and owner account requirements are accepted. Separately request the owner's approval for fees, enrollment, credentials, external submission and publication; no auto-promotion. Preserve the prior accepted artifacts and release policy for rollback.
