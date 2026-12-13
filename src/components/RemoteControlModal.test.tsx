@@ -87,6 +87,42 @@ describe('RemoteControlModal', () => {
     expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
   })
 
+  it('requires a current server status before presenting pairing credentials or inferring a stopped server', async () => {
+    const remoteStatus = vi.mocked(nativeModule.getRemoteServerStatus)
+    let release!: (value: nativeModule.RemoteServerStatus | null) => void
+    remoteStatus.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+    const refresh = () => [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Refresh')!
+    const banner = () => host.querySelector('[role="status"]')?.textContent
+    expect(banner()).toContain('Checking remote server status')
+    expect(host.textContent).not.toContain('Server Stopped')
+    expect(host.textContent).not.toContain('clients connected')
+    expect(host.querySelector('.remote-pin-display')).toBeNull()
+    expect(refresh().disabled).toBe(true)
+    await act(async () => release(mockStatus))
+    expect(banner()).toContain('Server Online')
+    expect(host.querySelector('.remote-pin-display')?.textContent).toBe(mockStatus.pairingPin)
+
+    remoteStatus.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    await act(async () => refresh().click())
+    expect(banner()).toContain('Checking remote server status')
+    expect(host.querySelector('.remote-pin-display')).toBeNull()
+    expect(host.querySelector('.remote-url-input')).toBeNull()
+    await act(async () => release(null))
+    expect(banner()).toContain('Server status unavailable')
+    expect(host.querySelector('.remote-pin-display')).toBeNull()
+    expect(host.textContent).not.toMatch(/Server Online|Server Stopped|Start Server/)
+    expect(refresh().disabled).toBe(false)
+
+    remoteStatus.mockResolvedValueOnce({ ...mockStatus, running: false, connectedClients: 0 })
+    await act(async () => refresh().click())
+    expect(banner()).toContain('Server Stopped')
+    expect(host.textContent).toContain('Start Server')
+    expect(host.querySelector('.remote-pin-display')).toBeNull()
+    expect(nativeModule.startRemoteServer).not.toHaveBeenCalled()
+    expect(nativeModule.stopRemoteServer).not.toHaveBeenCalled()
+  })
+
   it('explains the browser limit without reading or offering remote server state', async () => {
     vi.mocked(nativeModule.inNativeShell).mockReturnValue(false)
     await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))

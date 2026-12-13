@@ -28,11 +28,17 @@ export interface RemoteControlModalProps {
 }
 
 export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
+  return open ? <RemoteControlPanel onClose={onClose} /> : null
+}
+
+function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const nativeAvailable = inNativeShell()
-  useFocusTrap(dialogRef, open)
+  useFocusTrap(dialogRef, true)
   const [status, setStatus] = useState<RemoteServerStatus | null>(null)
+  const [checkingStatus, setCheckingStatus] = useState(nativeAvailable)
+  const readGeneration = useRef(0)
   const [devices, setDevices] = useState<TrustedDevice[]>([])
   const [auditLog, setAuditLog] = useState<AuditedAction[]>([])
   const [activeTab, setActiveTab] = useState<'pairing' | 'devices' | 'audit'>('pairing')
@@ -45,28 +51,32 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
 
   // Load status and data on open
   useEffect(() => {
-    if (!open || !nativeAvailable) return
+    if (!nativeAvailable) return
     let active = true
+    const generation = ++readGeneration.current
+    const current = () => active && generation === readGeneration.current
 
     async function load() {
-      const res = await getRemoteServerStatus()
-      if (active) {
-        setStatus(res)
-        setOperationError(res ? '' : 'Could not read remote server status.')
-      }
+      const res = await getRemoteServerStatus().catch(() => null)
+      if (!current()) return
+      setStatus(res)
+      setOperationError(res ? '' : 'Could not read remote server status.')
+      setCheckingStatus(false)
 
       const devList = await getTrustedDevices()
-      if (active) setDevices(devList)
+      if (!current()) return
+      setDevices(devList)
 
       const audits = await getAuditLog()
-      if (active) setAuditLog(audits)
+      if (current()) setAuditLog(audits)
     }
 
     load()
     return () => {
       active = false
+      readGeneration.current++
     }
-  }, [open, nativeAvailable])
+  }, [nativeAvailable])
 
   // Generate QR code SVG
   const qrSvgData = useMemo(() => {
@@ -87,8 +97,6 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
       return null
     }
   }, [status?.serverUrl, status?.tlsFingerprint, status?.pairingPin])
-
-  if (!open) return null
 
   const handleToggleRunning = async () => {
     if (!status) return
@@ -128,22 +136,24 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
   }
 
   const handleRefreshData = async () => {
-    setLoading(true)
-    try {
-      const [res, devList, audits] = await Promise.all([
-        getRemoteServerStatus(),
-        getTrustedDevices(),
-        getAuditLog(),
-      ])
-      if (res) {
-        setStatus(res)
-        setOperationError('')
-      } else setOperationError('Could not read remote server status.')
-      setDevices(devList)
-      setAuditLog(audits)
-    } finally {
-      setLoading(false)
-    }
+    if (loading || checkingStatus) return
+    const generation = ++readGeneration.current
+    // Pairing details require a current status receipt, not a previously known PIN or address.
+    setCheckingStatus(true)
+    setStatus(null)
+    setOperationError('')
+    setCopied(false)
+    setCopyFailed(false)
+    const extra = Promise.allSettled([getTrustedDevices(), getAuditLog()] as const)
+    const res = await getRemoteServerStatus().catch(() => null)
+    if (generation !== readGeneration.current) return
+    setStatus(res)
+    setOperationError(res ? '' : 'Could not read remote server status.')
+    setCheckingStatus(false)
+    const [deviceResult, auditResult] = await extra
+    if (generation !== readGeneration.current) return
+    if (deviceResult.status === 'fulfilled') setDevices(deviceResult.value)
+    if (auditResult.status === 'fulfilled') setAuditLog(auditResult.value)
   }
 
   const handleCopyUrl = async () => {
@@ -181,7 +191,8 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
 
   const isRunning = status?.running ?? false
   const activeDevices = devices.filter((d) => !d.revoked)
-  const clientCount = status?.connectedClients ?? activeDevices.length
+  const clientCount = status?.connectedClients
+  const statusLabel = checkingStatus ? 'Checking remote server status…' : !status ? 'Server status unavailable' : isRunning ? 'Server Online' : 'Server Stopped'
 
   return (
     <div className="remote-modal-backdrop" ref={dialogRef} onClick={onClose} role="dialog" aria-modal="true" aria-labelledby={titleId}>
@@ -233,17 +244,19 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
         </nav>
 
         <div className="remote-modal-body">
-          <div className="remote-status-banner">
+          <div className="remote-status-banner" role="status">
             <div className="remote-status-indicator">
               <span className={`status-dot ${isRunning ? 'online' : ''}`} />
-              <span>{isRunning ? 'Server Online' : 'Server Stopped'}</span>
+              <span>{statusLabel}</span>
               {isRunning && status && (
                 <span style={{ color: 'var(--text-muted)' }}>: port {status.port}</span>
               )}
             </div>
-            <div className="remote-clients-badge">
-              {clientCount === 1 ? '1 client connected' : `${clientCount} clients connected`}
-            </div>
+            {clientCount !== undefined && (
+              <div className="remote-clients-badge">
+                {clientCount === 1 ? '1 client connected' : `${clientCount} clients connected`}
+              </div>
+            )}
           </div>
           {operationError && <div role="alert">{operationError}</div>}
 
@@ -299,17 +312,21 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
                 </div>
               ) : (
                 <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
-                  Server is currently inactive. Click Start Server below to enable remote access and device pairing.
+                  {status ? 'Server is currently inactive. Click Start Server below to enable remote access and device pairing.'
+                    : checkingStatus ? 'Pairing details appear after the server is verified.'
+                      : 'Refresh to check whether pairing is available.'}
                 </div>
               )}
 
-              <div className="remote-instructions">
-                <ol>
-                  <li>Ensure your smartphone, tablet, or AI agent is on the same local Wi-Fi.</li>
-                  <li>Scan the code in Kinora Remote, or open the address in the browser remote.</li>
-                  <li>In Kinora Remote, compare the fingerprint before confirming pairing.</li>
-                </ol>
-              </div>
+              {isRunning && (
+                <div className="remote-instructions">
+                  <ol>
+                    <li>Ensure your smartphone, tablet, or AI agent is on the same local Wi-Fi.</li>
+                    <li>Scan the code in Kinora Remote, or open the address in the browser remote.</li>
+                    <li>In Kinora Remote, compare the fingerprint before confirming pairing.</li>
+                  </ol>
+                </div>
+              )}
             </>
           ) : activeTab === 'devices' ? (
             <div className="remote-devices-list">
@@ -443,22 +460,24 @@ export function RemoteControlModal({ open, onClose }: RemoteControlModalProps) {
               type="button"
               className="btn btn-ghost btn-small"
               onClick={handleRefreshData}
-              disabled={loading}
-              title="Refresh connected devices and audit log"
+              disabled={loading || checkingStatus}
+              title="Refresh server status, connected devices and audit log"
             >
               Refresh
             </button>
           </div>
 
-          <button
-            type="button"
-            className={`btn ${isRunning ? 'btn-ghost' : 'btn-primary'} btn-small`}
-            onClick={handleToggleRunning}
-            disabled={loading}
-          >
-            <Icon name={isRunning ? 'eyeOff' : 'wifi'} size={14} />
-            {isRunning ? 'Stop Server' : 'Start Server'}
-          </button>
+          {status && (
+            <button
+              type="button"
+              className={`btn ${isRunning ? 'btn-ghost' : 'btn-primary'} btn-small`}
+              onClick={handleToggleRunning}
+              disabled={loading || checkingStatus}
+            >
+              <Icon name={isRunning ? 'eyeOff' : 'wifi'} size={14} />
+              {isRunning ? 'Stop Server' : 'Start Server'}
+            </button>
+          )}
         </div>
           </>
         )}
