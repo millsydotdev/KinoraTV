@@ -119,6 +119,9 @@ describe('Help and Learning Centre content', () => {
     expect(searchHelpArticles('encrypted rollback').map(({ id }) => id)).toEqual(['backup'])
     expect(searchHelpArticles('remote')[0]?.summary).toContain('Enter or Select')
     expect(searchHelpArticles('keyboard')[0]?.summary).toContain('Ctrl+B or Cmd+B')
+    for (const spelling of ['whats new', "what's new", 'what’s new', 'version history']) {
+      expect(searchHelpArticles(spelling).map(({ id }) => id)).toEqual(['whats-new'])
+    }
     expect(searchHelpArticles('nothing matches')).toEqual([])
   })
 })

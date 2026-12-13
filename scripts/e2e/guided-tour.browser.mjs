@@ -99,6 +99,21 @@ try {
     }))
   })
 
+  await page.goto(`${baseUrl}/help`, { waitUntil: 'domcontentloaded' })
+  const helpSearch = page.getByRole('searchbox', { name: 'Search Help and Learning' })
+  const releaseGuide = page.getByRole('button', { name: 'What’s New and version history', exact: true })
+  for (const spelling of ['whats new', "what's new", 'what’s new']) {
+    await helpSearch.fill(spelling)
+    await releaseGuide.waitFor({ state: 'visible' })
+  }
+  await releaseGuide.click()
+  const releaseClose = page.getByRole('button', { name: 'Close release notes', exact: true })
+  await releaseClose.waitFor({ state: 'visible' })
+  await releaseClose.click()
+  await releaseClose.waitFor({ state: 'hidden' })
+  await helpSearch.fill('zzzz-no-such-article')
+  await page.getByText('No matching guides', { exact: true }).waitFor({ state: 'visible' })
+
   const startFromHelp = async () => {
     await page.goto(`${baseUrl}/help`, { waitUntil: 'domcontentloaded' })
     const startButton = page.getByRole('button', { name: /^(?:Guided tour: getting started|Resume getting started tour)$/i })

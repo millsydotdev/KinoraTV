@@ -202,11 +202,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
   { id: 'tour-live-tv', title: 'Guided tour: Live TV', section: 'Discover', summary: 'Use the highlighted channel filter and open a channel from the guide.', keywords: 'walkthrough learn guided tour channels guide', action: 'tour', tourId: 'live-tv' },
 ]
 
+const normalizeHelpSearch = (text: string) => text.toLowerCase().replace(/[’']/g, '')
+
 export function searchHelpArticles(query: string, articles: HelpArticle[] = HELP_ARTICLES): HelpArticle[] {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const terms = normalizeHelpSearch(query).trim().split(/\s+/).filter(Boolean)
   if (terms.length === 0) return articles
   return articles.filter((article) => {
-    const haystack = `${article.title} ${article.section} ${article.summary} ${article.keywords}`.toLowerCase()
+    const haystack = normalizeHelpSearch(`${article.title} ${article.section} ${article.summary} ${article.keywords}`)
     return terms.every((term) => haystack.includes(term))
   })
 }
