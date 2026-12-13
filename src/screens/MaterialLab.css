@@ -82,6 +82,18 @@
 .material-lab-nested { grid-column: 1 / -1; min-height: 140px; position: relative; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); padding: 12px; }
 .material-lab-nested-back { width: min(100%, 320px); padding: 16px !important; }
 .material-lab-nested-front { position: absolute; width: min(80%, 250px); right: 12%; bottom: 12px; padding: 18px !important; box-shadow: var(--shadow-lg); }
+.material-lab-composition, .material-lab-composition-content { display: grid; gap: 0.625rem; }
+.material-lab-composition h2, .material-lab-composition p, .material-lab-composition h3 { margin: 0; }
+.material-lab-composition-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.875rem;
+  align-items: start;
+}
+.material-lab-composition-card { min-width: 0; border-radius: var(--geometry-radius-floating-panel); }
+.material-lab-composition-content { overflow-wrap: anywhere; }
+.material-lab-composition-content summary { cursor: pointer; min-block-size: 44px; align-content: center; }
+.material-lab-composition-content summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .material-lab-disclaimer { margin: 0; }
 @keyframes material-lab-light-drift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(2%, 1%, 0) scale(1.04); } }
 @media (max-width: 900px) { .material-lab-lower-grid { grid-template-columns: 1fr; } }

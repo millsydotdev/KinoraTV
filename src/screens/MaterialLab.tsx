@@ -8,6 +8,8 @@ import { DEFAULT_AB_LOOP, DEFAULT_PICTURE_SETTINGS } from '../lib/videoGeometry'
 import { DEFAULT_SUBTITLE_STYLES } from '../lib/subtitles'
 import type { ControlHubCategoryId } from '../lib/playerOverlayController'
 import { MATERIAL_PRESETS, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, sanitizeMaterial, type MaterialConfig, type MaterialPreset, type MaterialProperty } from '../lib/material'
+import { defaultGeometry, resolveGeometry } from '../lib/geometry'
+import { defaultTypography, resolveTypography } from '../lib/typography'
 import { useStore } from '../state/store'
 import harbourLightsArtwork from './material-lab-assets/harbour-lights.jpg'
 import './MaterialLab.css'
@@ -130,6 +132,43 @@ export function parseMaterialLabImport(value: unknown): { kind: 'config'; config
 
 function previewConfig(preset: MaterialPreset, config: MaterialConfig): MaterialConfig {
   return { ...config, preset, values: { ...materialPresetValues(preset), tier: config.values.tier }, surfaces: {} }
+}
+
+const compositionExamples = [
+  { id: 'compact', label: 'Compact geometry', geometryPreset: 'compact', typography: { ...defaultTypography, density: 'compact' } },
+  {
+    id: 'reading', label: 'Larger reading text', geometryPreset: 'soft',
+    typography: { ...defaultTypography, textScale: 150, headingScale: 125, supportingScale: 150, lineHeight: 1.65 },
+  },
+] as const
+
+function CompositionExamples() {
+  return (
+    <section className="material-lab-composition" aria-labelledby="material-lab-composition-title">
+      <h2 className="type-section-title" id="material-lab-composition-title">Reading and layout comparison</h2>
+      <p className="muted">The same card at two local type and geometry settings. Nothing is applied to your profile.</p>
+      <div className="material-lab-composition-grid">
+        {compositionExamples.map((example) => {
+          const type = resolveTypography(example.typography, 'standard')
+          const shape = resolveGeometry({ ...defaultGeometry, preset: example.geometryPreset })
+          return (
+            <Card key={example.id} variant="surface" className="material-lab-composition-card" data-layout-example={example.id}
+              style={{ ...type.tokens, ...shape.tokens } as CSSProperties}>
+              <div className="material-lab-composition-content">
+                <p className="type-metadata muted">{example.label}</p>
+                <h3 className="type-panel-title">Harbour Lights: a restoration diary</h3>
+                <p className="type-supporting">A short film about rebuilding a coastal cinema, one salvaged seat and reel at a time.</p>
+                <details>
+                  <summary className="type-control">Show composition values</summary>
+                  <p className="type-metadata muted">Supporting text {type.config.supportingScale}%; panel radius {shape.derived.floatingPanel}.</p>
+                </details>
+              </div>
+            </Card>
+          )
+        })}
+      </div>
+    </section>
+  )
 }
 
 export function MaterialLab() {
@@ -410,6 +449,7 @@ export function MaterialLab() {
         <p className="material-lab-note">Buttons, cards, inputs, checkboxes, switches, sliders, radio groups, tabs, tooltips, menus and dialogs are production components. The shell sidebar and page header above are also live production components. All Lab-only control state resets locally and does not persist to appearance preferences.</p>
       </Card>
     </div>
+    <CompositionExamples />
     <p className="material-lab-disclaimer">The moving environment is a CSS test pattern. It is not video, and the gradient highlight is not physically accurate refraction. Native WebView and television performance still require separate measurement.</p>
   </div>
 }
