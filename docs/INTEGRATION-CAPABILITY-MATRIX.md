@@ -23,6 +23,26 @@ Source pin: `3d3f73707485e611fdf81b7e382973cee42b3b16` on the v0.6.2 programme. 
 - Devices and accounts: source-configured Plex, Jellyfin and Emby are separate from a paired Kinora server and from Cast/DLNA. The native path and authorised local recipient are prerequisites for actual handoff evidence. Account sync integrations such as Trakt and OpenSubtitles must not inherit approval from local-only media or their mocked fixtures.
 - Private values remain scoped to their respective provider/storage paths. Do not infer that all media connections are local-only from artwork opt-out, Web preview, or external-agent loopback restrictions.
 
+### Optional extension permission contract (design only)
+
+This is the S40.1 design boundary at `08df374f696349cbb94c8155afc322abd375d65d`. Kinora v0.6.2 has no generic extension approval or execution path under this contract. Nothing here authorizes an install, changes the application, or extends the existing external-agent, pairing, provider, voice or native command surfaces.
+
+**Proposed contract version 1.** The only admissible declaration describes a user-invoked link to a built-in landing section. It is data, not a plugin binary, script, process, webview, embedded page, native command, provider adapter or background job. An extension is optional; the normal application is unchanged without it.
+
+| Field | Rule |
+| --- | --- |
+| `schemaVersion` | Exactly integer `1`. Unknown version stays disabled. |
+| `extensionId` and `revision` | Publisher-qualified stable identifier and an immutable reviewed revision identifier. The installer would bind both to separately verified publisher and content identity; these strings are not trust or signature proof. |
+| `capability` | Exactly `navigation.openSection`. No general router or user-data access. |
+| `section` | Exactly one of `films`, `library`, or `search`. The application maps these enums to the existing `/movies`, `/library`, and `/search` declarations. No paths, parameters, URLs, search text, file references, or alternate targets can be requested. |
+| Unknown or missing fields | Invalid declaration; no implicit defaults, ignored extras, or authorization derived from display metadata. |
+
+**Grant and make safe.** Start with no grants. A future broker must resolve exactly the reviewed extension revision, capability, section, active profile and device context; a user click on Kinora's own control is the only invocation. Checking an import or showing a consent preview grants nothing. The application would present the real destination and scope using its own labels, and recheck profile restrictions and the grant at invocation. At most the application opens its own permitted section; it returns no catalogue, settings, credential or navigation data to the declaration. A disabled or prohibited destination stays unavailable, never routes via a fallback. OS and native/IPC permissions are not inherited from the app. The extension has no shell, filesystem, network, credential, IPC, remote/MCP, playback, writing, device, or background execution authority.
+
+A profile switch grants no rights in the new profile. Restore/import must not activate old grants or transfer them to another profile/device. Revoke disables the currently granted binding and cancels pending, not-yet-dispatched intents; no rollback of a navigation already completed. A changed manifest/revision/publisher/capability, unsupported schema, unresolved identity, or policy mismatch cannot carry forward an old grant. Future contract negotiation must fail closed; do not silently downgrade an unsupported API. Any later broader capability requires a separately scoped design and review, not another enum entry bypassing approval.
+
+**Gate before implementation or enablement.** Independently review identity and lifecycle enforcement at the actual authority boundary, version compatibility and origin binding, immutable content/review, authorized visible action and revocation, per-profile isolation and lack of capability inheritance. Use disposable fixtures proving a permitted one-click built-in navigation and negative cases for absent grant, unsupported version or section, profile switch, revoked/replaced revision and inert malformed input. Audit only event/result identity and a coarse reason; no abstract extension authority, private data, or background work. Verify these through the future app and broker; neither the present route stubs nor this design constitutes implementation or permission to enable it.
+
 ### Work inventory for Phases 02–04
 
 The [programme roadmap](design/spatial-glass-programme/PROGRAMME-ROADMAP.md) owns sequencing and approval. Its engineering Stage/Package numbers and onboarding architecture phase numbers are not the original Workgroup 13 Phase 02–04 inventory. The jobs below map to unchanged existing engineering references without assigning new phase authority. These are evidence jobs, not implementation instructions or new authorization.
