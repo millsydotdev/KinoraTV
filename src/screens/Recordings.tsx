@@ -91,6 +91,7 @@ export function Recordings() {
     searchRef.current?.focus({ preventScroll: true })
   }
   const [ruleModalOpen, setRuleModalOpen] = useState(false)
+  const ruleDialogRef = useRef<HTMLDivElement>(null)
   const [editingRule, setEditingRule] = useState<SeriesRule | null>(null)
   const [ruleSubmitting, setRuleSubmitting] = useState(false)
   const ruleSubmitLock = useRef(false)
@@ -98,12 +99,15 @@ export function Recordings() {
   const ruleFormTitle = editingRule ? 'Edit Series Recording Rule' : 'New Series Recording Rule'
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
   const deleteDialogRef = useRef<HTMLDivElement>(null)
-  useFocusTrap(deleteDialogRef, deleteTarget !== null)
   const [manualDiagnosticId, setManualDiagnosticId] = useState<string | null>(null)
   const [routeParams, setRouteParams] = useSearchParams()
   const linkedDiagnosticId = routeParams.get('diagnostic')
   const diagnosticId = linkedDiagnosticId ?? manualDiagnosticId
-  const diagnosticCloseRef = useRef<HTMLButtonElement>(null)
+  const diagnosticsDialogRef = useRef<HTMLDivElement>(null)
+  const visibleDialog = diagnosticId !== null ? 'diagnostics' : deleteTarget ? 'delete' : ruleModalOpen ? 'rule' : null
+  useFocusTrap(diagnosticsDialogRef, visibleDialog === 'diagnostics')
+  useFocusTrap(deleteDialogRef, visibleDialog === 'delete')
+  useFocusTrap(ruleDialogRef, visibleDialog === 'rule')
   const dismissDiagnostics = useCallback(() => {
     setManualDiagnosticId(null)
     if (linkedDiagnosticId !== null) {
@@ -113,9 +117,6 @@ export function Recordings() {
       requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }))
     }
   }, [linkedDiagnosticId, routeParams, setRouteParams])
-  useEffect(() => {
-    if (diagnosticId !== null) diagnosticCloseRef.current?.focus({ preventScroll: true })
-  }, [diagnosticId])
   const [deletingRecordingId, setDeletingRecordingId] = useState<string | null>(null)
   const deleteLock = useRef(false)
   const [deleteFailure, setDeleteFailure] = useState<{ id: string; title: string } | null>(null)
@@ -292,7 +293,8 @@ export function Recordings() {
     setDeleteTarget(rec)
   }
 
-  const openRuleForm = (rule: SeriesRule | null = null) => {
+  const openRuleForm = (rule: SeriesRule | null, opener: HTMLButtonElement) => {
+    opener.focus({ preventScroll: true })
     setEditingRule(rule)
     setRuleTitle(rule?.title ?? '')
     setRuleChannelId(rule?.channelId ?? 'all')
@@ -383,7 +385,7 @@ export function Recordings() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => openRuleForm()}
+              onClick={(e) => openRuleForm(null, e.currentTarget)}
               disabled={cannotReadDvr}
             >
               <Icon name="plus" size={16} /> New Series Rule
@@ -532,7 +534,7 @@ export function Recordings() {
             title="No series rules configured"
             body="Create a series rule to automatically record future episodes of a programme when they appear in the TV guide."
             action={
-              <button type="button" className="btn btn-primary" onClick={() => openRuleForm()}>
+              <button type="button" className="btn btn-primary" onClick={(e) => openRuleForm(null, e.currentTarget)}>
                 <Icon name="plus" size={16} /> Create Series Rule
               </button>
             }
@@ -568,7 +570,7 @@ export function Recordings() {
                       type="button"
                       className="btn btn-ghost btn-small"
                       disabled={cannotReadDvr}
-                      onClick={() => openRuleForm(rule)}
+                      onClick={(e) => openRuleForm(rule, e.currentTarget)}
                     >
                       Edit Rule
                     </button>
@@ -621,7 +623,10 @@ export function Recordings() {
                       <button
                         type="button"
                         className="rec-badge status-failed rec-badge-action"
-                        onClick={() => setManualDiagnosticId(rec.id)}
+                        onClick={(e) => {
+                          e.currentTarget.focus({ preventScroll: true })
+                          setManualDiagnosticId(rec.id)
+                        }}
                         title="Click to view failure diagnostics"
                       >
                         <Icon name="warning" size={11} /> failed (Diagnostics)
@@ -733,8 +738,9 @@ export function Recordings() {
         </div>
       )}
 
-      {ruleModalOpen && (
+      {visibleDialog === 'rule' && (
         <div
+          ref={ruleDialogRef}
           className="series-rule-modal-backdrop"
           role="dialog"
           aria-modal="true"
@@ -752,6 +758,7 @@ export function Recordings() {
                 onClick={closeRuleForm}
                 disabled={ruleSubmitting}
                 aria-label="Close series rule modal"
+                data-autofocus="true"
               >
                 <Icon name="close" size={16} />
               </button>
@@ -874,7 +881,7 @@ export function Recordings() {
         </div>
       )}
 
-      {deleteTarget && (
+      {visibleDialog === 'delete' && deleteTarget && (
         <div
           ref={deleteDialogRef}
           className="series-rule-modal-backdrop"
@@ -916,8 +923,9 @@ export function Recordings() {
         </div>
       )}
 
-      {diagnosticId !== null && (
+      {visibleDialog === 'diagnostics' && (
         <div
+          ref={diagnosticsDialogRef}
           className="series-rule-modal-backdrop"
           role="dialog"
           aria-modal="true"
@@ -929,7 +937,7 @@ export function Recordings() {
               <h3 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Icon name="warning" size={20} /> Recording Diagnostics
               </h3>
-              <button type="button" className="btn btn-ghost btn-small" onClick={dismissDiagnostics} ref={diagnosticCloseRef} aria-label="Close diagnostics">
+              <button type="button" className="btn btn-ghost btn-small" onClick={dismissDiagnostics} data-autofocus="true" aria-label="Close diagnostics">
                 <Icon name="close" size={16} />
               </button>
             </div>
