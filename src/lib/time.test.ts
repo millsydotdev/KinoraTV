@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { clock, localTimeOnDay } from './time'
+import { clock, findLocalClockFold, guideClockInFold, guideDetailClock, localTimeOnDay } from './time'
 import { addDays, startOfDay } from '../data/channels'
 
 process.env.TZ = 'Europe/London'
@@ -30,6 +30,38 @@ describe('clock', () => {
     for (let i = 0; i < n; i++) clock(i * 60_000)
     const cached = performance.now() - a
     expect(cached).toBeLessThan(perCall / 3)
+  })
+})
+
+describe('repeated Guide clock hour', () => {
+  it('uses the exact elapsed fold and distinguishes both 1:30 cells in either clock preference', () => {
+    const day = startOfDay(new Date(2026, 9, 25, 12).getTime())
+    const fold = findLocalClockFold(day, addDays(day, 1))
+    expect(fold).toEqual({
+      first: Date.UTC(2026, 9, 25, 0),
+      transition: Date.UTC(2026, 9, 25, 1),
+      end: Date.UTC(2026, 9, 25, 2),
+      earlierLabel: 'UTC+1',
+      laterLabel: 'UTC+0',
+    })
+    for (const format of ['24h', '12h'] as const) {
+      const first = Date.UTC(2026, 9, 25, 0, 30)
+      const second = Date.UTC(2026, 9, 25, 1, 30)
+      expect(clock(first, format)).toBe(clock(second, format))
+      expect(guideClockInFold(first, format, fold)).toBe(clock(first, format) + ' UTC+1')
+      expect(guideClockInFold(second, format, fold)).toBe(clock(second, format) + ' UTC+0')
+      expect(guideDetailClock(second, format)).toBe(guideClockInFold(second, format, fold))
+      const after = Date.UTC(2026, 9, 25, 2)
+      expect(guideClockInFold(after, format, fold)).toBe(clock(after, format))
+    }
+  })
+
+  it('does not add offset labels to a spring-forward or ordinary day', () => {
+    for (const date of [new Date(2026, 2, 29, 12), new Date(2026, 9, 26, 12)]) {
+      const day = startOfDay(date.getTime())
+      expect(findLocalClockFold(day, addDays(day, 1))).toBeNull()
+      expect(guideDetailClock(date.getTime(), '24h')).toBe(clock(date.getTime(), '24h'))
+    }
   })
 })
 

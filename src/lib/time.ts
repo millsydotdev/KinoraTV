@@ -29,6 +29,62 @@ export function clock(t: number, format: '24h' | '12h' = '24h') {
   return f.format(t)
 }
 
+/** The two elapsed intervals with the same local wall time on a fall-back day. */
+export type LocalClockFold = {
+  first: number
+  transition: number
+  end: number
+  earlierLabel: string
+  laterLabel: string
+}
+
+function utcOffsetLabel(zoneOffset: number): string {
+  const utcMinutes = -zoneOffset
+  const abs = Math.abs(utcMinutes)
+  const mins = abs % 60
+  const hours = Math.floor(abs / 60)
+  return `UTC${utcMinutes < 0 ? '-' : '+'}${hours}${mins ? ':' + String(mins).padStart(2, '0') : ''}`
+}
+
+export function findLocalClockFold(dayStart: number, dayEnd: number): LocalClockFold | null {
+  if (!Number.isFinite(dayStart) || !Number.isFinite(dayEnd) || dayEnd <= dayStart) return null
+  const earlier = new Date(dayStart).getTimezoneOffset()
+  const later = new Date(dayEnd - 1).getTimezoneOffset()
+  const overlapMs = (later - earlier) * 60_000
+  if (!(overlapMs > 0)) return null
+  // Locate the backward transition once; cells and ticks only compare their actual timestamps.
+  let low = dayStart
+  let high = dayEnd - 1
+  while (high - low > 1) {
+    const mid = low + Math.floor((high - low) / 2)
+    if (new Date(mid).getTimezoneOffset() === earlier) low = mid
+    else high = mid
+  }
+  if (new Date(high).getTimezoneOffset() !== later) return null
+  return {
+    first: high - overlapMs,
+    transition: high,
+    end: high + overlapMs,
+    earlierLabel: utcOffsetLabel(earlier),
+    laterLabel: utcOffsetLabel(later),
+  }
+}
+
+export function guideClockInFold(t: number, format: '24h' | '12h', fold: LocalClockFold | null): string {
+  const plain = clock(t, format)
+  if (!fold || t < fold.first || t >= fold.end) return plain
+  return `${plain} ${t < fold.transition ? fold.earlierLabel : fold.laterLabel}`
+}
+
+/** Details may cross a calendar-day boundary, so resolve each endpoint's own local day. */
+export function guideDetailClock(t: number, format: '24h' | '12h'): string {
+  const day = new Date(t)
+  day.setHours(0, 0, 0, 0)
+  const start = day.getTime()
+  day.setDate(day.getDate() + 1)
+  return guideClockInFold(t, format, findLocalClockFold(start, day.getTime()))
+}
+
 export function relative(t: number, now = Date.now()) {
   const mins = Math.round((now - t) / 60_000)
   if (mins < 1) return 'just now'

@@ -16,7 +16,7 @@ import { ChannelCard } from '../components/Tiles'
 import { ChannelMark, ProgressBar, ProgrammeArt, StateBlock } from '../components/ui'
 import { filterKidSafeChannels, filterKidSafeProgrammes, isChannelKidSafe } from '../lib/kidsMode'
 import { useUniversalPlayback } from '../state/playbackContext'
-import { clock, dayLabel, localTimeOnDay, useNow } from '../lib/time'
+import { clock, dayLabel, findLocalClockFold, guideClockInFold, guideDetailClock, localTimeOnDay, useNow } from '../lib/time'
 import { noListingsText } from '../state/guides'
 import { getCatchupWatchRef, getProgrammeCatchupAvailability, getProgrammeStartOverAvailability, isCatchupSupportedChannel } from '../lib/xtreamCatchup'
 import { channelGroups, inCategory, unavailableReason, cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
@@ -310,7 +310,10 @@ export function LiveTV() {
   // Local midnights, so a day with a clock change is 23 or 25 hours long.
   const dayStart = addDays(startOfDay(now), dayOffset)
   const dayEnd = addDays(dayStart, 1)
-  const [selected, setSelected] = useState<Programme | null>(null)
+  const guideFold = useMemo(() => findLocalClockFold(dayStart, dayEnd), [dayStart, dayEnd])
+  const gridClock = useCallback((instant: number) => guideClockInFold(instant, prefs.timeFormat, guideFold), [guideFold, prefs.timeFormat])
+  const [selection, setSelection] = useState<{ programme: Programme; day: number } | null>(null)
+  const selected = selection?.programme ?? null
   const programmeOpen = selected !== null
   useEffect(() => {
     if (!programmeOpen) return
@@ -581,7 +584,7 @@ export function LiveTV() {
     }
     const startMs = dayStart + (leftPx / ppm) * MIN
     const endMs = leftPx >= maxLeft - 1 ? dayEnd : Math.min(dayEnd, dayStart + ((leftPx + trackW) / ppm) * MIN)
-    const label = `${clock(startMs, prefs.timeFormat)} to ${clock(endMs, prefs.timeFormat)}`
+    const label = `${gridClock(startMs)} to ${gridClock(endMs)}`
     if (overviewReadoutRef.current && overviewReadoutRef.current.textContent !== label) {
       overviewReadoutRef.current.textContent = label
     }
@@ -592,7 +595,7 @@ export function LiveTV() {
       }
       overviewRangeRef.current.setAttribute('aria-valuetext', label)
     }
-  }, [colW, dayEnd, dayMinutes, dayStart, ppm, prefs.timeFormat, scrollState.clientWidth])
+  }, [colW, dayEnd, dayMinutes, dayStart, gridClock, ppm, scrollState.clientWidth])
 
   const shiftedLabelsRef = useRef<Set<HTMLElement>>(new Set())
   const syncStraddlingLabels = useCallback((leftPx: number) => {
@@ -716,7 +719,7 @@ export function LiveTV() {
     const nextOffset = Math.max(-6, Math.min(GUIDE_DAYS - 1, offset))
     if (nextOffset === dayOffset) return
     setDayOffset(nextOffset)
-    setSelected(null)
+    setSelection(null)
     setFocusId(null)
     pendingScrollTargetRef.current = pendingTarget ?? null
     const next = new URLSearchParams(params)
@@ -771,7 +774,7 @@ export function LiveTV() {
   useEffect(() => {
     const programmeId = params.get('programme')
     if (!programmeId) {
-      if (restoredProgrammeRef.current !== null) setSelected(null)
+      if (restoredProgrammeRef.current !== null) setSelection(null)
       restoredProgrammeRef.current = null
       dismissedProgrammeRef.current = null
     }
@@ -800,7 +803,7 @@ export function LiveTV() {
     if (!channel || !programme) return
 
     restoredProgrammeRef.current = key
-    setSelected(programme)
+    setSelection({ programme, day: dayStart })
     setFocusId(programme.id)
     setFocusChannelId(channel.id)
     scrollToTime(programme.start, false)
@@ -873,7 +876,7 @@ export function LiveTV() {
     const next = new URLSearchParams(params)
     next.set('channel', c.id)
     setParams(next, { replace: true })
-    setSelected(null)
+    setSelection(null)
     const started = startDockedChannel(c, announce)
     store.recordView(channelRef(c.id))
     if (announce && started) {
@@ -977,7 +980,7 @@ export function LiveTV() {
     if (oldProgramme) dismissedProgrammeRef.current = oldProgramme
     pendingSelectionReturn.current = { origin: lastFocusedProgRef.current, programmeId: selected.id, channelId: selected.channelId }
     lastFocusedProgRef.current = null
-    setSelected(null)
+    setSelection(null)
     if (oldProgramme) {
       const next = new URLSearchParams(params)
       next.delete('programme')
@@ -1004,10 +1007,10 @@ export function LiveTV() {
     return () => window.cancelAnimationFrame(frame)
   }, [selected])
 
-  const select = (p: Programme, preserveReturnFocus = false) => {
+  const select = (p: Programme, preserveReturnFocus = false, listingDay = dayStart) => {
     dismissedProgrammeRef.current = null
     if (!preserveReturnFocus) lastFocusedProgRef.current = document.activeElement as HTMLElement | null
-    setSelected(p)
+    setSelection({ programme: p, day: listingDay })
     setFocusId(p.id)
     setFocusChannelId(p.channelId)
     const next = new URLSearchParams(params)
@@ -1258,13 +1261,13 @@ export function LiveTV() {
     setScrollState((prev) => (prev.left === actual ? prev : { ...prev, left: actual }))
   }
   const visibleDayMinutes = Math.max(0, (scrollState.clientWidth - colW) / ppm)
-  const overviewReadout = `${clock(dayStart + (visibleTrackLeft / ppm) * MIN, prefs.timeFormat)} to ${clock(visibleTrackLeft >= maxScroll - 1 ? dayEnd : Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN), prefs.timeFormat)}`
+  const overviewReadout = `${gridClock(dayStart + (visibleTrackLeft / ppm) * MIN)} to ${gridClock(visibleTrackLeft >= maxScroll - 1 ? dayEnd : Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN))}`
   const overviewWindowWidth = Math.min(100, (visibleDayMinutes / dayMinutes) * 100)
   const overviewWindowLeft = Math.min(100 - overviewWindowWidth, (visibleTrackLeft / ppm / dayMinutes) * 100)
   const nowDayPosition = Math.max(0, Math.min(100, ((now - dayStart) / (dayEnd - dayStart)) * 100))
   const overviewTicks = [0, 6, 12, 18, 24].map((hour) => ({
     hour,
-    label: clock(localTimeOnDay(dayStart, hour), prefs.timeFormat),
+    label: gridClock(localTimeOnDay(dayStart, hour)),
     position: ((localTimeOnDay(dayStart, hour) - dayStart) / (dayEnd - dayStart)) * 100,
   }))
   const railGroups = [...new Set(['All', 'Favourites', ...(group !== 'All' && group !== 'Favourites' ? [group] : [])])]
@@ -1274,18 +1277,44 @@ export function LiveTV() {
   const minProgX = isVirtualised ? Math.max(0, scrollState.left - horizontalOverscanPx) : 0
   const maxProgX = isVirtualised ? scrollState.left + (scrollState.clientWidth || 1200) + horizontalOverscanPx : Number.POSITIVE_INFINITY
 
-  const panel = selected && (
+  const selectedChannel = selected ? findChannel(selected.channelId) : undefined
+  const selectionReadiness = selection && selectedChannel ? store.guideWindowReadiness(selection.day, selectedChannel) : 'unavailable'
+  const confirmedProgramme = selection && selectedChannel && selectionReadiness === 'ready'
+    ? store.schedule(selectedChannel, selection.day).find((programme) => programme.id === selection.programme.id)
+    : undefined
+  // A retry may restore the regular pane without closing the parent modal.
+  useLayoutEffect(() => {
+    if (!confirmedProgramme) return
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open][data-input-scope="live-guide-programme"]')
+    const focused = document.activeElement
+    if (dialog && (focused === dialog || !dialog.contains(focused))) {
+      dialog.querySelector<HTMLElement>('.panel-title')?.focus({ preventScroll: true })
+    }
+  }, [confirmedProgramme?.id])
+
+  const panel = selection && (confirmedProgramme ? (
     <ProgrammePanel
-      programme={selected}
-      channel={findChannel(selected.channelId)}
+      programme={confirmedProgramme}
+      channel={selectedChannel}
       now={now}
-      hasActiveStreamSession={activeStream?.ref === channelRef(selected.channelId)}
+      hasActiveStreamSession={activeStream?.ref === channelRef(confirmedProgramme.channelId)}
       isSelection
-      onTune={(c) => { tune(c); setSelected(null) }}
+      onTune={(c) => { tune(c); setSelection(null) }}
       onClear={dismissProgramme}
-      onSelect={(programme) => select(programme, true)}
+      onSelect={(programme) => select(programme, true, startOfDay(programme.start))}
     />
-  )
+  ) : (
+    <ReadOnlyProgrammePanel
+      key={selection.day + ':' + selection.programme.id}
+      programme={selection.programme}
+      readiness={selectionReadiness}
+      now={now}
+      timeFormat={prefs.timeFormat}
+      onRetry={selectedChannel && selectionReadiness === 'failed'
+        ? () => store.requestGuideWindow(selection.day, selectedChannel.memberIds ?? [selectedChannel.id], true)
+        : undefined}
+    />
+  ))
 
   const activeFilterCount =
     (countryFilter !== 'All' ? 1 : 0) +
@@ -2127,7 +2156,7 @@ export function LiveTV() {
                 ['--guide-track-w' as string]: `${Math.max(120, scrollState.clientWidth - colW - 18)}px`,
               }}
             >
-              {showNow && <span className="sr-only guide-current-time-note" role="note">Current time {clock(now, prefs.timeFormat)}.</span>}
+              {showNow && <span className="sr-only guide-current-time-note" role="note">Current time {gridClock(now)}.</span>}
               <div className="guide-inner" style={{ width: innerW }} role="grid" aria-label={`Programme guide, ${dayLabel(dayStart, now)}`} aria-rowcount={(isVirtualised ? visible.length : shown.length) + 1} onKeyDown={onGridKey}>
                 <div className="guide-head" role="row">
                   <div className="guide-corner" role="columnheader">
@@ -2153,11 +2182,11 @@ export function LiveTV() {
                           style={{ left: tickX }}
                         >
                           <span className="tick-mark" aria-hidden="true" />
-                          {isLabeled && <span className="tick-label">{clock(t, prefs.timeFormat)}</span>}
+                          {isLabeled && <span className="tick-label">{gridClock(t)}</span>}
                         </span>
                       )
                     })}
-                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-hidden="true">{clock(now, prefs.timeFormat)}</span>}
+                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-hidden="true">{gridClock(now)}</span>}
                   </div>
                 </div>
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
@@ -2175,10 +2204,9 @@ export function LiveTV() {
                   const cleanName = c.cleanName || cleanChannelTitle(c.name)
                   const badges = c.badges ?? parseChannelMetadata(c.name).badges
                   const failure = store.getStreamFailure(c.id)
-                  const listingReadiness = programmes.length === 0 && c.sourceId !== null
-                    ? store.guideWindowReadiness(dayStart, c)
-                    : null
-                  const guideMatch = listingReadiness ? store.guideMatch(c) : undefined
+                  const listingReadiness = c.sourceId !== null ? store.guideWindowReadiness(dayStart, c) : 'ready'
+                  const guideMatch = programmes.length === 0 && c.sourceId !== null ? store.guideMatch(c) : undefined
+                  const retainedListing = listingReadiness !== 'ready'
                   return (
                     <div key={c.id} id={`guide-row-${c.id}`} className={`guide-row${isTuned ? ' is-tuned' : ''}${playbackLabel ? ` is-${playbackLabel.toLowerCase()}` : ''}`} role="row" aria-rowindex={(isVirtualised ? startRowIdx : 0) + idx + 2}>
                       <div
@@ -2313,9 +2341,9 @@ export function LiveTV() {
                                   )
                                 }
                               }
-                              const onNow = p.start <= now && now < p.stop
+                              const onNow = !retainedListing && p.start <= now && now < p.stop
                               const past = p.stop <= now
-                              const catchupAvailability = past ? getProgrammeCatchupAvailability(c, p, now) : 'unavailable'
+                              const catchupAvailability = !retainedListing && past ? getProgrammeCatchupAvailability(c, p, now) : 'unavailable'
                               const catchupLabel = catchupAvailability === 'available'
                                 ? ', catch-up available'
                                 : catchupAvailability === 'unknown'
@@ -2328,7 +2356,7 @@ export function LiveTV() {
                                 cursor = Math.max(cursor, effStop)
                                 continue
                               }
-                              const progRec = store.getRecordingForProgramme(p.id, c.id, p.start)
+                              const progRec = retainedListing ? undefined : store.getRecordingForProgramme(p.id, c.id, p.start)
                               const recordingLabel = progRec?.status === 'recording'
                                 ? ', recording in progress'
                                 : progRec?.status === 'scheduled'
@@ -2354,15 +2382,15 @@ export function LiveTV() {
                                   data-p-width={Math.round(Math.max(0, w))}
                                   tabIndex={p.id === effectiveFocus ? 0 : -1}
                                   aria-selected={selected?.id === p.id}
-                                  className={`prog${onNow ? ' is-now' : ''}${onNow && isPlaying ? ' is-playing' : ''}${onNow && isBuffering ? ' is-buffering' : ''}${onNow && isPaused ? ' is-paused' : ''}${past ? ' is-past' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
+                                  className={`prog${onNow ? ' is-now' : ''}${onNow && isPlaying ? ' is-playing' : ''}${onNow && isBuffering ? ' is-buffering' : ''}${onNow && isPaused ? ' is-paused' : ''}${past || retainedListing ? ' is-past' : ''}${retainedListing ? ' is-retained' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
                                   style={{ left, width: Math.max(0, w) }}
                                   onClick={() => select(p)}
                                   onFocus={() => {
                                     setFocusId(p.id)
                                     setFocusChannelId(c.id)
                                   }}
-                                  title={`${p.title} (${clock(p.start, prefs.timeFormat)} - ${clock(p.stop, prefs.timeFormat)})`}
-                                  aria-label={`${p.title}, ${c.name}, ${clock(p.start, prefs.timeFormat)} to ${clock(p.stop, prefs.timeFormat)}${onNow ? ', scheduled now' : ''}${onNow ? playbackAnnouncement : ''}${catchupLabel}${recordingLabel}${library.reminders.includes(p.id) ? ', reminder set' : ''}`}
+                                  title={`${p.title} (${gridClock(p.start)} - ${gridClock(p.stop)})`}
+                                  aria-label={`${p.title}, ${c.name}, ${gridClock(p.start)} to ${gridClock(p.stop)}${onNow ? ', scheduled now' : ''}${onNow ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${!retainedListing && library.reminders.includes(p.id) ? ', reminder set' : ''}`}
                                 >
                                   <span className="prog-label">
                                     {prefs.guideArt && p.icon && w >= 180 && (
@@ -2388,11 +2416,13 @@ export function LiveTV() {
                                       )}
                                       {p.title}
                                     </span>
-                                    {w >= 70 && <span className="prog-time tnum">{w >= 120 ? `${clock(p.start, prefs.timeFormat)} - ${clock(p.stop, prefs.timeFormat)}` : clock(p.start, prefs.timeFormat)}</span>}
+                                    {w >= 70 && (retainedListing
+                                      ? <span className="prog-time">Last available</span>
+                                      : <span className="prog-time tnum">{w >= 120 ? `${gridClock(p.start)} - ${gridClock(p.stop)}` : gridClock(p.start)}</span>)}
                                   </span>
                                   {progRec?.status === 'scheduled' && <Icon name="record" size={13} className="prog-bell" />}
                                   {progRec?.status === 'completed' && <Icon name="checkCircle" size={13} className="prog-bell" />}
-                                  {library.reminders.includes(p.id) && <Icon name="bell" size={13} className="prog-bell" />}
+                                  {!retainedListing && library.reminders.includes(p.id) && <Icon name="bell" size={13} className="prog-bell" />}
                                 </button>
                               )
                               cursor = Math.max(cursor, effStop)
@@ -2631,6 +2661,58 @@ export function LiveTV() {
   )
 }
 
+function ReadOnlyProgrammePanel({ programme, now, timeFormat, readiness, onRetry }: {
+  programme: Programme
+  now: number
+  timeFormat: '24h' | '12h'
+  readiness: 'ready' | 'loading' | 'failed' | 'unavailable'
+  onRetry?: () => Promise<void> | undefined
+}) {
+  const [checking, setChecking] = useState(false)
+  const pending = useRef(false)
+  const title = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    title.current?.focus({ preventScroll: true })
+  }, [])
+
+  const retry = () => {
+    if (pending.current) return
+    const request = onRetry?.()
+    if (!request) return
+    pending.current = true
+    setChecking(true)
+    void request.finally(() => {
+      pending.current = false
+      setChecking(false)
+    })
+  }
+  return (
+    <div className="panel-inner">
+      <div className="panel-head"><span className="label">Last available listing</span></div>
+      <h2 className="panel-title" ref={title} tabIndex={-1}>{programme.title}</h2>
+      <div className="meta">
+        <span className="panel-time-pill tnum">
+          <Icon name="clock" size={13} />
+          {dayLabel(programme.start, now)}, {guideDetailClock(programme.start, timeFormat)} to {guideDetailClock(programme.stop, timeFormat)}
+        </span>
+      </div>
+      <p className="faint" role="status">
+        {checking || readiness === 'loading'
+          ? 'Checking the guide. Programme actions are unavailable until the listing is confirmed.'
+          : readiness === 'ready'
+            ? 'This programme is no longer in the checked schedule.'
+            : 'The guide could not confirm this listing. Programme actions are unavailable.'}
+      </p>
+      {programme.desc && <p className="panel-desc">{programme.desc}</p>}
+      {onRetry && (
+        <div className="panel-actions">
+          <button type="button" className="btn btn-secondary" aria-disabled={checking} onClick={retry}>Retry listings</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, isSelection, onTune, onClear, onSelect }: {
   programme: Programme; channel?: Channel; now: number; hasActiveStreamSession: boolean; isSelection: boolean
   onTune: (c: Channel) => void; onClear: () => void; onSelect: (p: Programme) => void
@@ -2803,7 +2885,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
       <div className="meta">
         <span className="panel-time-pill tnum">
           <Icon name="clock" size={13} />
-          {dayLabel(p.start, now)}, {clock(p.start, prefs.timeFormat)} to {clock(p.stop, prefs.timeFormat)}
+          {dayLabel(p.start, now)}, {guideDetailClock(p.start, prefs.timeFormat)} to {guideDetailClock(p.stop, prefs.timeFormat)}
         </span>
         <span>{mins} min</span>
         {p.category && <span>{p.category}</span>}
@@ -3045,7 +3127,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
                   }}>
                     <span className="panel-upcoming-when tnum faint">
                       {startOfDay(item.start) !== selectedProgrammeDay && <span>{dayLabel(item.start, now)}</span>}
-                      <time dateTime={new Date(item.start).toISOString()}>{clock(item.start, prefs.timeFormat)}</time>
+                      <time dateTime={new Date(item.start).toISOString()}>{guideDetailClock(item.start, prefs.timeFormat)}</time>
                     </span>
                     <span className="panel-upcoming-title">{item.title}</span>
                     {store.library.reminders.includes(item.id) && <Icon name="bell" size={14} />}
