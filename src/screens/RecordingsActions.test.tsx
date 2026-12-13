@@ -82,6 +82,33 @@ describe('Recordings action recovery', () => {
     unmount()
   })
 
+  it('keeps actual schedule timestamps and does not label a failed start as a recording', async () => {
+    const scheduledStart = '2026-10-25T00:30:00.000Z'
+    const failedStart = '2026-10-25T01:30:00.000Z'
+    const { host, unmount } = mount(storeWith([
+      { ...recording, id: 'earlier', startTime: Date.parse(scheduledStart) / 1000 },
+      { ...recording, id: 'later', startTime: Date.parse(failedStart) / 1000, status: 'failed' },
+      { ...recording, id: 'unknown', startTime: 0 },
+    ]))
+    try {
+      const first = host.querySelector('[data-testid="recording-card-earlier"]')!
+      const later = host.querySelector('[data-testid="recording-card-later"]')!
+      const unknown = host.querySelector('[data-testid="recording-card-unknown"]')!
+      expect(first.querySelector('time')?.dateTime).toBe(scheduledStart)
+      expect(later.querySelector('time')?.dateTime).toBe(failedStart)
+      expect(unknown.querySelector('time')).toBeNull()
+      expect(unknown.textContent).toContain('Start time unavailable')
+      const failure = later.querySelector<HTMLButtonElement>('button.rec-badge-action')!
+      await act(async () => failure.click())
+      const diagnostics = host.querySelector('[aria-label="Recording Failure Diagnostics"]')!
+      expect(diagnostics.querySelector('time')?.dateTime).toBe(failedStart)
+      expect(diagnostics.textContent).toContain('Requested start:')
+      expect(diagnostics.textContent).not.toContain('Recorded:')
+    } finally {
+      unmount()
+    }
+  })
+
   it('recovers a search miss in recordings and rules without leaving or claiming rules are absent', async () => {
     const rule: SeriesRule = {
       id: 'rule-1', title: 'Saved Rule', channelId: null, recordType: 'all_episodes', paddingStartMins: 0,

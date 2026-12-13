@@ -6,7 +6,7 @@ import { useToast } from '../components/Toast'
 import { StateBlock } from '../components/ui'
 import { recordingRef } from '../data/refs'
 import { isTauri, type Recording, type SeriesRule } from '../lib/native'
-import { useNow } from '../lib/time'
+import { guideDetailClock, useNow } from '../lib/time'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { useStore } from '../state/store'
 import './Recordings.css'
@@ -68,18 +68,13 @@ function scheduledOrder(nowSecs: number) {
   }
 }
 
-function formatDateTime(unixSecs: number): string {
-  try {
-    const d = new Date(unixSecs * 1000)
-    return d.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return ''
+function RecordingStart({ unixSecs, format }: { unixSecs: number; format: '24h' | '12h' }) {
+  const instant = new Date(unixSecs * 1000)
+  if (!Number.isFinite(unixSecs) || unixSecs <= 0 || !Number.isFinite(instant.getTime())) {
+    return <span>Start time unavailable</span>
   }
+  const displayDate = instant.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return <time dateTime={instant.toISOString()}>{displayDate}, {guideDetailClock(instant.getTime(), format)}</time>
 }
 
 export function Recordings() {
@@ -657,7 +652,7 @@ export function Recordings() {
                 )}
 
                 <div className="recording-meta" style={{ marginTop: '10px' }}>
-                  <span>{formatDateTime(rec.startTime)}</span>
+                  <RecordingStart unixSecs={rec.startTime} format={store.prefs.timeFormat ?? '24h'} />
                   {rec.fileSizeBytes > 0 && <span>{formatBytes(rec.fileSizeBytes)}</span>}
                   {rec.status === 'scheduled' && (
                     <span>Padding: -{rec.paddingStartMins}m / +{rec.paddingEndMins}m</span>
@@ -947,7 +942,7 @@ export function Recordings() {
                   <strong>Channel:</strong> {diagnosticTarget.channelName}
                 </p>
                 <p style={{ margin: 0 }}>
-                  <strong>Recorded:</strong> {formatDateTime(diagnosticTarget.startTime)}
+                  <strong>Requested start:</strong> <RecordingStart unixSecs={diagnosticTarget.startTime} format={store.prefs.timeFormat ?? '24h'} />
                 </p>
               </div>
               <div className="recording-diagnostic-box">
