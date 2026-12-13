@@ -206,19 +206,32 @@ describe('Live TV with a large playlist', () => {
     expect([...document.querySelectorAll('.live-chips button')].some((item) => item.textContent?.trim() === 'Catch-up')).toBe(false)
   })
 
-  it('the guide shows a page of rows, outside the grid a button for more, and resets per category', async () => {
+  it('keeps the Guide bounded from its first render and can scroll to the last channel', async () => {
     await mount('/live')
-    expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
-    const more = button('Show 100 more of 150 channels')!
-    expect(more.closest('[role="grid"]')).toBeNull()
-    await click(more)
-    expect(document.querySelectorAll('.guide-row')).toHaveLength(200)
-    await click(button('Show 50 more of 50 channels')!)
-    expect(document.querySelectorAll('.guide-row')).toHaveLength(250)
+    const grid = document.querySelector('[role="grid"]')!
+    const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
+    const renderedRows = () => [...grid.querySelectorAll('.guide-row')]
+    expect(guide.clientHeight).toBe(0)
+    expect(grid.getAttribute('aria-rowcount')).toBe('251')
+    expect(renderedRows().length).toBeGreaterThan(0)
+    expect(renderedRows().length).toBeLessThan(100)
+    expect(renderedRows()[0]?.textContent).toContain('Channel 0')
+    expect(renderedRows().some((row) => row.id.endsWith('ch.249'))).toBe(false)
     expect(button('more of')).toBeUndefined()
+
+    Object.defineProperties(guide, { clientHeight: { value: 640 }, clientWidth: { value: 1280 } })
+    const rowHeight = Number.parseInt(guide.style.getPropertyValue('--row-h'), 10)
+    await act(async () => {
+      guide.scrollTop = 240 * rowHeight
+      guide.dispatchEvent(new Event('scroll'))
+    })
+    expect(renderedRows().length).toBeLessThan(100)
+    expect(renderedRows().some((row) => row.id.endsWith('ch.249'))).toBe(true)
+
     await selectCategory('Odd')
-    expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
-    expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 1')
+    expect(grid.getAttribute('aria-rowcount')).toBe('126')
+    expect(renderedRows().length).toBeLessThan(100)
+    expect(renderedRows()[0]?.textContent).toContain('Channel 1')
   })
 
   it('keeps favourites and recent channel lists correct in a large playlist', async () => {
@@ -239,9 +252,10 @@ describe('Live TV with a large playlist', () => {
     expect(document.querySelector('.guide-row')?.textContent).toContain('Channel 0')
   })
 
-  it('channel up and down still reach channels beyond the shown page via unified PersistentPlayerDock', async () => {
+  it('channel up and down still reach channels outside the rendered Guide window via the PersistentPlayerDock', async () => {
     await mount('/live?channel=pl-big~tvg_3a_ch.199')
-    expect(document.querySelectorAll('.guide-row')).toHaveLength(100)
+    expect(document.querySelector('[role="grid"]')?.getAttribute('aria-rowcount')).toBe('251')
+    expect(document.querySelectorAll('.guide-row').length).toBeLessThan(100)
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true })) })
     expect(document.querySelector('.mini-player')).toBeNull()
     expect(document.querySelector('.now-playing')).toBeNull()

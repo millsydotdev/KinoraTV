@@ -918,6 +918,10 @@ export function LiveTV() {
     if (c) tune(c)
   }
   const setGroup = (g: string) => {
+    if (g !== group && view === 'guide') {
+      if (scroller.current) scroller.current.scrollTop = 0
+      setScrollState((prev) => prev.top === 0 ? prev : { ...prev, top: 0 })
+    }
     const next = new URLSearchParams(params)
     next.delete('tab')
     if (g === 'All') next.delete('group')
@@ -1046,24 +1050,31 @@ export function LiveTV() {
     setParams(next, { replace: true })
   }
 
-  // Two-axis virtualisation is active in guide view when the scroll container has real height and more than 10 rows.
-  const isVirtualised = view === 'guide' && scrollState.clientHeight > 0 && visible.length > 10
+  // Use a conservative first window before the scroller is measured. Otherwise
+  // the first commit builds a whole 100-row page, only to tear most of it down
+  // synchronously when the Guide's existing layout measurement arrives.
+  const isVirtualised = view === 'guide' && visible.length > 10
   const guideChannels = isVirtualised ? visible : shown
   const totalRowCount = guideChannels.length
-  const visibleRowCount = isVirtualised ? Math.ceil(scrollState.clientHeight / rowH) : totalRowCount
+  const provisionalHeight = typeof window === 'undefined' ? 768 : window.innerHeight || 768
+  const measuredHeight = scrollState.clientHeight
+  const visibleRowCount = isVirtualised ? Math.ceil((measuredHeight || provisionalHeight) / rowH) : totalRowCount
+  // A shorter source/category can arrive before the browser clamps scrollTop.
+  const firstVisibleRow = measuredHeight > 0
+    ? Math.max(0, Math.min(Math.floor(scrollState.top / rowH), totalRowCount - 1)) : 0
   const rowBuffer = 8
 
   let startRowIdx = 0
   let endRowIdx = totalRowCount
 
   if (isVirtualised) {
-    startRowIdx = Math.max(0, Math.floor(scrollState.top / rowH) - rowBuffer)
+    startRowIdx = Math.max(0, firstVisibleRow - rowBuffer)
     endRowIdx = Math.min(totalRowCount, startRowIdx + visibleRowCount + rowBuffer * 2)
 
     // Ensure focused channel's row is included in the rendered slice if nearby
     if (focusChannelId) {
       const fIdx = guideChannels.findIndex((c) => c.id === focusChannelId)
-      if (fIdx >= 0 && Math.abs(fIdx - Math.floor(scrollState.top / rowH)) <= visibleRowCount + rowBuffer * 2) {
+      if (fIdx >= 0 && Math.abs(fIdx - firstVisibleRow) <= visibleRowCount + rowBuffer * 2) {
         if (fIdx < startRowIdx) startRowIdx = Math.max(0, fIdx - 1)
         if (fIdx >= endRowIdx) endRowIdx = Math.min(totalRowCount, fIdx + 2)
       }
@@ -1257,7 +1268,10 @@ export function LiveTV() {
       targetEl = scroller.current?.querySelector<HTMLElement>(`[data-pid="${CSS.escape(focusId)}"]`) ?? null
     }
     if (!targetEl && focusChannelId) {
-      targetEl = scroller.current?.querySelector<HTMLElement>(`#guide-row-${CSS.escape(focusChannelId)} .prog, #guide-row-${CSS.escape(focusChannelId)} .guide-channel-tune`) ?? null
+      const row = document.getElementById(`guide-row-${focusChannelId}`)
+      if (row && scroller.current?.contains(row)) {
+        targetEl = row.querySelector<HTMLElement>('.prog, .guide-channel-tune')
+      }
     }
     if (!targetEl) {
       targetEl = scroller.current?.querySelector<HTMLElement>('.guide-row .prog, .guide-row .guide-channel-tune') ?? null

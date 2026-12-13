@@ -625,6 +625,14 @@ describe('Live TV with a guide', () => {
     await mount('/live')
     expect(lineupRow(0)?.textContent ?? '').toContain('Today listing 0.')
     const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
+    // Keep the genuine zero-height test fixture until we explicitly measure it
+    // below: a large Guide must not create a transient 100-row calendar.
+    expect(guide.clientHeight).toBe(0)
+    const rowHeight = Number.parseInt(guide.style.getPropertyValue('--row-h'), 10)
+    const provisionalRows = Math.ceil((window.innerHeight || 768) / rowHeight) + 16
+    expect(guide.querySelector('[role="grid"]')?.getAttribute('aria-rowcount')).toBe('311')
+    expect(guide.querySelectorAll('.guide-row')).toHaveLength(provisionalRows)
+    expect(lineupRow(100)).toBeNull()
     Object.defineProperties(guide, { clientHeight: { value: 640 }, clientWidth: { value: 1280 } })
     const scrollToRow = async (index: number) => {
       await act(async () => {
