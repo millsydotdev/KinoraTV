@@ -1244,7 +1244,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     }
   }
 
+  // The shared video element survives navigation, so its identity alone is insufficient.
+  const externalSubtitleScope = JSON.stringify([profileId, item?.ref ?? null])
+  const liveExternalSubtitleScope = useRef<string | null>(null)
+  const localSubtitleDelayRef = useRef(subDelaySecs)
+  const activeCaptionMediaRef = useRef(activeStream?.ref)
+  const localSubtitleRequest = useRef<{ scope: string; mediaRef: string; video: HTMLVideoElement; automaticKey?: string } | null>(null)
+  const localSubtitlePickerScope = useRef<string | null>(null)
+
   const clearExternalSubtitleTrack = useCallback(() => {
+    localSubtitleRequest.current = null
     if (externalSubTrackRef.current) {
       externalSubTrackRef.current.remove()
       externalSubTrackRef.current = null
@@ -1257,28 +1266,64 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     setExternalSubTitle(null)
   }, [])
 
-  // Clean up external <track> DOM node and blob URL on stream switch or unmount
-  useEffect(() => {
+  // Invalidate pending local work in the same commit that changes the owner.
+  // Do not reset captions for a fallback attempt of the same profile and media.
+  useLayoutEffect(() => {
+    liveExternalSubtitleScope.current = externalSubtitleScope
     return () => {
+      liveExternalSubtitleScope.current = null
+      localSubtitlePickerScope.current = null
       clearExternalSubtitleTrack()
     }
-  }, [item?.ref, clearExternalSubtitleTrack])
+  }, [externalSubtitleScope, clearExternalSubtitleTrack])
+  useLayoutEffect(() => {
+    localSubtitleDelayRef.current = subDelaySecs
+    activeCaptionMediaRef.current = activeStream?.ref
+  }, [subDelaySecs, activeStream?.ref])
+
+  const startLocalSubtitleRead = useCallback((automaticKey?: string) => {
+    const video = videoRef.current
+    const mediaRef = item?.ref
+    if (!video || !mediaRef || activeCaptionMediaRef.current !== mediaRef || liveExternalSubtitleScope.current !== externalSubtitleScope) return null
+    const pending = localSubtitleRequest.current
+    if (automaticKey && pending?.scope === externalSubtitleScope && pending.video === video &&
+        (!pending.automaticKey || pending.automaticKey === automaticKey)) return null
+    const request = { scope: externalSubtitleScope, mediaRef, video, automaticKey }
+    localSubtitleRequest.current = request
+    return request
+  }, [externalSubtitleScope, item?.ref, videoRef])
+
+  const ownsLocalSubtitleRead = useCallback((request: NonNullable<typeof localSubtitleRequest.current>) =>
+    localSubtitleRequest.current === request &&
+    liveExternalSubtitleScope.current === request.scope && activeCaptionMediaRef.current === request.mediaRef &&
+    videoRef.current === request.video, [videoRef])
 
   const handleLoadSubtitleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file || !videoRef.current) return
+    e.target.value = ''
+    const pickerScope = localSubtitlePickerScope.current
+    localSubtitlePickerScope.current = null
+    if (!file || pickerScope !== externalSubtitleScope || !item || activeStream?.ref !== item.ref) return
+    const request = startLocalSubtitleRead()
+    if (!request) return
     const reader = new FileReader()
+    reader.onerror = () => {
+      if (!ownsLocalSubtitleRead(request)) return
+      localSubtitleRequest.current = null
+      toast('Could not read the selected subtitle file')
+    }
     reader.onload = (event) => {
-      const text = event.target?.result as string
-      if (!text) return
-      const cues = parseSubtitleText(text)
+      if (!ownsLocalSubtitleRead(request)) return
+      const text = event.target?.result
+      const cues = typeof text === 'string' ? parseSubtitleText(text) : []
       if (cues.length === 0) {
+        localSubtitleRequest.current = null
         toast('No subtitle cues found in file')
         return
       }
       clearExternalSubtitleTrack()
       parsedCuesRef.current = cues
-      const blobUrl = cuesToVttBlobUrl(cues, subDelaySecs)
+      const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current)
       externalSubBlobUrlRef.current = blobUrl
       const track = document.createElement('track')
       track.kind = 'subtitles'
@@ -1286,7 +1331,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       track.srclang = 'en'
       track.src = blobUrl
       track.default = true
-      videoRef.current?.appendChild(track)
+      request.video.appendChild(track)
       externalSubTrackRef.current = track
       setExternalSubTitle(track.label)
       store.setPref('subtitles', true)
@@ -1324,23 +1369,29 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     sub: { label: string; lang: string | null; url?: string },
     silent = false,
   ) => {
-    if (!sub.url || !videoRef.current) return
+    if (!sub.url || !item?.ref || activeStream?.ref !== item.ref) return
+    const request = startLocalSubtitleRead(silent ? sub.url : undefined)
+    if (!request) return
     try {
       const res = await fetch(sub.url)
-      if (!res.ok) return
+      if (!ownsLocalSubtitleRead(request) || !res.ok) return
       const text = await res.text()
+      if (!ownsLocalSubtitleRead(request)) return
       const cues = parseSubtitleText(text)
       if (cues.length > 0) {
-        parsedCuesRef.current = cues
-        const blobUrl = cuesToVttBlobUrl(cues, subDelaySecs)
+        const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current)
         handleApplyExternalSubtitle(blobUrl, sub.label, silent)
+        parsedCuesRef.current = cues
       } else {
         handleApplyExternalSubtitle(sub.url, sub.label, silent)
       }
     } catch {
-      handleApplyExternalSubtitle(sub.url, sub.label, silent)
+      // Keep the current runtime's direct-track fallback, but only for this request.
+      if (ownsLocalSubtitleRead(request)) handleApplyExternalSubtitle(sub.url, sub.label, silent)
+    } finally {
+      if (localSubtitleRequest.current === request) localSubtitleRequest.current = null
     }
-  }, [handleApplyExternalSubtitle, subDelaySecs, videoRef])
+  }, [activeStream?.ref, item?.ref, handleApplyExternalSubtitle, ownsLocalSubtitleRead, startLocalSubtitleRead])
 
   useEffect(() => {
     if (!hasRealStream || !prefs.subtitles || localSubtitles.length === 0 || externalSubTitle !== null) return
@@ -2962,6 +3013,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                     <MenuOption
                       selected={false}
                       onSelect={() => {
+                        localSubtitlePickerScope.current = externalSubtitleScope
                         subFileInputRef.current?.click()
                         close()
                       }}

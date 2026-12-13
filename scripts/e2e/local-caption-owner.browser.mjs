@@ -1,0 +1,293 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const origin = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4173').origin
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+const toolPath = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
+const require = existsSync(toolPath) ? createRequire(path.join(toolPath, '..', 'package.json')) : createRequire(import.meta.url)
+const { chromium } = require('playwright-core')
+const bundled = process.env.KINORA_CHROMIUM ? undefined : require('@sparticuz/chromium')
+const binary = bundled?.default ?? bundled
+const clips = await Promise.all(['ALPHA', 'BETA'].map((key) => readFile(path.resolve(process.env['KINORA_079_CLIP_' + key] ?? ''))))
+const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local', 'local-caption-receipt'))
+await mkdir(output, { recursive: true })
+const width = Number(process.env.KINORA_079_WIDTH ?? 0)
+const red = process.env.KINORA_079_OLD === '1'
+const sha = (data) => createHash('sha256').update(data).digest('hex')
+assert.ok(clips.every((c) => c.length > 30000))
+assert.notEqual(sha(clips[0]), sha(clips[1]), 'Use visually distinct authored clips')
+const head = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+if (process.env.KINORA_E2E_EXPECTED_SHA) assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
+const report = {
+  head, red, browser: 'Chromium', syntheticNativeCatalogue: true,
+  sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
+  indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
+}
+const scenes = ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
+assert.ok(scenes.length && sizes.length)
+const seriesId = 'ls_caption_owned'
+const episodeIds = ['le_caption_a', 'le_caption_b']
+const seriesTitle = 'Owned Caption Series'
+const titles = ['Owned Alpha Episode', 'Owned Beta Episode']
+const clipUrls = Object.fromEntries(episodeIds.map((id, i) => [id, '/__kinora079/' + i + '.webm']))
+const sidecarMarkers = ['Alpha delayed sidecar', 'Beta accepted sidecar']
+const pickerMarkers = ['Alpha delayed file', 'Beta accepted file']
+const vtt = sidecarMarkers.map((text) => 'WEBVTT\n\n00:00:00.500 --> 00:00:38.000\n' + text + '\n\n')
+const srt = pickerMarkers.map((text) => '1\n00:00:00,500 --> 00:00:38,000\n' + text + '\n\n')
+report.captionFixtureSha256 = { vtt: vtt.map(sha), srt: srt.map(sha) }
+
+function seed({ seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize }) {
+  const date = 1765000000
+  const lib = { lastScannedAt: date, autoScan: false, scanIntervalHours: 24 }
+  const libraries = [{ ...lib, id: 'lib-owned-series', name: 'Owned Series Folder', mediaType: 'tv', folders: ['/fixture-owned/series'] }]
+  const catalogue = {
+    movies: [],
+    series: [{
+      id: seriesId, libraryId: libraries[0].id, folderPath: '/fixture-owned/series/Owned Signal Series',
+      title: seriesTitle, year: 2024, artPath: null, backdropPath: null, seasons: [{
+        seasonNumber: 1, episodes: episodeIds.map((id, i) => ({
+          id, seriesId, title: titles[i], seasonNumber: 1, episodeNumber: i + 1, artPath: null,
+          resolution: null, container: 'WEBM', fileSizeBytes: clipSize, durationSecs: 40,
+          filePath: '/fixture-owned/series/Owned.Signal.' + i + '.webm',
+          subtitles: [{ id: 'owned-cc-' + i, label: i === 0 ? 'Alpha authored CC' : 'Beta authored CC', lang: 'en', format: 'vtt', filePath: '/fixture-owned/series/Owned.' + i + '.vtt' }],
+        })),
+      }],
+    }],
+    music: [], totalMediaBytes: 2 * clipSize,
+  }
+  localStorage.setItem('kinora.version.v1', '0.6.2')
+  localStorage.setItem('kinora.prefs.v2', JSON.stringify({ demoMode: false, subtitles: false, viewMode: 'desktop', layoutMode: 'standard', refreshSchedule: 'manual', soundFeedback: false }))
+  localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+    version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['films', 'series'],
+    completedSteps: [], pendingOperations: [], unresolvedRequirements: [],
+    startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
+  }))
+  window.isTauri = true
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
+  window.kinora079Trace = []
+  const normalFetch = window.fetch
+  window.fetch = function (input, init) {
+    const candidate = typeof input === 'string' ? input : input?.url ?? input?.href
+    for (const [id, file] of Object.entries(clipUrls)) {
+      if (candidate === 'kstream://localhost/local/' + id + '/stream') {
+        window.kinora079Trace.push({ operation: 'local-stream', id })
+        return normalFetch.call(window, location.origin + file, init)
+      }
+    }
+    for (const [i, id] of episodeIds.entries()) {
+      if (candidate === 'kstream://localhost/local/' + id + '/sub-0') {
+        window.kinora079Trace.push({ operation: 'local-sidecar', id })
+        return normalFetch.call(window, location.origin + '/__kinora079/' + i + '.vtt', init)
+      }
+    }
+    return normalFetch.call(window, input, init)
+  }
+  const realRead = FileReader.prototype.readAsText
+  FileReader.prototype.readAsText = function (file, encoding) {
+    if (file?.name !== 'owned-caption-alpha.srt') return realRead.call(this, file, encoding)
+    window.kinora079Trace.push({ operation: 'picker-held', name: file.name })
+    const reader = this
+    this.addEventListener('loadend', () => window.kinora079Trace.push({ operation: 'picker-ended' }), { once: true })
+    window.kinora079ReleaseFile = () => realRead.call(reader, file, encoding)
+  }
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+    transformCallback: () => 0, convertFileSrc: (value) => value,
+    async invoke(command) {
+      switch (command) {
+        case 'app_info': return { version: '0.6.2', os: 'linux', arch: 'x86_64', tauriVersion: '2.0.0' }
+        case 'get_local_media_catalogue': window.kinora079Trace.push({ operation: 'local-read' }); return catalogue
+        case 'get_local_libraries': return libraries
+        case 'get_storage_volumes_info': return { volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0, percentUsed: 0, mediaIndexedBytes: 2 * clipSize, mediaItemCount: 2 }
+        case 'load_sources': return { sources: [], guides: [], mappings: [], xtreamSources: [], notice: null }
+        case 'check_local_media_changes':
+        case 'dvr_get_recordings':
+        case 'dvr_get_rules': return []
+        case 'open_stream':
+        case 'open_local_media_stream':
+        case 'dvr_start_recording':
+        case 'dvr_schedule_recording':
+          window.kinora079Trace.push({ operation: 'unexpected', command })
+          throw { code: 'network', message: 'Unexpected admission' }
+        default: return null
+      }
+    },
+  }
+}
+
+
+function gate() {
+  let release
+  const proof = new Promise((resolve) => { release = resolve })
+  return { proof, release }
+}
+let browser
+try {
+  browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(), args: binary?.args, headless: true })
+  for (const [w, h] of sizes) for (const scene of scenes) {
+    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, reducedMotion: 'reduce', serviceWorkers: 'block' })
+    const page = await context.newPage()
+    page.setDefaultTimeout(11000)
+    const hit = async (control) => w < 600 ? control.tap() : control.click()
+    const capture = async (name) => page.screenshot({ path: path.join(output, w + '-' + scene + '-' + name + '.png'), animations: 'disabled' })
+    const readyA = gate()
+    const heldA = gate()
+    const deliveredA = gate()
+    const receipts = [], faults = []
+    page.on('pageerror', (e) => faults.push(e.message))
+    const isHoldA = scene === 'sidecar-next' || scene === 'sidecar-off'
+    await context.route('**/*', async (route) => {
+      const raw = route.request().url()
+      if (raw.startsWith('data:') || raw.startsWith('blob:' + origin + '/')) return route.continue()
+      const url = new URL(raw)
+      if (url.origin !== origin) return route.abort()
+      const fixture = url.pathname.match(/^\/__kinora079\/([01])\.(webm|vtt)$/)
+      if (!fixture) return route.continue()
+      const i = Number(fixture[1])
+      assert.equal(route.request().method(), 'GET')
+      receipts.push(url.pathname)
+      if (i === 0 && fixture[2] === 'vtt' && isHoldA) {
+        readyA.release()
+        await heldA.proof
+      }
+      await route.fulfill({
+        status: 200, headers: { 'cache-control': 'no-store' },
+        contentType: fixture[2] === 'webm' ? 'video/webm' : 'text/vtt',
+        body: fixture[2] === 'webm' ? clips[i] : vtt[i],
+      })
+      if (i === 0 && fixture[2] === 'vtt' && isHoldA) deliveredA.release()
+    })
+    await context.addInitScript(seed, { seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize: clips[0].length })
+    const captionSelect = async (name) => {
+      const caption = page.locator('.control-family-advanced').getByRole('button', { name: 'Subtitles', exact: true })
+      await hit(caption)
+      const menu = page.getByRole('group', { name: 'Subtitles', exact: true })
+      await hit(menu.getByRole('button', { name, exact: true }))
+    }
+    const picker = async (i) => {
+      const chosen = page.waitForEvent('filechooser')
+      await captionSelect('Load Local Subtitles (.srt, .vtt)...')
+      const chooser = await chosen
+      await chooser.setFiles({ name: 'owned-caption-' + (i ? 'beta' : 'alpha') + '.srt', mimeType: 'application/x-subrip', buffer: Buffer.from(srt[i]) })
+    }
+    const sample = async (options = {}) => (await page.waitForFunction(({ last, cue, whenEmpty, startedAt, identity, distinct }) => {
+      const video = [...document.querySelectorAll('video')].find((v) => v.videoWidth === 640 && v.videoHeight === 360 && v.readyState >= 2)
+      if (!video || video.paused || video.currentTime < 0.65 || (last && video.currentTime - last < 0.45)) return
+      if (!window.kinora079Video) {
+        window.kinora079Video = video
+        window.kinora079InitialSource = video.currentSrc
+      }
+      if (identity && window.kinora079Video !== video) return
+      if (distinct && (!video.currentSrc || window.kinora079InitialSource === video.currentSrc)) return
+      const tracks = [...video.querySelectorAll('track')].map((track) => ({
+        label: track.label, loaded: track.readyState, mode: track.track.mode,
+        all: [...(track.track.cues ?? [])].map((c) => [c.text, c.startTime, c.endTime]),
+        active: [...(track.track.activeCues ?? [])].map((c) => [c.text, c.startTime, c.endTime]),
+      }))
+      if (whenEmpty && tracks.length !== 0) return
+      if (cue && !tracks.some((t) => t.loaded === 2 && t.mode === 'showing' && t.active.some((c) => c[0] === cue &&
+        (startedAt === undefined || Math.abs(c[1] - startedAt) < 0.015)))) return
+      return { time: video.currentTime, frames: video.getVideoPlaybackQuality().totalVideoFrames, sameVideo: window.kinora079Video === video, tracks }
+    }, options)).jsonValue()
+    try {
+      await page.goto(origin + '/series/' + encodeURIComponent('local-series:' + seriesId), { waitUntil: 'domcontentloaded' })
+      await page.getByRole('heading', { name: seriesTitle, exact: true }).waitFor()
+      await hit(page.locator('.detail-actions').getByRole('link', { name: 'Play S1 E1', exact: true }))
+      await page.waitForURL((url) => decodeURIComponent(url.pathname) === '/watch/local-episode:' + episodeIds[0])
+      const a = await sample()
+      assert.ok(a.frames > 0)
+      assert.equal(a.tracks.length, 0, 'Fixture must start without auto-selected captions')
+      assert.deepEqual(receipts.filter((r) => r.endsWith('.webm')), [clipUrls[episodeIds[0]]])
+      let b, final
+      if (scene === 'sidecar-offset') {
+        await captionSelect('Alpha authored CC (Sidecar)')
+        b = await sample({ cue: sidecarMarkers[0], startedAt: 0.5, identity: true })
+        const menuButton = page.locator('.control-family-advanced').getByRole('button', { name: 'Subtitles', exact: true })
+        await hit(menuButton)
+        await hit(page.getByRole('group', { name: 'Subtitles', exact: true }).getByRole('button', { name: '+250ms', exact: true }))
+        final = await sample({ cue: sidecarMarkers[0], startedAt: red ? 0.5 : 0.75, last: b.time, identity: true })
+      } else {
+        if (scene === 'picker-next') {
+          await picker(0)
+          await page.waitForFunction(() => window.kinora079Trace.some((p) => p.operation === 'picker-held'))
+        } else {
+          const started = Promise.race([readyA.proof, page.waitForRequest((r) => r.url() === origin + '/__kinora079/0.vtt')])
+          await captionSelect('Alpha authored CC (Sidecar)')
+          await started
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('Authored Alpha sidecar hold was not reached')), 6000)
+            readyA.proof.then(value => { clearTimeout(timer); resolve(value) }, error => { clearTimeout(timer); reject(error) })
+          })
+        }
+        if (scene === 'sidecar-off') {
+          await captionSelect('Off')
+          b = await sample({ whenEmpty: true, identity: true })
+        } else {
+          await hit(page.getByRole('link', { name: /^Next episode,/i }))
+          await page.waitForURL((url) => decodeURIComponent(url.pathname) === '/watch/local-episode:' + episodeIds[1])
+          const enteringB = await sample({ whenEmpty: true, identity: true, distinct: true })
+          assert.ok(enteringB.frames > 0 && enteringB.sameVideo)
+          if (scene === 'picker-next') await picker(1)
+          else await captionSelect('Beta authored CC (Sidecar)')
+          b = await sample({ cue: scene === 'picker-next' ? pickerMarkers[1] : sidecarMarkers[1], identity: true })
+        }
+        if (scene === 'picker-next') {
+          await page.evaluate(() => window.kinora079ReleaseFile())
+          await page.waitForFunction(() => window.kinora079Trace.some((p) => p.operation === 'picker-ended'))
+        } else {
+          const done = page.waitForResponse((res) => res.url() === origin + '/__kinora079/0.vtt')
+          heldA.release()
+          assert.equal((await done).status(), 200)
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('Authored Alpha sidecar delivery did not settle')), 6000)
+            // A stale response is discarded after headers, so Chromium need not consume its body.
+            deliveredA.proof.then(value => { clearTimeout(timer); resolve(value) }, error => { clearTimeout(timer); reject(error) })
+          })
+        }
+        const confirmedB = scene === 'picker-next' ? pickerMarkers[1] : sidecarMarkers[1]
+        const oldAlpha = scene === 'picker-next' ? pickerMarkers[0] : sidecarMarkers[0]
+        final = await sample({
+          cue: red ? oldAlpha : scene === 'sidecar-off' ? undefined : confirmedB,
+          whenEmpty: !red && scene === 'sidecar-off', last: b.time, identity: true,
+        })
+        const savedSubtitle = await page.evaluate(() => JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').subtitles)
+        assert.equal(savedSubtitle, red || scene !== 'sidecar-off')
+      }
+      // The old build may keep an additional DOM track: the stale active cue, not the element count, proves RED.
+      if (!red) assert.equal(final.tracks.length, scene === 'sidecar-off' ? 0 : 1)
+      assert.ok(final.frames > b.frames && final.sameVideo, 'real decoder kept advancing on the same node')
+      const expectedVideos = scene.endsWith('-next') ? [clipUrls[episodeIds[0]], clipUrls[episodeIds[1]]] : [clipUrls[episodeIds[0]]]
+      assert.deepEqual(receipts.filter((r) => r.endsWith('.webm')), expectedVideos, 'caption action never readmits video')
+      const trace = await page.evaluate(() => window.kinora079Trace)
+      assert.equal(trace.filter((r) => r.operation === 'unexpected').length, 0, JSON.stringify(trace))
+      assert.deepEqual(faults, [])
+      if (scene === 'sidecar-offset') {
+        const k = page.getByRole('group', { name: 'Subtitles', exact: true })
+        await k.getByRole('button', { name: '+250ms', exact: true }).press('Escape')
+      }
+      await capture('caption-receipt')
+      report.records.push({ w, h, scene, a, b, final, trace, receipts })
+    } catch (err) {
+      report.failures.push({ w, h, scene, error: String(err), stack: err?.stack, receipts, faults })
+      await capture('fails').catch(() => {})
+    } finally {
+      heldA.release()
+      await context.close()
+    }
+  }
+} finally {
+  await browser?.close()
+  await writeFile(path.join(output, 'result.json'), JSON.stringify(report, null, 2) + '\n')
+}
+console.log(JSON.stringify(report, null, 2))
+assert.equal(report.failures.length, 0)
+assert.equal(report.records.length, sizes.length * scenes.length)
