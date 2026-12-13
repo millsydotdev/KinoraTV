@@ -17,6 +17,7 @@ export interface MediaContextMenuProps {
   kind?: 'movie' | 'series' | 'channel' | 'resource' | 'episode'
   onPlayAction?: () => void
   onDetailsAction?: () => void
+  inputScope?: 'live-guide-channel-context'
 }
 
 export function MediaContextMenu({
@@ -30,6 +31,7 @@ export function MediaContextMenu({
   kind,
   onPlayAction,
   onDetailsAction,
+  inputScope,
 }: MediaContextMenuProps) {
   const store = useStore()
   const toast = useToast()
@@ -117,6 +119,7 @@ export function MediaContextMenu({
     id: 'diagnostics',
     label: 'Artwork Details and Diagnostics...',
     icon: 'film',
+    closeOnSelect: false,
     run: () => setDiagOpen(true),
   }, 'separator', {
     id: 'hide',
@@ -139,6 +142,7 @@ export function MediaContextMenu({
         x={position.x}
         y={position.y}
         items={items}
+        inputScope={inputScope}
         onClose={onClose}
         header={<strong>{title}{kind ? ` · ${kind.toUpperCase()}` : ''}</strong>}
       />
@@ -151,6 +155,8 @@ export function MediaContextMenu({
           }}
           itemRef={itemRef}
           title={title}
+          role={kind === 'channel' ? 'channel-logo' : undefined}
+          inputScope={inputScope}
         />
       )}
     </>

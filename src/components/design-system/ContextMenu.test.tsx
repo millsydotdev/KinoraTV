@@ -94,6 +94,24 @@ describe('ContextMenu', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
+  it('lets an explicit surface transition keep its owner while ordinary actions still dismiss', async () => {
+    const advance = vi.fn()
+    const ordinary = vi.fn()
+    const onClose = vi.fn()
+    const items = [
+      { id: 'show-detail', label: 'Open details', closeOnSelect: false, run: advance },
+      { id: 'copy', label: 'Copy link', run: ordinary },
+    ]
+    await act(async () => root.render(<ContextMenu open x={20} y={20} items={items} onClose={onClose} />))
+    const menu = document.body.querySelector('[role="menu"]')!
+    await act(async () => menu.querySelector<HTMLButtonElement>('[data-menu-item-id="show-detail"]')!.click())
+    expect(advance).toHaveBeenCalledOnce()
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => menu.querySelector<HTMLButtonElement>('[data-menu-item-id="copy"]')!.click())
+    expect(ordinary).toHaveBeenCalledOnce()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('keeps a pointer-opened submenu visible after selecting its parent', async () => {
     const items = [{
       id: 'collections',

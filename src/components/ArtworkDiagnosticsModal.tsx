@@ -47,6 +47,7 @@ export interface ArtworkDiagnosticsModalProps {
   channelId?: string
   currentUrl?: string | null
   year?: number | null
+  inputScope?: 'live-guide-channel-context'
 }
 
 export function ArtworkDiagnosticsModal({
@@ -58,6 +59,7 @@ export function ArtworkDiagnosticsModal({
   channelId,
   currentUrl,
   year,
+  inputScope,
 }: ArtworkDiagnosticsModalProps) {
   const toast = useToast()
   const [isRetryingArtwork, setIsRetryingArtwork] = useState(false)
@@ -185,6 +187,7 @@ export function ArtworkDiagnosticsModal({
       open={open}
       onClose={onClose}
       title="Artwork Diagnostics and Provenance"
+      inputScope={inputScope}
       footer={
         <div className="art-diag-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose}>

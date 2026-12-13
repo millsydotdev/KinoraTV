@@ -12,6 +12,8 @@ export interface ContextMenuItem {
   destructive?: boolean
   disabled?: boolean
   run?: () => void
+  /** The action owns a follow-on surface and will close this menu through its state. */
+  closeOnSelect?: boolean
   children?: (ContextMenuItem | 'separator')[]
 }
 
@@ -24,6 +26,7 @@ export function ContextMenu({
   header,
   portalContainer,
   mediaCardLabel,
+  inputScope,
 }: {
   open: boolean
   x: number
@@ -33,6 +36,7 @@ export function ContextMenu({
   header?: ReactNode
   portalContainer?: HTMLElement | null
   mediaCardLabel?: string
+  inputScope?: 'live-guide-channel-context'
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
@@ -193,6 +197,7 @@ export function ContextMenu({
         ref={menuRef}
         className={`ds-context-menu material-surface${mediaCard ? ' is-media-card-menu' : ''}`}
         data-material-surface="contextMenu"
+        data-input-scope={inputScope}
         style={{ left: `${position.x}px`, top: `${position.y}px` }}
         role="menu"
         aria-label={mediaCardLabel ?? 'Context Menu'}
@@ -231,7 +236,7 @@ export function ContextMenu({
                     return
                   }
                   item.run?.()
-                  onClose()
+                  if (item.closeOnSelect !== false) onClose()
                 }}
               >
                 {item.icon && <Icon name={item.icon} size={16} className="ds-context-icon" />}
@@ -249,6 +254,7 @@ export function ContextMenu({
           ref={submenuRef}
           className={`ds-context-menu ds-context-submenu material-surface${mediaCard ? ' is-media-card-menu' : ''}`}
           data-material-surface="submenu"
+          data-input-scope={inputScope}
           style={{ left: `${submenuPos.x}px`, top: `${submenuPos.y}px` }}
           role="menu"
           aria-label={`${activeSubmenuItem.label} submenu`}
@@ -273,7 +279,7 @@ export function ContextMenu({
                   className={`ds-context-item ${sub.destructive ? 'is-destructive' : ''}`}
                   onClick={() => {
                     sub.run?.()
-                    onClose()
+                    if (sub.closeOnSelect !== false) onClose()
                   }}
                 >
                   {sub.icon && <Icon name={sub.icon} size={15} className="ds-context-icon" />}

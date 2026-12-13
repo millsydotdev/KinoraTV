@@ -11,7 +11,7 @@ export function Dialog({ open, onClose, title, children, footer, variant = 'dial
   variant?: 'dialog' | 'sheet'
   wide?: boolean
   describedBy?: string
-  inputScope?: 'live-guide-programme'
+  inputScope?: 'live-guide-programme' | 'live-guide-channel-context'
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()

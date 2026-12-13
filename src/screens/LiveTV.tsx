@@ -344,7 +344,32 @@ export function LiveTV() {
   const [filterQuery, setFilterQuery] = useState(() => params.get('q') ?? '')
   const [manageMode, setManageMode] = useState(false)
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
-  const [contextChannel, setContextChannel] = useState<{ channel: Channel; x: number; y: number } | null>(null)
+  const [contextChannel, setContextChannel] = useState<{ channel: Channel; x: number; y: number; anchor: HTMLButtonElement | null } | null>(null)
+  const channelContextOpen = contextChannel !== null
+  useEffect(() => {
+    if (!channelContextOpen) return
+    const onAction = (event: Event) => {
+      if (event.defaultPrevented) return
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action
+      if (action !== 'channelUp' && action !== 'channelDown' && action !== 'recall') return
+      if (getTopOverlay()?.closest('[data-input-scope="live-guide-channel-context"]')) event.preventDefault()
+    }
+    window.addEventListener('kinora:input-action', onAction)
+    return () => window.removeEventListener('kinora:input-action', onAction)
+  }, [channelContextOpen])
+
+  const dismissChannelContext = () => {
+    const anchor = contextChannel?.anchor
+    setContextChannel(null)
+    if (!anchor) return
+    window.requestAnimationFrame(() => {
+      // Outside dismissal lets the actual clicked control keep its focus.
+      if (document.activeElement === document.body && anchor.isConnected &&
+          !anchor.closest('[hidden], [inert], [aria-hidden="true"]') && !getTopOverlay()) {
+        anchor.focus({ preventScroll: true })
+      }
+    })
+  }
   const prevChannelRef = useRef<Channel | null>(null)
   const lastAutoTunedRef = useRef<string | null>(null)
   const restoredChannelRef = useRef<string | null>(null)
@@ -906,6 +931,7 @@ export function LiveTV() {
       const t = e.target as HTMLElement
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || document.querySelector('dialog[open]')) return
       if (catchupModalOpen && !(e.altKey && e.key.toLowerCase() === 'u')) return
+      if (contextChannel && getTopOverlay()?.closest('[data-input-scope="live-guide-channel-context"]')) return
       if (e.key === 'PageUp') { e.preventDefault(); step(-1) }
       if (e.key === 'PageDown') { e.preventDefault(); step(1) }
       if ((e.key === 'p' || e.key === 'P' || (e.altKey && e.key === 'ArrowLeft')) && prevChannelRef.current) {
@@ -2215,7 +2241,9 @@ export function LiveTV() {
                         onContextMenu={(e) => {
                           e.preventDefault()
                           e.stopPropagation()
-                          setContextChannel({ channel: c, x: e.clientX, y: e.clientY })
+                          const anchor = e.currentTarget.querySelector<HTMLButtonElement>('.guide-channel-tune')
+                          anchor?.focus({ preventScroll: true })
+                          setContextChannel({ channel: c, x: e.clientX, y: e.clientY, anchor })
                         }}
                       >
                         {manageMode && (
@@ -2237,6 +2265,14 @@ export function LiveTV() {
                           className="guide-channel-tune"
                           data-tour={idx === 0 ? 'live-channel' : undefined}
                           onClick={() => tune(c)}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                            event.preventDefault()
+                            event.stopPropagation()
+                            const anchor = event.currentTarget
+                            const bounds = anchor.getBoundingClientRect()
+                            setContextChannel({ channel: c, x: bounds.left + bounds.width / 2, y: bounds.bottom, anchor })
+                          }}
                           onFocus={() => {
                             setFocusChannelId(c.id)
                             gridHasFocusRef.current = true
@@ -2505,7 +2541,8 @@ export function LiveTV() {
           <MediaContextMenu
             isOpen={Boolean(contextChannel)}
             position={{ x: contextChannel.x, y: contextChannel.y }}
-            onClose={() => setContextChannel(null)}
+            onClose={dismissChannelContext}
+            inputScope="live-guide-channel-context"
             itemRef={channelRef(contextChannel.channel.id)}
             title={contextChannel.channel.name}
             kind="channel"
