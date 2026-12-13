@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
-import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 
 test('scroll budget passes at the limit and fails above it', () => {
   assert.deepEqual(evaluateScrollBudget({ p95: 50 }, { maxP95Ms: 50 }), [])
@@ -49,4 +49,21 @@ test('invalid and empty budgets fail closed', () => {
   assert.throws(() => readPerformanceBudget('[]'), /JSON object/)
   assert.throws(() => readPerformanceBudget('{}'), /scroll and\/or memory limits/)
   assert.throws(() => evaluateMemoryBudget({}, { Kinora: { maxGrowth: 10 } }), /maxPeakMiB or maxGrowthMiB/)
+})
+
+
+test('Guide resident memory budget checks late spikes and fails closed on incomplete runs', () => {
+  const sample = (label, mib) => ({ label, processes: [{ process: 'WebKitWebProcess', rssBytes: mib * 1048576 }] })
+  const normal = [sample('cold', 410), sample('stage:guide-ready', 455), sample('stage:post-browse', 510)]
+  const budget = { WebKitWebProcess: { maxPeakMiB: 600, maxGrowthMiB: 100 } }
+  assert.deepEqual(evaluateGuideMemory(normal, budget), [])
+  assert.deepEqual(evaluateGuideMemory([...normal, sample('source-refresh', 641), sample('leaving-guide', 510)], budget), [
+    'WebKitWebProcess peak 641.0 MiB exceeds 600 MiB',
+  ])
+  assert.deepEqual(evaluateGuideMemory(normal.slice(0, 2), budget), [
+    'Guide memory trace is incomplete: missing ready or post-browse sample',
+  ])
+  assert.deepEqual(evaluateGuideMemory([normal[0], normal[1], sample('stage:post-browse', 571)], budget), [
+    'WebKitWebProcess growth 116.0 MiB exceeds 100 MiB',
+  ])
 })

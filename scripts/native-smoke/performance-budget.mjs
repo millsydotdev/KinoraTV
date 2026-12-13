@@ -59,6 +59,25 @@ export function summarizeProcessSamples(samples) {
   }))
 }
 
+export function evaluateGuideMemory(samples, budget) {
+  const guideIndex = samples.findIndex(({ label }) => label === 'stage:guide-ready')
+  const browseIndex = samples.findIndex(({ label }) => label === 'stage:post-browse')
+  const fullSummary = summarizeProcessSamples(samples)
+  // WebKit growth is measured after the Guide has loaded. Cold launch and
+  // later playback still count against the unchanged full-run peak ceiling.
+  const globalLimits = Object.fromEntries(Object.entries(budget).map(([process, limits]) => [
+    process, process === 'WebKitWebProcess' ? { maxPeakMiB: limits.maxPeakMiB } : limits,
+  ]))
+  const failures = evaluateMemoryBudget(fullSummary, globalLimits)
+  if (guideIndex < 0 || browseIndex <= guideIndex) {
+    failures.push('Guide memory trace is incomplete: missing ready or post-browse sample')
+  } else if (budget.WebKitWebProcess) {
+    const guideSummary = summarizeProcessSamples(samples.slice(guideIndex, browseIndex + 1))
+    failures.push(...evaluateMemoryBudget(guideSummary, { WebKitWebProcess: budget.WebKitWebProcess }))
+  }
+  return [...new Set(failures)]
+}
+
 export function readPerformanceBudget(file) {
   const budget = JSON.parse(file)
   if (!budget || typeof budget !== 'object' || Array.isArray(budget)) throw new Error('performance budget must be a JSON object')

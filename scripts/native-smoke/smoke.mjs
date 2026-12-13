@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
-import { evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
 const phases = new Set([
   'fresh', 'soak', 'formats', 'playback', 'guide', 'bigplaylist', 'associate', 'release-perf', 'perf',
@@ -606,44 +606,6 @@ try {
     const combinedPostBrowseBytes = postBrowseSample.processes.reduce((sum, p) => sum + p.rssBytes, 0)
     note('memory after browsing', `${rss()} (combined ${(combinedPostBrowseBytes / 1048576).toFixed(1)} MiB)`)
     ok('large-input Guide, cards, search, and channel movement completed', [guideMs, progMs, dayMs, tuneMs, chMs, searchMs, moreMs, pageMs, stepMs].every((v) => v >= 0), `${guideMs}/${progMs}/${dayMs}/${tuneMs}/${chMs}/${searchMs}/${moreMs}/${pageMs}/${stepMs}`)
-    if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
-      const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
-      if (budget.memory) {
-        const fullSummary = rssSummary(profileSamples)
-        const warmupIdx = profileSamples.findIndex((s) => s.label === 'warmup:loaded-sources')
-        const postWarmupSamples = warmupIdx >= 0 ? profileSamples.slice(warmupIdx) : profileSamples
-        const postWarmupSummary = rssSummary(postWarmupSamples)
-        const guideIdx = profileSamples.findIndex((s) => s.label === 'stage:guide-ready')
-        const browseSamples = guideIdx >= 0 ? profileSamples.slice(guideIdx) : postWarmupSamples
-        const browseSummary = rssSummary(browseSamples)
-        // Enforce all configured maxPeakMiB limits across the full run (never relaxing thresholds).
-        // Steady-state maxGrowthMiB for WebKitWebProcess applies to the playback soak harness (and post-guide browsing here);
-        // kinora and WebKitNetworkProcess growth are enforced across the full run as well.
-        const releasePerfMemoryBudget = Object.fromEntries(
-          Object.entries(budget.memory).map(([proc, lim]) => [
-            proc,
-            proc === 'WebKitWebProcess'
-              ? { maxPeakMiB: lim.maxPeakMiB }
-              : lim,
-          ]),
-        )
-        const fullFailures = evaluateMemoryBudget(fullSummary, releasePerfMemoryBudget)
-        const browseWebBudget = budget.memory.WebKitWebProcess
-          ? { WebKitWebProcess: budget.memory.WebKitWebProcess }
-          : null
-        const browseWebFailures = browseWebBudget ? evaluateMemoryBudget(browseSummary, browseWebBudget) : []
-        const allFailures = [...new Set([...fullFailures, ...browseWebFailures])]
-        const report = Object.entries(fullSummary)
-          .filter(([name]) => Boolean(budget.memory?.[name]))
-          .map(([name, m]) => {
-            const postW = postWarmupSummary[name]?.growthBytes ?? 0
-            const postG = browseSummary[name]?.growthBytes ?? 0
-            return `${name}: peak ${(m.peakBytes / 1048576).toFixed(1)} MiB (${m.peakBytes} B), full growth ${(m.growthBytes / 1048576).toFixed(1)} MiB, post-warmup ${(postW / 1048576).toFixed(1)} MiB, post-guide ${(postG / 1048576).toFixed(1)} MiB`
-          })
-          .join('; ')
-        ok('memory performance budget', allFailures.length === 0, allFailures.join('; ') || report)
-      }
-    }
 
     if (phase === 'perf' && kind === 'dev') {
       await go('/sources')
@@ -1177,7 +1139,23 @@ try {
   }
 
   const csp = await js('return window.__csp || []'); ok('no CSP violations', csp.length === 0, csp.join(','))
-} catch (e) { ok('script completed', false, String(e)) } finally { await wd('DELETE', S).catch(() => {}) }
+} catch (e) {
+  ok('script completed', false, String(e))
+} finally {
+  if (isProfiling && process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
+    try {
+      const { memory } = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
+      if (memory) {
+        const failures = evaluateGuideMemory(profileSamples, memory)
+        ok('memory performance budget', failures.length === 0, failures.length ? 'See measured failures below' : 'Full recorded route within limits')
+        for (const failure of failures) note('memory budget failure', failure)
+      }
+    } catch (error) {
+      ok('memory performance budget', false, String(error))
+    }
+  }
+  await wd('DELETE', S).catch(() => {})
+}
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
 if (results.some((passed) => !passed)) process.exitCode = 1
 if (isProfiling && profileSamples.length) note('native process and resource trace', profileTrace)
