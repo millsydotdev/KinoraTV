@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="581" viewBox="0 0 1032 581" role="img" aria-labelledby="name summary">
+<title id="name">Kinora Package 03: Archives</title>
+<desc id="summary">Design direction, not the running app. Inspect a historical record and its availability. Desktop and phone hierarchy.</desc>
+<rect x="0" y="0" width="1032" height="581" rx="0" fill="#0e1219" stroke="none"/>
+<text x="28" y="30" fill="#e4b08e" font-family="DejaVu Sans" font-size="11" font-weight="700">KINORA    /    PACKAGE 03    /    DESIGN DIRECTION</text>
+<text x="28" y="59" fill="#f3f5f7" font-family="DejaVu Sans" font-size="24" font-weight="700">Inspect a historical record and its availability</text>
+<text x="29" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">DESKTOP COMPOSITION</text>
+<text x="751" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">PHONE RECOMPOSITION</text>
+<rect x="28" y="100" width="702" height="433" rx="12" fill="#0b0e12" stroke="#354151"/>
+<rect x="28" y="100" width="104" height="433" rx="12" fill="#10151c" stroke="none"/>
+<text x="44" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">KINORA</text>
+<text x="48" y="176" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Home</text>
+<rect x="38" y="191" width="84" height="25" rx="6" fill="#171d27" stroke="none"/>
+<text x="48" y="208" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">Discover</text>
+<text x="48" y="240" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Library</text>
+<text x="48" y="272" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Sources</text>
+<text x="48" y="304" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Settings</text>
+<text x="148" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="22" font-weight="700">Archives</text>
+<text x="148" y="150" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Collections / Record details</text>
+<text x="646" y="126" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Profile</text>
+<text x="148" y="189" fill="#f3f5f7" font-family="DejaVu Sans" font-size="15" font-weight="700">Collection records</text>
+<rect x="148" y="200" width="339" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="157" y="223" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">01</text>
+<text x="186" y="216" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Harbour film reel</text>
+<text x="186" y="231" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Film · 1934 · Archive A</text>
+<path d="M151 286 L484 286" stroke="#354151" stroke-width="1"/>
+<text x="157" y="271" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">02</text>
+<text x="186" y="264" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Oral-history recording</text>
+<text x="186" y="279" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Audio · Archive B</text>
+<path d="M151 334 L484 334" stroke="#354151" stroke-width="1"/>
+<text x="157" y="319" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">03</text>
+<text x="186" y="312" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Street plan, 1926</text>
+<text x="186" y="327" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Scan · Archive A</text>
+<path d="M151 382 L484 382" stroke="#354151" stroke-width="1"/>
+<text x="157" y="367" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">04</text>
+<text x="186" y="360" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Collection finding aid</text>
+<text x="186" y="375" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Rights statement needed</text>
+<rect x="495" y="176" width="215" height="296" rx="9" fill="#171d27" stroke="#354151"/>
+<rect x="506" y="187" width="83" height="112" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="511" y="192" width="73" height="102" rx="5" fill="#182331" stroke="none"/>
+<circle cx="525.92" cy="229.56" r="21.580000000000002" fill="#e4b08e"/>
+<path d="M515.96 264.28l58.099999999999994 -17.92 l-14.94 33.6z" fill="#445366"/>
+<path d="M516 286 L562.44 286" stroke="#e4b08e" stroke-width="2"/>
+<text x="506" y="322" fill="#f3f5f7" font-family="DejaVu Sans" font-size="15" font-weight="700">Item record</text>
+<text x="506" y="346" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Archive A · Collection 19</text>
+<text x="506" y="365" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">Rights: check item record</text>
+<rect x="506" y="383" width="122" height="33" rx="7" fill="#e4b08e" stroke="none"/>
+<text x="516" y="403" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">View record</text>
+<text x="506" y="453" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Directory record is not playback.</text>
+<rect x="750" y="100" width="253" height="433" rx="14" fill="#0b0e12" stroke="#354151"/>
+<text x="763" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="19" font-weight="700">Archives</text>
+<text x="763" y="146" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Collections</text>
+<rect x="762" y="163" width="227" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="771" y="186" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">01</text>
+<text x="800" y="179" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Harbour film reel</text>
+<text x="800" y="194" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Film · 1934 · Archive A</text>
+<path d="M765 245 L986 245" stroke="#354151" stroke-width="1"/>
+<text x="771" y="230" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">02</text>
+<text x="800" y="223" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Oral-history recording</text>
+<text x="800" y="238" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Audio · Archive B</text>
+<path d="M765 289 L986 289" stroke="#354151" stroke-width="1"/>
+<text x="771" y="274" fill="#e4b08e" font-family="DejaVu Sans" font-size="10" font-weight="700">03</text>
+<text x="800" y="267" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Street plan, 1926</text>
+<text x="800" y="282" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Scan · Archive A</text>
+<rect x="762" y="308" width="227" height="88" rx="8" fill="#171d27" stroke="#354151"/>
+<text x="772" y="329" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">Provenance before access</text>
+<text x="772" y="348" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Owned context, not auto-play</text>
+<rect x="771" y="358" width="112" height="33" rx="7" fill="#e4b08e" stroke="none"/>
+<text x="781" y="378" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">View record</text>
+<text x="763" y="449" fill="#e4b08e" font-family="DejaVu Sans" font-size="9" font-weight="700">EMPTY / RECOVERY</text>
+<text x="763" y="467" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">Rights not supplied</text>
+<text x="29" y="554" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Composition review only    /    Synthetic labels and vector art    /    No source, playback or approval claimed</text>
+</svg>

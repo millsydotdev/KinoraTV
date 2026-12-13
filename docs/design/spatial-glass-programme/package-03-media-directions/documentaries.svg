@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="581" viewBox="0 0 1032 581" role="img" aria-labelledby="name summary">
+<title id="name">Kinora Package 03: Documentaries</title>
+<desc id="summary">Design direction, not the running app. Find a real film rather than an organization. Desktop and phone hierarchy.</desc>
+<rect x="0" y="0" width="1032" height="581" rx="0" fill="#0e1219" stroke="none"/>
+<text x="28" y="30" fill="#b7cdf1" font-family="DejaVu Sans" font-size="11" font-weight="700">KINORA    /    PACKAGE 03    /    DESIGN DIRECTION</text>
+<text x="28" y="59" fill="#f3f5f7" font-family="DejaVu Sans" font-size="24" font-weight="700">Find a real film rather than an organization</text>
+<text x="29" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">DESKTOP COMPOSITION</text>
+<text x="751" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">PHONE RECOMPOSITION</text>
+<rect x="28" y="100" width="702" height="433" rx="12" fill="#0b0e12" stroke="#354151"/>
+<rect x="28" y="100" width="104" height="433" rx="12" fill="#10151c" stroke="none"/>
+<text x="44" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">KINORA</text>
+<text x="48" y="176" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Home</text>
+<rect x="38" y="191" width="84" height="25" rx="6" fill="#171d27" stroke="none"/>
+<text x="48" y="208" fill="#b7cdf1" font-family="DejaVu Sans" font-size="10" font-weight="700">Discover</text>
+<text x="48" y="240" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Library</text>
+<text x="48" y="272" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Sources</text>
+<text x="48" y="304" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Settings</text>
+<text x="148" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="22" font-weight="700">Documentaries</text>
+<text x="148" y="150" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Watch / Subjects / Watchlist</text>
+<text x="646" y="126" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Profile</text>
+<rect x="148" y="175" width="344" height="149" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="150" y="177" width="340" height="145" rx="7" fill="#182531" stroke="none"/>
+<circle cx="388.79999999999995" cy="222.68" r="25.330000000000002" fill="#b7cdf1"/>
+<path d="M153 294.2 L292.48 230.13 L361.28 273.34000000000003 L423.2 243.54000000000002 L487 291.22 V319 H153Z" fill="#385062"/>
+<path d="M156 300.15999999999997 L478.24 300.15999999999997" stroke="#b7cdf1" stroke-width="1"/>
+<text x="148" y="342" fill="#b7cdf1" font-family="DejaVu Sans" font-size="10" font-weight="700">FEATURED FILM</text>
+<text x="148" y="368" fill="#f3f5f7" font-family="DejaVu Sans" font-size="19" font-weight="700">The Deep Shelf</text>
+<text x="148" y="387" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Science · 42 min</text>
+<rect x="148" y="408" width="145" height="33" rx="7" fill="#b7cdf1" stroke="none"/>
+<text x="158" y="428" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Open documentary</text>
+<text x="516" y="194" fill="#f3f5f7" font-family="DejaVu Sans" font-size="14" font-weight="700">Explore by subject</text>
+<rect x="503" y="209" width="212" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="512" y="225" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">A Quiet Grove</text>
+<text x="512" y="240" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Wildlife · 31 min</text>
+<path d="M506 299 L712 299" stroke="#354151" stroke-width="1"/>
+<text x="512" y="277" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Tidepool Atlas</text>
+<text x="512" y="292" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Ocean · 48 min</text>
+<path d="M506 351 L712 351" stroke="#354151" stroke-width="1"/>
+<text x="512" y="329" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Between Two Estuaries</text>
+<text x="512" y="344" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Environment · 55 min</text>
+<text x="516" y="410" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Discovery links are separate.</text>
+<rect x="750" y="100" width="253" height="433" rx="14" fill="#0b0e12" stroke="#354151"/>
+<text x="763" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="19" font-weight="700">Documentaries</text>
+<text x="763" y="146" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Watch</text>
+<rect x="763" y="164" width="227" height="72" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="765" y="166" width="223" height="68" rx="7" fill="#182531" stroke="none"/>
+<circle cx="921.9" cy="187.04" r="12.24" fill="#b7cdf1"/>
+<path d="M768 221.6 L858.34 190.64 L903.74 211.52 L944.6 197.12 L985 220.16 V231 H768Z" fill="#385062"/>
+<path d="M771 224.48 L980.92 224.48" stroke="#b7cdf1" stroke-width="1"/>
+<text x="763" y="258" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">The Deep Shelf</text>
+<text x="763" y="274" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Science · 42 min</text>
+<rect x="763" y="282" width="145" height="31" rx="7" fill="#b7cdf1" stroke="none"/>
+<text x="773" y="301" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Open documentary</text>
+<rect x="762" y="323" width="227" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="771" y="339" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">A Quiet Grove</text>
+<text x="771" y="354" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Wildlife · 31 min</text>
+<path d="M765 405 L986 405" stroke="#354151" stroke-width="1"/>
+<text x="771" y="383" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Tidepool Atlas</text>
+<text x="771" y="398" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Ocean · 48 min</text>
+<text x="763" y="449" fill="#b7cdf1" font-family="DejaVu Sans" font-size="9" font-weight="700">EMPTY / RECOVERY</text>
+<text x="763" y="467" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">No films in this subject</text>
+<text x="29" y="554" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Composition review only    /    Synthetic labels and vector art    /    No source, playback or approval claimed</text>
+</svg>

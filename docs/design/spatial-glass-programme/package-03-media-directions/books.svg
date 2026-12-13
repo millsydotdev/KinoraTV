@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="581" viewBox="0 0 1032 581" role="img" aria-labelledby="name summary">
+<title id="name">Kinora Package 03: Books</title>
+<desc id="summary">Design direction, not the running app. Find a real edition and go back to reading. Desktop and phone hierarchy.</desc>
+<rect x="0" y="0" width="1032" height="581" rx="0" fill="#0e1219" stroke="none"/>
+<text x="28" y="30" fill="#ecd5a3" font-family="DejaVu Sans" font-size="11" font-weight="700">KINORA    /    PACKAGE 03    /    DESIGN DIRECTION</text>
+<text x="28" y="59" fill="#f3f5f7" font-family="DejaVu Sans" font-size="24" font-weight="700">Find a real edition and go back to reading</text>
+<text x="29" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">DESKTOP COMPOSITION</text>
+<text x="751" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">PHONE RECOMPOSITION</text>
+<rect x="28" y="100" width="702" height="433" rx="12" fill="#0b0e12" stroke="#354151"/>
+<rect x="28" y="100" width="104" height="433" rx="12" fill="#10151c" stroke="none"/>
+<text x="44" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">KINORA</text>
+<text x="48" y="176" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Home</text>
+<rect x="38" y="191" width="84" height="25" rx="6" fill="#171d27" stroke="none"/>
+<text x="48" y="208" fill="#ecd5a3" font-family="DejaVu Sans" font-size="10" font-weight="700">Discover</text>
+<text x="48" y="240" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Library</text>
+<text x="48" y="272" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Sources</text>
+<text x="48" y="304" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Settings</text>
+<text x="148" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="22" font-weight="700">Books</text>
+<text x="148" y="150" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Shelf / Reader / Explore catalogues</text>
+<text x="646" y="126" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Profile</text>
+<text x="148" y="191" fill="#f3f5f7" font-family="DejaVu Sans" font-size="15" font-weight="700">My editions</text>
+<rect x="148" y="206" width="68" height="99" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="153" y="211" width="58" height="89" rx="5" fill="#182331" stroke="none"/>
+<circle cx="164.32" cy="243.62" r="17.68" fill="#ecd5a3"/>
+<path d="M156.16 274.31l47.599999999999994 -15.84 l-12.24 29.7z" fill="#445366"/>
+<path d="M158 292 L194.24 292" stroke="#ecd5a3" stroke-width="2"/>
+<text x="148" y="323" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">The</text>
+<text x="148" y="341" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">EPUB</text>
+<rect x="234" y="206" width="68" height="99" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="239" y="211" width="58" height="89" rx="5" fill="#182331" stroke="none"/>
+<circle cx="258.48" cy="243.62" r="17.68" fill="#ecd5a3"/>
+<path d="M242.16 274.31l47.599999999999994 -15.84 l-12.24 29.7z" fill="#445366"/>
+<path d="M244 292 L280.24 292" stroke="#ecd5a3" stroke-width="2"/>
+<text x="234" y="323" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">Across</text>
+<text x="234" y="341" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">PDF</text>
+<rect x="320" y="206" width="68" height="99" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="325" y="211" width="58" height="89" rx="5" fill="#182331" stroke="none"/>
+<circle cx="352.64" cy="243.62" r="17.68" fill="#ecd5a3"/>
+<path d="M328.16 274.31l47.599999999999994 -15.84 l-12.24 29.7z" fill="#445366"/>
+<path d="M330 292 L366.24 292" stroke="#ecd5a3" stroke-width="2"/>
+<text x="320" y="323" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">Copper</text>
+<text x="320" y="341" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">EPUB</text>
+<rect x="420" y="174" width="292" height="291" rx="9" fill="#eee5d3" stroke="none"/>
+<text x="439" y="199" fill="#5e5043" font-family="DejaVu Sans" font-size="9" font-weight="700">THE QUIET ATLAS</text>
+<text x="439" y="231" fill="#342a22" font-family="DejaVu Serif" font-size="20" font-weight="700">The coast at first light</text>
+<text x="439" y="272" fill="#3d332b" font-family="DejaVu Serif" font-size="9" font-weight="400">The tide turned before the lantern dimmed.</text>
+<text x="439" y="292" fill="#3d332b" font-family="DejaVu Serif" font-size="9" font-weight="400">On the map, the old route ended here.</text>
+<text x="439" y="312" fill="#3d332b" font-family="DejaVu Serif" font-size="9" font-weight="400">She marked the point before turning the page.</text>
+<text x="439" y="332" fill="#3d332b" font-family="DejaVu Serif" font-size="9" font-weight="400">The harbour was still below the cloud.</text>
+<path d="M437 405 L691 405" stroke="#b5a997" stroke-width="1"/>
+<text x="439" y="427" fill="#46372c" font-family="DejaVu Sans" font-size="11" font-weight="400">Chapter 3  ·  23%</text>
+<rect x="148" y="364" width="145" height="33" rx="7" fill="#ecd5a3" stroke="none"/>
+<text x="158" y="384" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Continue reading</text>
+<text x="148" y="450" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Import a book   /   Explore catalogues</text>
+<rect x="750" y="100" width="253" height="433" rx="14" fill="#0b0e12" stroke="#354151"/>
+<text x="763" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="19" font-weight="700">Books</text>
+<text x="763" y="146" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Shelf</text>
+<rect x="763" y="167" width="62" height="86" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="768" y="172" width="52" height="76" rx="5" fill="#182331" stroke="none"/>
+<circle cx="777.88" cy="199.68" r="16.12" fill="#ecd5a3"/>
+<path d="M770.44 226.34l43.4 -13.76 l-11.16 25.8z" fill="#445366"/>
+<path d="M773 240 L805.16 240" stroke="#ecd5a3" stroke-width="2"/>
+<rect x="840" y="167" width="62" height="86" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="845" y="172" width="52" height="76" rx="5" fill="#182331" stroke="none"/>
+<circle cx="862.32" cy="199.68" r="16.12" fill="#ecd5a3"/>
+<path d="M847.44 226.34l43.4 -13.76 l-11.16 25.8z" fill="#445366"/>
+<path d="M850 240 L882.16 240" stroke="#ecd5a3" stroke-width="2"/>
+<rect x="917" y="167" width="62" height="86" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="922" y="172" width="52" height="76" rx="5" fill="#182331" stroke="none"/>
+<circle cx="946.76" cy="199.68" r="16.12" fill="#ecd5a3"/>
+<path d="M924.44 226.34l43.4 -13.76 l-11.16 25.8z" fill="#445366"/>
+<path d="M927 240 L959.16 240" stroke="#ecd5a3" stroke-width="2"/>
+<rect x="762" y="268" width="227" height="123" rx="8" fill="#eee5d3" stroke="none"/>
+<text x="771" y="292" fill="#342a22" font-family="DejaVu Serif" font-size="16" font-weight="700">The Quiet Atlas</text>
+<text x="771" y="315" fill="#3d332b" font-family="DejaVu Serif" font-size="8" font-weight="400">The tide turned before the lantern dimmed.</text>
+<text x="771" y="334" fill="#46372c" font-family="DejaVu Sans" font-size="9" font-weight="400">Chapter 3  ·  23%</text>
+<rect x="771" y="346" width="145" height="33" rx="7" fill="#ecd5a3" stroke="none"/>
+<text x="781" y="366" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Continue reading</text>
+<text x="763" y="449" fill="#ecd5a3" font-family="DejaVu Sans" font-size="9" font-weight="700">EMPTY / RECOVERY</text>
+<text x="763" y="467" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">This file is unavailable</text>
+<text x="29" y="554" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Composition review only    /    Synthetic labels and vector art    /    No source, playback or approval claimed</text>
+</svg>

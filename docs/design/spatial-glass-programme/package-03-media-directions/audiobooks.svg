@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="581" viewBox="0 0 1032 581" role="img" aria-labelledby="name summary">
+<title id="name">Kinora Package 03: Audiobooks</title>
+<desc id="summary">Design direction, not the running app. Continue an owned chapter at the saved position. Desktop and phone hierarchy.</desc>
+<rect x="0" y="0" width="1032" height="581" rx="0" fill="#0e1219" stroke="none"/>
+<text x="28" y="30" fill="#f0c788" font-family="DejaVu Sans" font-size="11" font-weight="700">KINORA    /    PACKAGE 03    /    DESIGN DIRECTION</text>
+<text x="28" y="59" fill="#f3f5f7" font-family="DejaVu Sans" font-size="24" font-weight="700">Continue an owned chapter at the saved position</text>
+<text x="29" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">DESKTOP COMPOSITION</text>
+<text x="751" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">PHONE RECOMPOSITION</text>
+<rect x="28" y="100" width="702" height="433" rx="12" fill="#0b0e12" stroke="#354151"/>
+<rect x="28" y="100" width="104" height="433" rx="12" fill="#10151c" stroke="none"/>
+<text x="44" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">KINORA</text>
+<text x="48" y="176" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Home</text>
+<rect x="38" y="191" width="84" height="25" rx="6" fill="#171d27" stroke="none"/>
+<text x="48" y="208" fill="#f0c788" font-family="DejaVu Sans" font-size="10" font-weight="700">Discover</text>
+<text x="48" y="240" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Library</text>
+<text x="48" y="272" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Sources</text>
+<text x="48" y="304" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Settings</text>
+<text x="148" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="22" font-weight="700">Audiobooks</text>
+<text x="148" y="150" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Shelf / Chapters / Bookmarks</text>
+<text x="646" y="126" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Profile</text>
+<rect x="148" y="170" width="177" height="295" rx="9" fill="#171d27" stroke="#354151"/>
+<rect x="167" y="179" width="114" height="164" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="172" y="184" width="104" height="154" rx="5" fill="#182331" stroke="none"/>
+<circle cx="194.36" cy="241.32" r="29.64" fill="#f0c788"/>
+<path d="M180.68 292.15999999999997l79.8 -26.240000000000002 l-20.52 49.199999999999996z" fill="#445366"/>
+<path d="M177 330 L244.52 330" stroke="#f0c788" stroke-width="2"/>
+<text x="158" y="365" fill="#f3f5f7" font-family="DejaVu Sans" font-size="16" font-weight="700">The Signal Map</text>
+<text x="158" y="383" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">A. Reid · read by K. Hill</text>
+<rect x="158" y="396" width="128" height="33" rx="7" fill="#f0c788" stroke="none"/>
+<text x="168" y="416" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Continue book</text>
+<text x="341" y="191" fill="#f3f5f7" font-family="DejaVu Sans" font-size="16" font-weight="700">Chapters in order</text>
+<path d="M342 242 L708 242" stroke="#354151" stroke-width="1"/>
+<text x="348" y="227" fill="#f0c788" font-family="DejaVu Sans" font-size="10" font-weight="700">01</text>
+<text x="377" y="220" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Prologue</text>
+<text x="377" y="235" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Finished · 12 min</text>
+<rect x="339" y="258" width="372" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="348" y="281" fill="#f0c788" font-family="DejaVu Sans" font-size="10" font-weight="700">02</text>
+<text x="377" y="274" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">The Signal Room</text>
+<text x="377" y="289" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Resume 06:42 · 24 min</text>
+<path d="M342 350 L708 350" stroke="#354151" stroke-width="1"/>
+<text x="348" y="335" fill="#f0c788" font-family="DejaVu Sans" font-size="10" font-weight="700">03</text>
+<text x="377" y="328" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">After the tide</text>
+<text x="377" y="343" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Not started · 19 min</text>
+<text x="341" y="398" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Bookmarks · Playback speed · Sleep</text>
+<rect x="148" y="481" width="565" height="33" rx="7" fill="#222b37" stroke="#354151"/>
+<circle cx="166" cy="497" r="8" fill="#f0c788"/>
+<text x="163" y="501" fill="#101820" font-family="DejaVu Sans" font-size="10" font-weight="700">›</text>
+<text x="182" y="494" fill="#f0c788" font-family="DejaVu Sans" font-size="8" font-weight="700">AUDIOBOOK · CHAPTER</text>
+<text x="182" y="507" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">The Signal Room</text>
+<path d="M553 499 L688 499" stroke="#354151" stroke-width="3"/>
+<path d="M553 499 L609 499" stroke="#f0c788" stroke-width="3"/>
+<rect x="750" y="100" width="253" height="433" rx="14" fill="#0b0e12" stroke="#354151"/>
+<text x="763" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="19" font-weight="700">Audiobooks</text>
+<text x="763" y="146" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Shelf</text>
+<rect x="763" y="164" width="83" height="78" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="768" y="169" width="73" height="68" rx="5" fill="#182331" stroke="none"/>
+<circle cx="782.92" cy="193.64" r="20.28" fill="#f0c788"/>
+<path d="M772.96 217.82l58.099999999999994 -12.48 l-14.94 23.4z" fill="#445366"/>
+<path d="M773 229 L819.44 229" stroke="#f0c788" stroke-width="2"/>
+<text x="856" y="183" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">The Signal Map</text>
+<text x="856" y="200" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">A. Reid</text>
+<rect x="852" y="210" width="134" height="31" rx="7" fill="#f0c788" stroke="none"/>
+<text x="862" y="229" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Continue book</text>
+<rect x="762" y="260" width="227" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="771" y="276" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Prologue</text>
+<text x="771" y="291" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Finished · 12 min</text>
+<path d="M765 342 L986 342" stroke="#354151" stroke-width="1"/>
+<text x="771" y="320" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">The Signal Room</text>
+<text x="771" y="335" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Resume 06:42 · 24 min</text>
+<text x="763" y="449" fill="#f0c788" font-family="DejaVu Sans" font-size="9" font-weight="700">EMPTY / RECOVERY</text>
+<text x="763" y="467" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">No saved audiobooks</text>
+<rect x="762" y="483" width="228" height="33" rx="7" fill="#222b37" stroke="#354151"/>
+<circle cx="780" cy="499" r="8" fill="#f0c788"/>
+<text x="777" y="503" fill="#101820" font-family="DejaVu Sans" font-size="10" font-weight="700">›</text>
+<text x="796" y="496" fill="#f0c788" font-family="DejaVu Sans" font-size="8" font-weight="700">AUDIOBOOK</text>
+<text x="796" y="509" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">The Signal Room</text>
+<text x="29" y="554" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Composition review only    /    Synthetic labels and vector art    /    No source, playback or approval claimed</text>
+</svg>

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="581" viewBox="0 0 1032 581" role="img" aria-labelledby="name summary">
+<title id="name">Kinora Package 03: Education</title>
+<desc id="summary">Design direction, not the running app. Resume an owned lesson or open an exact topic. Desktop and phone hierarchy.</desc>
+<rect x="0" y="0" width="1032" height="581" rx="0" fill="#0e1219" stroke="none"/>
+<text x="28" y="30" fill="#92d9d4" font-family="DejaVu Sans" font-size="11" font-weight="700">KINORA    /    PACKAGE 03    /    DESIGN DIRECTION</text>
+<text x="28" y="59" fill="#f3f5f7" font-family="DejaVu Sans" font-size="24" font-weight="700">Resume an owned lesson or open an exact topic</text>
+<text x="29" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">DESKTOP COMPOSITION</text>
+<text x="751" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">PHONE RECOMPOSITION</text>
+<rect x="28" y="100" width="702" height="433" rx="12" fill="#0b0e12" stroke="#354151"/>
+<rect x="28" y="100" width="104" height="433" rx="12" fill="#10151c" stroke="none"/>
+<text x="44" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">KINORA</text>
+<text x="48" y="176" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Home</text>
+<rect x="38" y="191" width="84" height="25" rx="6" fill="#171d27" stroke="none"/>
+<text x="48" y="208" fill="#92d9d4" font-family="DejaVu Sans" font-size="10" font-weight="700">Discover</text>
+<text x="48" y="240" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Library</text>
+<text x="48" y="272" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Sources</text>
+<text x="48" y="304" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Settings</text>
+<text x="148" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="22" font-weight="700">Education</text>
+<text x="148" y="150" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">My lessons / Topics / Courseware</text>
+<text x="646" y="126" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Profile</text>
+<rect x="148" y="175" width="300" height="145" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="150" y="177" width="296" height="141" rx="7" fill="#182531" stroke="none"/>
+<circle cx="358.0" cy="221.4" r="24.650000000000002" fill="#92d9d4"/>
+<path d="M153 291.0 L274.0 228.65 L334.0 270.7 L388.0 241.7 L443 288.1 V315 H153Z" fill="#385062"/>
+<path d="M156 296.8 L436.0 296.8" stroke="#92d9d4" stroke-width="1"/>
+<text x="148" y="342" fill="#92d9d4" font-family="DejaVu Sans" font-size="10" font-weight="700">CONTINUE LESSON</text>
+<text x="148" y="367" fill="#f3f5f7" font-family="DejaVu Sans" font-size="17" font-weight="700">Reading the shoreline</text>
+<text x="148" y="385" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Earth science · Saved lesson</text>
+<rect x="148" y="404" width="122" height="33" rx="7" fill="#92d9d4" stroke="none"/>
+<text x="158" y="424" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Watch lesson</text>
+<text x="471" y="193" fill="#f3f5f7" font-family="DejaVu Sans" font-size="15" font-weight="700">Earth science</text>
+<path d="M467 246 L711 246" stroke="#354151" stroke-width="1"/>
+<text x="473" y="224" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">01 · Survey first</text>
+<text x="473" y="239" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Intro · 12 min</text>
+<rect x="464" y="265" width="250" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="473" y="281" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">02 · Observe the tide</text>
+<text x="473" y="296" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Selected · 18 min</text>
+<path d="M467 360 L711 360" stroke="#354151" stroke-width="1"/>
+<text x="473" y="338" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">03 · Record your findings</text>
+<text x="473" y="353" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Follow-up · 10 min</text>
+<text x="472" y="405" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Courseware links stay below lessons.</text>
+<rect x="750" y="100" width="253" height="433" rx="14" fill="#0b0e12" stroke="#354151"/>
+<text x="763" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="19" font-weight="700">Education</text>
+<text x="763" y="146" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">My lessons</text>
+<rect x="763" y="164" width="227" height="72" rx="8" fill="#222b37" stroke="#354151"/>
+<rect x="765" y="166" width="223" height="68" rx="7" fill="#182531" stroke="none"/>
+<circle cx="921.9" cy="187.04" r="12.24" fill="#92d9d4"/>
+<path d="M768 221.6 L858.34 190.64 L903.74 211.52 L944.6 197.12 L985 220.16 V231 H768Z" fill="#385062"/>
+<path d="M771 224.48 L980.92 224.48" stroke="#92d9d4" stroke-width="1"/>
+<text x="763" y="258" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">Reading the shoreline</text>
+<text x="763" y="274" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Earth science · Saved lesson</text>
+<rect x="763" y="282" width="132" height="31" rx="7" fill="#92d9d4" stroke="none"/>
+<text x="773" y="301" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Watch lesson</text>
+<rect x="762" y="323" width="227" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="771" y="339" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">01 · Survey first</text>
+<text x="771" y="354" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Intro · 12 min</text>
+<path d="M765 405 L986 405" stroke="#354151" stroke-width="1"/>
+<text x="771" y="383" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">02 · Observe the tide</text>
+<text x="771" y="398" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Selected · 18 min</text>
+<text x="763" y="449" fill="#92d9d4" font-family="DejaVu Sans" font-size="9" font-weight="700">EMPTY / RECOVERY</text>
+<text x="763" y="467" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">No enabled lesson videos</text>
+<text x="29" y="554" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Composition review only    /    Synthetic labels and vector art    /    No source, playback or approval claimed</text>
+</svg>

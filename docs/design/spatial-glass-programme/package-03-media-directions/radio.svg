@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="581" viewBox="0 0 1032 581" role="img" aria-labelledby="name summary">
+<title id="name">Kinora Package 03: Radio</title>
+<desc id="summary">Design direction, not the running app. Pick a station; read the schedule without tuning. Desktop and phone hierarchy.</desc>
+<rect x="0" y="0" width="1032" height="581" rx="0" fill="#0e1219" stroke="none"/>
+<text x="28" y="30" fill="#c9e1a7" font-family="DejaVu Sans" font-size="11" font-weight="700">KINORA    /    PACKAGE 03    /    DESIGN DIRECTION</text>
+<text x="28" y="59" fill="#f3f5f7" font-family="DejaVu Sans" font-size="24" font-weight="700">Pick a station; read the schedule without tuning</text>
+<text x="29" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">DESKTOP COMPOSITION</text>
+<text x="751" y="86" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="700">PHONE RECOMPOSITION</text>
+<rect x="28" y="100" width="702" height="433" rx="12" fill="#0b0e12" stroke="#354151"/>
+<rect x="28" y="100" width="104" height="433" rx="12" fill="#10151c" stroke="none"/>
+<text x="44" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">KINORA</text>
+<text x="48" y="176" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Home</text>
+<rect x="38" y="191" width="84" height="25" rx="6" fill="#171d27" stroke="none"/>
+<text x="48" y="208" fill="#c9e1a7" font-family="DejaVu Sans" font-size="10" font-weight="700">Discover</text>
+<text x="48" y="240" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Library</text>
+<text x="48" y="272" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Sources</text>
+<text x="48" y="304" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Settings</text>
+<text x="148" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="22" font-weight="700">Radio</text>
+<text x="148" y="150" fill="#b2bfcc" font-family="DejaVu Sans" font-size="11" font-weight="400">Stations / Now &amp; Next</text>
+<text x="646" y="126" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Profile</text>
+<text x="148" y="194" fill="#f3f5f7" font-family="DejaVu Sans" font-size="15" font-weight="700">Stations</text>
+<rect x="148" y="207" width="249" height="43" rx="7" fill="#222b37" stroke="#354151"/>
+<rect x="157" y="213" width="30" height="30" rx="8" fill="#222b37" stroke="#354151"/>
+<circle cx="172.0" cy="228.0" r="8.100000000000001" fill="#c9e1a7"/>
+<path d="M168.7 228.6h7.199999999999999" stroke="#101820" stroke-width="2"/>
+<text x="198" y="227" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Northbank FM</text>
+<text x="198" y="241" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Saved station</text>
+<rect x="148" y="262" width="249" height="43" rx="7" fill="#171d27" stroke="#354151"/>
+<rect x="157" y="268" width="30" height="30" rx="8" fill="#222b37" stroke="#354151"/>
+<circle cx="172.0" cy="283.0" r="8.100000000000001" fill="#c9e1a7"/>
+<path d="M168.7 283.6h7.199999999999999" stroke="#101820" stroke-width="2"/>
+<text x="198" y="282" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Open City Radio</text>
+<text x="198" y="296" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Station</text>
+<rect x="148" y="317" width="249" height="43" rx="7" fill="#171d27" stroke="#354151"/>
+<rect x="157" y="323" width="30" height="30" rx="8" fill="#222b37" stroke="#354151"/>
+<circle cx="172.0" cy="338.0" r="8.100000000000001" fill="#c9e1a7"/>
+<path d="M168.7 338.6h7.199999999999999" stroke="#101820" stroke-width="2"/>
+<text x="198" y="337" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Harbour FM</text>
+<text x="198" y="351" fill="#b2bfcc" font-family="DejaVu Sans" font-size="9" font-weight="400">Station</text>
+<rect x="415" y="180" width="297" height="238" rx="10" fill="#171d27" stroke="#354151"/>
+<text x="431" y="211" fill="#f3f5f7" font-family="DejaVu Sans" font-size="15" font-weight="700">Programme schedule</text>
+<rect x="426" y="220" width="273" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="435" y="243" fill="#c9e1a7" font-family="DejaVu Sans" font-size="10" font-weight="700">NOW</text>
+<text x="479" y="236" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Morning programme</text>
+<text x="479" y="251" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Now · unsynced</text>
+<path d="M429 306 L696 306" stroke="#354151" stroke-width="1"/>
+<text x="435" y="291" fill="#c9e1a7" font-family="DejaVu Sans" font-size="10" font-weight="700">NEXT</text>
+<text x="479" y="284" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Field recordings</text>
+<text x="479" y="299" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Next · 10:30</text>
+<path d="M429 354 L696 354" stroke="#354151" stroke-width="1"/>
+<text x="435" y="339" fill="#c9e1a7" font-family="DejaVu Sans" font-size="10" font-weight="700">LATER</text>
+<text x="479" y="332" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Afternoon session</text>
+<text x="479" y="347" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Later · 12:00</text>
+<rect x="426" y="371" width="107" height="33" rx="7" fill="#c9e1a7" stroke="none"/>
+<text x="436" y="391" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Listen live</text>
+<rect x="148" y="481" width="565" height="33" rx="7" fill="#222b37" stroke="#354151"/>
+<circle cx="166" cy="497" r="8" fill="#c9e1a7"/>
+<text x="163" y="501" fill="#101820" font-family="DejaVu Sans" font-size="10" font-weight="700">›</text>
+<text x="182" y="494" fill="#c9e1a7" font-family="DejaVu Sans" font-size="8" font-weight="700">RADIO · LIVE</text>
+<text x="182" y="507" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">Northbank FM</text>
+<path d="M553 499 L688 499" stroke="#354151" stroke-width="3"/>
+<path d="M553 499 L609 499" stroke="#c9e1a7" stroke-width="3"/>
+<rect x="750" y="100" width="253" height="433" rx="14" fill="#0b0e12" stroke="#354151"/>
+<text x="763" y="126" fill="#f3f5f7" font-family="DejaVu Sans" font-size="19" font-weight="700">Radio</text>
+<text x="763" y="146" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Stations</text>
+<rect x="762" y="163" width="227" height="38" rx="5" fill="#222b37" stroke="#354151"/>
+<text x="771" y="186" fill="#c9e1a7" font-family="DejaVu Sans" font-size="10" font-weight="700">01</text>
+<text x="800" y="179" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Northbank FM</text>
+<text x="800" y="194" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Station · Local</text>
+<path d="M765 245 L986 245" stroke="#354151" stroke-width="1"/>
+<text x="771" y="230" fill="#c9e1a7" font-family="DejaVu Sans" font-size="10" font-weight="700">02</text>
+<text x="800" y="223" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Morning programme</text>
+<text x="800" y="238" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Now · unsynced</text>
+<path d="M765 289 L986 289" stroke="#354151" stroke-width="1"/>
+<text x="771" y="274" fill="#c9e1a7" font-family="DejaVu Sans" font-size="10" font-weight="700">03</text>
+<text x="800" y="267" fill="#f3f5f7" font-family="DejaVu Sans" font-size="12" font-weight="700">Field recordings</text>
+<text x="800" y="282" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Next · 10:30</text>
+<rect x="762" y="308" width="227" height="88" rx="8" fill="#171d27" stroke="#354151"/>
+<text x="772" y="329" fill="#f3f5f7" font-family="DejaVu Sans" font-size="11" font-weight="700">Programme details</text>
+<text x="772" y="348" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Owned context, not auto-play</text>
+<rect x="771" y="358" width="112" height="33" rx="7" fill="#c9e1a7" stroke="none"/>
+<text x="781" y="378" fill="#101820" font-family="DejaVu Sans" font-size="12" font-weight="700">Listen live</text>
+<text x="763" y="449" fill="#c9e1a7" font-family="DejaVu Sans" font-size="9" font-weight="700">EMPTY / RECOVERY</text>
+<text x="763" y="467" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">Schedule not available</text>
+<rect x="762" y="483" width="228" height="33" rx="7" fill="#222b37" stroke="#354151"/>
+<circle cx="780" cy="499" r="8" fill="#c9e1a7"/>
+<text x="777" y="503" fill="#101820" font-family="DejaVu Sans" font-size="10" font-weight="700">›</text>
+<text x="796" y="496" fill="#c9e1a7" font-family="DejaVu Sans" font-size="8" font-weight="700">RADIO · LIVE</text>
+<text x="796" y="509" fill="#f3f5f7" font-family="DejaVu Sans" font-size="10" font-weight="400">Northbank FM</text>
+<text x="29" y="554" fill="#b2bfcc" font-family="DejaVu Sans" font-size="10" font-weight="400">Composition review only    /    Synthetic labels and vector art    /    No source, playback or approval claimed</text>
+</svg>
