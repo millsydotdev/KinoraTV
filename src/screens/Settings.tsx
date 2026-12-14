@@ -1690,6 +1690,20 @@ function SubtitlesSection({
   )
 }
 
+function ViewingHistoryPreference() {
+  const store = useStore()
+  const toast = useToast()
+  return (
+    <Row title="Keep viewing history" hint="Powers Recently watched. Turning it off stops recording but keeps what is there.">
+      <Switch checked={store.prefs.keepHistory} label="Keep viewing history" onChange={(keepHistory) => {
+        if (!store.importPrefs({ keepHistory })) toast(store.prefs.keepHistory
+          ? 'Could not pause viewing history. Recording remains on.'
+          : 'Could not enable viewing history. Recording remains paused.')
+      }} />
+    </Row>
+  )
+}
+
 function Section({ id }: { id: string }) {
   const store = useStore()
   const profileId = store.activeProfile?.id ?? 'default'
@@ -1867,7 +1881,7 @@ function Section({ id }: { id: string }) {
             {toggle('hideWatched', 'Hide watched films', 'Keeps finished films out of the Films page.')}
           </Group>
           <Group title="History">
-            {toggle('keepHistory', 'Keep viewing history', 'Powers Recently watched. Turning it off stops recording but keeps what is there.')}
+            <ViewingHistoryPreference />
           </Group>
         </>
       )

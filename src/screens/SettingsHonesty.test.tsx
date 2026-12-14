@@ -742,6 +742,53 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).soundFeedback).toBe(false)
   })
 
+  it.each([false, true])('keeps viewing history at its saved value %s when changing it is refused', async (initial) => {
+    const key = 'kinora.prefs.v2'
+    localStorage.setItem(key, JSON.stringify({ ...defaultPrefs, keepHistory: initial }))
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/library']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+
+    const control = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Keep viewing history"]')
+    expect(control).not.toBeNull()
+    expect(control!.getAttribute('aria-checked')).toBe(String(initial))
+    const actualSet = localStorage.setItem.bind(localStorage)
+    let refused = false
+    const writer = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name === key && JSON.parse(value).keepHistory === !initial) {
+        refused = true
+        throw new DOMException('Fixture quota refusal', 'QuotaExceededError')
+      }
+      return actualSet(name, value)
+    })
+    try {
+      await act(async () => control!.click())
+      await settle()
+      expect(refused).toBe(true)
+      expect(control!.getAttribute('aria-checked')).toBe(String(initial))
+      expect(JSON.parse(localStorage.getItem(key)!).keepHistory).toBe(initial)
+      expect(document.body.textContent).toContain(initial ? 'Recording remains on.' : 'Recording remains paused.')
+    } finally {
+      writer.mockRestore()
+    }
+    await act(async () => control!.click())
+    await settle()
+    expect(control!.getAttribute('aria-checked')).toBe(String(!initial))
+    expect(JSON.parse(localStorage.getItem(key)!).keepHistory).toBe(!initial)
+  })
+
   it('rolls back earlier sections when a later section of a JSON backup is invalid', async () => {
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, reduceTransparency: false }))
     localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
