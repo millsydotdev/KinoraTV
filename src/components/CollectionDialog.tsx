@@ -26,7 +26,15 @@ export function CollectionDialog({ open, onClose, itemRef, itemTitle }: { open: 
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title="Add to a collection" footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Done</button>}>
+    <Dialog open={open} onClose={onClose} title="Add to a collection" footer={<button
+      type="button"
+      className="btn btn-secondary"
+      onClick={(event) => {
+        // Let the browser restore the opener while the dialog is mounted.
+        // Dialog's native close event then notifies the React owner.
+        event.currentTarget.closest('dialog')?.close()
+      }}
+    >Done</button>}>
       <p className="muted" style={{ marginBottom: 16 }}>Choose where {itemTitle} belongs. Collections are saved on this device.</p>
       {store.library.collections.length === 0 ? (
         <p className="faint" style={{ marginBottom: 16 }}>No collections yet. Name your first one below.</p>
