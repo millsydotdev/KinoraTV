@@ -12,7 +12,8 @@ const base = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').o
 assert.equal(new URL(base).hostname,'127.0.0.1')
 const browser = await chromium.launch({headless:true,args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath()})
 try {
- for(const [width,height,forcedColors] of [[1440,900,'none'],[390,844,'none'],[390,844,'active']]) {
+ if(process.env.KINORA_TOUR_PROFILE==='1') for(const touch of [false,true]) await replayTourProfileAuthority(browser,base,version,touch)
+ if(process.env.KINORA_TOUR_GEOMETRY==='1' || process.env.KINORA_TOUR_PROFILE!=='1') for(const [width,height,forcedColors] of [[1440,900,'none'],[390,844,'none'],[390,844,'active']]) {
   const touch=width===390
   const c=await browser.newContext({viewport:{width,height},hasTouch:touch,forcedColors,reducedMotion:'reduce',serviceWorkers:'block'})
   try{
@@ -61,9 +62,124 @@ try {
     await p.waitForFunction(expected=>document.documentElement.dataset.materialStyle===expected,before.style)
     assert.deepEqual((await snapshot()).role,before.role)
    }
-   await click(panel.getByRole('button',{name:'Pause tour',exact:true}))
+   if (process.env.KINORA_TOUR_GEOMETRY === '1') {
+    const key='kinora.guided_tour.v2.default.appearance'
+    const saved=()=>p.evaluate(key=>localStorage.getItem(key),key)
+    const beforeStep=await saved()
+    assert.deepEqual(JSON.parse(beforeStep),{step:0,stepId:'appearance-preset',status:'in_progress'})
+    const dimensions=touch?{width:568,height:320}:{width:1024,height:768}
+    await p.setViewportSize(dimensions)
+    // Wait for live projection rather than capturing a stale rectangle just after the resize round-trip.
+    await p.waitForFunction(()=>{
+     const target=document.querySelector('[data-tour="appearance-product-preset"]')
+     const svg=document.querySelector('[data-tour-spotlight]')
+     const host=document.querySelector('.guided-tour-callout')
+     const cut=svg?.querySelector('mask rect[fill="black"]')
+     if(!target||!host||!cut||target.getClientRects().length===0) return false
+     const view=svg.viewBox.baseVal,r=target.getBoundingClientRect(),b=host.getBoundingClientRect()
+     const v=visualViewport
+     const permitted=[v?.offsetLeft??0,v?.offsetTop??0,(v?.offsetLeft??0)+(v?.width??innerWidth),(v?.offsetTop??0)+(v?.height??innerHeight)]
+     const coordinates=[Math.max(0,r.left-10),Math.max(0,r.top-10),r.width+20,r.height+20]
+     return view.width===innerWidth && view.height===innerHeight &&
+      ['x','y','width','height'].every((name,i)=>Math.abs(Number(cut.getAttribute(name))-coordinates[i])<1) &&
+      b.left>=permitted[0]-1 && b.top>=permitted[1]-1 && b.right<=permitted[2]+1 && b.bottom<=permitted[3]+1
+    })
+    const proof=await p.locator('[data-tour-spotlight]').evaluate(svg=>{
+     const mask=svg.querySelector('mask rect[fill="black"]'),wash=svg.querySelector('.guided-tour-focus-wash'),ring=svg.querySelector('.guided-tour-ring')
+     const attrs=el=>['x','y','width','height','rx'].map(name=>el.getAttribute(name))
+     return {hidden:svg.getAttribute('aria-hidden'),pointer:getComputedStyle(svg).pointerEvents,animation:getComputedStyle(ring).animationName,mask:attrs(mask),wash:attrs(wash),ring:attrs(ring)}
+    })
+    assert.equal(proof.hidden,'true');assert.equal(proof.pointer,'none');assert.equal(proof.animation,'none')
+    assert.deepEqual(proof.mask,proof.wash);assert.deepEqual(proof.mask,proof.ring)
+    assert.equal(await saved(),beforeStep)
+    if(evidence) await p.screenshot({path:path.join(evidence,'tour-reflow-'+width+'-'+forcedColors+'.png'),animations:'disabled'})
+   }   await click(panel.getByRole('button',{name:'Pause tour',exact:true}))
    await panel.waitFor({state:'hidden'})
    console.log('PASS shared active guidance material, preference preview/restore or forced colors',width,forcedColors)
   }finally{await c.close()}
  }
 }finally{await browser.close()}
+
+async function replayTourProfileAuthority(browser, base, version, touch) {
+ const context=await browser.newContext({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+ const outside=[],errors=[],pickers=[]
+ try {
+  await context.route('**/*',r=>{ if(new URL(r.request().url()).origin===base)return r.continue(); outside.push({origin:new URL(r.request().url()).origin,type:r.request().resourceType(),method:r.request().method()});return r.abort() })
+  await context.addInitScript(version=>{
+   if(localStorage.getItem('kinora.tour-tranche.v356'))return
+   const record=JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:['books'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
+   localStorage.setItem('kinora.onboarding.v2',record)
+   localStorage.setItem('kinora.onboarding.v2.tour-guest',record)
+   localStorage.setItem('kinora.version.v1',version)
+   localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Fixture Owner',avatarColor:'#0044aa',avatarIcon:'user',isKids:false,createdAt:1},{id:'tour-guest',name:'Fixture Guest',avatarColor:'#008866',avatarIcon:'user',isKids:false,createdAt:2}]))
+   const seen=JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
+   for(const id of ['default','tour-guest']) localStorage.setItem('kinora.whats_new_seen.v2.'+id,seen)
+   localStorage.setItem('kinora.active_profile.v1','default')
+   localStorage.setItem('kinora.tour-tranche.v356','1')
+  },version)
+  const page=await context.newPage()
+  page.setDefaultTimeout(7500)
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('filechooser',f=>{pickers.push('unexpected open');void f.setFiles([]).catch(e=>errors.push(e.message))})
+  const hit=l=>touch?l.tap():l.click()
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const profile=async(from,to)=>{await hit(button('Profile: Fixture '+from));await hit(page.getByRole('menuitem',{name:'Fixture '+to,exact:true}));await button('Profile: Fixture '+to).waitFor()}
+  const callout=page.locator('.guided-tour-callout')
+  const raw=id=>page.evaluate(id=>localStorage.getItem('kinora.guided_tour.v2.'+id+'.books-basics'),id)
+  const bookBytes=()=>page.evaluate(()=>Object.entries(localStorage).filter(([key])=>/kinora\.(?:reading|bookshelf)/.test(key)).sort())
+  const view=async(title,ordinal,missing)=>{
+   await page.waitForURL(u=>u.pathname==='/books')
+   await callout.getByRole('heading',{name:title,exact:true}).waitFor()
+   const progress=callout.getByRole('progressbar',{name:'Tour progress',exact:true})
+   assert.equal(await progress.getAttribute('aria-valuenow'),String(ordinal))
+   assert.equal(await callout.getAttribute('data-interaction'),'explore')
+   if(missing){
+    await callout.getByText('My Bookshelf appears after this profile saves a book. You can finish the tour without adding one.',{exact:true}).waitFor()
+    assert.equal(await callout.getAttribute('data-target-missing'),'true')
+    assert.equal(await page.locator('[data-tour-spotlight]').count(),0)
+   } else {
+    await page.locator('[data-tour-spotlight]').waitFor()
+    await page.waitForFunction(()=>document.activeElement?.matches('[data-tour="book-open"]'))
+   }
+  }
+  const pause=async()=>{await hit(callout.getByRole('button',{name:'Pause tour',exact:true}));await callout.waitFor({state:'hidden'})}
+  const help=()=>page.goto(base+'/help')
+  const start='Guided tour: Books and reading', resume='Resume Books and reading tour'
+  await help()
+  const booksBefore=await bookBytes()
+  await hit(button(start))
+  await view('Open a local book',1,false)
+  await hit(callout.getByRole('button',{name:'Next',exact:true}))
+  await view('Find a saved book',2,true)
+  await pause()
+  const owner=await raw('default')
+  assert.deepEqual(JSON.parse(owner),{step:1,stepId:'find-saved-book',status:'paused'})
+  assert.equal(await raw('tour-guest'),null)
+  await help()
+  await button(resume).waitFor()
+  await profile('Owner','Guest')
+  await button(start).waitFor()
+  await hit(button(start))
+  await view('Open a local book',1,false)
+  await pause()
+  const guest=await raw('tour-guest')
+  assert.deepEqual(JSON.parse(guest),{step:0,stepId:'open-local-book',status:'paused'})
+  assert.equal(await raw('default'),owner)
+  await help()
+  await profile('Guest','Owner')
+  await page.reload({waitUntil:'domcontentloaded'})
+  await button('Profile: Fixture Owner').waitFor()
+  await hit(button(resume))
+  await view('Find a saved book',2,true)
+  await hit(callout.getByRole('button',{name:'Finish tour',exact:true}))
+  await callout.waitFor({state:'hidden'})
+  assert.deepEqual(JSON.parse(await raw('default')),{step:1,stepId:'find-saved-book',status:'completed'})
+  assert.equal(await raw('tour-guest'),guest)
+  assert.deepEqual(await bookBytes(),booksBefore)
+  assert.deepEqual(pickers,[])
+  assert.deepEqual(outside.filter(entry=>entry.type!=='image'||entry.method!=='GET'),[],'all non-local functional traffic is prohibited; remote poster GETs are blocked')
+  console.log(JSON.stringify({touch,blockedPosterAttempts:outside.length,origins:[...new Set(outside.map(entry=>entry.origin))]}))
+  assert.deepEqual(errors,[])
+  console.log('PASS independent browser route/profile/reload/empty-target tour authority touch='+touch)
+ } finally {await context.close()}
+}
