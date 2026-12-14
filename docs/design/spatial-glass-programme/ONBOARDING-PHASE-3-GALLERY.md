@@ -111,6 +111,14 @@ These ten compositions extend the nine primary screens into revisitable settings
 
 The 98 editable SVGs cover 19 screens × 2 desktop sizes, 19 phone sizes, 3 tablet examples, and 19 screens × 2 television sizes. Matching full-resolution PNG renders remain in the local archive referenced above and were not duplicated into the Git review package. No composite contact sheet is a deliverable.
 
+### Detailed design references
+
+These responsive references are design artefacts only. They do not connect providers, configure hardware or grant permissions.
+
+- [Accounts and integrations: connection states](ONBOARDING-C06-INTEGRATION-STATES.html)
+- [Audio and Display Studio: output states and speaker layouts](ONBOARDING-C08-AUDIO-DISPLAY-CONCEPT.html)
+- [Devices and input: controller, casting, mic and trusted clients](ONBOARDING-C09-DEVICES-CONCEPT.html)
+
 ## Journey and navigation model
 
 ```mermaid
