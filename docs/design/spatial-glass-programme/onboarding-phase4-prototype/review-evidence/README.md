@@ -8,7 +8,14 @@ The selected reference is the owner's desktop welcome. It defines the room mood,
 
 ![Selected welcome reference beside current Phase 4 at 1440 by 900](comparisons/approved-welcome-side-by-side.webp)
 
-The prototype matches the control order and hierarchy. The largest remaining difference is the room image composition: its television sits farther right and is cropped by the viewport, while the selected reference shows the television fully within the right side. The prototype also retains a narrow app toolbar with a preview disclosure so the synthetic interactions remain clear.
+The comparison above records the earlier framing: the room television sat farther right and was cropped by the viewport. The current desktop-only treatment uses the existing clean room asset and places it on the right so the full television is visible. The prototype retains its preview disclosure and actual interactive controls.
+
+| Desktop viewport | Earlier build | Current build |
+|---|---|---|
+| 1440 × 900 | [Earlier framing](a15-welcome-framing/desktop-1440-before.webp) | [Full television frame](a15-welcome-framing/desktop-1440-after.webp) |
+| 1920 × 1080 | [Earlier framing](a15-welcome-framing/desktop-1920-before.webp) | [Full television frame](a15-welcome-framing/desktop-1920-after.webp) |
+
+The browser comparison exercised the five actions' keyboard order and the Easy/Advanced entry, across desktop, handheld, tablet and TV layouts. The framing change is confined to this prototype's desktop Welcome. These captures don't certify the other Design Studio or Guided Setup sections, native/physical input, or owner approval.
 
 The preserved reference sources are:
 

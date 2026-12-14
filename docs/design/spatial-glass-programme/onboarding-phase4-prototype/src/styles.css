@@ -513,6 +513,12 @@ button { color: inherit; }
 }
 
 .op-shell.is-tv { font-size: clamp(18px, 1vw, 28px); }
+/* The full-frame approved room is used only by the desktop Welcome. */
+@media (min-width: 1200px) {
+  .op-welcome-room { --welcome-image: url('/welcome-room-full-frame.png'); }
+  .op-welcome-room::before { background-position: center, right center; }
+}
+
 /* TV welcome has its own DOM order: setup action grid, optional interests. */
 .op-shell.is-tv .op-topbar { min-height: 64px; padding-inline: clamp(28px, 4vw, 80px); }
 .op-shell.is-tv .op-body.is-welcome .op-main { width: 100%; }
