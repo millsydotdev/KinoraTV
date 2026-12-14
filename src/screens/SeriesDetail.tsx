@@ -55,7 +55,8 @@ export function SeriesDetail() {
       ? localCatalogue.series.find((ls) => ls.id === id.slice('local-series:'.length))
       : localCatalogue.series.find((ls) => ls.seasons.some((sn) => sn.episodes.some((ep) => ep.id === id.slice('local-episode:'.length))))
     if (localSeries) {
-      return <LocalSeriesDetail seriesItem={localSeries} />
+      const requestedEpisodeId = epId ?? params.get('episode') ?? (id.startsWith('local-episode:') ? id.slice('local-episode:'.length) : null)
+      return <LocalSeriesDetail key={localSeries.id} seriesItem={localSeries} requestedEpisodeId={requestedEpisodeId} />
     }
   }
 
@@ -1465,17 +1466,33 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   )
 }
 
-function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
+function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: LocalSeries; requestedEpisodeId: string | null }) {
   const store = useStore()
   const toast = useToast()
-  const [selectedSeasonNo, setSelectedSeasonNo] = useState<number>(seriesItem.seasons[0]?.seasonNumber ?? 1)
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
   const [collecting, setCollecting] = useState(false)
   const ref = localSeriesRef(seriesItem.id)
   const isFav = store.library.favourites.includes(ref)
   const inWatchlist = store.library.watchlist.includes(ref)
-  const activeSeason = seriesItem.seasons.find((sn) => sn.seasonNumber === selectedSeasonNo) ?? seriesItem.seasons[0]
+  const episodeSeason = requestedEpisodeId ? seriesItem.seasons.find((season) => season.episodes.some((episode) => episode.id === requestedEpisodeId)) : undefined
+  const selectedEpisode = episodeSeason?.episodes.find((episode) => episode.id === requestedEpisodeId)
+  const unknownEpisode = Boolean(requestedEpisodeId && !selectedEpisode)
+  const seasonParam = params.get('season')
+  const requestedSeason = seasonParam !== null && /^\d+$/.test(seasonParam)
+    ? seriesItem.seasons.find((season) => season.seasonNumber === Number(seasonParam))
+    : undefined
+  const activeSeason = episodeSeason ?? requestedSeason ?? seriesItem.seasons[0]
   const episodes = activeSeason?.episodes ?? []
-  const firstEpRef = episodes[0] ? localEpisodeRef(episodes[0].id) : null
+  const primaryEpisode = unknownEpisode ? undefined : selectedEpisode ?? episodes[0]
+  const primaryRef = primaryEpisode ? localEpisodeRef(primaryEpisode.id) : null
+
+  function selectSeason(seasonNumber: number) {
+    const next = new URLSearchParams(params)
+    next.delete('episode')
+    next.set('season', String(seasonNumber))
+    navigate({ pathname: '/series/' + encodeURIComponent(ref), search: '?' + next.toString() }, { replace: true })
+  }
   const localBackdrop = useArtwork({ contentId: ref, title: seriesItem.title, type: 'series-backdrop', localMediaId: seriesItem.id, localArt: seriesItem.backdropPath, autoEnrich: false })
   const localPoster = useArtwork({ contentId: ref, title: seriesItem.title, type: 'series-poster', localMediaId: seriesItem.id, localArt: seriesItem.artPath, autoEnrich: false })
 
@@ -1520,10 +1537,10 @@ function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
                 <TechnicalBadge format="Local" />
               </div>
               <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
-                {firstEpRef && episodes[0] && (
-                  <Link to={`/watch/${encodeURIComponent(firstEpRef)}`} className="btn btn-primary">
+                {primaryRef && primaryEpisode && (
+                  <Link to={`/watch/${encodeURIComponent(primaryRef)}`} className="btn btn-primary">
                     <Icon name="play" size={16} />
-                    <span>Play S{episodes[0].seasonNumber} E{episodes[0].episodeNumber}</span>
+                    <span>{progressOf(store.library, primaryRef) ? 'Resume' : 'Play'} S{primaryEpisode.seasonNumber} E{primaryEpisode.episodeNumber}</span>
                   </Link>
                 )}
                 <button
@@ -1568,20 +1585,23 @@ function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
                 role="tab"
                 aria-selected={sn.seasonNumber === (activeSeason?.seasonNumber ?? 1)}
                 className={`chip${sn.seasonNumber === (activeSeason?.seasonNumber ?? 1) ? ' is-on' : ''}`}
-                onClick={() => setSelectedSeasonNo(sn.seasonNumber)}
+                onClick={() => selectSeason(sn.seasonNumber)}
               >
-                Season {sn.seasonNumber}
+                {sn.seasonNumber === 0 ? 'Specials' : `Season ${sn.seasonNumber}`}
               </button>
             ))}
           </div>
         )}
+        {unknownEpisode && <p role="status">This episode is not in the current local library. Choose another episode below.</p>}
+        {episodes.length === 0 && <p>No indexed episodes in this season.</p>}
         <ol className="episodes-grid">
           {episodes.map((ep) => {
             const epRef = localEpisodeRef(ep.id)
             const prog = progressOf(store.library, epRef)
             const watched = store.library.watched.includes(epRef)
             return (
-              <li key={ep.id} className="episode-item">
+              <li key={ep.id} className="episode-item" aria-current={selectedEpisode?.id === ep.id ? 'true' : undefined}>
+                {selectedEpisode?.id === ep.id && <span className="faint">Selected episode</span>}
                 <EpisodeCard
                   to={`/watch/${encodeURIComponent(epRef)}`}
                   seriesId={seriesItem.id}
@@ -1592,7 +1612,7 @@ function LocalSeriesDetail({ seriesItem }: { seriesItem: LocalSeries }) {
                   episodeNumber={ep.episodeNumber}
                   stillUrl={ep.artPath ? `kstream://localhost/local-art/${ep.id}` : ''}
                   seriesBackdropUrl={localBackdrop.src ?? ''}
-                  runtimeMin={ep.durationSecs ? Math.max(1, Math.round(ep.durationSecs / 60)) : 45}
+                  runtimeMin={ep.durationSecs != null && Number.isFinite(ep.durationSecs) && ep.durationSecs > 0 ? Math.max(1, Math.round(ep.durationSecs / 60)) : undefined}
                   synopsis={[ep.resolution, ep.container?.toUpperCase()].filter(Boolean).join(' · ') || 'Local episode file'}
                   progress={prog}
                   playable
