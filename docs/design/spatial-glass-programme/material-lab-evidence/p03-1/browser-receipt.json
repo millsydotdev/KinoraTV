@@ -1,0 +1,215 @@
+{
+  "rev": "7ab8e0271da1d3ef296487cbf52a938cd35de9c6",
+  "browser": "158.0.8127.0",
+  "cases": [
+    {
+      "id": "graphite",
+      "style": {
+        "image": "radial-gradient(at 18% 24%, color(srgb 0.0431373 0.490196 0.454902 / 0.66), rgba(0, 0, 0, 0) 34%), radial-gradient(at 78% 70%, color(srgb 0.184314 0.203922 0.282353 / 0.82), rgba(0, 0, 0, 0) 42%), linear-gradient(135deg, rgb(24, 17, 9), rgb(37, 41, 58) 48%, rgb(24, 17, 9))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "8a0cd71d729dde777d1169a40091c9334e62af4086d580c98f1f4785a98a4b77"
+    },
+    {
+      "id": "mineral",
+      "style": {
+        "image": "radial-gradient(at 22% 18%, color(srgb 0.560784 0.627451 0.717647 / 0.4), rgba(0, 0, 0, 0) 34%), linear-gradient(128deg, rgb(37, 41, 58), rgb(24, 17, 9) 55%, rgb(47, 52, 72))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "9b7488969dff64faec4f435ec8a91c4df5927ed25955b12c0faaec9013ea5748"
+    },
+    {
+      "id": "smoked",
+      "style": {
+        "image": "radial-gradient(at 72% 26%, color(srgb 0.94902 0.960784 0.976471 / 0.18), rgba(0, 0, 0, 0) 34%), linear-gradient(128deg, rgb(47, 52, 72), rgb(24, 17, 9) 56%, rgb(29, 32, 45))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "5514765bd5efbb1ca1676d839547a69f85cb4667189d4418544aab49d14968a1"
+    },
+    {
+      "id": "warm",
+      "style": {
+        "image": "radial-gradient(at 82% 15%, color(srgb 0.0431373 0.490196 0.454902 / 0.7), rgba(0, 0, 0, 0) 30%), linear-gradient(140deg, rgb(24, 17, 9), rgb(47, 52, 72), rgb(29, 32, 45))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "92473da09e8db363d6f3443c862dfeb7de804cb0b741643ae9637d4897c688fe"
+    },
+    {
+      "id": "cool",
+      "style": {
+        "image": "radial-gradient(at 78% 22%, color(srgb 0.127843 0.318431 0.351373), rgba(0, 0, 0, 0) 36%), linear-gradient(130deg, rgb(29, 32, 45), rgb(24, 17, 9), rgb(47, 52, 72))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "99002826defb658deeb0400f56540a7cc4a06e58d084c183ed7ecb0262a77891"
+    },
+    {
+      "id": "light",
+      "style": {
+        "image": "radial-gradient(at 68% 20%, rgb(29, 32, 45), rgba(0, 0, 0, 0) 44%), linear-gradient(140deg, rgb(143, 160, 183), rgb(29, 32, 45) 54%, rgb(37, 41, 58))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "d2b768ebd846d0d17c70442d106647a020bfa7163a6d58c9b6173ebe05dfa8c0"
+    },
+    {
+      "id": "oled",
+      "style": {
+        "image": "radial-gradient(at 74% 35%, rgb(37, 41, 58), rgba(0, 0, 0, 0) 42%), none",
+        "background": "rgb(24, 17, 9)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "967feb04ae3d254e882b88994a429405137deceaf2201c11fedfacc8f496ce1d"
+    },
+    {
+      "id": "detail",
+      "style": {
+        "image": "repeating-linear-gradient(28deg, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 16px, color(srgb 0.0431373 0.490196 0.454902 / 0.14) 17px, color(srgb 0.0431373 0.490196 0.454902 / 0.14) 18px), radial-gradient(at 68% 42%, rgb(47, 52, 72), rgb(24, 17, 9) 68%)",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "7a217e2c0500b062d712666c5ad21195b15587fc967f51c4ac8e4b7ba8ec94bf"
+    },
+    {
+      "id": "texture",
+      "style": {
+        "image": "repeating-linear-gradient(0deg, color(srgb 0.94902 0.960784 0.976471 / 0.07) 0px, color(srgb 0.94902 0.960784 0.976471 / 0.07) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 5px), repeating-linear-gradient(90deg, color(srgb 0.94902 0.960784 0.976471 / 0.06) 0px, color(srgb 0.94902 0.960784 0.976471 / 0.06) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 7px), none",
+        "background": "rgb(37, 41, 58)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "84c2bf40e24033300fc1e2750a29d4c2b45edddf528a5894e8ec74119f3fc30f"
+    },
+    {
+      "id": "highlights",
+      "style": {
+        "image": "radial-gradient(at 17% 25%, rgb(242, 245, 249), rgba(0, 0, 0, 0) 17%), radial-gradient(at 82% 74%, rgb(143, 160, 183), rgba(0, 0, 0, 0) 18%), linear-gradient(135deg, rgb(24, 17, 9), rgb(37, 41, 58))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "f3702adaec110fdba505a984352c6e2c5cac9127069a8e5db7003914911f258b"
+    },
+    {
+      "id": "gradient",
+      "style": {
+        "image": "linear-gradient(112deg, rgb(24, 17, 9), rgb(29, 32, 45) 45%, rgb(24, 17, 9))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "78dfdbc9498bb27bb4ec39ffb98d300936704d2b301247b299358fec9db92622"
+    },
+    {
+      "id": "artwork",
+      "asset": {
+        "w": 1672,
+        "h": 941,
+        "path": "/src/screens/material-lab-assets/harbour-lights.jpg"
+      }
+    },
+    {
+      "id": "artwork",
+      "style": {
+        "image": "linear-gradient(135deg, rgba(0, 0, 0, 0.38), color(srgb 0.0431373 0.490196 0.454902 / 0.12)), url(\"http://127.0.0.1:8142/src/screens/material-lab-assets/harbour-lights.jpg\")",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "9057737d7c2e0fe9fb5ec55d6a2973ef4fc357c10e6a32e96259d75f5e8a343f"
+    },
+    {
+      "id": "amber-room",
+      "asset": {
+        "w": 1672,
+        "h": 941,
+        "path": "/src/screens/material-lab-assets/amber-room.jpg"
+      }
+    },
+    {
+      "id": "amber-room",
+      "style": {
+        "image": "linear-gradient(135deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.2)), url(\"http://127.0.0.1:8142/src/screens/material-lab-assets/amber-room.jpg\")",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "9cb3bab3f64b8e3533d65c4791c0e81b010b2634928080e3fef7120c553eb171"
+    },
+    {
+      "id": "blue-hour-room",
+      "asset": {
+        "w": 1672,
+        "h": 941,
+        "path": "/src/screens/material-lab-assets/blue-hour-room.jpg"
+      }
+    },
+    {
+      "id": "blue-hour-room",
+      "style": {
+        "image": "linear-gradient(135deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.2)), url(\"http://127.0.0.1:8142/src/screens/material-lab-assets/blue-hour-room.jpg\")",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "82bfbc3bf4235e7566ebee5101cc70436a35c10e748f2dc0c4b078cdd64e6bb0"
+    },
+    {
+      "id": "overlap",
+      "style": {
+        "image": "radial-gradient(at 25% 25%, color(srgb 0.0431373 0.490196 0.454902 / 0.54), rgba(0, 0, 0, 0) 35%), linear-gradient(135deg, rgb(47, 52, 72), rgb(24, 17, 9) 55%, rgb(29, 32, 45))",
+        "background": "rgba(0, 0, 0, 0)",
+        "transform": "none",
+        "animation": "none"
+      },
+      "raster": "fbcd6f4d50b9e4199ae990607a5ee70fd62eb4a37e160d609cd7f88cb2c86371"
+    }
+  ],
+  "limits": "Local CSS motion, owned art and semantic layers. Not video, GPU, or physical device acceptance.",
+  "nested": {
+    "roles": [
+      "sidebar",
+      "popover"
+    ],
+    "raster": "f25f62f34eea82e782db04ef32e3aa880ce9063a52a382c6df81e63b64023f88"
+  },
+  "artTone": {
+    "before": "#0b7d74",
+    "after": "#f2b84b",
+    "raster": "5852fbfbbfcffc3d4641aaa3f810a595975e55ca16712569aa9d0e4a9b81f35a"
+  },
+  "motion": {
+    "first": {
+      "image": "linear-gradient(135deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.2)), url(\"http://127.0.0.1:8142/src/screens/material-lab-assets/amber-room.jpg\")",
+      "background": "rgba(0, 0, 0, 0)",
+      "transform": "matrix(1.00029, 0, 0, 1.00029, -31.1773, -15.0252)",
+      "animation": "material-lab-light-drift"
+    },
+    "second": {
+      "image": "linear-gradient(135deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.2)), url(\"http://127.0.0.1:8142/src/screens/material-lab-assets/amber-room.jpg\")",
+      "background": "rgba(0, 0, 0, 0)",
+      "transform": "matrix(1.01682, 0, 0, 1.01682, -5.0247, -2.42154)",
+      "animation": "material-lab-light-drift"
+    },
+    "frames": [
+      "1ea44fd5bad42b02a682f081e456446254eb342b38cf007b6b06099d8b18a5a0",
+      "afd6b941acc3348679104867380f9b5e7eada6f9b056627f7428d770e52fe947"
+    ],
+    "pausedBackdropStable": true,
+    "pausedCapture": "8158ddeff71a2f881b5dbb133c74b6b099750a7b32bc7a539053ba5f9b6cdfcc"
+  },
+  "noSavedPreferenceWrites": true,
+  "noExternalRequests": true
+}
