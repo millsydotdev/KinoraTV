@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistReport, SourceIndexReport } from '../lib/native'
 import { ProfileProvider, useProfiles } from '../state/profiles'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
 import { reloadPodcastProfile } from '../state/podcastSubscriptions'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
@@ -98,11 +98,17 @@ function SetupTestNavigation() {
   return <button type="button" onClick={() => navigate('/setup')}>Resume setup</button>
 }
 const settle = async () => { for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve() }) }
-async function mount(path: string, withProfiles = false) {
+function SetupConcurrentSourceProbe() {
+  const store = useStore()
+  return <button type="button" onClick={() => store.addPlaylist({
+    name: 'Concurrent Owned', origin: 'file', url: null, label: 'concurrent-owned.m3u',
+  }, report)}>Fixture add unrelated playlist</button>
+}
+async function mount(path: string, withProfiles = false, sourceProbe = false) {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  const routes = <ToastProvider><SetupTestNavigation /><Routes>
+  const routes = <ToastProvider><SetupTestNavigation />{sourceProbe && <SetupConcurrentSourceProbe />}<Routes>
       <Route path="/setup" element={<Setup />} />
       <Route path="/" element={<Home />} />
       <Route path="/live" element={<LiveTV />} />
@@ -1080,6 +1086,59 @@ describe('a new user', () => {
     expect(document.querySelector('[role="alert"]')).not.toBeNull()
     await click('Add Playlist')
     expect(text()).toContain('Added Sources (1)')
+  })
+
+  it('publishes a direct Setup playlist only after save acknowledgement and keeps unrelated edits', async () => {
+    const address = 'https://lists.example.com/owned.m3u'
+    const name = 'New Owned'
+    let finishSave: ((success: boolean) => void) | undefined
+    const snapshots: Array<Array<{ name: string; url: string | null }>> = []
+    native.saveSources.mockImplementation((draft) => {
+      snapshots.push(draft.sources.map(({ name, url }: { name: string; url: string | null }) => ({ name, url })))
+      if (!finishSave && draft.sources.some((source: { url: string | null }) => source.url === address) &&
+        snapshots.filter((sources) => sources.some((source) => source.url === address)).length <= 2) {
+        return new Promise<void>((resolve, reject) => {
+          finishSave = (success) => { finishSave = undefined; if (success) resolve(); else reject(new Error('fixture save refused')) }
+        })
+      }
+      return Promise.resolve()
+    })
+    await mount('/setup', false, true)
+    await click('TV')
+    await click('Easy Setup')
+    const playlistInput = 'input[placeholder*="channels.m3u"]'
+    const nameInput = 'input[placeholder="My Live TV"]'
+    await setInput(playlistInput, address)
+    await setInput(nameInput, name)
+    await click('Add Playlist')
+    expect(finishSave).toBeTypeOf('function')
+    expect(text()).not.toContain('Playlist - New Owned')
+    expect(document.querySelector<HTMLInputElement>(playlistInput)?.value).toBe(address)
+    expect(document.querySelector<HTMLInputElement>(nameInput)?.value).toBe(name)
+    await act(async () => finishSave!(false))
+    await settle()
+    expect(text()).toContain('Kinora read the playlist but could not save it')
+    expect(text()).not.toContain('Playlist - New Owned')
+    expect(document.querySelector<HTMLInputElement>(playlistInput)?.value).toBe(address)
+    expect(document.querySelector<HTMLInputElement>(nameInput)?.value).toBe(name)
+
+    await click('Add Playlist')
+    expect(finishSave).toBeTypeOf('function')
+    await click('Fixture add unrelated playlist')
+    expect(text()).toContain('Concurrent Owned')
+    expect(text()).not.toContain('Playlist - New Owned')
+    await act(async () => finishSave!(true))
+    await settle()
+    expect(text()).toContain('Playlist - New Owned')
+    expect(text()).toContain('Concurrent Owned')
+    expect(document.querySelector<HTMLInputElement>(playlistInput)?.value).toBe('')
+    expect(document.querySelector<HTMLInputElement>(nameInput)?.value).toBe('')
+    expect(snapshots.filter((sources) => sources.some((source) => source.url === address))).toEqual([
+      [{ name: 'Playlist - New Owned', url: address }],
+      [{ name: 'Playlist - New Owned', url: address }],
+      [{ name: 'Concurrent Owned', url: null }, { name: 'Playlist - New Owned', url: address }],
+    ])
+    expect(native.fetchPlaylist).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a failed guide address available for retry and advances only after a successful read', async () => {

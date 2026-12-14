@@ -698,9 +698,22 @@ function useStoreValue(
   const lastSaved = useRef('')
   const [sourceRemoval, setSourceRemoval] = useState<SourceRemoval | null>(null)
   const pendingSourceRemoval = useRef<SourceRemoval | null>(null)
+  type SetupPlaylistSave = { source: PlaylistSource; started: boolean; resolve: (saved: boolean) => void }
+  const [setupPlaylistSave, setSetupPlaylistSave] = useState<SetupPlaylistSave | null>(null)
+  const pendingSetupPlaylistSave = useRef<SetupPlaylistSave | null>(null)
+  const addSetupPlaylist = useCallback((input: Parameters<typeof createSource>[1], report: PlaylistReport) => {
+    if (!inNativeShell() || !restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve(false)
+    const now = Date.now()
+    const id = `pl-${now.toString(36)}-${(++lastOp.current).toString(36)}`
+    return new Promise<boolean>((resolve) => {
+      const intent: SetupPlaylistSave = { source: createSource(id, input, report, now), started: false, resolve }
+      pendingSetupPlaylistSave.current = intent
+      setSetupPlaylistSave(intent)
+    })
+  }, [restored])
   const applyPlaylistRemoval = useRef<(id: string, actor: string | null) => void>(() => {})
   const queueSourceRemoval = useCallback((target: SourceRemovalTarget): Promise<SourceRemovalResult> => {
-    if (!restored || !canSave.current || pendingSourceRemoval.current) return Promise.resolve('failed')
+    if (!restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve('failed')
     return new Promise((resolve) => {
       const intent: SourceRemoval = { ...target, started: false, resolve }
       pendingSourceRemoval.current = intent
@@ -919,6 +932,30 @@ function useStoreValue(
         enabled: enabled !== false,
       })),
     }
+    if (setupPlaylistSave) {
+      if (setupPlaylistSave.started) return
+      setupPlaylistSave.started = true
+      const { source, resolve } = setupPlaylistSave
+      const next: SavedState = {
+        ...saved,
+        sources: [...saved.sources, toSaved(source)],
+        guides: saved.guides.map((guide) => ({ ...guide, playlists: [...new Set([...guide.playlists, source.id])] })),
+      }
+      const finish = (ok: boolean) => {
+        pendingSetupPlaylistSave.current = null
+        setSetupPlaylistSave(null)
+        resolve(ok)
+      }
+      void saveSources(next).then(() => {
+        lastSaved.current = fingerprintJson(JSON.stringify(next))
+        // Later unrelated edits remain live; ordinary saving will rebase on them.
+        setPlaylists((current) => [...current, source])
+        setGuides((current) => includePlaylistsInGuides(current, [source.id]))
+        setStorageNotice((notice) => notice === 'save-failed' ? null : notice)
+        finish(true)
+      }, () => finish(false))
+      return
+    }
     if (sourceRemoval) {
       // Keep the shared config intact in memory until the same serial writer
       // that owns ordinary source saves acknowledges this removal.
@@ -969,7 +1006,7 @@ function useStoreValue(
       () => setStorageNotice((n) => (n === 'save-failed' ? null : n)),
       () => setStorageNotice('save-failed'),
     )
-  }, [playlists, guides, mappings, xtreamSources, restored, sourceRemoval])
+  }, [playlists, guides, mappings, xtreamSources, restored, sourceRemoval, setupPlaylistSave])
 
   const xtreamChannels = useMemo(() => {
     const list: Channel[] = []
@@ -2384,6 +2421,7 @@ function useStoreValue(
         unresolvedRequirements: [...new Set([...setup.unresolvedRequirements, outcome.deferred])],
       } : {}),
     }),
+    addSetupPlaylist,
     beginSetup: (path: Exclude<OnboardingPath, null>, step: string) => updateSetup({ path, status: 'in_progress', step }),
     setSetupPath: (path: OnboardingPath) => updateSetup({ path, status: 'in_progress' }),
     setSetupInterests: (interests: OnboardingInterest[]) => updateSetup({ interests: [...new Set(interests)], status: 'in_progress' }),

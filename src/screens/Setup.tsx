@@ -624,7 +624,9 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
       const taken = [...store.playlists, ...store.guides].map((x) => x.name)
       const desired = requestedName || addressLabel(trimmed)
       const finalName = uniqueImportName(desired, 'Playlist', taken)
-      store.addPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
+      const saved = await store.addSetupPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
+      if (operationEpoch.current !== operation || draftRef.current.playlistUrl.trim() !== trimmed || draftRef.current.playlistName.trim() !== requestedName) return
+      if (!saved) return setError('Kinora read the playlist but could not save it. Check available storage and try again.')
       store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
     } finally {
       store.finishSetupOperation(operationId)
@@ -742,7 +744,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
                 disabled={busy !== null || !playlistUrl.trim()}
                 onClick={() => void addDirectPlaylist()}
               >
-                {busy === 'direct' ? 'Reading playlist...' : 'Add Playlist'}
+                {busy === 'direct' ? 'Adding playlist...' : 'Add Playlist'}
               </button>
               <button
                 type="button"
