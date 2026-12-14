@@ -46,7 +46,13 @@ export interface BroadcastHubProps {
   onClose: () => void
 }
 
-type BrowseFilter = 'all' | 'favourites' | 'recent' | 'catchup' | string
+type BrowseFilter = 'all' | 'favourites' | 'recent' | 'catchup' | { group: string }
+const builtinBrowseFilterLabels = new Set(['all', 'favourites', 'recent', 'catchup'])
+
+function browseGroupLabel(group: string): string {
+  const comparableLabel = group.trim().toLowerCase().replace(/[\s-]+/g, '')
+  return builtinBrowseFilterLabels.has(comparableLabel) ? `Group: ${group}` : group
+}
 
 export function BroadcastHub({
   level,
@@ -172,7 +178,7 @@ export function BroadcastHub({
         if (filter === 'favourites' && !favouriteSet.has(`channel:${ch.id}`)) return false
         if (filter === 'recent' && !recentSet.has(ch.id)) return false
         if (filter === 'catchup' && !isCatchupSupportedChannel(ch)) return false
-        if (!['all', 'favourites', 'recent', 'catchup'].includes(filter) && ch.group !== filter) return false
+        if (typeof filter === 'object' && ch.group !== filter.group) return false
         if (!q) return true
         const name = cleanChannelTitle(ch.name).toLowerCase()
         const num = String(ch.number ?? '')
@@ -643,9 +649,21 @@ export function BroadcastHub({
                   <button type="button" className={`bh-chip ${filter === 'favourites' ? 'is-active' : ''}`} aria-pressed={filter === 'favourites'} onClick={() => { setFilter('favourites'); setBrowseLimit(16) }}>Favourites</button>
                   <button type="button" className={`bh-chip ${filter === 'recent' ? 'is-active' : ''}`} aria-pressed={filter === 'recent'} onClick={() => { setFilter('recent'); setBrowseLimit(16) }}>Recent</button>
                   <button type="button" className={`bh-chip ${filter === 'catchup' ? 'is-active' : ''}`} aria-pressed={filter === 'catchup'} onClick={() => { setFilter('catchup'); setBrowseLimit(16) }}>Catch-Up</button>
-                  {groups.map((g) => (
-                    <button key={g} type="button" className={`bh-chip ${filter === g ? 'is-active' : ''}`} aria-pressed={filter === g} onClick={() => { setFilter(g); setBrowseLimit(16) }}>{g}</button>
-                  ))}
+                  {groups.map((group) => {
+                    const selected = typeof filter === 'object' && filter.group === group
+                    return (
+                      <button
+                        key={group}
+                        type="button"
+                        className={`bh-chip ${selected ? 'is-active' : ''}`}
+                        aria-label={`Group: ${group}`}
+                        aria-pressed={selected}
+                        onClick={() => { setFilter({ group }); setBrowseLimit(16) }}
+                      >
+                        {browseGroupLabel(group)}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
 

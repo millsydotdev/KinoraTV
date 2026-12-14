@@ -350,6 +350,59 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(host.querySelector('.bh-ch-card')?.textContent).toContain('Group channel 8')
   })
 
+  it('keeps provider group names separate from built-in Browse shortcuts without tuning', async () => {
+    const source = demoChannels[0]!
+    const make = (name: string, group: string, number: number) => ({
+      ...source, id: `browse-isolation-${number}`, name, cleanName: name, number, group,
+      streamUrl: 'https://fixture.invalid/owned/channel.m3u8',
+      tvArchive: 0, catchupSource: undefined, catchupType: undefined,
+    })
+    const all = make('Group all station', 'all', 1)
+    const recent = make('Group recent station', 'recent', 2)
+    const favourites = make('Group favourites station', 'favourites', 3)
+    const catchup = make('Group catchup station', 'catchup', 4)
+    const labelledCatchup = make('Spelled archive label station', 'Catch-Up', 5)
+    const saved = make('Saved station', 'Other', 6)
+    const history = make('History station', 'Other', 7)
+    const replay = { ...make('Replay station', 'Other', 8), tvArchive: 1, catchupType: 'default' }
+    const channels = [all, recent, favourites, catchup, labelledCatchup, saved, history, replay]
+    const onTuneChannel = vi.fn()
+    await act(async () => {
+      root.render(
+        <BroadcastHub level="browse" activeChannel={all} channels={channels}
+          recentChannelIds={[history.id]} favouriteIds={[`channel:${saved.id}`]}
+          streamStatus="playing" now={Date.UTC(2026, 11, 10, 12)} timeFormat="24h"
+          programmeAt={() => undefined} nextProgramme={() => undefined} scheduleFor={() => []}
+          onTuneChannel={onTuneChannel} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()}
+          onSetLevel={vi.fn()} onClose={vi.fn()}
+        />,
+      )
+    })
+    const filter = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.bh-filter-pills button')]
+      .find((button) => (button.getAttribute('aria-label') ?? button.textContent?.trim()) === label)!
+    const listed = () => [...host.querySelectorAll('.bh-ch-card-select strong')].map((el) => el.textContent)
+    const useFilter = async (label: string, names: string[]) => {
+      const button = filter(label)
+      expect(button).toBeTruthy()
+      await act(async () => button.click())
+      expect(listed()).toEqual(names)
+      expect([...host.querySelectorAll('.bh-filter-pills [aria-pressed="true"]')]).toEqual([button])
+    }
+    expect(listed()).toEqual(channels.map((channel) => channel.name))
+    expect(host.querySelectorAll('.bh-filter-pills [aria-pressed="true"]')).toHaveLength(1)
+    for (const channel of [all, recent, favourites, catchup, labelledCatchup]) {
+      await useFilter(`Group: ${channel.group}`, [channel.name])
+    }
+    await useFilter('Recent', [history.name])
+    await useFilter('Favourites', [saved.name])
+    await useFilter('Catch-Up', [replay.name])
+    await useFilter('Group: Other', [saved.name, history.name, replay.name])
+    await useFilter('All (8)', channels.map((channel) => channel.name))
+    expect(host.querySelector('.bh-ch-card.is-watching .bh-ch-card-top strong')?.textContent).toBe('Group all station')
+    expect(host.querySelector('.bh-ch-card.is-watching .bh-pill')?.textContent).toBe('Watching')
+    expect(onTuneChannel).not.toHaveBeenCalled()
+  })
+
   it('filters large channel catalogues by favourite and recent membership', async () => {
     const source = demoChannels[0]!
     const channels = Array.from({ length: 20 }, (_, index) => ({
