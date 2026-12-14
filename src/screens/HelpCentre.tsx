@@ -73,13 +73,14 @@ function GuideRow({ article, setupDone, profileId, setupInterests, onLeaveViaGui
 }
 
 export function HelpCentre() {
-  const { activeProfile, setupDone, setupInterests, prefs, setPref } = useStore()
+  const { activeProfile, setupDone, setupInterests, prefs, importPrefs } = useStore()
   const { key } = useLocation()
   const entryKey = `${activeProfile.id}:${key}`
-  return <HelpCentreEntry key={entryKey} entryKey={entryKey} profileId={activeProfile.id} setupDone={setupDone} setupInterests={setupInterests} contextualGuidance={prefs.contextualGuidance !== false} setContextualGuidance={(next) => setPref('contextualGuidance', next)} />
+  return <HelpCentreEntry key={entryKey} entryKey={entryKey} profileId={activeProfile.id} setupDone={setupDone} setupInterests={setupInterests} contextualGuidance={prefs.contextualGuidance !== false} setContextualGuidance={(next) => importPrefs({ contextualGuidance: next })} />
 }
 
-function HelpCentreEntry({ entryKey, profileId, setupDone, setupInterests, contextualGuidance, setContextualGuidance }: { entryKey: string; profileId: string; setupDone: boolean; setupInterests: OnboardingInterest[]; contextualGuidance: boolean; setContextualGuidance: (next: boolean) => void }) {
+function HelpCentreEntry({ entryKey, profileId, setupDone, setupInterests, contextualGuidance, setContextualGuidance }: { entryKey: string; profileId: string; setupDone: boolean; setupInterests: OnboardingInterest[]; contextualGuidance: boolean; setContextualGuidance: (next: boolean) => boolean }) {
+  const [contextualGuidanceSaveFailed, setContextualGuidanceSaveFailed] = useState(false)
   const [, refreshTourStatus] = useState(0)
   useEffect(() => {
     const onProgress = (event: Event) => {
@@ -124,10 +125,16 @@ function HelpCentreEntry({ entryKey, profileId, setupDone, setupInterests, conte
           <h2 id="help-centre-heading">Find a guide</h2>
           <p>Look up a feature or find help with something that isn’t working.</p>
           <label className="help-contextual-guidance">
-            <input type="checkbox" checked={contextualGuidance} onChange={(event) => setContextualGuidance(event.currentTarget.checked)} />
+            <input
+              type="checkbox"
+              checked={contextualGuidance}
+              aria-describedby={contextualGuidanceSaveFailed ? 'help-contextual-guidance-error' : undefined}
+              onChange={(event) => setContextualGuidanceSaveFailed(!setContextualGuidance(event.currentTarget.checked))}
+            />
             Show contextual tips
           </label>
           <p>Turning tips off does not remove this Help Centre or stop you starting a guide.</p>
+          {contextualGuidanceSaveFailed && <p id="help-contextual-guidance-error" role="alert">Could not save your tips setting. Check storage and try again.</p>}
           <form className="help-search-form" role="search" aria-label="Help guides" onSubmit={(event) => event.preventDefault()}>
             <label htmlFor="help-centre-search" className="sr-only">Search Help and Learning</label>
             <div className="help-search-field">
