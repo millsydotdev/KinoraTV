@@ -26,6 +26,7 @@ export interface GenreCustomizationState {
   disabledGenreIds: string[]
   hiddenGenreIds: string[]
   customProviderMappings: Record<string, string>
+  // Retain legacy stored metadata for backup compatibility; no refresh UI reads it.
   lastRefreshedAt: number | null
 }
 
@@ -230,12 +231,6 @@ export function useGenreCustomizations() {
     })
   }, [updateState])
 
-  const refreshMetadataAndArtwork = useCallback(async () => {
-    const now = Date.now()
-    updateState((prev) => ({ ...prev, lastRefreshedAt: now }))
-    window.dispatchEvent(new CustomEvent('kinora:genre-metadata-refreshed', { detail: { timestamp: now } }))
-  }, [updateState])
-
   const resetCustomizations = useCallback(() => {
     setState(initialGenreCustomizations)
     saveGenreCustomizations(initialGenreCustomizations)
@@ -269,7 +264,6 @@ export function useGenreCustomizations() {
     toggleGenreHidden,
     setProviderMapping,
     removeProviderMapping,
-    refreshMetadataAndArtwork,
     resetCustomizations,
     isGenreEnabled,
     isGenreVisible,

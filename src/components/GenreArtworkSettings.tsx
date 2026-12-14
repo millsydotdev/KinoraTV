@@ -8,6 +8,7 @@
  */
 
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   CANONICAL_GENRES,
   getGenreById,
@@ -33,7 +34,6 @@ export function GenreArtworkSettings() {
     toggleGenreHidden,
     setProviderMapping,
     removeProviderMapping,
-    refreshMetadataAndArtwork,
     resetCustomizations,
     isGenreEnabled,
     isGenreVisible,
@@ -51,7 +51,6 @@ export function GenreArtworkSettings() {
   const [customNameInput, setCustomNameInput] = useState('')
   const [customAliasesInput, setCustomAliasesInput] = useState('')
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
-  const [isRefreshing, setIsRefreshing] = useState(false)
 
   // Provider mapping state
   const [newRawCategory, setNewRawCategory] = useState('')
@@ -122,16 +121,6 @@ export function GenreArtworkSettings() {
     setNewRawCategory('')
   }
 
-  const handleRefresh = async () => {
-    setIsRefreshing(true)
-    try {
-      await refreshMetadataAndArtwork()
-      toast('Genre metadata and artwork definitions refreshed')
-    } finally {
-      setIsRefreshing(false)
-    }
-  }
-
   const handleReset = () => {
     resetCustomizations()
     setResetConfirmOpen(false)
@@ -171,17 +160,6 @@ export function GenreArtworkSettings() {
 
           <button
             type="button"
-            className="btn btn-secondary btn-small"
-            onClick={handleRefresh}
-            disabled={isRefreshing}
-            title="Refresh genre definitions and artwork cache"
-          >
-            <Icon name="rotateCw" size={14} className={isRefreshing ? 'spin' : ''} />
-            <span>Refresh</span>
-          </button>
-
-          <button
-            type="button"
             className="btn btn-ghost btn-small"
             onClick={() => setResetConfirmOpen(true)}
             title="Reset custom artwork and aliases to default"
@@ -192,11 +170,10 @@ export function GenreArtworkSettings() {
         </div>
       </div>
 
-      {customizations.lastRefreshedAt && (
-        <p className="faint" style={{ margin: '0 4px', fontSize: '0.75rem' }}>
-          Last refreshed: {new Date(customizations.lastRefreshedAt).toLocaleTimeString()}
-        </p>
-      )}
+      <p className="muted genre-settings-source-note">
+        Built-in genres and artwork update with Kinora. To update content from connected sources, open{' '}
+        <Link to="/sources">Sources</Link>.
+      </p>
 
       {/* Grid of Canonical Genres */}
       <div className="genre-settings-list" role="list" aria-label="Canonical Genres">

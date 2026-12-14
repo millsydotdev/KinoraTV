@@ -188,7 +188,15 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
     }
   })
 
-  it('renders GenreArtworkSettings inside Settings', async () => {
+  it('renders GenreArtworkSettings inside Settings without claiming a built-in genre refresh', async () => {
+    const key = 'kinora.genreCustomizations.v1'
+    const saved = JSON.stringify({
+      version: 1,
+      lastRefreshedAt: 1_700_000_000_000,
+      customNames: { 'science-fiction': 'Owned archive' },
+      customArtwork: { 'science-fiction': { landscape: '/art/genres/action.jpg' } },
+    })
+    localStorage.setItem(key, saved)
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/genres']}>
@@ -211,6 +219,24 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
 
     const cards = document.querySelectorAll('.genre-settings-card')
     expect(cards.length).toBeGreaterThan(0)
+    expect(genreWrap?.querySelector('img[alt="Owned archive"]')?.getAttribute('src'))
+      .toBe('/art/genres/action.jpg')
+    expect(genreWrap?.querySelector('button[title*="Refresh genre"]')).toBeNull()
+    expect(genreWrap?.textContent).not.toContain('Last refreshed')
+    const explanation = genreWrap?.querySelector('.genre-settings-source-note')
+    expect(explanation?.textContent).toContain('Built-in genres and artwork update with Kinora')
+    expect(explanation?.querySelector('a')?.getAttribute('href')).toBe('/sources')
+    expect(localStorage.getItem(key)).toBe(saved)
+
+    // Use the existing saved settings owner and its real storage-event read path.
+    const changed = saved.replace('Owned archive', 'Owned archive changed elsewhere')
+    localStorage.setItem(key, changed)
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key, oldValue: saved, newValue: changed }))
+    })
+    expect(genreWrap?.querySelector('img[alt="Owned archive changed elsewhere"]')?.getAttribute('src'))
+      .toBe('/art/genres/action.jpg')
+    expect(localStorage.getItem(key)).toBe(changed)
   })
 
   it('strictly adheres to the zero em-dash typography standard across discovery views', async () => {

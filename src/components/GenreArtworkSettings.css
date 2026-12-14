@@ -72,6 +72,24 @@
   border-color: var(--accent);
 }
 
+.genre-settings-source-note {
+  margin: 0 4px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.genre-settings-source-note a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.genre-settings-source-note a:focus-visible {
+  outline: 2px solid var(--focus, #ff6b73);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .genre-settings-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
