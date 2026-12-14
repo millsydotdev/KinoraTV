@@ -130,6 +130,23 @@ describe('unified toast and notification provider', () => {
     expect(host.querySelector('.ds-notif-list')?.textContent).not.toContain('Update available')
   })
 
+  it('opens nonempty notification history on Close without mutating unread receipts', async () => {
+    localStorage.setItem('kinora.notifications.v1', JSON.stringify([
+      { id: 'owned', category: 'library', level: 'info', title: 'Owned fixture', message: 'Retain unread', timestamp: 400, read: false },
+    ]))
+    await renderProviders()
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    opener.focus()
+    await act(async () => opener.click())
+    const drawer = host.querySelector<HTMLElement>('[aria-label="Notification Center"]')!
+    const close = drawer.querySelector<HTMLButtonElement>('[aria-label="Close notification center"]')!
+    expect(document.activeElement).toBe(close)
+    expect(drawer.querySelector('.ds-notif-unread-badge')?.textContent).toBe('1 new')
+    await act(async () => close.click())
+    expect(document.activeElement).toBe(opener)
+    expect(JSON.parse(localStorage.getItem('kinora.notifications.v1') ?? '[]')[0]).toMatchObject({id:'owned',read:false})
+  })
+
   it('keeps focus on adjacent visible rows, then on Close when notification controls disappear', async () => {
     localStorage.setItem('kinora.notifications.v1', JSON.stringify([
       { id: 'first', category: 'library', level: 'info', title: 'First', message: 'One', timestamp: 400, read: false },

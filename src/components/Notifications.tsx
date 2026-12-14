@@ -442,7 +442,8 @@ function NotificationCenterDrawer({
   useEffect(() => {
     if (!open) return
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    drawerRef.current?.querySelector<HTMLElement>('button')?.focus()
+    // Opening history should land on its non-mutating Close control, even when receipts are unread.
+    closeRef.current?.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => {
       if (getTopOverlay() !== drawerRef.current) return
       if (e.key === 'Escape') {
