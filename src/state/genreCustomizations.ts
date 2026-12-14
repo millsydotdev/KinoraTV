@@ -115,12 +115,15 @@ export function loadSavedCustomizations(): GenreCustomizationState {
   }
 }
 
-export function saveGenreCustomizations(state: GenreCustomizationState): void {
-  if (typeof window === 'undefined') return
+export function saveGenreCustomizations(state: GenreCustomizationState): boolean {
+  if (typeof window === 'undefined') return false
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-    window.dispatchEvent(new CustomEvent('kinora:genre-customizations-changed', { detail: state }))
-  } catch {}
+  } catch {
+    return false
+  }
+  window.dispatchEvent(new CustomEvent('kinora:genre-customizations-changed', { detail: state }))
+  return true
 }
 
 export function useGenreCustomizations() {
@@ -232,8 +235,9 @@ export function useGenreCustomizations() {
   }, [updateState])
 
   const resetCustomizations = useCallback(() => {
+    if (!saveGenreCustomizations(initialGenreCustomizations)) return false
     setState(initialGenreCustomizations)
-    saveGenreCustomizations(initialGenreCustomizations)
+    return true
   }, [])
 
   const isGenreEnabled = useCallback((genreId: string): boolean => {

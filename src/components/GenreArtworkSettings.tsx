@@ -51,6 +51,7 @@ export function GenreArtworkSettings() {
   const [customNameInput, setCustomNameInput] = useState('')
   const [customAliasesInput, setCustomAliasesInput] = useState('')
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
+  const [resetError, setResetError] = useState(false)
 
   // Provider mapping state
   const [newRawCategory, setNewRawCategory] = useState('')
@@ -122,7 +123,8 @@ export function GenreArtworkSettings() {
   }
 
   const handleReset = () => {
-    resetCustomizations()
+    if (!resetCustomizations()) { setResetError(true); return }
+    setResetError(false)
     setResetConfirmOpen(false)
     toast('All genre customisations have been reset to factory defaults')
   }
@@ -161,7 +163,7 @@ export function GenreArtworkSettings() {
           <button
             type="button"
             className="btn btn-ghost btn-small"
-            onClick={() => setResetConfirmOpen(true)}
+            onClick={() => { setResetError(false); setResetConfirmOpen(true) }}
             title="Reset custom artwork and aliases to default"
           >
             <Icon name="trash" size={14} />
@@ -542,6 +544,7 @@ export function GenreArtworkSettings() {
         <p className="muted">
           Are you sure you want to reset all genre artwork overrides, custom names, visibility rules, and provider mappings? This will restore factory defaults immediately.
         </p>
+        {resetError && <p className="field-error" role="alert">Could not save the genre reset. Your current customisations were kept. Try again.</p>}
       </Dialog>
     </div>
   )
