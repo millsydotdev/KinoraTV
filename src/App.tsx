@@ -90,6 +90,22 @@ import { LocalMediaProvider } from './state/localMedia'
 import { UpdaterProvider, useUpdater } from './state/updater'
 import { setSoundFeedbackEnabled } from './lib/soundEffects'
 
+
+// Podcasts keeps the handheld scroll owner stable as docked/minimized video arrives and leaves.
+// The CSS media query in PersistentPlayerDock.css must use the same breakpoint.
+const PODCAST_FOREGROUND_QUERY = '(max-width: 760px)'
+
+function podcastForegroundViewport(pathname: string): HTMLElement | null {
+  if (pathname !== '/podcasts' || !window.matchMedia?.(PODCAST_FOREGROUND_QUERY).matches) return null
+  return document.getElementById('main')
+}
+
+function routeScrollTo(pathname: string, top: number) {
+  const foreground = podcastForegroundViewport(pathname)
+  if (foreground) foreground.scrollTo(0, top)
+  else window.scrollTo(0, top)
+}
+
 function Shell() {
   const store = useStore()
   const playbackCtx = useUniversalPlayback()
@@ -607,23 +623,49 @@ function Shell() {
   const scrollMemory = useRef(new Map<string, number>())
   // Layout effect: the listener must switch routes before the browser clamps the old offset.
   useLayoutEffect(() => {
-    const remember = () => { scrollMemory.current.set(pathname, window.scrollY) }
-    window.addEventListener('scroll', remember, { passive: true })
-    return () => window.removeEventListener('scroll', remember)
+    const foreground = pathname === '/podcasts' ? document.getElementById('main') : null
+    const media = foreground ? window.matchMedia?.(PODCAST_FOREGROUND_QUERY) : undefined
+    let usesForeground = Boolean(media?.matches)
+    let lastTop = usesForeground ? foreground?.scrollTop ?? 0 : window.scrollY
+    const rememberWindow = () => {
+      if (usesForeground || media?.matches) return
+      lastTop = window.scrollY
+      scrollMemory.current.set(pathname, lastTop)
+    }
+    const rememberForeground = () => {
+      if (!foreground || !usesForeground || !media?.matches) return
+      lastTop = foreground.scrollTop
+      scrollMemory.current.set(pathname, lastTop)
+    }
+    const transferViewport = () => {
+      const next = Boolean(media?.matches)
+      if (next === usesForeground) return
+      usesForeground = next
+      routeScrollTo(pathname, lastTop)
+    }
+    window.addEventListener('scroll', rememberWindow, { passive: true })
+    foreground?.addEventListener('scroll', rememberForeground, { passive: true })
+    media?.addEventListener?.('change', transferViewport)
+    return () => {
+      window.removeEventListener('scroll', rememberWindow)
+      foreground?.removeEventListener('scroll', rememberForeground)
+      media?.removeEventListener?.('change', transferViewport)
+    }
   }, [pathname])
 
   useEffect(() => {
     const saved = navigationType === 'POP' ? scrollMemory.current.get(pathname) : undefined
-    window.scrollTo(0, 0)
+    routeScrollTo(pathname, 0)
     let attempts = 0
     let restoreFrame: number | null = null
     // Lazy routes and artwork grow the page after mount; retry until the target fits (about 1s max).
     const restoreScroll = () => {
       restoreFrame = null
       if (saved === undefined || saved <= 0) return
-      const reachable = document.documentElement.scrollHeight - window.innerHeight >= saved
-      if (reachable || attempts >= 60) {
-        window.scrollTo(0, saved)
+      const foreground = podcastForegroundViewport(pathname)
+      const available = foreground ? foreground.scrollHeight - foreground.clientHeight : document.documentElement.scrollHeight - window.innerHeight
+      if (available >= saved || attempts >= 60) {
+        routeScrollTo(pathname, saved)
         return
       }
       attempts += 1
@@ -949,7 +991,7 @@ function Shell() {
       <OfflineBanner />
       <div className={isSetupRoute ? 'shell is-setup' : inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
       {!inPlayer && !isSetupRoute && <Sidebar open={navOpen} onClose={closeNav} />}
-      <main id="main" className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>
+      <main id="main" data-podcast-dock-scroll={pathname === '/podcasts' ? 'true' : undefined} className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>
         {!inPlayer && !isSetupRoute && <UpdateNotificationBanner onViewReleaseNotes={openWhatsNew} />}
         {offerReleaseNotes && pathname === '/' && (
           <aside className="whats-new-return-offer" aria-label="Release notes available">

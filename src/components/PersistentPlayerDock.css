@@ -356,3 +356,90 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Handheld Podcasts is a foreground audio chooser, not another floating layer.
+   Give it a stable native scrollport and reserve a separate video band at the
+   saved edge. Changing video corner, preset or mode does not replace its decoder
+   or the foreground scroll owner. Other routes (especially Guide) still float. */
+@media (max-width: 760px) {
+  body:has(#main[data-podcast-dock-scroll]) {
+    --podcast-dock-width: min(
+      360px,
+      max(272px, 72dvh),
+      calc(100vw - 2 * var(--gutter, 24px) - var(--safe-left, 0px) - var(--safe-right, 0px))
+    );
+    --podcast-dock-height: calc(var(--podcast-dock-width) * 9 / 16);
+    --podcast-dock-band-start: 0px;
+    --podcast-dock-band-end: 0px;
+  }
+
+  body:has(#main[data-podcast-dock-scroll]):has(.pip-dock-container.is-docked[data-size='compact']:not([hidden])) {
+    --podcast-dock-width: min(
+      272px,
+      calc(100vw - 2 * var(--gutter, 24px) - var(--safe-left, 0px) - var(--safe-right, 0px))
+    );
+  }
+
+  body:has(#main[data-podcast-dock-scroll]):has(.pip-dock-container.is-minimized:not([hidden])) {
+    --podcast-dock-height: 48px;
+  }
+
+  body:has(#main[data-podcast-dock-scroll]):has(.pip-dock-container:is(.is-docked, .is-minimized):not([hidden])[data-corner^='top-']) {
+    --podcast-dock-band-start: calc(12px + var(--podcast-dock-height) + 8px);
+  }
+
+  body:has(#main[data-podcast-dock-scroll]):has(.pip-dock-container:is(.is-docked, .is-minimized):not([hidden]):is([data-corner^='bottom-'], :not([data-corner]))) {
+    --podcast-dock-band-end: calc(20px + var(--audio-bar-height, 0px) + var(--podcast-dock-height) + 8px);
+  }
+
+  #main[data-podcast-dock-scroll] {
+    block-size: max(0px, calc(
+      100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) -
+      var(--podcast-dock-band-start) - var(--podcast-dock-band-end)
+    ));
+    margin-block-start: var(--podcast-dock-band-start);
+    overflow: hidden auto;
+    scroll-padding-block: 8px;
+  }
+
+  body[data-modal-open='true'] #main[data-podcast-dock-scroll] {
+    overflow-y: hidden;
+  }
+
+  body:has(#main[data-podcast-dock-scroll]) .pip-dock-container:is(.is-docked, .is-minimized) {
+    /* The scroller and the dock change size/edge together, not on different clocks. */
+    transition-property: border-radius, box-shadow;
+  }
+
+  /* An open navigation dialog is foreground even when the retained video is at the top/left. */
+  body:has(#main[data-podcast-dock-scroll]):has(.sidebar.is-open) .pip-dock-container:is(.is-docked, .is-minimized) {
+    z-index: calc(var(--z-sidebar-mobile, 50) - 2);
+  }
+
+  body:has(#main[data-podcast-dock-scroll]) .pip-dock-container.is-docked {
+    box-sizing: border-box;
+    width: var(--podcast-dock-width);
+  }
+
+  body:has(#main[data-podcast-dock-scroll]) .pip-dock-container.is-minimized {
+    box-sizing: border-box;
+    min-width: min(248px, var(--podcast-dock-width));
+    max-width: var(--podcast-dock-width);
+  }
+
+  body:has(#main[data-podcast-dock-scroll]) .pip-dock-container:is(.is-docked, .is-minimized)[data-corner$='-right'] {
+    right: calc(var(--gutter, 24px) + var(--safe-right, 0px) + var(--ui-right-drawer-width, 0px));
+  }
+
+  body:has(#main[data-podcast-dock-scroll]) .pip-dock-container:is(.is-docked, .is-minimized)[data-corner$='-left'] {
+    left: calc(var(--gutter, 24px) + var(--safe-left, 0px));
+  }
+
+  body:has(#main[data-podcast-dock-scroll]) .pip-dock-container:is(.is-docked, .is-minimized)[data-corner^='top-'] {
+    top: calc(var(--safe-top, 0px) + 12px);
+  }
+
+  body:has(#main[data-podcast-dock-scroll]) .pip-dock-container:is(.is-docked, .is-minimized):is([data-corner^='bottom-'], :not([data-corner])) {
+    bottom: calc(var(--safe-bottom, 0px) + 20px + var(--audio-bar-height, 0px));
+  }
+}
