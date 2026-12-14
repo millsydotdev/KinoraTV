@@ -10,8 +10,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = fileURLToPath(new URL('../../', import.meta.url))
-const dist = path.join(root, 'dist')
+const root = path.resolve(process.env.KINORA_APP_ROOT ?? fileURLToPath(new URL('../../', import.meta.url)))
+const dist = path.resolve(process.env.KINORA_APP_DIST ?? path.join(root, 'dist'))
 const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const require = createRequire(path.join(tools, '..', 'package.json'))
 const { chromium } = require('playwright-core')
@@ -26,8 +26,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases) :
-  ['guide', 'catch-up', 'tour-target', 'guide-residency', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== 'guide-residency' && !Object.hasOwn(timeCases, scene)))
+  ['track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== 'track-attempt' && scene !== 'guide-residency' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844], [320, 720]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -47,6 +47,18 @@ const report = {
   engine: 'Chromium with authored Tauri IPC fixtures', runs: [], failures: [],
 }
 
+const trackAssetPath='/__guide_qa/066/'
+let trackAssets=new Map(), trackHttp=[]
+if(scenes.includes('track-attempt')){
+  assert(process.env.KINORA_066_HLS_DIR,'Prepare the authored fixture directory')
+  const folder=path.resolve(process.env.KINORA_066_HLS_DIR)
+  for(const name of (await fs.readdir(folder)).sort()){
+    if(!/^[AB]-[a-zA-Z0-9-]+\.(?:m3u8|mp4|m4s)$/.test(name)) continue
+    trackAssets.set(name,await fs.readFile(path.join(folder,name)))
+  }
+  for(const phase of ['A','B']) assert(trackAssets.has(phase+'-master.m3u8'))
+  report.trackAssets=Object.fromEntries([...trackAssets].map(([name,bytes])=>[name,sha(bytes)]))
+}
 const videoRoute = '/__guide_qa/owned-replay.webm'
 const mediaRequests = []
 let movie
@@ -73,6 +85,15 @@ const types = {
 const server = createServer(async (request, response) => {
   try {
     const { pathname } = new URL(request.url, 'http://127.0.0.1')
+    if(pathname.startsWith(trackAssetPath)){
+      const name=pathname.slice(trackAssetPath.length), bytes=trackAssets.get(name)
+      if(!bytes || !['HEAD','GET'].includes(request.method)){ response.writeHead(404).end(); return }
+      const url=new URL(request.url,'http://127.0.0.1')
+      trackHttp.push({name,search:url.search,method:request.method})
+      const contentType=name.endsWith('.m3u8')?'application/vnd.apple.mpegurl':'video/mp4'
+      response.writeHead(200,{'content-type':contentType,'content-length':bytes.length,'cache-control':'no-store'}).end(request.method==='HEAD'?undefined:bytes)
+      return
+    }
     const isReplay = pathname === videoRoute && movie
     const file = path.resolve(dist, '.' + decodeURIComponent(pathname))
     if (file !== dist && !file.startsWith(dist + path.sep)) {
@@ -118,6 +139,26 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
     catchup: 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
   }))
+  const attempts = scene === 'track-attempt'
+  const auth = {
+    A:'https://fixture.invalid/owned/A%2Em3u8?author=A%20one&tag=before%2520after',
+    B:'https://fixture.invalid/owned/B%2Em3u8?author=B%20one&tag=before%2520after',
+  }
+  const variantSource='pl-track-variant'
+  const variantList='https://fixture.invalid/variant.m3u'
+  const sourcesForAttempts=attempts ? [stations[0]] : stations
+  const seedA = {...stations[0], streamUrl: auth.A, catchup:null, catchupSource:null}
+  const seedB = {...seedA, key:'variant-b', streamUrl:auth.B}
+  const hold = new Map()
+  if(attempts){
+    window.guideTrackAttempt={auth, releases:[], release(index,kind){
+      const resolve=hold.get(index)
+      if(!resolve) throw new Error('Unknown attempt '+index)
+      hold.delete(index)
+      this.releases.push({index,kind,at:performance.now()})
+      resolve(kind)
+    }}
+  }
   const summary = {
     channels: stations.length, programmes: stations.length, first: day(-7), last: day(2),
     fetchedAt: boot - 60_000, skipped: 0, duplicates: 0, warnings: [],
@@ -156,7 +197,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
     demoMode: false, viewMode: 'desktop', layoutMode: 'standard', refreshSchedule: 'manual',
   }))
   localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
-    version: 1, hiddenItems: ['channel:pl-replay-owned~replay-3'],
+    version: 1, hiddenItems: ['channel:pl-replay-owned~replay-3'], ...(attempts ? {autoFallbackEnabled:false} : {}),
   }))
   if (scene === 'tour-target') {
     // An unrelated, authored checkpoint must survive the actual Live TV tour.
@@ -183,15 +224,15 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           sources: [{
             id: playlist, name: 'Owned archives', origin: 'url', url: 'https://fixture.invalid/replay.m3u',
             label: 'Authored fixture', addedAt: boot - 120_000, lastSuccess: boot - 60_000, skipped: 0, duplicates: 0,
-            channels: stations.map(({ key, tvgId, name, chno, group, logo }) => ({ key, tvgId, name, chno, group, logo })),
-          }],
+            channels: sourcesForAttempts.map(({ key, tvgId, name, chno, group, logo }) => ({ key, tvgId, name, chno, group, logo })),
+          }, ...(attempts ? [{id:variantSource,name:'Owned Variant B',origin:'url',url:variantList,label:'Authored source B',addedAt:boot-110000,lastSuccess:boot-60000,skipped:0,duplicates:0,channels:[{key:seedB.key,tvgId:seedB.tvgId,name:seedB.name,chno:seedB.chno,group:seedB.group,logo:null}]}] : [])],
           guides: [{
             id: guide, origin: 'url', name: 'Owned archive guide', url: 'https://fixture.invalid/replay.xml',
             label: 'Authored guide', addedAt: boot - 120_000, lastSuccess: boot - 60_000, playlists: [playlist],
           }],
           mappings: [], xtreamSources: [], notice: null,
         }
-        case 'fetch_playlist': return { channels: stations, skipped: 0, duplicates: 0, warnings: [], host: 'fixture.invalid' }
+        case 'fetch_playlist': return { channels: attempts ? (args.url===variantList?[seedB]:[seedA]) : stations, skipped: 0, duplicates: 0, warnings: [], host: 'fixture.invalid' }
         case 'load_guide':
         case 'fetch_guide': return summary
         case 'guide_channels': return []
@@ -241,6 +282,16 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           if (args.streamUrl !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected replay' }
           return { url: mediaHandle, session: 32, format: 'direct' }
         case 'open_stream':
+          if(attempts){
+            const phase=args.url===auth.A?'A':args.url===auth.B?'B':null
+            const index=admissions.length+1
+            admissions.push({command,url:args.url,index,phase,at:performance.now()})
+            if(!phase || index>3 || (index===1&&phase!=='A') || (index>1&&phase!=='B')) throw {code:'unsupported-stream',message:'Unexpected fixture source'}
+            const kind=index===1?'allow':await new Promise(resolve=>hold.set(index,resolve))
+            if(kind!=='allow') throw {code:'network',message:'Owned admission temporarily unavailable'}
+            const opaque=(phase==='A'?'a':'b').repeat(32)
+            return {url:'http://kstream.localhost/'+opaque,session:index,format:'hls'}
+          }
           if (scene === 'tour-target') {
             admissions.push({ command, url: args.url })
             if (args.url !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected tour tune' }
@@ -655,6 +706,112 @@ async function checkTime({ page, touch, hit, capture, scene }) {
   return { geometry: measured, from: timeCases[scene].clock, actualDay }
 }
 
+async function checkTrackAttempt({page,touch,hit,capture}) {
+ const red=process.env.KINORA_066_BASELINE==='1'
+ const report={ observations:[], control:[] }
+ const url=(await page.evaluate(()=>window.guideTrackAttempt.auth))
+ assert.equal(new URL(url.B).searchParams.get('tag'),'before%20after','decoding one query layer must preserve encoded remainder')
+ assert.equal(new URL(url.B).pathname,'/owned/B%2Em3u8','raw URL path must not be normalized into a different admission key')
+ const supported=await page.evaluate(()=>typeof MediaSource!=='undefined'&&
+    MediaSource.isTypeSupported('video/mp4; codecs="avc1.42c01e"')&&MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"'))
+ assert(supported,'This Chromium cannot decode the authored HLS fixture; use a supported browser, not an acceptance pass')
+ const then=trackHttp.length
+ const expectedRef='channel:pl-replay-owned~replay-0'
+ const station=page.locator('.guide-channel-tune').filter({hasText:'Fixture Replay Station 000'})
+ await hit(station)
+ const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+ const videoHandle=await page.waitForFunction(()=>[...document.querySelectorAll('video')].find(v=>v.videoWidth===640&&v.readyState>=2&&!v.paused&&v.currentTime>0.6&&v.getVideoPlaybackQuality().totalVideoFrames>0))
+ const video=videoHandle.asElement()
+ assert(video)
+ if(touch) await dock.tap({position:{x:10,y:10}})
+ else {
+   await dock.hover()
+   await page.waitForFunction(()=>{const e=document.querySelector('.pip-dock-overlay');return e&&getComputedStyle(e).pointerEvents==='auto'&&Number(getComputedStyle(e).opacity)>.95})
+ }
+ await hit(dock.getByRole('button',{name:/^Expand (?:to full )?player$/i}))
+ const assertRoute=()=>{const raw=new URL(page.url()).pathname; assert.equal(raw,'/watch/'+encodeURIComponent(expectedRef)); assert.equal(decodeURIComponent(raw.split('/').at(-1)),expectedRef)}
+ await page.waitForURL(u=>decodeURIComponent(u.pathname)==='/watch/'+expectedRef)
+ const reveal=async()=>{const size=page.viewportSize(); if(touch){await page.locator('.player').tap({position:{x:Math.floor(size.width/2),y:Math.floor(size.height/2)}})}else await page.mouse.move(size.width/2,size.height/2)}
+ const diag=page.getByRole('region',{name:'Playback Diagnostics and Technical Info',exact:true})
+ const streamInfo=page.getByRole('tab',{name:'Stream Info',exact:true})
+ const recoverDiag=page.getByTestId('recovery-diagnostics-btn')
+ const open=async()=>{
+   if(await diag.isVisible()) return
+   if(await recoverDiag.isVisible()) await hit(recoverDiag)
+   else { await reveal(); await hit(page.getByTestId('player-control-hub-btn')); await hit(streamInfo) }
+   await diag.waitFor()
+ }
+ const close=async()=>{await hit(diag.getByRole('button',{name:'Close diagnostics',exact:true})); await diag.waitFor({state:'hidden'})}
+ const read=async(label)=>{
+   assertRoute()
+   const rows=await diag.evaluate(e=>Object.fromEntries([...e.querySelectorAll('dt')].filter(dt=>['Audio Tracks','Subtitles','Protocol'].includes(dt.textContent.trim())).map(dt=>[dt.textContent.trim(),dt.nextElementSibling?.textContent?.trim()??''])))
+   const frame=await video.evaluate(v=>({connected:v.isConnected,time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames,ready:v.readyState,width:v.videoWidth,srcKind:new URL(v.currentSrc||'about:blank').protocol}))
+   const trace=await receipt(page)
+   report.observations.push({label,rows,frame,admissions:trace.admissions,requestCount:trackHttp.length-then})
+   return rows
+ }
+ const expectedAdmission=async (attempt)=>{
+   await page.waitForFunction(n=>window.guideFixture.admissions.length>=n,attempt)
+   const observed=(await receipt(page)).admissions
+   assert.deepEqual(observed.map(({command,url,index})=>[command,url,index]),
+     [url.A,url.B,url.B].slice(0,attempt).map((url,index)=>['open_stream',url,index+1]))
+   assertRoute()
+ }
+ await expectedAdmission(1)
+ await open()
+ const a=await read('decoded owned first stream, real A manifest')
+ assert.match(a['Audio Tracks'],/^2\b/i,'A must report two authored alternate tracks from the manifest')
+ await capture('attempt-A-decoded')
+ await hit(page.getByRole('tab',{name:'Servers (2)',exact:true}))
+ assert.equal((await receipt(page)).admissions.length,1,'Servers drawer is non-admitting')
+ await hit(page.getByRole('button',{name:/^Select Server 2 - Owned Variant B/}))
+ await expectedAdmission(2)
+ assert(!trackHttp.slice(then).some(r=>r.name.startsWith('B-')),'held attempt must not have received B bytes')
+ if(await streamInfo.isVisible()) await hit(streamInfo); else await open()
+ const held=await read('held B source admission, cannot inherit A report')
+ assert(!/^2\b/.test(held['Audio Tracks']),'held B cannot cite A count')
+ if(!red) assert.match(held['Audio Tracks'],/not reported/i)
+ await capture('attempt-B-held-no-report')
+ await close()
+ await page.evaluate(()=>window.guideTrackAttempt.release(2,'refuse'))
+ const retry=page.getByTestId('recovery-retry-btn')
+ await retry.waitFor()
+ // Count only a trusted known Retry action; an automatic backoff after waiting is not the requested evidence.
+ await retry.evaluate(button=>button.addEventListener('click',event=>{
+   window.guideTrackAttempt.manualRetry=event.isTrusted
+ },{capture:true, once:true}))
+ assert.equal((await receipt(page)).admissions.length,2,'timer admitted an unowned retry before the action')
+ await hit(retry)
+ await expectedAdmission(3)
+ assert.equal(await page.evaluate(()=>window.guideTrackAttempt.manualRetry),true)
+ assert(!trackHttp.slice(then).some(r=>r.name.startsWith('B-')))
+ await open()
+ const again=await read('B same exact URL re-admitted but no metadata yet')
+ assert(!/^2\b/.test(again['Audio Tracks']))
+ if(!red) assert.match(again['Audio Tracks'],/not reported/i)
+ await capture('attempt-B-same-url-retry-held')
+ await page.evaluate(()=>window.guideTrackAttempt.release(3,'allow'))
+ const decoded=()=>page.waitForFunction(v=>v.isConnected&&v.videoWidth===480&&v.videoHeight===270&&v.readyState>=2&&!v.paused&&v.currentTime>0.6&&v.getVideoPlaybackQuality().totalVideoFrames>0,video)
+ await decoded()
+ if(!await diag.isVisible()) await open()
+ const b=await read('owned B HLS manifest and authentic decoder')
+ assert.match(b['Audio Tracks'],/^1\b/i,'B must report one authored alternate track, not the count from A')
+ assert(trackHttp.slice(then).some(r=>r.name==='B-master.m3u8'&&r.search==='?fixtureAttempt=3'&&r.method==='GET'))
+ assert(trackHttp.slice(then).some(r=>r.name.startsWith('B-video-')&&r.name.endsWith('.m4s')&&r.method==='GET'))
+ await capture('attempt-B-retry-decoding')
+ const sample=await video.evaluate(v=>({time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames}))
+ await page.waitForFunction(({v,s})=>v.currentTime>=s.time+0.25&&v.getVideoPlaybackQuality().totalVideoFrames>s.frames,{v:video,s:sample})
+ await expectedAdmission(3)
+ const accepted=(await receipt(page)).admissions
+ report.releases=await page.evaluate(()=>window.guideTrackAttempt.releases)
+ assert.deepEqual(report.releases.map(({index,kind})=>[index,kind]),[[2,'refuse'],[3,'allow']])
+ assert(accepted[0].at<=accepted[1].at && accepted[1].at<=report.releases[0].at &&
+   report.releases[0].at<=accepted[2].at && accepted[2].at<=report.releases[1].at,
+   'same-source refusal and retry use ordered monotonic admission/release timestamps')
+ report.requests=trackHttp.slice(then)
+ return report
+}
+
 let browser
 try {
   browser = await chromium.launch({
@@ -675,8 +832,20 @@ try {
         path: path.join(output, scene + '-' + width + '-' + label + '.png'), animations: 'disabled',
       })
       try {
-        await context.route('**/*', (route) => {
+        await context.route('**/*', async (route) => {
           const url = route.request().url()
+          const opaque=scene==='track-attempt'?url.match(/^http:\/\/kstream\.localhost\/([ab])\1{31}$/):null
+          if(opaque){
+            const phase=opaque[1]==='a'?'A':'B', index=phase==='A'?1:3
+            const upstream=await route.fetch({url:origin+trackAssetPath+phase+'-master.m3u8?fixtureAttempt='+index,maxRedirects:0})
+            assert.equal(upstream.status(),200)
+            const raw=await upstream.text()
+            const prefix=origin+trackAssetPath
+            const body=raw.replace(/URI="([AB]-[^"]+\.m3u8)"/g,(_m,file)=>'URI="'+prefix+file+'"')
+              .replace(/^([AB]-[^\n]+\.m3u8)$/gm,(_m,file)=>prefix+file)
+            assert(body.includes(prefix+phase+'-video.m3u8'),'owned master media URI not found')
+            return route.fulfill({status:200,headers:{'content-type':'application/vnd.apple.mpegurl','cache-control':'no-store','access-control-allow-origin':origin},body})
+          }
           return url.startsWith(origin + '/') || url.startsWith('blob:' + origin + '/') || url.startsWith('data:')
             ? route.continue() : route.abort()
         })
@@ -689,7 +858,7 @@ try {
         if (scene !== 'tour-target') {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
-        const check = timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
+        const check = scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : scene === 'guide-residency' ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')

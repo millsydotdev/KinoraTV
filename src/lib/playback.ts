@@ -198,6 +198,8 @@ export function levelCap(levels: { height: number }[], quality: string): number 
 export interface Playback {
   state: PlaybackState
   tracks: Tracks
+  /** The displayed roster was observed in this exact source URL and retry attempt. */
+  hasCurrentTrackReport: boolean
   setAudioTrack: (id: number) => void
   setSubtitleTrack: (id: number) => void
   setLevel: (id: number) => void
@@ -256,7 +258,11 @@ export async function attachHlsMedia(
 /** Plays `streamUrl` (a playlist channel's address, held in memory only) into `video`. `null` plays nothing. */
 export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS): Playback {
   const [current, setCurrent] = useState<PlaybackState>(streamUrl ? LOADING : IDLE)
-  const [tracks, setTracks] = useState<Tracks>(NO_TRACKS)
+  const [trackSnapshot, setTrackSnapshot] = useState<{
+    tracks: Tracks
+    owner: { streamUrl: string; attempt: number } | null
+  }>({ tracks: NO_TRACKS, owner: null })
+  const tracks = trackSnapshot.tracks
   const prefsRef = useRef(prefs)
   const userPaused = useRef(false)
   prefsRef.current = prefs
@@ -286,7 +292,11 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let directObjectUrl: string | null = null
     const set = (s: PlaybackState) => { if (live) setCurrent(s) }
     set(LOADING)
-    setTracks(NO_TRACKS)
+    setTrackSnapshot({ tracks: NO_TRACKS, owner: null })
+    const publishTracks = (next: Tracks, observed = true) => {
+      if (!live) return
+      setTrackSnapshot({ tracks: next, owner: observed ? { streamUrl, attempt } : null })
+    }
 
     // One watchdog: armed while the stream should be making progress, cleared when it does.
     let timer = 0
@@ -496,6 +506,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           }
         }
         const videoWithTracks = el as VideoWithNativeTracks
+        let metadataSeen = false
         const syncDirectTracks = (applyDefaults = false) => {
           if (!live) return
           const audioList = videoWithTracks.audioTracks
@@ -553,7 +564,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             }
           }
 
-          setTracks({
+          publishTracks({
             audio,
             audioId,
             subtitles,
@@ -561,10 +572,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             levels: [],
             levelId: -1,
             activeLevelId: -1,
-          })
+          }, metadataSeen)
         }
 
-        const onLoadedMeta = () => syncDirectTracks(true)
+        const onLoadedMeta = () => {
+          metadataSeen = true
+          syncDirectTracks(true)
+        }
         const onTrackChanged = () => syncDirectTracks(false)
 
         el.src = sourceUrl
@@ -648,7 +662,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           const curRep = dashPlayer.getCurrentRepresentationForType('video')
           const activeLevelId = curRep ? reps.findIndex((r) => r.id === curRep.id) : -1
           const abrAuto = dashPlayer.getSettings().streaming?.abr?.autoSwitchBitrate?.video !== false
-          setTracks({
+          publishTracks({
             audio: audioInfos.map((t, idx) => ({
               id: idx,
               label: trackLabel({ id: idx, name: t.labels?.[0]?.text, lang: t.lang ?? undefined }),
@@ -749,7 +763,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       hlsRef.current = player
       const showTracks = () => {
         if (!live) return
-        setTracks({
+        publishTracks({
           audio: player.audioTracks.map((t) => ({
             id: t.id,
             label: trackLabel(t),
@@ -889,7 +903,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         }
       }
     }
-    setTracks((t) => ({ ...t, audioId: id }))
+    setTrackSnapshot((report) => ({ ...report, tracks: { ...report.tracks, audioId: id } }))
   }, [video])
 
   const setSubtitleTrack = useCallback((id: number) => {
@@ -909,7 +923,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         }
       }
     }
-    setTracks((t) => ({ ...t, subtitleId: id }))
+    setTrackSnapshot((report) => ({ ...report, tracks: { ...report.tracks, subtitleId: id } }))
   }, [video])
 
   const setLevel = useCallback((id: number) => {
@@ -924,7 +938,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         d.setRepresentationForTypeByIndex('video', id, true)
       }
     }
-    setTracks((t) => ({ ...t, levelId: id }))
+    setTrackSnapshot((report) => ({ ...report, tracks: { ...report.tracks, levelId: id } }))
   }, [])
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
@@ -954,10 +968,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   }, [video])
 
   const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'buffering'
+  const hasCurrentTrackReport = trackSnapshot.owner?.streamUrl === streamUrl
+    && trackSnapshot.owner?.attempt === attempt
 
   return useMemo(() => ({
     state: current,
     tracks,
+    hasCurrentTrackReport,
     setAudioTrack,
     setSubtitleTrack,
     setLevel,
@@ -968,5 +985,5 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     togglePlay,
     toggleMute,
     setVolume,
-  }), [current, tracks, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
+  }), [current, tracks, hasCurrentTrackReport, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
 }

@@ -12,6 +12,7 @@ import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
 import { XtreamArt } from '../components/Tiles'
 import { startOfDay } from '../data/channels'
 import { clock, timecode, useNow } from '../lib/time'
+import { describePlayerTrackDiagnostics } from '../lib/playerTrackDiagnostics'
 import { playbackText } from '../lib/playback'
 import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import { categoryLabel, unavailableReason } from '../state/playlists'
@@ -3840,6 +3841,20 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           {activeDrawer === 'diagnostics' && (
           <div className="player-drawer-body">
             {(() => {
+              const trackVideo = videoRef.current
+              const fileTrack = externalSubTrackRef.current
+              const trackDiagnostics = describePlayerTrackDiagnostics({
+                readyForItem: Boolean(
+                  hasRealStream && playback.ready && playbackCtx.hasCurrentTrackReport &&
+                  item?.ref && activeStream?.ref === item.ref,
+                ),
+                audioCount: playback.tracks.audio.length,
+                subtitleCount: playback.tracks.subtitles.length,
+                subtitleFileAttached: Boolean(
+                  fileTrack?.isConnected && fileTrack.parentElement === trackVideo && externalSubTitle !== null &&
+                  liveExternalSubtitleScope.current === externalSubtitleScope,
+                ),
+              })
               const activeLevel = hasRealStream && playback.ready ? resolveRenderedLevel(playback.tracks) : null
               const diagBadges = deriveLiveStreamBadges({
                 videoWidth: videoRef.current?.videoWidth,
@@ -3906,9 +3921,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       <dt>Protocol</dt>
                       <dd>{hasRealStream ? 'Guarded HLS (kstream://)' : 'Internal Reference'}</dd>
                       <dt>Audio Tracks</dt>
-                      <dd>{playback.tracks.audio.length > 0 ? `${playback.tracks.audio.length} available (Manifest)` : 'Default stream audio'}</dd>
+                      <dd>{trackDiagnostics.audio}</dd>
                       <dt>Subtitles</dt>
-                      <dd>{playback.tracks.subtitles.length > 0 ? `${playback.tracks.subtitles.length} available (Manifest)` : 'None detected'}</dd>
+                      <dd>{trackDiagnostics.subtitles}</dd>
                       <dt>Volume</dt>
                       <dd>{hasRealStream ? `${Math.round(playback.volume * 100)}% (Configured)` : `${volume}% (Configured)`}</dd>
                       <dt>Sleep Timer</dt>

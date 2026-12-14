@@ -96,6 +96,7 @@ export interface UniversalPlaybackContextValue {
   playbackState: PlaybackState
   pipMode: PipMode
   tracks: Tracks
+  hasCurrentTrackReport?: boolean
   muted: boolean
   volume: number
   ready: boolean
@@ -1068,6 +1069,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     playbackState: playback.state,
     pipMode,
     tracks: playback.tracks,
+    hasCurrentTrackReport: playback.hasCurrentTrackReport,
     muted: playback.muted,
     volume: playback.volume,
     ready: playback.ready,
@@ -1122,6 +1124,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     playback.state,
     pipMode,
     playback.tracks,
+    playback.hasCurrentTrackReport,
     playback.muted,
     playback.volume,
     playback.ready,
@@ -1196,6 +1199,7 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   playbackState: defaultPlaybackState,
   pipMode: 'hidden',
   tracks: defaultTracks,
+  hasCurrentTrackReport: false,
   muted: false,
   volume: 1,
   ready: false,
