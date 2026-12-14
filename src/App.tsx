@@ -1056,6 +1056,7 @@ function Shell() {
         open={whatsNewOpen}
         onClose={closeWhatsNew}
         returningPresentation
+        canStartFeatureTours={store.setupDone}
         profileId={store.activeProfile.id}
         onlineReleaseNotice={
           updater.state.stage === 'available' && updater.state.targetVersion

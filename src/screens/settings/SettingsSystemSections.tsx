@@ -757,6 +757,7 @@ export function About() {
       <WhatsNewModal
         open={whatsNewOpen}
         onClose={() => setWhatsNewOpen(false)}
+        canStartFeatureTours={store.setupDone}
         profileId={store.activeProfile.id}
         onlineReleaseNotice={
           sharedUpdater?.state.stage === 'available' && sharedUpdater.state.targetVersion

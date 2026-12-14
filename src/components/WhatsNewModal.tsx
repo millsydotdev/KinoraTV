@@ -223,6 +223,7 @@ interface WhatsNewModalProps {
   version?: string
   profileId?: string
   returningPresentation?: boolean
+  canStartFeatureTours?: boolean
   /** Optional fresh online release note banner fetched from the trusted updater manifest. */
   onlineReleaseNotice?: { version: string; releaseDate?: string | null; notes?: string | null } | null
 }
@@ -234,6 +235,7 @@ export function WhatsNewModal({
   profileId = 'default',
   onlineReleaseNotice = null,
   returningPresentation = false,
+  canStartFeatureTours = false,
 }: WhatsNewModalProps) {
   const releases = useMemo(() => getAllReleases(), [])
   const initialRelease = useMemo(() => getReleaseByVersion(version) ?? releases[0]!, [version, releases])
@@ -522,8 +524,15 @@ export function WhatsNewModal({
             {entries.map((item) => {
               const tone = categoryBadgeTone(item.category)
               const isExpanded = Boolean(expandedIds[item.id])
+              const liveTvTour = canStartFeatureTours && (nativeRuntime || item.availability !== 'native-app') && (
+                (activeRelease.version === '0.6.0' && item.id === 'v060-virtualized-epg') ||
+                (activeRelease.version === '0.6.1' && item.id === 'v061-live-tv-overhaul')
+              )
               return (
-                <li key={item.id} className="whats-new-item" data-feature-id={item.id} onFocusCapture={() => acknowledgeFeature(item.id, activeRelease.version)}>
+                <li key={item.id} className="whats-new-item" data-feature-id={item.id} onFocusCapture={(event) => {
+                  if (event.target instanceof HTMLElement && event.target.dataset.featureTour === 'true') return
+                  acknowledgeFeature(item.id, activeRelease.version)
+                }}>
                   <span className={`whats-new-tag tag-${tone}`}>
                     {item.category}
                   </span>
@@ -534,6 +543,13 @@ export function WhatsNewModal({
                     {!nativeRuntime && item.availability === 'native-app'
                       ? <p className="whats-new-item-desc">This change requires the native Kinora app.</p>
                       : isReleaseDestination(item.screen) && <ReleaseLink to={item.screen} label="Open feature" onClose={close} />}
+                    {liveTvTour && (
+                      <button type="button" className="whats-new-details-btn" data-feature-tour="true" onClick={() => {
+                        acknowledgeFeature(item.id, activeRelease.version)
+                        close()
+                        window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'live-tv', profileId } }))
+                      }}>Start the Live TV tour</button>
+                    )}
                     {item.details && (
                       <div className="whats-new-details-wrap">
                         <button
