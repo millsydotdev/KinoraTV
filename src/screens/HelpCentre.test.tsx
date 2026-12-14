@@ -10,7 +10,7 @@ import { HelpCentre } from './HelpCentre'
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 let root: Root
-function Path() { return <output>{useLocation().pathname}</output> }
+function Path() { return <output>{useLocation().pathname}{useLocation().search}</output> }
 function Back() {
   const navigate = useNavigate()
   return <button type="button" onClick={() => navigate(-1)}>Back in history</button>
@@ -127,7 +127,7 @@ describe('Help and Learning Centre actions', () => {
   it.each([
     ['Open setup', '/setup'],
     ['Sources', '/sources'],
-    ['Diagnostics', '/settings/data'],
+    ['Diagnostics', '/settings/data?highlight=set-diagnostic-report'],
   ])('opens %s from Quick help', async (label, path) => {
     await mount()
     const shortcuts = document.querySelector('nav[aria-label="Quick help"]')

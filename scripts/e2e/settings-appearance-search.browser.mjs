@@ -29,14 +29,23 @@ try {
       const page=await context.newPage(), errors=[]
       page.on('pageerror', e=>errors.push(String(e)))
       page.setDefaultTimeout(6000)
-      for(const [label,id] of [['Accent colour','set-accent-colour'],['Theme presets','set-curated-visual-presets'],['Text size and motion','set-text-scale']]) {
-        await page.goto(origin+'/settings/appearance')
+      const destinations = [
+        ['Accent colour','set-accent-colour','appearance'],
+        ['Theme presets','set-curated-visual-presets','appearance'],
+        ['Text size and motion','set-text-scale','appearance'],
+        ['Automatic refresh schedule','set-refresh-sources','sources'],
+        ['Notifications','set-notifications','notifications'],
+        ['Feature flags','set-feature-flags','labs'],
+        ['Updates','set-updates','about'],
+      ]
+      for(const [label,id,section] of destinations) {
+        await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
         const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
         await input.waitFor()
         assert.equal(await page.locator('details.appearance-customize').evaluate(e=>e.open),false)
         const before=await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
         await input.fill(label)
-        const option=page.getByRole('option',{name:label,exact:true})
+        const option=page.getByRole('listbox',{name:'Matching settings'}).getByRole('option',{name:label,exact:true})
         await option.waitFor()
         if (touch) await option.tap()
         else {
@@ -49,15 +58,46 @@ try {
           assert.equal(await input.getAttribute('aria-activedescendant'),optionId)
           await input.press('Enter')
         }
-        await page.waitForURL(u=>u.pathname==='/settings/appearance' && u.searchParams.get('highlight')===id)
+        await page.waitForURL(u=>u.pathname==='/settings/'+section && u.searchParams.get('highlight')===id)
         await page.waitForFunction(id=>document.activeElement?.id===id,id)
-        assert.equal(await page.locator('details.appearance-customize').evaluate(e=>e.open),true)
+        if (section === 'appearance') assert.equal(await page.locator('details.appearance-customize').evaluate(e=>e.open),true)
         const target=page.locator('#'+id)
         const shown=await target.evaluate(e=>{const b=e.getBoundingClientRect();return b.bottom>0&&b.top<innerHeight&&b.right>0&&b.left<innerWidth})
         assert.equal(shown,true)
         assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),before)
         console.log(JSON.stringify({width,height,touch,label,id,status:"passed"}))
       }
+      const activate = (control) => touch ? control.tap() : control.press('Enter')
+      for (const address of ['/settings/retired-category','/settings?section=retired-category']) {
+        await page.goto(origin+address,{waitUntil:'domcontentloaded'})
+        await page.waitForURL(u=>u.pathname==='/settings/retired-category')
+        const panel=page.getByRole('region',{name:'Settings options'})
+        await panel.getByRole('heading',{name:'Settings section not found',exact:true}).waitFor()
+        assert.equal(await panel.getByText('Software updates',{exact:true}).count(),0)
+        await activate(panel.getByRole('link',{name:'Open Appearance',exact:true}))
+        await page.waitForURL(u=>u.pathname==='/settings/appearance')
+      }
+      await page.goto(origin+'/help',{waitUntil:'domcontentloaded'})
+      const diagnostics=page.getByRole('navigation',{name:'Quick help'}).getByRole('link',{name:'Diagnostics',exact:true})
+      await activate(diagnostics)
+      await page.waitForURL(u=>u.pathname==='/settings/data' && u.searchParams.get('highlight')==='set-diagnostic-report')
+      await page.waitForFunction(()=>document.activeElement?.id==='set-diagnostic-report')
+      await page.locator('#set-diagnostic-report').getByRole('button',{name:'Review report',exact:true}).waitFor()
+      await page.goto(origin+'/settings/about',{waitUntil:'domcontentloaded'})
+      const updates=page.getByRole('group',{name:'Software updates',exact:true})
+      await updates.getByText('Update checks are available in the installed app, not in this browser preview.',{exact:true}).waitFor()
+      assert.equal(await page.locator('#set-updates').count(),1)
+      assert.equal(await updates.getByRole('button',{name:'Check for updates',exact:true}).count(),0)
+      assert.equal(await updates.getByRole('combobox',{name:'Update release channel',exact:true}).count(),0)
+      assert.equal(await page.getByRole('switch',{name:'Automatic update checks',exact:true}).count(),0)
+      const checkedBefore=await page.evaluate(()=>localStorage.getItem('kinora.update_last_checked.v1'))
+      await activate(updates.getByRole('button',{name:"What's New & History",exact:true}))
+      const notes=page.locator('dialog.whats-new-backdrop[open]')
+      await notes.waitFor()
+      await activate(notes.getByRole('button',{name:'Close release notes',exact:true}))
+      await notes.waitFor({state:'hidden'})
+      assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.update_last_checked.v1')),checkedBefore)
+      console.log(JSON.stringify({width,touch,retiredSettings:true,diagnosticFocus:true,webUpdaterUnavailable:true,releaseNotesRetained:true}))
       assert.deepEqual(errors,[])
     } finally {await context.close()}
   }

@@ -26,7 +26,7 @@ function rememberHelpView(entryKey: string, view: HelpViewState) {
 const QUICK_HELP = [
   { label: 'Open setup', route: '/setup', icon: 'settings' },
   { label: 'Sources', route: '/sources', icon: 'sources' },
-  { label: 'Diagnostics', route: '/settings/data', icon: 'activity' },
+  { label: 'Diagnostics', route: '/settings/data?highlight=set-diagnostic-report', icon: 'activity' },
 ] as const
 
 function GuideRow({ article, setupDone, profileId, setupInterests, onLeaveViaGuide }: { article: HelpArticle; setupDone: boolean; profileId: string; setupInterests: OnboardingInterest[]; onLeaveViaGuide: (event: MouseEvent<HTMLAnchorElement>) => void }) {

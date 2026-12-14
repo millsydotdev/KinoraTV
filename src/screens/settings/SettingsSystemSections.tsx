@@ -56,7 +56,7 @@ export function NotificationsSection() {
   return (
     <>
       <Group title="Programme Reminders">
-        <Row title="Upcoming Programme Alerts" hint="Show on-screen alerts 5 minutes before scheduled programmes begin airing.">
+        <Row id="set-notifications" title="Upcoming Programme Alerts" hint="Show on-screen alerts 5 minutes before scheduled programmes begin airing.">
           <Switch
             label="Upcoming programme alerts"
             checked={prefs.reminderAlerts}
@@ -278,6 +278,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
   const toast = useToast()
 
   const upd = sharedUpdater ? sharedUpdater.state : localUpd
+  const nativeUpdateAvailable = inNativeShell()
   const updatePercent = upd.percent === null ? null : normalizeProgressPercent(upd.percent)
 
   const serverCompat = clientSync.serverInfo
@@ -464,12 +465,13 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
   return (
     <>
       <Row
+        id="set-updates"
         title="Software updates"
-        hint={`${describeUpdaterStage(upd.stage)}: ${upd.message} (Installed v${upd.currentVersion}. Last checked: ${lastCheckedText}.)`}
+        hint={nativeUpdateAvailable ? `${describeUpdaterStage(upd.stage)}: ${upd.message} (Installed v${upd.currentVersion}. Last checked: ${lastCheckedText}.)` : "Update checks are available in the installed app, not in this browser preview."}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            <select
+            {nativeUpdateAvailable && <select
               aria-label="Update release channel"
               className="select"
               value={upd.channel}
@@ -479,7 +481,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
             >
               <option value="stable">Stable Channel</option>
               <option value="prerelease">Pre-release Channel</option>
-            </select>
+            </select>}
             {upd.stage === 'restartRequired' && inNativeShell() && (
               <button
                 type="button"
@@ -508,14 +510,14 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
                     : 'Download update'}
               </a>
             )}
-            <button
+            {nativeUpdateAvailable && <button
               type="button"
               className="btn btn-ghost btn-small"
               disabled={isBusy}
               onClick={() => void onCheck()}
             >
               {upd.stage === 'checking' ? 'Checking...' : upd.stage === 'failed' ? 'Retry check' : 'Check for updates'}
-            </button>
+            </button>}
             {onOpenWhatsNew && (
               <button
                 type="button"
@@ -561,7 +563,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
           </div>
         </Row>
       )}
-      <Row
+      {nativeUpdateAvailable && <Row
         title="Automatic update checks"
         hint="Check the official Kinora GitHub release manifest at startup and periodically in the background. Updates are never installed without your confirmation."
       >
@@ -570,7 +572,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
           checked={upd.autoCheckEnabled}
           onChange={onAutoCheckChange}
         />
-      </Row>
+      </Row>}
       {serverCompat && (
         <Row title="Kinora Server compatibility" hint={serverCompat.message}>
           <span className="muted tnum">
@@ -601,7 +603,7 @@ export function LabsSection() {
 
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div id="set-feature-flags" tabIndex={-1} role="group" aria-label="Feature flags" data-preserve-route-focus style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <p className="faint" style={{ margin: 0, fontSize: '0.875rem' }}>
           Enable or disable modular subsystems and experimental features. Changes take effect immediately.
         </p>

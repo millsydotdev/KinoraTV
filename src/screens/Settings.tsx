@@ -191,7 +191,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Default start padding', section: 'dvr', rowId: 'set-default-start-padding', keywords: 'dvr recording early beginning pre-roll minutes', description: 'Start a scheduled recording before the programme starts.' },
   { label: 'Default end padding', section: 'dvr', rowId: 'set-default-end-padding', keywords: 'dvr recording after late overtime overrun minutes', description: 'Keep recording after the programme is scheduled to end.' },
   { label: 'Timeshift buffer window', section: 'dvr', rowId: 'set-timeshift-buffer-window', keywords: 'dvr live tv time shift rewind catch-up hls back buffer', description: 'Set the rewind limit for compatible live sources.' },
-  { label: 'Refresh sources', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds discovery refresh' },
+  { label: 'Automatic refresh schedule', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds discovery refresh' },
   { label: 'Film layout and history', section: 'library', rowId: 'set-film-layout', keywords: 'library history watched films layout watchlist favourites' },
   { label: 'Local media folders', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan' },
   { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment' },
@@ -409,6 +409,7 @@ export function Settings() {
               onChange={(e) => navigate(`/settings/${e.target.value}`)}
               aria-label="Settings category"
             >
+              {!activeSectionMeta && <option value={activeSectionId} disabled>Section not found</option>}
               {sectionGroups.map((group) => {
                 const options = group.ids.map((id) => sections.find((section) => section.id === id)!).filter((section) => section.id === activeSectionId || filteredSections.some((item) => item.id === section.id))
                 return options.length ? <optgroup key={group.label} label={group.label}>{options.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}</optgroup> : null
@@ -454,11 +455,13 @@ export function Settings() {
               </div>
               <div>
                 <span className="settings-section-eyebrow">{activeGroupLabel}</span>
-                <h2 className="settings-header-title">{activeSectionMeta?.label ?? 'Preferences'}</h2>
-                <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Customise Kinora, manage your media, sources and playback preferences.'}</p>
+                <h2 className="settings-header-title">{activeSectionMeta?.label ?? 'Settings section not found'}</h2>
+                <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Choose a Settings category or search for an option.'}</p>
               </div>
             </div>
-            <Section id={activeSectionId} />
+            {activeSectionMeta
+              ? <Section id={activeSectionId} />
+              : <Link to="/settings/appearance" className="btn btn-secondary">Open Appearance</Link>}
           </div>
         </div>
       </div>
@@ -1885,7 +1888,7 @@ function Section({ id }: { id: string }) {
     case 'sources':
       return (
         <Group title="Importing and refreshing">
-          <Row title="Automatic refresh schedule" hint="Kinora updates remote playlists and XMLTV guides in the background on this schedule.">
+          <Row id="set-refresh-sources" title="Automatic refresh schedule" hint="Kinora updates remote playlists and XMLTV guides in the background on this schedule.">
             <select
               className="select"
               value={prefs.refreshSchedule}

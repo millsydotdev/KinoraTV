@@ -2807,20 +2807,7 @@ export async function checkForUpdates(
   allowPrereleases = false,
   force = false,
 ): Promise<UpdateCheckResult | null> {
-  if (!inNativeShell()) {
-    return {
-      status: 'upToDate',
-      currentVersion: APP_VERSION,
-      latestVersion: APP_VERSION,
-      releaseDate: null,
-      releaseNotes: 'Web interface preview mode: native updater unavailable.',
-      downloadUrl: null,
-      hasSignature: false,
-      platformKey: 'web',
-      platformSupported: true,
-      error: null,
-    }
-  }
+  if (!inNativeShell()) return null
   try {
     const payload: { endpoint?: string; allowPrereleases?: boolean; force?: boolean } = {}
     if (endpoint) payload.endpoint = endpoint

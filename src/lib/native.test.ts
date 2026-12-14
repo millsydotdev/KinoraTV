@@ -911,12 +911,9 @@ describe('platform and device management boundary', () => {
 })
 
 describe('updater boundary', () => {
-  it('reports up to date outside the native shell', async () => {
+  it('does not report a fabricated update result outside the native shell', async () => {
     shell.inside = false
-    const res = await checkForUpdates()
-    expect(res).not.toBeNull()
-    expect(res?.status).toBe('upToDate')
-    expect(res?.platformKey).toBe('web')
+    await expect(checkForUpdates()).resolves.toBeNull()
   })
 
   it('invokes check_for_updates over IPC inside the native shell', async () => {

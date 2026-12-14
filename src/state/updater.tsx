@@ -108,7 +108,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [confirmInstalledVersion])
 
   const checkNow = useCallback(async (opts?: { force?: boolean; silent?: boolean }) => {
-    if (checkInFlightRef.current || installInFlightRef.current) return
+    if (!inNativeShell() || checkInFlightRef.current || installInFlightRef.current) return
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       if (!opts?.silent) {
         setState((prev) => ({
