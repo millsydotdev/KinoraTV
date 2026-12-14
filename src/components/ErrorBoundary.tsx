@@ -102,7 +102,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               className="btn btn-secondary"
               onClick={() => {
                 this.reset()
-                if (window.history.length > 1) {
+                // BrowserRouter's index excludes entries from before Kinora opened.
+                const routerIndex = window.history.state?.idx
+                if (Number.isInteger(routerIndex) && routerIndex > 0) {
                   window.history.back()
                 } else {
                   window.location.href = '/'

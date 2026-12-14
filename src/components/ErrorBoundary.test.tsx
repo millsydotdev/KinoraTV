@@ -77,6 +77,38 @@ describe('ErrorBoundary component', () => {
     expect(text).toContain('[redacted URL]')
   })
 
+  it.each([
+    { index: 0, expectedBack: false },
+    { index: 2, expectedBack: true },
+    { index: '2', expectedBack: false },
+  ])('uses the app history index $index to recover', async ({ index, expectedBack }) => {
+    const previous = window.location.href
+    const previousState = window.history.state
+    window.history.pushState({}, '', '/previous-unowned-page')
+    window.history.pushState({ idx: index }, '', '/test-error-route')
+    expect(window.history.length).toBeGreaterThan(1)
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    const onReset = vi.fn()
+    try {
+      await act(async () => {
+        root.render(
+          <ErrorBoundary onReset={onReset}>
+            <Bomb shouldThrow />
+          </ErrorBoundary>,
+        )
+      })
+      const goBack = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Go back')
+      expect(goBack).toBeDefined()
+      expect(host.querySelector('a')?.getAttribute('href')).toBe('/')
+      await act(async () => goBack!.click())
+      expect(onReset).toHaveBeenCalledTimes(1)
+      expect(back).toHaveBeenCalledTimes(expectedBack ? 1 : 0)
+      if (!expectedBack) expect(window.location.pathname).toBe('/')
+    } finally {
+      window.history.replaceState(previousState, '', previous)
+    }
+  })
+
   it('supports custom fallback function and reset callback', async () => {
     const onResetSpy = vi.fn()
 
