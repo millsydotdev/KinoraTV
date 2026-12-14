@@ -65,6 +65,13 @@ button { color: inherit; }
 .op-family-toggle button.is-active, .op-segment button.is-active { border-color: var(--accent); background: var(--surface-selected); }
 .op-field-label { display: block; margin: 10px 0 6px; font-weight: 600; }
 .op-result, .op-review-note { display: flex; align-items: center; gap: 12px; margin: 18px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.op-result-with-actions > svg { flex: 0 0 auto; }
+.op-result-copy { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.op-result-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 8px; min-width: 0; }
+@media (max-width: 600px) {
+  .op-result-with-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .op-result-actions { grid-column: 1 / -1; justify-content: flex-end; }
+}
 .op-result.success { color: var(--ok); }
 .op-result.failure { color: var(--warn); }
 .op-error { color: var(--bad); }

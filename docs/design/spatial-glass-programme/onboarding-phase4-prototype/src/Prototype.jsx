@@ -35,7 +35,7 @@ const fresh = () => ({
   tvMode: false, paused: false, complete: false, setupStatus: 'not_started', lastRoute: 'easy', lastStep: 'review', lastTask: '', sourceDrafts: {},
 })
 function readDraft() {
-  try { const saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); return saved ? { ...fresh(), ...saved, route: 'welcome', setupStatus: saved.setupStatus || (saved.paused ? 'paused' : saved.complete ? 'completed' : 'not_started') } : fresh() }
+  try { const saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (saved) delete saved.backupPreview; return saved ? { ...fresh(), ...saved, route: 'welcome', setupStatus: saved.setupStatus || (saved.paused ? 'paused' : saved.complete ? 'completed' : 'not_started') } : fresh() }
   catch { return fresh() }
 }
 function Icon({ name, size = 20, className }) {
@@ -72,6 +72,25 @@ function PrototypeAppearance({ reduceTransparency }) {
     </section>
     <Button variant="secondary" onClick={() => setChoice('spatial')} disabled={choice === 'spatial'}>Revert preview</Button>
   </>
+}
+
+function BackupFixturePreview() {
+  const [preview, setPreview] = useState('idle')
+  return <div className="op-two-panel">
+    <section className="op-panel">
+      <h2>Backup fixture</h2><p>Use a synthetic preview. No file is read.</p>
+      <div className="op-actions">
+        <Action onClick={() => setPreview('ready')}>Load sample backup</Action>
+        <Action onClick={() => setPreview('unreadable')}>Preview unreadable sample</Action>
+      </div>
+      {preview === 'ready' && <div className="op-result success" role="status"><Icon name="IconCircleCheck" />Example settings and source records are ready to review. Nothing was applied.</div>}
+      {preview === 'unreadable' && <div className="op-result failure" role="alert"><Icon name="IconAlertTriangle" />This example backup cannot be read. Nothing was restored. Load the readable sample or cancel the preview.</div>}
+    </section>
+    <section className="op-panel">
+      <h2>Restore action</h2><Status tone="warning">NOT APPLIED</Status><p>Merge and replace behavior is undecided. Restore stays disabled.</p>
+      <Action onClick={() => setPreview('idle')}>Cancel preview</Action>
+    </section>
+  </div>
 }
 
 export function Prototype() {
@@ -149,7 +168,7 @@ export function Prototype() {
       {interest === 'podcasts' && <div className="op-two-panel"><section className="op-panel"><h2>Subscribe by address</h2><Input label="Podcast feed" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://podcast.example/feed.xml" helperText="Reserved example host only." />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('podcast feed') }}>Preview feed</Action></section><section className="op-panel"><h2>Import a list</h2><p>OPML is represented by a local fixture. No file picker is opened.</p><Action onClick={() => setMessage('Prototype fixture: 3 example feeds are ready to review.')}>Load OPML fixture</Action></section></div>}
       {interest === 'books' && <div className="op-two-panel"><section className="op-panel"><h2>Book files</h2><p>Use a synthetic sample, not a personal file.</p><Action onClick={() => setMessage('Prototype fixture: example.epub is ready. No file was opened.')}>Use sample book file</Action></section><section className="op-panel"><h2>OPDS catalogue</h2><Input label="Catalogue address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://books.example/opds" />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('OPDS catalogue') }}>Preview catalogue</Action></section></div>}
       {['music', 'audiobooks'].includes(interest) && <section className="op-panel op-discovery"><h2>{interest === 'music' ? 'Music discovery' : 'Audiobook library'}</h2><p>{interest === 'music' ? 'Browse discovery surfaces. A music account or playback connection is not available here.' : 'Browse supported files. Playback depends on a verified player path.'}</p><Status tone="warning">{interest === 'music' ? 'NO PLAYBACK CONNECTOR' : 'PLAYBACK NEEDS VERIFICATION'}</Status></section>}
-      {message && connection !== 'idle' && <div className={`op-result ${connection}`} role="status"><Icon name={connection === 'success' ? 'IconCircleCheck' : connection === 'loading' ? 'IconLoader2' : 'IconAlertTriangle'} />{message}{connection === 'loading' ? <Action onClick={cancelFixture}>Cancel preview</Action> : connection === 'failure' ? <><Action onClick={() => fixtureCheck(title, 'success')}>Retry fixture</Action><Action onClick={cancelFixture}>Cancel</Action></> : connection === 'cancelled' ? <Action onClick={() => { setConnection('idle'); setMessage('') }}>Dismiss</Action> : <><Action onClick={addFixture}>Add fixture to review</Action><Action onClick={cancelFixture}>Cancel</Action></>}</div>}
+      {message && connection !== 'idle' && <div className={`op-result op-result-with-actions ${connection}`} role="status"><Icon name={connection === 'success' ? 'IconCircleCheck' : connection === 'loading' ? 'IconLoader2' : 'IconAlertTriangle'} /><span className="op-result-copy">{message}</span><div className="op-result-actions">{connection === 'loading' ? <Action onClick={cancelFixture}>Cancel preview</Action> : connection === 'failure' ? <><Action onClick={() => fixtureCheck(title, 'success')}>Retry fixture</Action><Action onClick={cancelFixture}>Cancel</Action></> : connection === 'cancelled' ? <Action onClick={() => { setConnection('idle'); setMessage('') }}>Dismiss</Action> : <><Action onClick={addFixture}>Add fixture to review</Action><Action onClick={cancelFixture}>Cancel</Action></>}</div></div>}
       {already && <div className="op-result success"><Icon name="IconCircleCheck" />This fixture is already in your review. Going back will not add it twice.</div>}
     </>
   }
@@ -215,7 +234,7 @@ export function Prototype() {
     if (task === 'devices') return <><Heading eyebrow="DEVICES AND INPUT" title="Pair only a verified device">No pairing session has started and no devices have been discovered.</Heading><div className="op-review-note"><Icon name="IconDeviceRemote" /><p>Pairing requires an explicit action and platform confirmation. This prototype does not scan a network.</p></div><Action onClick={() => setModal({ kind: 'permission', pairing: true })}>Review pairing disclosure</Action></>
     if (task === 'microphone') return <><Heading eyebrow="MICROPHONE AND VOICE" title="Unavailable in this build">No microphone permission has been requested. Voice control and external agents remain future capabilities.</Heading><Status tone="warning">NOT REQUESTED · UNAVAILABLE</Status></>
     if (task === 'privacy') return <><Heading eyebrow="PRIVACY" title="Review access before each action">Nothing has been requested or sent.</Heading><div className="op-review-note"><Icon name="IconShieldLock" /><p>Folder access comes from the system picker. External services explain their scope. You can cancel or disconnect.</p></div><Action onClick={() => setModal({ kind: 'permission' })}>Review permission disclosure</Action></>
-    if (task === 'backup') return <><Heading eyebrow="BACKUP AND RESTORE" title="Inspect a prototype backup">No file picker is opened and no data is changed.</Heading>{restoreBody()}</>
+    if (task === 'backup') return <><Heading eyebrow="BACKUP AND RESTORE" title="Inspect a prototype backup">No file picker is opened and no data is changed.</Heading><BackupFixturePreview /></>
     if (task === 'storage') return <><Heading eyebrow="STORAGE" title="Capacity is not reported">Browser preview does not read host storage.</Heading><Status tone="warning">UNAVAILABLE IN BROWSER</Status></>
     return <><Heading eyebrow="PLAYBACK" title="Playback preferences">Settings stay separate from observed capabilities.</Heading>{preferences()}</>
   }
@@ -248,9 +267,8 @@ export function Prototype() {
     </details>
   }
 
-  function restoreBody() { return <div className="op-two-panel"><section className="op-panel"><h2>Backup fixture</h2><p>Use a synthetic preview. No file is read.</p><Action onClick={() => update({ backupPreview: true })}>Load sample backup</Action>{s.backupPreview && <div className="op-result success"><Icon name="IconCircleCheck" />Example settings and source records are ready to review. Nothing was applied.</div>}</section><section className="op-panel"><h2>Restore action</h2><Status tone="warning">NOT APPLIED</Status><p>Merge and replace behavior is undecided. Restore stays disabled.</p><Action onClick={() => update({ backupPreview: false })}>Cancel preview</Action></section></div> }
   function renderSamples() { return <><Heading eyebrow="SAMPLE CONTENT" title="Explore without connecting a source">Illustrative items only. They are not playable and do not enter personal history.</Heading><div className="op-sample-list">{[['Films', 'The Quiet Atlas'], ['Series', 'Harbour Light'], ['Live TV', 'Channel preview']].map(([family, title]) => <div className="op-sample-row" key={title}><span className="op-task-icon"><Icon name={family === 'Films' ? 'IconMovie' : family === 'Series' ? 'IconDeviceTv' : 'IconBroadcast'} /></span><div><strong>{title}</strong><small>{family} · sample detail only</small></div><Status tone="warning">SAMPLE · NO PLAYBACK</Status><Button variant="ghost" onClick={() => setMessage(`${title}: no playback or history entry was created.`)}>Open detail</Button></div>)}</div></> }
-  function renderRestore() { return <><Heading eyebrow="RESTORE" title="Inspect before restoring">The preview is read-only. No current data is changed.</Heading>{restoreBody()}</> }
+  function renderRestore() { return <><Heading eyebrow="RESTORE" title="Inspect before restoring">The preview is read-only. No current data is changed.</Heading><BackupFixturePreview /></> }
   function renderComplete() { return <div className="op-complete"><span><Icon name="IconCheck" size={26} /></span><Heading eyebrow="PROTOTYPE JOURNEY COMPLETE" title="Your starting point is ready">This is a review of your choices, not a real Kinora configuration.</Heading><div className="op-review-note"><Icon name="IconLock" /><p>No Kinora profile, library, source, credential, preference, playback history, device or integration was changed. The prototype draft stays in this tab only.</p></div><div className="op-actions-inline"><Action kind="primary" onClick={restart}>Start another example</Action><Action onClick={() => go('welcome')}>Return to welcome</Action></div></div> }
 
   function body() {
@@ -271,7 +289,7 @@ export function Prototype() {
     if (s.route === 'advanced') return null
     if (s.route === 'task') return <footer className="op-footer"><Button variant="ghost" onClick={back}>Back to workspace</Button><span>Prototype fixtures only.</span><Action kind="primary" onClick={() => go('advanced')}>Return to workspace</Action></footer>
     if (s.route === 'samples') return <footer className="op-footer"><Button variant="ghost" onClick={() => go('welcome')}>Back</Button><span>No playback history is created.</span><Action kind="primary" onClick={beginEasy}>Start Easy Setup</Action></footer>
-    if (s.route === 'restore') return <footer className="op-footer"><Button variant="ghost" onClick={() => { update({ backupPreview: false }); go('welcome') }}>Cancel restore</Button><span>Preview only. Nothing is applied.</span><Action disabled kind="primary">Apply restore</Action></footer>
+    if (s.route === 'restore') return <footer className="op-footer"><Button variant="ghost" onClick={() => go('welcome')}>Cancel restore</Button><span>Preview only. Nothing is applied.</span><Action disabled kind="primary">Apply restore</Action></footer>
     return <footer className="op-footer"><Button variant="ghost" onClick={() => go(returnRoute)}>Back</Button><span>Accessibility is revisitable later.</span><Action kind="primary" onClick={() => go(returnRoute)}>Done</Action></footer>
   }
 

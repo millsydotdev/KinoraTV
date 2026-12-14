@@ -28,6 +28,16 @@ Appearance now previews Spatial Glass and Classic on the same scene through the 
 
 The same run also exercised Accessibility, Household, Accounts and Integrations, Audio and Speakers, Video and Displays, Microphone and Voice, and Devices and Input. Prototype build, all 11 package tests and all four Sites worker tests passed. These are isolated review flows and browser rendering, not production configuration, native hardware or owner approval.
 
+### Complete task and isolated recovery review
+
+The previous eight-workspace run is paired with a supplemental test of the other 17 requested tasks in the built prototype. The actual 1440 desktop and 390 phone runs captured 24 states each: Easy/Advanced with interests and completion, local and mounted locations, media-server fixture, Live TV and optional Guide validation, radio fixture, explicit podcast and OPML disclosures, unsupported music and audiobook states, book and OPDS fixtures, privacy cancellation, unavailable storage, and read-only backup plus refusal and recovery. No external request, hardware request or Kinora storage write occurred.
+
+- [Phone server result before](review-evidence/a09-task-matrix/390-server-before.webp) and [after](review-evidence/a09-task-matrix/390-server-fixture.webp): five mobile result states had the Cancel action reach 415px in a 390px viewport. The new message and action groups fit all tested states at 390px; no content or actions were removed.
+- [Phone privacy](review-evidence/a09-task-matrix/390-privacy-disclosure.webp), [storage](review-evidence/a09-task-matrix/390-storage-unavailable.webp), [unreadable backup](review-evidence/a09-task-matrix/390-backup-unreadable-example.webp) and [readable retry](review-evidence/a09-task-matrix/390-backup-unreadable-retry-readable.webp): the app identifies the example as a fixture and never enables Apply. A readable sample can follow an unreadable one without applying either.
+- [Desktop cold reopen](review-evidence/a09-task-matrix/1440-backup-cold-reload.webp): the prior prototype retained read-only backup results after leaving and re-entering via Studio, branding or reload. The fixed preview discards that temporary result while preserving the regular Setup draft. Explicit Cancel still clears the inspection.
+
+Exact paired supplemental evidence JSON SHA-256: baseline `cabfb41ae617c6e2bf4c571659253e7aaddceb2079483b34e83b664337ccad98`, candidate `17af3af041dc5bc19de78515f39c4860321b758cac1172eb1abfb78d84c273af`. Isolated build, 11 package tests and four Sites worker tests passed. Current integration boundaries are in the [restoration handoff](../ONBOARDING-RESTORATION-HANDOVER.md). Native import, hardware, physical remote or media operations, the separate eight-viewport comparison and formal owner approval were not verified here.
+
 ## Interaction and isolation review
 
 - Interest tiles expose `aria-pressed` and update the same state used by conditional Easy Setup.
