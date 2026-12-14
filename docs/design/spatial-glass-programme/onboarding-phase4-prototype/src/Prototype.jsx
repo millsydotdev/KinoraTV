@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconAdjustmentsHorizontal, IconAlertTriangle, IconArrowsExchange, IconBook, IconBooks, IconBroadcast, IconBuildingBroadcastTower, IconCheck, IconChevronRight, IconCircleCheck, IconClock, IconCloudOff, IconDatabase, IconDeviceRemote, IconDeviceTv, IconDeviceUsb, IconFolder, IconHeadphones, IconHistory, IconHome, IconInfoCircle, IconList, IconLoader2, IconLock, IconMovie, IconMusic, IconPalette, IconPhoto, IconPlayerPlay, IconPoint, IconRadio, IconRocket, IconServer, IconSettings, IconShieldLock, IconSparkles, IconSubtitles, IconTypography, IconUserCircle, IconUsers, IconWifi, IconWorld, IconX } from '@tabler/icons-react'
 import { Badge, Button, Checkbox, Input, Modal, SwitchControl } from '@kinora/components/design-system'
+import { classicMaterial, defaultSpatialMaterial, readMaterialEnvironment, resolveMaterial } from '@kinora/lib/material'
 import { addFixtureOnce, beginEasyDraft, buildEasyPath, cancelDraft, directionalFocusIndex, INTERESTS, leaveDraft as leaveSetupDraft, patchSourceDraft, resumeDraft as resumeSetupDraft, validateExampleAddress } from './flow.mjs'
 
 const KEY = 'kinora.onboardingPrototype.v1'
@@ -49,6 +50,29 @@ function Choice({ checked, icon, title, detail, onClick, compact = false }) {
 }
 function Status({ children, tone = 'neutral' }) { return <Badge className="op-status" tone={({ success: 'emerald', warning: 'amber', danger: 'crimson', info: 'blue', neutral: 'slate' })[tone]}>{children}</Badge> }
 function Heading({ eyebrow, title, children }) { return <div className="op-heading"><p className="op-eyebrow">{eyebrow}</p><h1>{title}</h1>{children && <p className="op-lede">{children}</p>}</div> }
+
+function PrototypeAppearance({ reduceTransparency }) {
+  const [choice, setChoice] = useState('spatial')
+  const material = resolveMaterial(
+    choice === 'classic' ? classicMaterial : defaultSpatialMaterial,
+    readMaterialEnvironment(reduceTransparency),
+  )
+  const preview = material.surfaces.homeControls.effective
+  return <>
+    <Heading eyebrow="PERSONALISATION" title="Preview your appearance">Compare two looks on the same scene. This preview changes no Kinora settings.</Heading>
+    <div className="op-settings" role="group" aria-label="Appearance presets">
+      <Choice checked={choice === 'spatial'} icon="IconSparkles" title="Spatial Glass" detail="Adaptive optical material" onClick={() => setChoice('spatial')} />
+      <Choice checked={choice === 'classic'} icon="IconPalette" title="Kinora Classic" detail="Solid material" onClick={() => setChoice('classic')} />
+    </div>
+    <section className="op-appearance-material-scene" aria-label="Appearance preview" style={material.tokens}>
+      <div className="op-appearance-material material-surface" data-material-surface="homeControls">
+        <strong>{choice === 'classic' ? 'Kinora Classic' : 'Spatial Glass'}</strong>
+        <small role="status">Effective: {preview.tier}; backdrop blur {preview.blur} px</small>
+      </div>
+    </section>
+    <Button variant="secondary" onClick={() => setChoice('spatial')} disabled={choice === 'spatial'}>Revert preview</Button>
+  </>
+}
 
 export function Prototype() {
   const [s, setS] = useState(readDraft)
@@ -180,7 +204,8 @@ export function Prototype() {
 
   function renderTaskContent() {
     if (task === 'integrations') return renderIntegrations()
-    if (['appearance', 'accessibility', 'playback'].includes(task)) return <><Heading eyebrow="PERSONALISATION" title="Keep your preferences yours">These controls affect this prototype tab only.</Heading>{preferences()}</>
+    if (task === 'appearance') return <PrototypeAppearance reduceTransparency={s.prefs.reduceTransparency} />
+    if (['accessibility', 'playback'].includes(task)) return <><Heading eyebrow="PERSONALISATION" title="Keep your preferences yours">These controls affect this prototype tab only.</Heading>{preferences()}</>
     if (task === 'household') return <><Heading eyebrow="HOUSEHOLD" title="Profiles are optional">No Kinora account is required.</Heading>{household()}</>
     if (task === 'library' || task === 'live-tv') { const item = task === 'library' ? 'films' : 'live-tv'; return <><Heading eyebrow="MEDIA SOURCES" title={FAMILY[item][0]}>Choose a fixture path. No scan or request is made.</Heading>{sourceBlock()}</> }
     if (task === 'family') return <><Heading eyebrow="MEDIA FAMILIES" title="Choose a catalogue or source">The next step depends on the family.</Heading><div className="op-interest-grid">{INTERESTS.filter((i) => ['radio', 'music', 'podcasts', 'audiobooks', 'books'].includes(i.id)).map((i) => <Choice key={i.id} checked={s.interests.includes(i.id)} icon={i.icon} title={i.label} detail={i.detail} onClick={() => setTask(i.id)} />)}</div></>

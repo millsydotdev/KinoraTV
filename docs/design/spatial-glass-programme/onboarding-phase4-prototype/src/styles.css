@@ -523,6 +523,13 @@ button { color: inherit; }
   background-repeat: no-repeat;
 }
 .op-tv-welcome-copy { width: 100%; max-width: 1740px; margin-inline: auto; }
+.op-appearance-material-scene {
+  display: grid; align-items: end; min-height: clamp(156px, 28vh, 330px); margin-block: 18px;
+  padding: clamp(10px, 2vw, 24px); border-radius: var(--r-xl); overflow: hidden;
+  background: linear-gradient(0deg, rgb(0 0 0 / .58), transparent 84%), url('/low-orbit.jpg') center 45% / cover;
+}
+.op-appearance-material { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-l); color: var(--text); }
+.op-appearance-material > small { display: block; color: var(--text-2); }
 .op-tv-hero .op-welcome-version { margin-bottom: 16px; }
 .op-tv-hero h1 {
   max-width: 22ch;

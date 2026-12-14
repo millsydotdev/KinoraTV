@@ -16,6 +16,18 @@
 
 The gallery also contains the Studio integrations and backup views. All image links use browser captures from the current prototype source, not synthetic re-creations of the UI.
 
+### Appearance workspace follow-up
+
+Appearance now previews Spatial Glass and Classic on the same scene through the app's existing material resolver. Reverting restores Spatial in the preview without saving Kinora preferences. At 1440 desktop with the keyboard, 390 phone touch, and 1920 TV-layout browser navigation, the previous repeated Accessibility controls were reproduced before the change. The revised view measured an 18px Spatial backdrop blur and no Classic filter. There was no horizontal overflow in the eight visited workspaces; no hardware request, provider request or Kinora preference write occurred.
+
+| Rendered viewport | Spatial Glass | Classic |
+|---|---|---|
+| Desktop 1440 | [Preview](review-evidence/a09-appearance/1440-spatial.webp) | [Preview](review-evidence/a09-appearance/1440-classic.webp) |
+| Phone 390 | [Preview](review-evidence/a09-appearance/390-spatial.webp) | [Preview](review-evidence/a09-appearance/390-classic.webp) |
+| TV layout 1920 | [Preview](review-evidence/a09-appearance/1920-spatial.webp) | [Preview](review-evidence/a09-appearance/1920-classic.webp) |
+
+The same run also exercised Accessibility, Household, Accounts and Integrations, Audio and Speakers, Video and Displays, Microphone and Voice, and Devices and Input. Prototype build, all 11 package tests and all four Sites worker tests passed. These are isolated review flows and browser rendering, not production configuration, native hardware or owner approval.
+
 ## Interaction and isolation review
 
 - Interest tiles expose `aria-pressed` and update the same state used by conditional Easy Setup.
