@@ -1,0 +1,29 @@
+{
+  "revision": "edf12bde6b24aedfdf06648015f6eff2ac3b451d",
+  "delta": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "red": true,
+  "builtIndex": "2c35d00907609d59eda199bc398423e1647f71a25a335ef801848f21830ce442",
+  "browser": "158.0.8127.0",
+  "cases": [
+    {
+      "label": "tv-checkbox",
+      "width": 1920,
+      "height": 1080,
+      "touch": false,
+      "observed": [
+        {
+          "name": "native-checkbox",
+          "imageSHA": "e02ae220003d0126bf583fd5156955d80bd1d0de5b349fe202d7ea8ae15b1d3d",
+          "reached": false,
+          "bounds": {
+            "x": 397.796875,
+            "y": 559.046875,
+            "width": 284,
+            "height": 41
+          },
+          "stillTextbox": true
+        }
+      ]
+    }
+  ]
+}

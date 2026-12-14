@@ -1,0 +1,25 @@
+{
+  "revision": "edf12bde6b24aedfdf06648015f6eff2ac3b451d",
+  "delta": "2f7736acaf0e73964141e2deaca0c4f5970dfa803389fdf2b274193373eac645",
+  "red": false,
+  "builtIndex": "d07c9af13763d2f831f302371dbdafcdc9fa470f44ce8dbef1a9d9cfad97b08d",
+  "browser": "158.0.8127.0",
+  "cases": [
+    {
+      "label": "modal-boundary",
+      "width": 1920,
+      "height": 1080,
+      "touch": false,
+      "observed": [
+        {
+          "name": "modal-keyboard-and-directional-contained",
+          "imageSHA": "5497fb422561491f3c9bab25e988ccce4cb9d2ffe78028bca82f86be0f7ecbed"
+        },
+        {
+          "name": "escape-restored-exact-opener-not-workspace",
+          "imageSHA": "42ab3eea61adf83581c24e4adcacbe45ea637ab6fbebb561a27d3ce65497f9fc"
+        }
+      ]
+    }
+  ]
+}

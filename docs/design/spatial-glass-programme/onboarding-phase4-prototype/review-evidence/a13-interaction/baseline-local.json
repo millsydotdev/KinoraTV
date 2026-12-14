@@ -1,0 +1,47 @@
+{
+  "revision": "edf12bde6b24aedfdf06648015f6eff2ac3b451d",
+  "delta": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "red": true,
+  "builtIndex": "2c35d00907609d59eda199bc398423e1647f71a25a335ef801848f21830ce442",
+  "browser": "158.0.8127.0",
+  "cases": [
+    {
+      "label": "local-podcasts",
+      "width": 1440,
+      "height": 900,
+      "touch": false,
+      "observed": [
+        {
+          "name": "unopposed-preview",
+          "imageSHA": "90452a03a16e09c77556a1c9fe8024e3a2dd2f0130816514a1e0b16a21299c4d"
+        },
+        {
+          "name": "latest-intent",
+          "imageSHA": "9f88ad0bcd391559450c98c7a3286b351613fe1702491c7fc713a7261df870b6",
+          "stale": true,
+          "kept": false,
+          "add": true
+        }
+      ]
+    },
+    {
+      "label": "local-books",
+      "width": 1440,
+      "height": 900,
+      "touch": false,
+      "observed": [
+        {
+          "name": "unopposed-preview",
+          "imageSHA": "a36cd278a9a697e8dff25763d32754bfe747cd4d201f8a6a4b87b4918e1f5969"
+        },
+        {
+          "name": "latest-intent",
+          "imageSHA": "65d74cee579442aa0fdac2e9030692f7700606e7775e8679cc426d851fe8c3c0",
+          "stale": true,
+          "kept": false,
+          "add": true
+        }
+      ]
+    }
+  ]
+}

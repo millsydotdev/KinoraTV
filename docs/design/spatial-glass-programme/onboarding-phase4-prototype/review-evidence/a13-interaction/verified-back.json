@@ -1,0 +1,66 @@
+{
+  "revision": "edf12bde6b24aedfdf06648015f6eff2ac3b451d",
+  "delta": "2f7736acaf0e73964141e2deaca0c4f5970dfa803389fdf2b274193373eac645",
+  "red": false,
+  "builtIndex": "d07c9af13763d2f831f302371dbdafcdc9fa470f44ce8dbef1a9d9cfad97b08d",
+  "browser": "158.0.8127.0",
+  "cases": [
+    {
+      "label": "back-settled",
+      "width": 1440,
+      "height": 900,
+      "touch": false,
+      "observed": [
+        {
+          "name": "back-outcome",
+          "imageSHA": "82a74298ceb2f3bd804cbaaa2223a04ed04164c71f71071974c6355bdbdde7bc",
+          "foreign": false,
+          "add": false,
+          "deadlineControlled": false
+        },
+        {
+          "name": "own-tv-preview",
+          "imageSHA": "1e02023377f58e60d50b992662748c86204ae8092296369adbbfa9f98c21faa0"
+        }
+      ]
+    },
+    {
+      "label": "back-settled",
+      "width": 390,
+      "height": 844,
+      "touch": true,
+      "observed": [
+        {
+          "name": "back-outcome",
+          "imageSHA": "60aeb561cd922f0cffb0130bf7e66d615229d97d7ed3f694e70f17126b0f5229",
+          "foreign": false,
+          "add": false,
+          "deadlineControlled": false
+        },
+        {
+          "name": "own-tv-preview",
+          "imageSHA": "c3837e91130c007058b3f2cd2bc455fc0fba1cc407899cf4f6e86ed5b1f4b373"
+        }
+      ]
+    },
+    {
+      "label": "back-pending",
+      "width": 1440,
+      "height": 900,
+      "touch": false,
+      "observed": [
+        {
+          "name": "back-outcome",
+          "imageSHA": "efade530142389d630a5d0b21795f2f6e43edd8d5770ed011863694af074c712",
+          "foreign": false,
+          "add": false,
+          "deadlineControlled": true
+        },
+        {
+          "name": "own-tv-preview",
+          "imageSHA": "1e02023377f58e60d50b992662748c86204ae8092296369adbbfa9f98c21faa0"
+        }
+      ]
+    }
+  ]
+}

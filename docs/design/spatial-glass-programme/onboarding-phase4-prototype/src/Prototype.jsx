@@ -125,7 +125,13 @@ export function Prototype() {
   function beginEasy() { invalidateFixture(); setMessage(''); setS((prev) => beginEasyDraft(prev)) }
   function beginAdvanced() { update({ route: 'advanced', mode: 'advanced', setupStatus: 'in_progress', paused: false, complete: false }) }
   function back() {
-    if (s.route === 'easy') { const i = Math.max(0, path.indexOf(s.step)); return i ? update({ step: path[i - 1] }) : go('welcome') }
+    if (s.route === 'easy') {
+      const i = Math.max(0, path.indexOf(s.step))
+      if (!i) return go('welcome')
+      invalidateFixture()
+      setMessage('')
+      return update({ step: path[i - 1] })
+    }
     if (s.route === 'task') return go('advanced')
     go('welcome')
   }
@@ -148,6 +154,7 @@ export function Prototype() {
     const token = fixtureToken.current
     fixtureTimer.current = window.setTimeout(() => { if (token !== fixtureToken.current) return; setConnection(result); setMessage(result === 'success' ? `Prototype fixture: ${label} is ready. No real connection was made.` : `Prototype fixture: ${label} did not respond. Retry, edit, or skip.`) }, 350)
   }
+  function selectLocalFixture(copy) { invalidateFixture(); setMessage(copy) }
   function cancelFixture() { invalidateFixture(); setConnection('cancelled'); setMessage('Preview cancelled. No connection was made.') }
   function restart() { invalidateFixture(); try { sessionStorage.removeItem(KEY) } catch { /* No Kinora data is stored. */ } setS(fresh()); setMessage(''); setConnection('idle') }
   function openTask(id) { setTask(id); go('task'); update({ task: id, lastRoute: 'task', lastTask: id }) }
@@ -165,8 +172,8 @@ export function Prototype() {
       </div> : null}
       {interest === 'live-tv' && <div className="op-two-panel"><section className="op-panel"><h2>Choose a TV source</h2>{['M3U playlist', 'Provider account'].map((v) => <Choice key={v} compact checked={(form.source || 'M3U playlist') === v} icon={v.includes('Provider') ? 'IconBuildingBroadcastTower' : 'IconList'} title={v} detail={v.includes('Provider') ? 'Support requires verification' : 'Import does not confirm playback'} onClick={() => setForm((old) => ({ ...old, source: v }))} />)}<Checkbox checked={form.guide} onChange={(e) => setForm((old) => ({ ...old, guide: e.target.checked }))} label="Add an optional programme guide" description="Guide import and stream playback are separate." />{form.guide && <Input label="Example programme guide" value={form.guideAddress || ''} onChange={(e) => setForm((old) => ({ ...old, guideAddress: e.target.value }))} placeholder="https://guide.example/guide.xml" helperText="Optional. Uses a reserved .example address only." />}</section><section className="op-panel"><h2>Example playlist address</h2><Input label="Playlist address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://playlist.example/list.m3u" helperText="Only .example addresses are accepted." />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address) || (form.guide ? validateExampleAddress(form.guideAddress || '') : ''); setMessage(error); if (!error) fixtureCheck('playlist import', form.source === 'Provider account' ? 'failure' : 'success') }}>Preview import</Action></section></div>}
       {interest === 'radio' && <div className="op-two-panel"><section className="op-panel"><h2>Browse radio</h2><p>Browsing is separate from guaranteed playback.</p><Status tone="success">BROWSE EXPERIENCE</Status></section><section className="op-panel"><h2>Add a station fixture</h2><Input label="Station address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://radio.example/stream" />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('radio station') }}>Preview station</Action></section></div>}
-      {interest === 'podcasts' && <div className="op-two-panel"><section className="op-panel"><h2>Subscribe by address</h2><Input label="Podcast feed" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://podcast.example/feed.xml" helperText="Reserved example host only." />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('podcast feed') }}>Preview feed</Action></section><section className="op-panel"><h2>Import a list</h2><p>OPML is represented by a local fixture. No file picker is opened.</p><Action onClick={() => setMessage('Prototype fixture: 3 example feeds are ready to review.')}>Load OPML fixture</Action></section></div>}
-      {interest === 'books' && <div className="op-two-panel"><section className="op-panel"><h2>Book files</h2><p>Use a synthetic sample, not a personal file.</p><Action onClick={() => setMessage('Prototype fixture: example.epub is ready. No file was opened.')}>Use sample book file</Action></section><section className="op-panel"><h2>OPDS catalogue</h2><Input label="Catalogue address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://books.example/opds" />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('OPDS catalogue') }}>Preview catalogue</Action></section></div>}
+      {interest === 'podcasts' && <div className="op-two-panel"><section className="op-panel"><h2>Subscribe by address</h2><Input label="Podcast feed" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://podcast.example/feed.xml" helperText="Reserved example host only." />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('podcast feed') }}>Preview feed</Action></section><section className="op-panel"><h2>Import a list</h2><p>OPML is represented by a local fixture. No file picker is opened.</p><Action onClick={() => selectLocalFixture('Prototype fixture: 3 example feeds are ready to review.')}>Load OPML fixture</Action></section></div>}
+      {interest === 'books' && <div className="op-two-panel"><section className="op-panel"><h2>Book files</h2><p>Use a synthetic sample, not a personal file.</p><Action onClick={() => selectLocalFixture('Prototype fixture: example.epub is ready. No file was opened.')}>Use sample book file</Action></section><section className="op-panel"><h2>OPDS catalogue</h2><Input label="Catalogue address" value={form.address} onChange={(e) => setForm((old) => ({ ...old, address: e.target.value }))} placeholder="https://books.example/opds" />{message && <p className="op-error" role="alert">{message}</p>}<Action onClick={() => { const error = validateExampleAddress(form.address); setMessage(error); if (!error) fixtureCheck('OPDS catalogue') }}>Preview catalogue</Action></section></div>}
       {['music', 'audiobooks'].includes(interest) && <section className="op-panel op-discovery"><h2>{interest === 'music' ? 'Music discovery' : 'Audiobook library'}</h2><p>{interest === 'music' ? 'Browse discovery surfaces. A music account or playback connection is not available here.' : 'Browse supported files. Playback depends on a verified player path.'}</p><Status tone="warning">{interest === 'music' ? 'NO PLAYBACK CONNECTOR' : 'PLAYBACK NEEDS VERIFICATION'}</Status></section>}
       {message && connection !== 'idle' && <div className={`op-result op-result-with-actions ${connection}`} role="status"><Icon name={connection === 'success' ? 'IconCircleCheck' : connection === 'loading' ? 'IconLoader2' : 'IconAlertTriangle'} /><span className="op-result-copy">{message}</span><div className="op-result-actions">{connection === 'loading' ? <Action onClick={cancelFixture}>Cancel preview</Action> : connection === 'failure' ? <><Action onClick={() => fixtureCheck(title, 'success')}>Retry fixture</Action><Action onClick={cancelFixture}>Cancel</Action></> : connection === 'cancelled' ? <Action onClick={() => { setConnection('idle'); setMessage('') }}>Dismiss</Action> : <><Action onClick={addFixture}>Add fixture to review</Action><Action onClick={cancelFixture}>Cancel</Action></>}</div></div>}
       {already && <div className="op-result success"><Icon name="IconCircleCheck" />This fixture is already in your review. Going back will not add it twice.</div>}
@@ -296,17 +303,24 @@ export function Prototype() {
   useEffect(() => {
     const listener = (event) => {
       if (event.key === 'Escape' && !modal) { if (s.route === 'easy') back(); else if (s.route === 'task') go('advanced'); else if (s.route === 'accessibility') go(returnRoute); else if (s.route !== 'welcome') go('welcome') }
-      if (!s.tvMode || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key) || event.target.closest('input,textarea,select,[contenteditable="true"],[role="slider"]')) return
+      if (!s.tvMode || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key) || event.target.closest('input:not([type="checkbox"]),textarea,select,[contenteditable="true"],[role="slider"]')) return
       const region = modal ? document.querySelector('[role="dialog"][aria-modal="true"]') : document.querySelector('.op-body')
-      const candidates = [...(region?.querySelectorAll('button:not(:disabled), a[href]') || [])]
+      const candidates = [...(region?.querySelectorAll('button:not(:disabled), a[href], input[type="checkbox"]:not(:disabled)') || [])]
       if (!modal && !onWelcome) candidates.push(...document.querySelectorAll('.op-footer button:not(:disabled), .op-footer a[href]'))
-      const visible = candidates.filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden],[inert],[aria-hidden="true"]')).sort((a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.top - y.top || x.left - y.left })
-      const active = document.activeElement
+      const visible = candidates.flatMap((el) => {
+        const isCheckbox = el.matches('input[type="checkbox"]')
+        const visual = isCheckbox ? el.labels?.[0] : el
+        if (!visual || (isCheckbox && !region?.contains(visual)) ||
+          el.closest('[hidden],[inert],[aria-hidden="true"]') || visual.closest('[hidden],[inert],[aria-hidden="true"]') ||
+          getComputedStyle(el).visibility === 'hidden' || getComputedStyle(visual).visibility === 'hidden') return []
+        const { left, top, width, height } = visual.getBoundingClientRect()
+        return width && height ? [{ el, left, top, width, height }] : []
+      }).sort((a, b) => a.top - b.top || a.left - b.left)
       if (!visible.length) return
-      if (!visible.includes(active)) { event.preventDefault(); visible[0].focus(); return }
-      const rectangles = visible.map((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return { left, top, width, height } })
-      const nextIndex = directionalFocusIndex(rectangles, visible.indexOf(active), event.key)
-      if (nextIndex >= 0) { event.preventDefault(); visible[nextIndex].focus() }
+      const activeIndex = visible.findIndex(({ el }) => el === document.activeElement)
+      if (activeIndex < 0) { event.preventDefault(); visible[0].el.focus(); return }
+      const nextIndex = directionalFocusIndex(visible, activeIndex, event.key)
+      if (nextIndex >= 0) { event.preventDefault(); visible[nextIndex].el.focus() }
     }
     window.addEventListener('keydown', listener); return () => window.removeEventListener('keydown', listener)
   }, [s.tvMode, s.route, s.step, modal, returnRoute])

@@ -48,6 +48,20 @@ Exact paired supplemental evidence JSON SHA-256: baseline `cabfb41ae617c6e2bf4c5
 - Restore, profile, source, integration, media-server, permission, device, and sample outcomes remain session-only fixtures.
 - No real provider, source, folder, file, device, backup, permission prompt, credential, or network request is used.
 
+### A13 interaction verification
+
+These built-prototype replays use an authored local fixture and real browser input at 1440 desktop, 390 touch width and 1920 TV layout. The baseline reproduced three failures: Back could publish or retain an older source's preparation result; a newer OPML or sample EPUB choice could be overwritten by an in-flight fixture; and TV arrow selection skipped the visible programme-guide checkbox. The fixed build preserves the source drafts, clears retired result ownership, and uses the associated native checkbox focus and Space behavior without taking arrow keys away from text editing.
+
+| Scope | Measured result | Evidence |
+|---|---|---|
+| Back and in-flight work | Settled results did not leak from Radio into Live TV with keyboard or touch. A pending result was retired by Escape/Back before re-entering. | [Baseline](review-evidence/a13-interaction/baseline-back.json), [paired result](review-evidence/a13-interaction/verified-back.json), [phone capture](review-evidence/a13-interaction/back.webp) |
+| Same-screen competition | The latest OPML or EPUB sample kept its own result after an older fixture would have arrived. Unopposed remote-authored preview still worked. | [Baseline](review-evidence/a13-interaction/baseline-local.json), [paired result](review-evidence/a13-interaction/verified-local.json), [book capture](review-evidence/a13-interaction/local.webp) |
+| Directional checkbox | Down reached the real checkbox through its visible label geometry, native Space toggled it, Up returned appropriately and the text field kept its caret behavior. | [Baseline](review-evidence/a13-interaction/baseline-tv.json), [paired result](review-evidence/a13-interaction/verified-tv.json), [TV layout capture](review-evidence/a13-interaction/tv.webp) |
+| Mode switch and resume | Guided to Advanced and back kept the same URL draft and retired pending work. Save and leave, reload and Resume returned to the correct Studio and original guided field. | [Verified result](review-evidence/a13-interaction/verified-mode.json), [capture](review-evidence/a13-interaction/mode.webp) |
+| Permission modal | Initial focus, reverse and forward Tab wrap and directional containment were measured on real controls. Escape returned to the exact trigger without leaving the underlying Privacy workspace. | [Verified result](review-evidence/a13-interaction/verified-modal.json), [capture](review-evidence/a13-interaction/modal.webp) |
+
+Run the [maintained browser verification](scripts/verify-a13.browser.mjs) against the isolated local package's built preview. Check each of `back`, `local`, `tv`, `mode` and `modal` with `KINORA_120_CASE`. The TV environment uses Chromium keyboard navigation, not a physical device. No native configuration, provider or media operation was verified.
+
 ## Automated checks
 
 From this folder, build first because the Sites worker assertion reads generated files:

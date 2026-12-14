@@ -1,0 +1,25 @@
+{
+  "revision": "edf12bde6b24aedfdf06648015f6eff2ac3b451d",
+  "delta": "2f7736acaf0e73964141e2deaca0c4f5970dfa803389fdf2b274193373eac645",
+  "red": false,
+  "builtIndex": "d07c9af13763d2f831f302371dbdafcdc9fa470f44ce8dbef1a9d9cfad97b08d",
+  "browser": "158.0.8127.0",
+  "cases": [
+    {
+      "label": "mode-switch",
+      "width": 1440,
+      "height": 900,
+      "touch": false,
+      "observed": [
+        {
+          "name": "draft-owned-no-stale-result",
+          "imageSHA": "48f1a2a1765208fd377b1051555fbf5e02e874a7ebf32192a6b01822a4bafdbf"
+        },
+        {
+          "name": "cold-resume-workspace-and-original-draft",
+          "imageSHA": "48f1a2a1765208fd377b1051555fbf5e02e874a7ebf32192a6b01822a4bafdbf"
+        }
+      ]
+    }
+  ]
+}
