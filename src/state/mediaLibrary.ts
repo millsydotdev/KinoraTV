@@ -537,7 +537,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
         lastUpdated: Date.now(),
       }
     })
-  }, [])
+  }, [setLibraryState])
 
   const updateResourceNotes = useCallback((resourceId: string, notes: string) => {
     setLibraryState((prev) => {
