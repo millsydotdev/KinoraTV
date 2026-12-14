@@ -165,7 +165,7 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
   const id = `material-${property}-${useId().replace(/:/g, '')}`
   return <div className="settings-material-range" data-material-property={property}>
     <label htmlFor={id}>{label}{inherited && <small>Inherits {inherited}</small>}</label>
-    <input id={id} type="range" min={min} max={max} step={step} value={Math.round(value)} onChange={(event) => onChange(Number(event.target.value))} />
+    <input id={id} type="range" data-native-range-keys="true" min={min} max={max} step={step} value={Math.round(value)} onChange={(event) => onChange(Number(event.target.value))} />
     <output htmlFor={id}>{Math.round(value)}{unit}</output>
     {onReset && !inherited && <button type="button" className="btn btn-secondary" onClick={onReset} aria-label={`Reset ${label} to inherited`}>Reset</button>}
   </div>

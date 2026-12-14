@@ -1661,6 +1661,10 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const draftBar = document.querySelector('.appearance-draft-bar')!
     expect(draftBar.hasAttribute('data-material-surface')).toBe(false)
     expect(document.body.textContent).toContain('Live Spatial Studio Stage')
+    const materialRanges = [...document.querySelectorAll<HTMLInputElement>('.settings-material-range input[type="range"]')]
+    expect(materialRanges.length).toBeGreaterThan(0)
+    expect(materialRanges.every((input) => input.dataset.nativeRangeKeys === 'true')).toBe(true)
+
     const warmBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Warm Room')
     expect(warmBtn).toBeDefined()
     await act(async () => warmBtn!.click())
