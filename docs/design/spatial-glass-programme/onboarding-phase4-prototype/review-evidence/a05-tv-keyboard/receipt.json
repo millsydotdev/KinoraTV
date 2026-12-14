@@ -1,0 +1,171 @@
+{
+  "index": "d72f57a9f478cbc2a0152c64e75cde600627542bfd6f7f61619f8c174b5af2c7",
+  "prototypeSource": "7ab8e0271da1d3ef296487cbf52a938cd35de9c6",
+  "canonical": "4b0c4b5833645abce5d2e6a6d9fcbe40a4c0bd1b",
+  "cases": [
+    {
+      "width": 1920,
+      "height": 1080,
+      "kind": "travel-and-resume",
+      "steps": [
+        "Easy Setup",
+        "Advanced Setup",
+        "Restore a backup",
+        "Explore sample content",
+        "Set up later",
+        "Explore sample content",
+        "Restore a backup",
+        "Advanced Setup",
+        "Easy Setup"
+      ],
+      "actions": [
+        {
+          "x": 605,
+          "y": 610.203125,
+          "width": 125.109375,
+          "height": 429.21875
+        },
+        {
+          "x": 751.21875,
+          "y": 610.203125,
+          "width": 125.109375,
+          "height": 429.21875
+        },
+        {
+          "x": 897.4375,
+          "y": 610.203125,
+          "width": 125.109375,
+          "height": 429.21875
+        },
+        {
+          "x": 1043.65625,
+          "y": 610.203125,
+          "width": 125.109375,
+          "height": 429.21875
+        },
+        {
+          "x": 1189.875,
+          "y": 610.203125,
+          "width": 125.125,
+          "height": 429.21875
+        }
+      ],
+      "raster": "a5f2bd05d8ff85e4653d9f1e4b13ae6de8967dfccf39df810bc96679e0ad9da4",
+      "down": {
+        "inInterests": true,
+        "text": "TV"
+      },
+      "resume": "b4f4157d8673c62e5c7789c9eb57280f292c952ad0dbcf369f72cbb071bb90a5"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "kind": "Advanced Setup",
+      "route": "advanced",
+      "raster": "85ee0e07f4bec80fe98a4b5e3966d67a45151fdf04daad8d2ec171c966c14cd3"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "kind": "Restore a backup",
+      "route": "restore",
+      "raster": "53c733a455ad46c26150d2315caa31aa1e1d783ba13b63f52d12feb903a316d0"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "kind": "Explore sample content",
+      "route": "samples",
+      "raster": "1b672ec4eced04e4b7492b15bd499cd0e7f7208235803baa9e5fd073eac55bf7"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "kind": "Set up later",
+      "route": "welcome",
+      "raster": "a70ff7ff6ca4f140dccd7dd48d991fcc3a6f85320c15426ce15512c4167176a9"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "kind": "travel-and-resume",
+      "steps": [
+        "Easy Setup",
+        "Advanced Setup",
+        "Restore a backup",
+        "Explore sample content",
+        "Set up later",
+        "Explore sample content",
+        "Restore a backup",
+        "Advanced Setup",
+        "Easy Setup"
+      ],
+      "actions": [
+        {
+          "x": 420,
+          "y": 769.203125,
+          "width": 571.1875,
+          "height": 355.96875
+        },
+        {
+          "x": 1027.1875,
+          "y": 769.203125,
+          "width": 571.203125,
+          "height": 355.96875
+        },
+        {
+          "x": 1634.390625,
+          "y": 769.203125,
+          "width": 571.203125,
+          "height": 355.96875
+        },
+        {
+          "x": 2241.59375,
+          "y": 769.203125,
+          "width": 571.203125,
+          "height": 355.96875
+        },
+        {
+          "x": 2848.796875,
+          "y": 769.203125,
+          "width": 571.203125,
+          "height": 355.96875
+        }
+      ],
+      "raster": "fdd2309b24fc16c939c8d456a6ba417898ca1e0a833d3d7bdf70dc70e5e49f39",
+      "down": {
+        "inInterests": true,
+        "text": "TV"
+      },
+      "resume": "0ecf9e4e3264fb46be5a420862a42f4ddc0650e5bb3a137651253243e9c5293b"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "kind": "Advanced Setup",
+      "route": "advanced",
+      "raster": "8cb4e8b67a63d8ede8e3ee3199baffe703650af2eda79261c88f4237e1f28014"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "kind": "Restore a backup",
+      "route": "restore",
+      "raster": "efdb7a4eb9aa79592ecffa97f4d950a7973da7a1202a33223bc980c358939634"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "kind": "Explore sample content",
+      "route": "samples",
+      "raster": "c7af64b0a828c47c8b844ce1fef0cc74f462653abbc9bd2bb201aeb0dd648fb4"
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "kind": "Set up later",
+      "route": "welcome",
+      "raster": "702198103a421aef1d194ad1334c6adc19d76c2985fc205caac4c5c6a01c42e5"
+    }
+  ]
+}

@@ -24,6 +24,14 @@ The preserved reference sources are:
 - Studio: `references/spatial-configuration-studio.webp`, source PNG `/home/millsy/.codex/generated_images/01a247a1-309e-7b30-8cea-24019790f7b9/exec-26111069-4b88-4d92-b220-9de01b9f3ce1.png`.
 - TV: `references/television-welcome.webp`, source PNG `/home/millsy/.codex/generated_images/01a247a1-309e-7b30-8cea-24019790f7b9/exec-61293de5-099f-4945-b495-20c5392593e0.png`.
 
+## TV setup keyboard replay
+
+The isolated Phase 4 prototype passed all ten browser cases at TV dimensions (1920 × 1080 and 3840 × 2160). On each viewport, the five primary actions were fully visible. Actual arrow keys advanced through all five in both directions with visible focus, and Down reached the optional interests. Easy Setup opened and resumed the same path after Back. Separate fresh sessions activated Advanced, Restore inspection (Apply remains disabled), sample browsing, and defer. See the [exact interaction receipt](a05-tv-keyboard/receipt.json) and captured focus frames at [1080p](a05-tv-keyboard/1920-directional-controls.webp) and [4K](a05-tv-keyboard/3840-directional-controls.webp).
+
+The replay used `scripts/verify-a05-tv-actions.browser.mjs` against the exact isolated build with a fresh browser context per case. Set `KINORA_ORIGIN` to the loopback HTTP preview of that build, `VERIFIED_INDEX` to its local built index, `EVIDENCE` to a writable evidence folder, and `PW_REQUIRE` and `KINORA_CHROMIUM` to the existing local browser tools.
+
+The 1080p result is for this prototype, not the older production route that overflowed. It uses the retained astronaut artwork, but does not establish that file as the exact originally attached reference. TV dimensions and mapped keyboard events are not physical TV or remote acceptance.
+
 ## Spatial Configuration Studio
 
 ![Studio reference beside current Phase 4 at 1440 by 900](comparisons/studio-side-by-side.webp)
