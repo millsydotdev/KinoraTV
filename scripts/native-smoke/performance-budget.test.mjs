@@ -67,3 +67,19 @@ test('Guide resident memory budget checks late spikes and fails closed on incomp
     'WebKitWebProcess growth 116.0 MiB exceeds 100 MiB',
   ])
 })
+
+test('Guide budget refuses a marked boundary without a measured WebKit process', () => {
+  const complete = (label, mib) => ({ label, processes: [{ process: 'WebKitWebProcess', rssBytes: mib * 1048576 }] })
+  const missing = (label) => ({ label, processes: [{ process: 'kinora', rssBytes: 1048576 }] })
+  const budget = { WebKitWebProcess: { maxPeakMiB: 600, maxGrowthMiB: 100 } }
+  const heading = 'Guide memory trace is incomplete: missing WebKit RSS at '
+  assert.deepEqual(evaluateGuideMemory([complete('stage:guide-ready', 450), missing('stage:post-browse')], budget), [
+    heading + 'stage:post-browse',
+  ])
+  assert.deepEqual(evaluateGuideMemory([missing('stage:guide-ready'), complete('stage:post-browse', 80)], budget), [
+    heading + 'stage:guide-ready',
+  ])
+  assert.deepEqual(evaluateGuideMemory([complete('stage:guide-ready', 450), complete('stage:post-browse', 0)], budget), [
+    heading + 'stage:post-browse',
+  ])
+})

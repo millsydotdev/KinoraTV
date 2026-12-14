@@ -72,8 +72,18 @@ export function evaluateGuideMemory(samples, budget) {
   if (guideIndex < 0 || browseIndex <= guideIndex) {
     failures.push('Guide memory trace is incomplete: missing ready or post-browse sample')
   } else if (budget.WebKitWebProcess) {
-    const guideSummary = summarizeProcessSamples(samples.slice(guideIndex, browseIndex + 1))
-    failures.push(...evaluateMemoryBudget(guideSummary, { WebKitWebProcess: budget.WebKitWebProcess }))
+    const hasGuideRss = ({ processes }) => {
+      const webProcesses = processes.filter(({ process }) => process === 'WebKitWebProcess')
+      return webProcesses.length > 0 && webProcesses.every(({ rssBytes }) => Number.isFinite(rssBytes) && rssBytes > 0)
+    }
+    const incomplete = [samples[guideIndex], samples[browseIndex]].filter((sample) => !hasGuideRss(sample))
+    for (const sample of incomplete) {
+      failures.push('Guide memory trace is incomplete: missing WebKit RSS at ' + sample.label)
+    }
+    if (incomplete.length === 0) {
+      const guideSummary = summarizeProcessSamples(samples.slice(guideIndex, browseIndex + 1))
+      failures.push(...evaluateMemoryBudget(guideSummary, { WebKitWebProcess: budget.WebKitWebProcess }))
+    }
   }
   return [...new Set(failures)]
 }
