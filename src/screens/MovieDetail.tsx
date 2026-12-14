@@ -6,6 +6,7 @@ import { mediaServerManager, type MediaServerItem } from '../lib/mediaServer'
 import { useLocalMedia } from '../state/localMedia'
 import { startDownload, type LocalMovie, type XtreamMovieDetails } from '../lib/native'
 import { Icon } from '../components/Icon'
+import { Tabs } from '../components/design-system/Tabs'
 import { TitleActions } from '../components/TitleActions'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, Section, XtreamArt } from '../components/Tiles'
@@ -31,6 +32,13 @@ import { useArtwork } from '../lib/useArtwork'
 import { resolveRichMovieDetails, type MovieMetadataDetails } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
 import './Detail.css'
+
+const movieDetailTabs = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'cast', label: 'Cast & Crew' },
+  { id: 'trailers', label: 'Trailers' },
+  { id: 'related', label: 'Related' },
+] as const
 
 export function MovieDetail() {
   const { id = '' } = useParams()
@@ -339,49 +347,19 @@ function MovieDetailView({
         </div>
       </header>
 
-      <div className="detail-tabs-bar" role="tablist" aria-label="Movie detail navigation">
-        <button
-          type="button"
-          role="tab"
-          id="detail-tab-overview"
-          aria-selected={activeDetailTab === 'overview'}
-          className={`detail-tab-pill ${activeDetailTab === 'overview' ? 'is-active' : ''}`}
-          onClick={() => setActiveDetailTab('overview')}
-        >
-          Overview
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="detail-tab-cast"
-          aria-selected={activeDetailTab === 'cast'}
-          className={`detail-tab-pill ${activeDetailTab === 'cast' ? 'is-active' : ''}`}
-          onClick={() => setActiveDetailTab('cast')}
-        >
-          Cast & Crew
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="detail-tab-trailers"
-          aria-selected={activeDetailTab === 'trailers'}
-          className={`detail-tab-pill ${activeDetailTab === 'trailers' ? 'is-active' : ''}`}
-          onClick={() => setActiveDetailTab('trailers')}
-        >
-          Trailers
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="detail-tab-related"
-          aria-selected={activeDetailTab === 'related'}
-          className={`detail-tab-pill ${activeDetailTab === 'related' ? 'is-active' : ''}`}
-          onClick={() => setActiveDetailTab('related')}
-        >
-          Related
-        </button>
-      </div>
+      <Tabs
+        items={movieDetailTabs.map(({ id, label }) => ({ id, label }))}
+        activeId={activeDetailTab}
+        onChange={(id) => {
+          const tab = movieDetailTabs.find((item) => item.id === id)
+          if (tab) setActiveDetailTab(tab.id)
+        }}
+        variant="line"
+        ariaLabel="Movie detail navigation"
+        className="detail-tabs-bar"
+      />
 
+      <div role="tabpanel" aria-label={movieDetailTabs.find(({ id }) => id === activeDetailTab)?.label} tabIndex={0}>
       {activeDetailTab === 'overview' && (
         <div className="detail-body">
           <section className="detail-story" aria-labelledby="story-heading">
@@ -528,6 +506,8 @@ function MovieDetailView({
           </div>
         ) : null
       )}
+
+      </div>
 
       {lightboxOpen && artworkItems.length > 0 && (
         <ArtworkLightboxModal

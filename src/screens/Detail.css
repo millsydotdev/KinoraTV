@@ -185,7 +185,7 @@
 .watched-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 600; }
 
 /* Detail navigation tabs bar (Overview, Cast & Crew, Trailers, Related) */
-.detail-tabs-bar {
+.detail-tabs-bar.ds-tabs-line {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -194,8 +194,9 @@
   margin-bottom: 16px;
   overflow-x: auto;
 }
-.detail-tab-pill {
+.detail-tabs-bar.ds-tabs-line .ds-tab {
   flex: none;
+  margin-bottom: 0;
   padding: 8px 20px;
   min-height: 36px;
   border-radius: 9999px;
@@ -208,16 +209,21 @@
   cursor: pointer;
   transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
 }
-.detail-tab-pill:hover {
+.detail-tabs-bar.ds-tabs-line .ds-tab:hover:not(.is-disabled, .is-active) {
   background: var(--surface-3);
   color: var(--text);
   border-color: var(--line-strong);
 }
-.detail-tab-pill.is-active {
+.detail-tabs-bar.ds-tabs-line .ds-tab.is-active {
   background: var(--accent);
   color: var(--accent-ink, #fff);
   border-color: var(--accent);
   box-shadow: 0 2px 12px var(--accent-glow, color-mix(in oklab, var(--accent) 45%, transparent));
+}
+
+.detail-tabs-bar.ds-tabs-line .ds-tab:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) {
+  .detail-tabs-bar.ds-tabs-line .ds-tab { min-height: 44px; }
 }
 
 .detail-body { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: clamp(28px, 4vw, 64px); padding: 24px var(--gutter) 0; }
@@ -565,7 +571,7 @@
 @media (prefers-reduced-motion: reduce) {
   .episode-card,
   .episodes-skeleton .skeleton,
-  .detail-tab-pill,
+  .detail-tabs-bar.ds-tabs-line .ds-tab,
   .episodes-head .tab,
   .title-actions-primary .btn-primary {
     transition: none !important;
@@ -576,7 +582,7 @@
 
 [data-motion="reduce"] .episode-card,
 [data-motion="reduce"] .episodes-skeleton .skeleton,
-[data-motion="reduce"] .detail-tab-pill,
+[data-motion="reduce"] .detail-tabs-bar.ds-tabs-line .ds-tab,
 [data-motion="reduce"] .episodes-head .tab,
 [data-motion="reduce"] .title-actions-primary .btn-primary {
   transition: none !important;
@@ -649,7 +655,7 @@
     background: linear-gradient(0deg, #080c13 20%, #080c13eb 48%, #080c1370 82%);
   }
   .detail-editorial-movie .detail-hero > .page-header.is-overlay { padding-inline: 12px; }
-  .detail-editorial-movie .detail-tabs-bar { padding-inline: 12px; }
+  .detail-editorial-movie .detail-tabs-bar.ds-tabs-line { padding-inline: 12px; }
 }
 @media (forced-colors: active) {
   .detail-editorial-movie .detail-backdrop { display: none; }
