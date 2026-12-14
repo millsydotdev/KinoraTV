@@ -65,6 +65,11 @@ export function hasInterruptedOnboardingStep(stepId: string, operations: readonl
   return false
 }
 
+/** A saved source is configuration evidence, not a completed Studio task. */
+export function isSavedOnlyOnboardingStep(step: OnboardingWorkflowStep, completedSteps: readonly string[]): boolean {
+  return step.completed === true && !completedSteps.includes(step.id)
+}
+
 export function getOnboardingWorkflowSteps({ path, interests, completedSteps = [], configuredSteps = [] }: OnboardingWorkflowContext): OnboardingWorkflowStep[] {
   const selectedAreas = [...new Set(interests)].flatMap((interest) => areaSteps[interest] ? [areaSteps[interest]!] : [])
   const candidates = [

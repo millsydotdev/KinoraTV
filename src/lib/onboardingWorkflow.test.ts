@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getOnboardingWorkflowSteps } from './onboardingWorkflow'
+import { getOnboardingWorkflowSteps, isSavedOnlyOnboardingStep } from './onboardingWorkflow'
 
 describe('onboarding workflow', () => {
   it('keeps Easy Setup focused on selected media with a short appearance step before review', () => {
@@ -14,6 +14,13 @@ describe('onboarding workflow', () => {
 
   it('keeps general settings available in Easy Setup when no media interest is selected', () => {
     expect(getOnboardingWorkflowSteps({ path: 'easy', interests: [] }).map(({ id }) => id)).toEqual(['appearance', 'household', 'devices', 'done'])
+  })
+
+  it('distinguishes saved configuration from explicit Studio completion', () => {
+    const steps = getOnboardingWorkflowSteps({
+      path: 'advanced', interests: ['tv', 'books'], configuredSteps: ['books', 'channels'], completedSteps: ['channels'],
+    })
+    expect(steps.filter((step) => isSavedOnlyOnboardingStep(step, ['channels'])).map(({ id }) => id)).toEqual(['books'])
   })
 
   it('keeps stable steps visible and records completed setup work', () => {
