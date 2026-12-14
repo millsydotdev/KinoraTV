@@ -62,4 +62,49 @@ try {
   } catch(e) { console.error((await p.locator('body').innerText()).slice(-1700)); throw e }
   finally {await c.close()}
  }
+
+ // Dismiss is an explicit own-profile decision, not Continue or Later.
+ for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
+  const c=await b.newContext({viewport:{width,height},hasTouch:touch,serviceWorkers:'block',reducedMotion:'reduce'})
+  const p=await c.newPage();p.setDefaultTimeout(9000)
+  try {
+   await c.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort())
+   await p.addInitScript(()=>{
+    if(localStorage.getItem('qa185-dismiss-seed'))return
+    localStorage.setItem('qa185-dismiss-seed','yes')
+    localStorage.setItem('kinora.version.v1','0.5.0')
+    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+    localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.5.0'],features:[],pendingVersions:[],deferredVersions:[]}))
+    localStorage.setItem('kinora.whats_new_seen.v2.dismiss-sibling',JSON.stringify({versions:['0.5.0'],features:[],pendingVersions:['0.6.2'],deferredVersions:[]}))
+   })
+   const dialog=p.locator('dialog.whats-new-backdrop[open]')
+   const hit=loc=>touch?loc.tap():loc.press('Enter')
+   await p.goto(base+'/',{waitUntil:'domcontentloaded'})
+   await dialog.getByRole('heading',{name:'Kinora v0.6.2',exact:true}).waitFor()
+   const journal=()=>p.evaluate(()=>[JSON.parse(localStorage.getItem('kinora.whats_new_seen.v2.default')),localStorage.getItem('kinora.whats_new_seen.v2.dismiss-sibling')])
+   const [before,sibling]=await journal()
+   assert.ok(before.pendingVersions.includes('0.6.2'),'announce current migration first')
+   await hit(dialog.getByRole('button',{name:'Dismiss',exact:true}))
+   await dialog.waitFor({state:'hidden'})
+   const [after,siblingAfter]=await journal()
+   assert.ok(after.dismissedVersions.includes('0.6.2'))
+   for(const key of ['versions','pendingVersions','deferredVersions']) assert.ok(!after[key].includes('0.6.2'),key)
+   assert.equal(siblingAfter,sibling)
+   await p.reload({waitUntil:'domcontentloaded'})
+   await p.locator('.header-notif-btn').first().waitFor()
+   assert.equal(await dialog.count(),0)
+   assert.ok(!(await journal())[0].pendingVersions.includes('0.6.2'))
+   // A real about/history action remains after dismiss; there was no auto reopen.
+   await p.goto(base+'/settings/about',{waitUntil:'domcontentloaded'})
+   const history=p.getByRole('button',{name:"What's New & History",exact:true})
+   await history.waitFor()
+   assert.equal(await dialog.count(),0)
+   assert.equal((await journal())[1],sibling)
+   assert.ok((await journal())[0].dismissedVersions.includes('0.6.2'))
+   await hit(history)
+   await dialog.getByRole('heading',{name:'Kinora v0.6.2',exact:true}).waitFor()
+   console.log(JSON.stringify({width,ownDismissed:true,notAcknowledgedOrDeferred:true,persistsOnReload:true,manualHistory:true,siblingIntact:true}))
+  } catch(e) {console.error((await p.locator('body').innerText()).slice(-1500));throw e}
+  finally {await c.close()}
+ }
 } finally {try {await b?.close()} finally {await server.close()}}
