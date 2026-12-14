@@ -68,6 +68,25 @@ describe('Help and Learning Centre content', () => {
     expect(configured.filter((step) => step.interaction === 'activate').every((step) => !step.nextRoute)).toBe(true)
   })
 
+  it('registers a Library tour for the existing Watchlist and Favourites tabs', () => {
+    const tour = getGuidedTour('library-basics')!
+    expect(tour.steps.map(({ id, interaction, route }) => [id, interaction, route])).toEqual([
+      ['library-watchlist', 'explore', '/library'],
+      ['library-favourites', 'explore', '/library'],
+    ])
+    expect(HELP_ARTICLES.some(({ id, tourId }) => id === 'tour-library' && tourId === tour.id)).toBe(true)
+  })
+
+  it('guides Books through the real local chooser and saved shelf without performing either action', () => {
+    const tour = getGuidedTour('books-basics')!
+    expect(tour.steps.map(({ id, interaction, route }) => [id, interaction, route])).toEqual([
+      ['open-local-book', 'explore', '/books'],
+      ['find-saved-book', 'explore', '/books'],
+    ])
+    expect(tour.steps[1]?.fallbackDescription).toContain('after this profile saves a book')
+    expect(HELP_ARTICLES.some(({ id, tourId }) => id === 'tour-books-basics' && tourId === tour.id)).toBe(true)
+  })
+
   it('uses the visible appearance preset for the first-run look step', () => {
     expect(getGuidedTour('getting-started')?.steps.find(({ id }) => id === 'choose-look')?.targets).toEqual(['[data-tour="appearance-product-preset"]'])
   })

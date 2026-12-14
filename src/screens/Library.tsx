@@ -124,7 +124,7 @@ export function Library() {
         }}
       >
         {tabs.map((t) => (
-          <button key={t.id} id={`lib-tab-${t.id}`} type="button" role="tab" className="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} aria-controls="lib-panel" onClick={() => go(t.id)}>
+          <button key={t.id} id={`lib-tab-${t.id}`} data-tour={t.id === 'watchlist' || t.id === 'favourites' ? `library-${t.id}` : undefined} type="button" role="tab" className="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} aria-controls="lib-panel" onClick={() => go(t.id)}>
             {t.label}
           </button>
         ))}

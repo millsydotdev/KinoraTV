@@ -546,7 +546,7 @@ export function BooksScreen() {
               <div>
                 <label htmlFor={`${shelfId}-search`}>Search bookshelf</label>
                 <div className="bookshelf-search">
-                  <input ref={shelfSearch} id={`${shelfId}-search`} className="input" type="search" maxLength={160}
+                  <input ref={shelfSearch} data-tour="book-shelf-search" id={`${shelfId}-search`} className="input" type="search" maxLength={160}
                     placeholder="Title, author or series"
                     value={shelfQuery} onChange={(event) => {
                       setShelfQuery(event.target.value)

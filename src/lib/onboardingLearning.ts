@@ -72,6 +72,14 @@ export const GUIDED_TOURS: GuidedTour[] = [
     { id: 'find-channel', interaction: 'explore', title: 'Find a channel', description: 'Click the highlighted field and type part of a channel or programme name. You can also use Next without changing the list.', route: '/live', targets: ['[data-tour="live-filter"]'] },
     { id: 'try-channel', interaction: 'activate', title: 'Try a channel', description: 'Click the highlighted channel to open its playback surface. An imported source does not guarantee that its stream plays.', route: '/live', targets: ['[data-tour="live-channel"]'], fallbackDescription: 'No channels are visible. Clear the search or try another category. If the list is still empty, check your sources.' },
   ] },
+  { id: 'library-basics', title: 'Library basics', steps: [
+    { id: 'library-watchlist', interaction: 'explore', title: 'Find your Watchlist', description: 'Open Watchlist to see titles you chose to save for later. The tour does not add anything to your list.', route: '/library', targets: ['[data-tour="library-watchlist"]'] },
+    { id: 'library-favourites', interaction: 'explore', title: 'Find your Favourites', description: 'Open Favourites to see titles you marked as favourites. If your list is empty, you can finish and browse without saving anything.', route: '/library', targets: ['[data-tour="library-favourites"]'] },
+  ] },
+  { id: 'books-basics', title: 'Books and reading', steps: [
+    { id: 'open-local-book', interaction: 'explore', title: 'Open a local book', description: 'Choose a supported local book to open it in the reader. Next continues the tour without opening a file picker or importing a book.', route: '/books', targets: ['[data-tour="book-open"]'] },
+    { id: 'find-saved-book', interaction: 'explore', title: 'Find a saved book', description: 'Filter My Bookshelf by title, author or series. Select a saved edition yourself to return to it; finishing this tour does not open a book.', route: '/books', targets: ['[data-tour="book-shelf-search"]'], fallbackDescription: 'My Bookshelf appears after this profile saves a book. You can finish the tour without adding one.' },
+  ] },
   { id: 'first-run', title: 'Your Kinora tour', steps: [] },
   ...setupChecklistGuides.map((guide) => ({
     id: `setup-step-${guide.id}`,
@@ -186,6 +194,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   { id: 'radio', title: 'Radio', section: 'Media', summary: 'Browse station directories or try a custom stream. Listing a station does not verify its stream.', keywords: 'radio station stream', route: '/radio' },
   { id: 'podcasts', title: 'Podcasts', section: 'Media', summary: 'Subscribe with an RSS or Atom feed, or import feeds from an OPML file.', keywords: 'rss atom opml episodes', route: '/podcasts' },
   { id: 'books', title: 'Books and reading', section: 'Media', summary: 'Open supported local books or browse a configured OPDS catalogue.', keywords: 'epub opds reader', route: '/books' },
+  { id: 'tour-books-basics', title: 'Guided tour: Books and reading', section: 'Discover', summary: 'Learn how to open a local book and find a saved edition without changing your bookshelf.', keywords: 'walkthrough ebook bookshelf local epub pdf', action: 'tour', tourId: 'books-basics' },
   { id: 'audiobooks', title: 'Audiobooks', section: 'Media', summary: 'Review the audiobook area. Supported sources and playback depend on content available in this build.', keywords: 'audio book playback', route: '/audiobooks' },
   { id: 'profiles', title: 'Profiles and household', section: 'Personalisation', summary: 'Manage profiles and parental controls. Personal media data is scoped to the active profile where supported.', keywords: 'kids pin household users', route: '/settings/profiles' },
   { id: 'appearance', title: 'Appearance', section: 'Personalisation', summary: 'Choose Spatial Glass or Classic and adjust themes, accents, materials, geometry, and typography.', keywords: 'theme colour color glass classic layout', route: '/settings/appearance' },
@@ -199,6 +208,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   { id: 'whats-new', title: 'What’s New and version history', section: 'Discover', summary: 'Review bundled release notes offline and see which features are new to this profile.', keywords: 'release notes updates versions', action: 'whats-new' },
   { id: 'first-run-tour', title: 'Guided tour: Your Kinora', section: 'Discover', summary: 'See Home and Search, then visit the media areas you selected during setup.', keywords: 'walkthrough home search navigation guided tour', action: 'tour', tourId: 'first-run' },
   { id: 'tours', title: 'Guided tour: getting started', section: 'Discover', summary: 'Follow highlighted controls through Sources, the real add-source flow, and Appearance.', keywords: 'walkthrough learn guided tour', action: 'tour', tourId: 'getting-started' },
+  { id: 'tour-library', title: 'Guided tour: Library', section: 'Discover', summary: 'Find your Watchlist and Favourites without adding or removing titles.', keywords: 'walkthrough saved watchlist favourites library', action: 'tour', tourId: 'library-basics' },
   { id: 'tour-live-tv', title: 'Guided tour: Live TV', section: 'Discover', summary: 'Use the highlighted channel filter and open a channel from the guide.', keywords: 'walkthrough learn guided tour channels guide', action: 'tour', tourId: 'live-tv' },
 ]
 
