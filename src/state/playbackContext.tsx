@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -66,6 +67,8 @@ function parseMediaServerRef(ref: string | undefined): { serverId: string; itemI
 
 export interface ActiveStreamItem {
   ref?: string
+  /** Only the owning Player film/episode may opt this view into decoder-confirmed history. */
+  historyOwner?: { ref: string; profileId: string }
   streamUrl: string
   title: string
   subtitle?: string
@@ -262,10 +265,37 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     timeshiftBufferMins: store.dvrConfig?.timeshiftBufferMins,
   }), [prefs, streamOptions, store.dvrConfig?.timeshiftBufferMins])
 
+
+  const historyOwner = activeStream?.historyOwner
+  const consumedHistoryOwners = useRef(new WeakSet<object>())
+  const activeHistoryRoute = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    let routeRef: string | null = null
+    try { if (pathname.startsWith('/watch/')) routeRef = decodeURIComponent(pathname.slice('/watch/'.length)) } catch {}
+    activeHistoryRoute.current = routeRef
+    if (historyOwner && (routeRef !== historyOwner.ref || store.activeProfile.id !== historyOwner.profileId)) {
+      consumedHistoryOwners.current.add(historyOwner)
+    }
+  }, [pathname, historyOwner, store.activeProfile.id])
+
+  const confirmHistory = useCallback((owner: object, url: string) => {
+    const stream = activeStreamRef.current
+    const expected = stream?.historyOwner
+    const ownerStore = storeRef.current
+    if (!expected || expected !== owner || !stream || stream.isLive || stream.ref !== expected.ref || stream.streamUrl !== url ||
+        activeHistoryRoute.current !== expected.ref || ownerStore.activeProfile.id !== expected.profileId ||
+        consumedHistoryOwners.current.has(owner)) return
+    consumedHistoryOwners.current.add(owner)
+    ownerStore.recordView(expected.ref)
+  }, [])
+  const historyObservation = useMemo(() => historyOwner ? { owner: historyOwner, confirm: confirmHistory } : undefined,
+    [historyOwner, confirmHistory])
+
   const playback = useStreamPlayback(
     activeStream?.streamUrl ?? null,
     videoRef,
-    combinedPrefs
+    combinedPrefs,
+    historyObservation
   )
   const playbackRef = useRef(playback)
   playbackRef.current = playback

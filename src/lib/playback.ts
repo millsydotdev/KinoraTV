@@ -255,8 +255,14 @@ export async function attachHlsMedia(
   }
 }
 
+/** Internal opt-in for a Player-owned title; the object is a specific viewing intent, not a URL identity. */
+export interface PlaybackHistoryObservation {
+  owner: object
+  confirm: (owner: object, streamUrl: string) => void
+}
+
 /** Plays `streamUrl` (a playlist channel's address, held in memory only) into `video`. `null` plays nothing. */
-export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS): Playback {
+export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS, historyObservation?: PlaybackHistoryObservation): Playback {
   const [current, setCurrent] = useState<PlaybackState>(streamUrl ? LOADING : IDLE)
   const [trackSnapshot, setTrackSnapshot] = useState<{
     tracks: Tracks
@@ -302,6 +308,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let timer = 0
     const disarm = () => window.clearTimeout(timer)
     const stopAttempt = () => {
+      historyAttached = false
+      resetHistoryDecoder()
       receiverSources.delete(el)
       disarm()
       directCleanup?.()
@@ -382,6 +390,57 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       setMuted(el.muted)
       setVolumeState(el.volume)
     }
+
+    // History opt-in observes the actual media of this precise transport attempt.
+    // An opened URL, a stale ready state, or a seek alone is not a viewing receipt.
+    let historyAttached = false
+    let historyExpectedSource: string | null = null
+    let historyMetadataSource: string | null = null
+    let historySample: number | null = null
+    let historyEmitted = false
+    function watchHistoryAttachment(expectedSource: string | null = null) {
+      historyAttached = true
+      historyExpectedSource = expectedSource
+    }
+    function resetHistorySample() { historySample = null }
+    function resetHistoryDecoder() {
+      historyMetadataSource = null
+      resetHistorySample()
+    }
+    const acceptHistoryMetadata = (event: Event) => {
+      if (!historyObservation || !live || !historyAttached || !event.isTrusted || event.target !== el ||
+          video.current !== el || !el.currentSrc || (historyExpectedSource !== null && historyExpectedSource !== el.currentSrc)) return
+      historyMetadataSource = el.currentSrc
+      resetHistorySample()
+    }
+    const observeHistoryProgress = (event: Event) => {
+      if (!historyObservation || historyEmitted || !live || !event.isTrusted || event.target !== el ||
+          video.current !== el || !historyMetadataSource || historyMetadataSource !== el.currentSrc ||
+          el.paused || el.seeking || el.ended || el.error || el.readyState < 2 || el.videoWidth <= 0 ||
+          !Number.isFinite(el.currentTime)) {
+        resetHistorySample()
+        return
+      }
+      const time = el.currentTime
+      if (historySample === null || time < historySample) {
+        historySample = time
+        return
+      }
+      // Leave one advancing-clock sample on either side; a seek resets both seek events.
+      if (time - historySample < 0.05) return
+      historyEmitted = true
+      historyObservation.confirm(historyObservation.owner, streamUrl)
+    }
+    const historyEvents: [string, (event: Event) => void][] = [
+      ['loadedmetadata', acceptHistoryMetadata],
+      ['timeupdate', observeHistoryProgress],
+      ['seeking', resetHistorySample],
+      ['seeked', resetHistorySample],
+      ['pause', resetHistorySample],
+      ['emptied', resetHistoryDecoder],
+    ]
+    if (historyObservation) for (const [name, fn] of historyEvents) el.addEventListener(name, fn)
+
     const events: [string, () => void][] = [['playing', onPlaying], ['pause', onPause], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
     for (const [name, fn] of events) el.addEventListener(name, fn)
 
@@ -582,6 +641,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         const onTrackChanged = () => syncDirectTracks(false)
 
         el.src = sourceUrl
+        watchHistoryAttachment(el.src)
         const tryPlay = () => el.play().catch((e: unknown) => {
           if (!live) return
           if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', onCanPlay, { once: true })
@@ -736,6 +796,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         if (!isClientServerSession && session && /^(?:kstream:\/\/localhost|http:\/\/kstream\.localhost)\/[0-9a-f]{32}$/.test(opened.url)) {
           receiverSources.set(el, opened.url)
         }
+        watchHistoryAttachment()
         dashPlayer.initialize(el, opened.url, true)
         return
       }
@@ -841,6 +902,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         })
         void tryPlay()
       })
+      watchHistoryAttachment()
       player.attachMedia(el)
       if (!isClientServerSession && session && /^(?:kstream:\/\/localhost|http:\/\/kstream\.localhost)\/[0-9a-f]{32}$/.test(opened.url)) {
         receiverSources.set(el, opened.url)
@@ -860,6 +922,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       directCleanup?.()
       directCleanup = null
       for (const [name, fn] of events) el.removeEventListener(name, fn)
+      if (historyObservation) for (const [name, fn] of historyEvents) el.removeEventListener(name, fn)
       disarm()
       hls?.destroy() // stops its loaders and detaches the media source
       hlsRef.current = null
@@ -883,7 +946,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         void clientSyncManager.closeServerStream(remoteProxySessionKey)
       }
     }
-  }, [streamUrl, attempt, video])
+  }, [streamUrl, attempt, video, historyObservation])
 
   const setAudioTrack = useCallback((id: number) => {
     const h = hlsRef.current

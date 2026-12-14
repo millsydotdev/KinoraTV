@@ -543,7 +543,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     )
   )
 
-  const viewed = isRestricted ? undefined : item?.ref
+  const isHistoryOwnedVideo = item?.kind === 'movie' || item?.kind === 'episode'
+  // Other entry types retain their existing policy. A film/episode needs its own advancing decoder.
+  const viewed = isRestricted || isHistoryOwnedVideo ? undefined : item?.ref
   const record = store.recordView
   useEffect(() => {
     if (viewed) record(viewed)
@@ -874,6 +876,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
       playStream({
         ref: item.ref,
+        historyOwner: isHistoryOwnedVideo ? { ref: item.ref, profileId: store.activeProfile.id } : undefined,
         streamUrl: realStreamUrl,
         title: item.title,
         subtitle: channelItem ? (programme?.title ?? undefined) : ('series' in item && item.series ? ('title' in item.series ? item.series.title : item.series.name) : undefined),
