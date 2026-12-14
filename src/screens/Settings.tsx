@@ -776,7 +776,9 @@ function AppearanceSection({
   useLayoutEffect(() => {
     const root = document.documentElement
     const apply = (config: AppearanceLookSettings) => {
-      applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, systemTheme)
+      const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+      const effectiveSystemTheme = scheme ? (scheme.matches ? 'dark' : 'light') : systemTheme
+      applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, effectiveSystemTheme)
       const applyTokens = (tokens: Record<string, string>) => {
         for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
       }
@@ -801,7 +803,27 @@ function AppearanceSection({
     }
     // Track the newest committed saved appearance, but don't restore it between draft renders.
     restoreSavedPreview.current = () => apply(JSON.parse(savedAppearanceKey) as AppearanceLookSettings)
-    apply(JSON.parse(draftKey) as AppearanceLookSettings)
+    const preview = JSON.parse(draftKey) as AppearanceLookSettings
+    apply(preview)
+    if (draftKey === savedAppearanceKey) return
+    const media = [
+      '(prefers-color-scheme: dark)', '(forced-colors: active)', '(prefers-contrast: more)',
+      '(prefers-reduced-transparency: reduce)', '(prefers-reduced-motion: reduce)',
+    ].map((query) => window.matchMedia?.(query))
+    let frame: number | null = null
+    const restoreDraftForEnvironment = () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      // The shell updates the saved appearance in the same media event.
+      frame = requestAnimationFrame(() => {
+        frame = null
+        apply(preview)
+      })
+    }
+    for (const query of media) query?.addEventListener?.('change', restoreDraftForEnvironment)
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      for (const query of media) query?.removeEventListener?.('change', restoreDraftForEnvironment)
+    }
   }, [draftKey, savedAppearanceKey, textSize, reduceMotion, animatedTransitions, reduceTransparency, systemTheme, profileId])
   useLayoutEffect(() => () => {
     restoreSavedPreview.current?.()
