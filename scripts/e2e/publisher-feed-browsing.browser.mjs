@@ -22,6 +22,8 @@ const widthOnly = Number(process.env.KINORA_E2E_WIDTH || 0)
 assert.ok([0, 1440, 390].includes(widthOnly))
 const kindOnly = process.env.KINORA_E2E_FEED_KIND
 assert.ok(!kindOnly || ['news','sports'].includes(kindOnly))
+const integrity = process.env.KINORA_238_PUBLISHER
+assert.ok(!integrity || ['legacy','corrected'].includes(integrity))
 const makeArticles = (family) => Array.from({length:32},(_,i) => {
   const number = String(i+1).padStart(2,'0')
   return { title: 'Authored ' + family + ' headline ' + number,
@@ -59,6 +61,7 @@ async function scenario(w,h,family) {
         customResources:{[resource.id]:resource},lastUpdated:1,
       }))
       window.newsIPC237=[]
+      window.newsFixture237=xml
       window.isTauri=true
       window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
       window.__TAURI_INTERNALS__={
@@ -74,7 +77,7 @@ async function scenario(w,h,family) {
             case 'fetch_feed_xml':
               window.newsIPC237.push([cmd,args.url])
               if(args.url!==endpoint)throw Error('Unexpected feed')
-              return xml
+              return window.newsFixture237
             case 'open_stream':
               window.newsIPC237.push([cmd])
               throw Error('This is an article report, not a playback source')
@@ -137,6 +140,64 @@ async function scenario(w,h,family) {
     assert.equal(await row.evaluate((node)=>node===document.activeElement),true)
     assert.deepEqual(await page.evaluate(()=>window.newsIPC237),[['fetch_feed_xml',endpoint]])
     console.log(JSON.stringify({width:w,family,counts:[15,30,32],focusFirstNew:true,exactSummary:true,externalNavigation:false}))
+    if (!integrity) return
+    // Replace only the authored bytes supplied by the existing bridge fixture.
+    // All state, controls, DOM and parser behavior below belong to the built app.
+    const stored = () => page.evaluate(() => localStorage.getItem('kinora.personalMediaLibrary.v1'))
+    const beforeSource = await stored()
+    assert.ok(beforeSource && JSON.parse(beforeSource).items['authored-feed-'+family]?.enabled)
+    const status = panel.getByRole('status')
+    const alert = panel.getByRole('alert')
+    const empty = panel.getByText('No readable articles were found in this feed.',{exact:true})
+    const prevStatus = await status.textContent()
+    const nextResponse = async (body) => {
+      await page.evaluate((xml)=>{window.newsFixture237=xml},body)
+      await hit(panel.getByRole('button',{name:'Refresh feed',exact:true}))
+    }
+    const missingContainer = '<item><title>Orphaned headline</title><link>'+origin+'/orphan</link></item>'
+    const malformed = family==='sports'
+      ? '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'+missingContainer+'</rdf:RDF>'
+      : '<rss version="2.0">'+missingContainer+'</rss>'
+    await nextResponse(malformed)
+    if(integrity==='legacy'){
+      if(family==='news') await empty.waitFor()
+      else await panel.getByText('Orphaned headline',{exact:true}).waitFor()
+      assert.equal(await alert.count(),0)
+      // Legacy RSS incorrectly empties; legacy RDF admits an orphan entry.
+      assert.notEqual(await status.textContent(),prevStatus)
+    }else{
+      await alert.filter({hasText:/Showing the last successful results/}).waitFor()
+      assert.equal(await status.textContent(),prevStatus)
+      assert.deepEqual(await heads(),articles.map(a=>a.title))
+      assert.equal(await empty.count(),0)
+    }
+    assert.equal(await panel.getByText('Orphaned headline',{exact:true}).count(),integrity==='legacy' && family==='sports'?1:0)
+    assert.equal(await stored(),beforeSource,'A read cannot change the saved connection')
+    // A legitimate empty publication clears the old snapshot; an error cannot.
+    const emptyTitle='Confirmed empty '+family+' publication'
+    await nextResponse('<rss version="2.0"><channel><title>'+emptyTitle+'</title></channel></rss>')
+    await status.filter({hasText:emptyTitle+' · 0 headlines'}).waitFor()
+    await empty.waitFor()
+    assert.deepEqual(await heads(),[])
+    assert.equal(await alert.count(),0)
+    const recovered={title:'Recovered authored '+family+' headline',url:origin+'/'+family+'/recovered',summary:'Owned recovery summary'}
+    // A fragment-only duplicate cannot become a second headline or replace the first item's identity.
+    await nextResponse(feed(family,[recovered,{...recovered,title:'Duplicate must not appear',url:recovered.url+'#dup'}]))
+    await status.filter({hasText:/ · 1 headline · /}).waitFor()
+    assert.deepEqual(await heads(),[recovered.title])
+    assert.equal(await empty.count(),0)
+    const recovery=summary(recovered)
+    await hit(recovery)
+    const accepted=panel.getByRole('article',{name:recovered.title,exact:true})
+    await accepted.getByText(recovered.summary,{exact:true}).waitFor()
+    assert.equal(await accepted.getByRole('link',{name:'Read full article on publisher site',exact:true}).getAttribute('href'),recovered.url)
+    assert.equal(await accepted.getByRole('button',{name:/play/i}).count(),0)
+    await hit(accepted.getByRole('button',{name:'Back to headlines',exact:true}))
+    assert.equal(await recovery.evaluate(node=>node===document.activeElement),true)
+    assert.equal(await stored(),beforeSource)
+    assert.deepEqual(await page.evaluate(()=>window.newsIPC237),Array.from({length:4},()=>['fetch_feed_xml',endpoint]))
+    console.log(JSON.stringify({row:'#238 Publisher integrity',kind:family,width:w,integrity,lastSnapshotRetained:integrity==='corrected',
+      malformedChannelAccepted:integrity==='legacy',validEmpty:true,recoveryCount:1,sourceUnchanged:true,noPlaybackOrNavigation:true}))
   } finally { await context.close() }
 }
 try {

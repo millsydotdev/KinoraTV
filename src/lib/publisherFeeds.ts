@@ -44,6 +44,9 @@ export function parsePublisherFeed(raw: string, sourceUrl: string): PublisherFee
     throw new Error('This address did not return a public RSS or Atom feed.')
   }
   const channel = format === 'feed' ? root : children(root, 'channel')[0]
+  // Missing RSS/RDF structure is a failed read, not an empty publication.
+  // Do not replace the last usable snapshot with content from a partial response.
+  if (!channel) throw new Error('This RSS feed did not contain a channel.')
   const entries = format === 'feed' ? children(root, 'entry') : children(format === 'rss' ? channel : root, 'item')
   const articles: PublisherArticle[] = []
   const seen = new Set<string>()

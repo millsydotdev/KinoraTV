@@ -37,6 +37,19 @@ describe('publisher-only Sports RSS/Atom', () => {
     expect(isSportsPublisherFeed({ ...sports, playbackType: 'audio' })).toBe(false)
   })
 
+  it('rejects a missing RSS or RDF channel without rejecting a genuinely empty feed', () => {
+    const orphanItem = '<item><title>Orphaned entry</title><link>/no-channel</link></item>'
+    expect(() => parsePublisherFeed('<rss>'+orphanItem+'</rss>', endpoint)).toThrow(/did not contain a channel/)
+    const rdf = '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    expect(() => parsePublisherFeed(rdf+orphanItem+'</rdf:RDF>', endpoint)).toThrow(/did not contain a channel/)
+    expect(parsePublisherFeed('<rss><channel><title>Valid empty RSS</title></channel></rss>', endpoint))
+      .toEqual({ title: 'Valid empty RSS', articles: [] })
+    expect(parsePublisherFeed(rdf+'<channel><title>Valid RDF</title></channel>'+orphanItem+'</rdf:RDF>', endpoint))
+      .toEqual({ title: 'Valid RDF', articles: [{ title: 'Orphaned entry', url: 'https://publisher.example/no-channel', summary: '' }] })
+    expect(parsePublisherFeed('<feed xmlns="http://www.w3.org/2005/Atom"><title>Valid empty Atom</title></feed>', endpoint))
+      .toEqual({ title: 'Valid empty Atom', articles: [] })
+  })
+
   it('uses only the current guarded native operation and discards an aborted response even if it later arrives', async () => {
     let finish!: (raw: string) => void
     guarded.fetchFeedXml.mockReset().mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve }))
