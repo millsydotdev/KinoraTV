@@ -88,6 +88,37 @@ try{
          return audio===window.rotationDecoder&&!audio.paused&&audio.currentTime>Math.max(prior,window.rotationPosition)
       },prior)
    }
+   if(process.env.KINORA_207_NOW_PLAYING_CLOSE==='1') {
+     // Same existing actual local audio fixture, but scope to the main sheet (not Up Next/timer).
+     const original=page.getByRole('button',{name:'Open Now Playing: Proof Audio Episode',exact:true})
+     await original.waitFor()
+     await original.evaluate(node=>{window.rotationMainOpener=node})
+     await original.tap()
+     const phoneSurface=page.getByRole('dialog',{name:'Now Playing',exact:true})
+     await phoneSurface.getByRole('button',{name:'Minimize Now Playing',exact:true}).waitFor()
+     await checkTransport()
+     await switchToDesktop()
+     await phoneSurface.waitFor({state:'hidden'})
+     const surface=page.getByRole('dialog',{name:'Now Playing: Proof Audio Episode',exact:true})
+     const desktopClose=surface.getByRole('button',{name:'Close now playing overlay',exact:true})
+     await desktopClose.waitFor()
+     assert.equal(await page.evaluate(()=>window.rotationMainOpener?.isConnected),true,'fixture retains exact original opener')
+     await checkTransport()
+     const expectedRed=process.env.KINORA_207_NOW_PLAYING_CLOSE_RED==='1'
+     if(!expectedRed)await desktopClose.evaluate(node=>{if(node!==document.activeElement)throw Error('Desktop close did not inherit the opened phone sheet focus')})
+     // Focus the same known modal control in RED/GREEN and then dispatch real Escape.
+     await desktopClose.press('Escape')
+     await surface.waitFor({state:'hidden'})
+     // Playback advances at least one browser frame after the close settlement.
+     await checkTransport()
+     if(expectedRed) {
+       assert.notEqual(await page.evaluate(()=>document.activeElement===window.rotationMainOpener),true,'baseline may already restore; if so do not count a misbehavior')
+     } else{
+       await page.waitForFunction(()=>document.activeElement===window.rotationMainOpener)
+     }
+     console.log(JSON.stringify({scope:'207 main Now Playing phone -> desktop focus',expected:expectedRed?'observed known focus loss':'exact return',sameOwner:true,decodedTransport:true}))
+     return
+   }
    await more.tap()
    await page.getByRole('menuitem',{name:'Up Next',exact:true}).tap()
    await queuePhone.getByText('Second Audio Episode',{exact:true}).waitFor()
