@@ -65,28 +65,48 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
   const [copiedType, setCopiedType] = useState<'imdb' | 'kinora' | 'app' | null>(null)
   const [linkFormat, setLinkFormat] = useState<'web' | 'app'>('web')
 
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (!dialog) return
-    if (open) {
-      if (!dialog.open) dialog.showModal()
-    } else {
-      if (dialog.open) dialog.close()
-    }
-  }, [open])
+  const hasDialog = open && item !== null
 
   useEffect(() => {
-    if (!open) return
+    const dialog = dialogRef.current
+    if (!hasDialog || !dialog) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (!dialog.open) dialog.showModal()
+    return () => {
+      if (dialog.open) dialog.close()
+      if (opener?.isConnected && (document.activeElement === document.body || dialog.contains(document.activeElement))) {
+        opener.focus({ preventScroll: true })
+      }
+    }
+  }, [hasDialog])
+
+  useEffect(() => {
+    if (!hasDialog) return
     const onKeyDown = (e: KeyboardEvent) => {
+      const dialog = dialogRef.current
+      if (!dialog?.open || !dialog.contains(document.activeElement)) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
         onClose()
+        return
+      }
+      if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return
+      const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"])',
+      )).filter((control) => control.tabIndex >= 0 && control.getClientRects().length > 0 &&
+        getComputedStyle(control).visibility === 'visible')
+      const target = e.shiftKey
+        ? document.activeElement === controls[0] && controls.at(-1)
+        : document.activeElement === controls.at(-1) && controls[0]
+      if (target) {
+        e.preventDefault()
+        target.focus()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, onClose])
+  }, [hasDialog, onClose])
 
   useEffect(() => {
     if (!copiedType) return
