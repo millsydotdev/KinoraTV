@@ -115,6 +115,8 @@ The 98 editable SVGs cover 19 screens × 2 desktop sizes, 19 phone sizes, 3 tabl
 
 These responsive references are design artefacts only. They do not connect providers, configure hardware or grant permissions.
 
+- [Migration, restoration and household design](ONBOARDING-C07-MIGRATION-HOUSEHOLD.html): a full concept chapter for backup source, inspection, selection, missing folders, account reconnection, migration conflicts, recovery summary and local profiles. Actual chapter renders: [desktop 1440](onboarding-phase3/previews/20-migration-household-1440.webp), [phone 390](onboarding-phase3/previews/20-migration-household-390.webp), [large desktop 1920](onboarding-phase3/previews/20-migration-household-1920.webp). These are scrolling design documents, not app runtime or TV certification.
+
 - [Accounts and integrations: connection states](ONBOARDING-C06-INTEGRATION-STATES.html)
 - [Audio and Display Studio: output states and speaker layouts](ONBOARDING-C08-AUDIO-DISPLAY-CONCEPT.html)
 - [Devices and input: controller, casting, mic and trusted clients](ONBOARDING-C09-DEVICES-CONCEPT.html)
