@@ -357,6 +357,13 @@
   text-overflow: ellipsis;
 }
 
+/* Mobile navigation owns its drawer and its dismissal backdrop on every route. */
+@media (max-width: 760px) {
+  body:has(.sidebar[aria-modal='true']) .pip-dock-container:is(.is-docked, .is-minimized) {
+    z-index: calc(var(--z-sidebar-backdrop, 35) - 1);
+  }
+}
+
 /* Handheld Podcasts is a foreground audio chooser, not another floating layer.
    Give it a stable native scrollport and reserve a separate video band at the
    saved edge. Changing video corner, preset or mode does not replace its decoder
@@ -409,11 +416,6 @@
   body:has(#main[data-podcast-dock-scroll]) .pip-dock-container:is(.is-docked, .is-minimized) {
     /* The scroller and the dock change size/edge together, not on different clocks. */
     transition-property: border-radius, box-shadow;
-  }
-
-  /* An open navigation dialog is foreground even when the retained video is at the top/left. */
-  body:has(#main[data-podcast-dock-scroll]):has(.sidebar.is-open) .pip-dock-container:is(.is-docked, .is-minimized) {
-    z-index: calc(var(--z-sidebar-mobile, 50) - 2);
   }
 
   body:has(#main[data-podcast-dock-scroll]) .pip-dock-container.is-docked {
