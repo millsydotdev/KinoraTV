@@ -441,10 +441,11 @@ export function MaterialLab() {
             variant="compact"
           />
           <Tooltip content="Show or hide effective resolver constraints." position="top">
-            <Button variant="ghost" icon="info" aria-label="Toggle resolver constraints" onClick={() => setShowConstraints((value) => !value)} />
+            <Button variant="ghost" icon="info" aria-label="Toggle resolver constraints" data-lab-tour-target="" onClick={() => setShowConstraints((value) => !value)} />
           </Tooltip>
           <Button variant="secondary" onClick={() => setConfig(structuredClone(defaultSpatialMaterial))}>Reset preview values</Button>
           <Button variant="secondary" onClick={() => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance', profileId: activeProfile.id } }))}>Start Appearance tour</Button>
+          <Button variant="secondary" onClick={() => window.dispatchEvent(new Event('kinora:preview-material-lab-tour'))}>Preview tour spotlight</Button>
         </div>
         <p className="material-lab-note">Buttons, cards, inputs, checkboxes, switches, sliders, radio groups, tabs, tooltips, menus and dialogs are production components. The shell sidebar and page header above are also live production components. All Lab-only control state resets locally and does not persist to appearance preferences.</p>
       </Card>
