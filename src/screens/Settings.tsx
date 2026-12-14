@@ -316,6 +316,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
           }
         }}
         placeholder="Find a setting..."
+        data-preserve-route-focus
         aria-label="Find a setting"
         role="combobox"
         aria-autocomplete="list"

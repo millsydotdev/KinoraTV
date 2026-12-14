@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {execFileSync} from 'node:child_process'
+import {readFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
+const root=path.resolve(process.env.KINORA_APP_ROOT??fileURLToPath(new URL('../../',import.meta.url)))
+const outDir=path.resolve(process.env.KINORA_APP_DIST??path.join(root,'dist'))
+const {preview}=await import(pathToFileURL(path.join(root,'node_modules/vite/dist/node/index.js')))
+const {chromium}=await import(pathToFileURL(path.join(process.env.KINORA_BROWSER_TOOLS,'playwright-core/index.mjs')))
+assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'', /^[0-9a-f]{40}$/)
+assert.equal(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),process.env.KINORA_E2E_EXPECTED_SHA)
+const hash=b=>createHash('sha256').update(b).digest('hex')
+const index=await readFile(path.join(outDir,'index.html'))
+
+const settingsRegistry = [
+ ['Experience & Controls', [['appearance','Appearance'],['playback','Playback & Video'],['audio','Audio & Sound'],['subtitles','Subtitles & Captions'],['epg','TV Guide & EPG'],['shortcuts','Remotes, Gamepads & Shortcuts'],['casting','Casting & Displays'],['notifications','Notifications']]],
+ ['Content & Libraries', [['sources','Sources & Providers'],['library','Library & History'],['storage','Local Media Library'],['metadata','Metadata & Art'],['genres','Genres & Discovery Art']]],
+ ['Recording & Household', [['dvr','DVR & Recording'],['profiles','User Profile'],['privacy','Privacy & Security']]],
+ ['System', [['data','Advanced'],['labs','Labs & Feature Flags'],['about','About Kinora']]],
+]
+async function verifyOrderedSettingsRoutes(page, origin, touch) {
+ await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
+ const prefs = () => page.evaluate(() => JSON.stringify({
+  profile: localStorage.getItem('kinora.active_profile.v1'),
+  prefs: localStorage.getItem('kinora.prefs.v2'),
+  // Keep the unselected owner in the comparison when a disposable profile is present.
+  sibling: localStorage.getItem('kinora.prefs.v2.settings-other'),
+ }))
+ const nav=page.getByRole('navigation',{name:'Settings sub navigation',exact:true})
+ const select=page.getByRole('combobox',{name:'Settings category',exact:true})
+ const shell=touch?page.locator('.settings-mobile-nav'):nav
+ const search=shell.getByRole('combobox',{name:'Find a setting',exact:true})
+ await search.waitFor()
+ const savedPrefs=await prefs()
+ const actual=await page.evaluate(() => {
+  const nav=document.querySelector('.settings-nav-col')
+  const select=document.querySelector('select.settings-mobile-section-select')
+  return {
+   desktop:[...nav.querySelectorAll('.settings-nav-group')].map(group=>[group.querySelector('h3').textContent.trim(),[...group.querySelectorAll('.settings-nav-label')].map(label=>label.textContent.trim())]),
+   compact:[...select.querySelectorAll('optgroup')].map(group=>[group.label,[...group.querySelectorAll('option')].map(option=>[option.value,option.textContent.trim()])]),
+  }
+ })
+ assert.deepEqual(actual.desktop,settingsRegistry.map(([group,entries])=>[group,entries.map(([,label])=>label)]))
+ assert.deepEqual(actual.compact,settingsRegistry)
+ assert.equal(await nav.isVisible(),!touch)
+ assert.equal(await select.isVisible(),touch)
+ await search.focus()
+ if(!touch) {
+  for(const [, entries] of settingsRegistry) for(const [, label] of entries){
+   await page.keyboard.press('Tab')
+   assert.equal(await nav.getByRole('button',{name:label,exact:true}).evaluate(e=>document.activeElement===e),true)
+  }
+ } else {
+  await page.keyboard.press('Tab')
+  assert.equal(await select.evaluate(e=>document.activeElement===e),true)
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await search.evaluate(e=>document.activeElement===e),true)
+ }
+ const show=async (section,label,group,forcePush=false)=>{
+  await page.waitForURL(u=>u.pathname==='/settings/'+section)
+  const panel=page.getByRole('region',{name:label,exact:true}).filter({has:page.getByRole('heading',{name:label,exact:true})})
+  await panel.waitFor()
+  assert.equal(await panel.locator('.settings-section-eyebrow').textContent(),group)
+  if(touch) assert.equal(await select.inputValue(),section)
+  else {
+   assert.equal(await nav.getByRole('button',{name:label,exact:true}).getAttribute('aria-current'),'page')
+   if(forcePush) await page.waitForFunction(label=>document.activeElement?.getAttribute('aria-label')===label,label)
+  }
+ }
+ for(const [group,entries] of settingsRegistry) for(const [id,label] of entries) {
+  const same=new URL(page.url()).pathname==='/settings/'+id
+  if(touch) await select.selectOption(id)
+  else await nav.getByRole('button',{name:label,exact:true}).press('Enter')
+  await show(id,label,group,!same)
+ }
+ const searchOwner=async()=>{
+  await search.fill('Automatic refresh schedule')
+  const result=page.getByRole('listbox',{name:'Matching settings',exact:true}).getByRole('option',{name:'Automatic refresh schedule',exact:true})
+  await result.waitFor()
+  if(touch) await result.tap()
+  else await search.press('Enter')
+  await page.waitForURL(u=>u.pathname==='/settings/sources'&&u.searchParams.get('highlight')==='set-refresh-sources')
+  await page.waitForFunction(()=>document.activeElement?.id==='set-refresh-sources')
+ }
+ await searchOwner()
+ const target=page.getByRole('combobox',{name:'Automatic refresh schedule',exact:true})
+ await target.waitFor()
+ const schedule=await target.inputValue()
+ await page.keyboard.press('Tab')
+ assert.equal(await target.evaluate(el=>document.activeElement===el),true)
+ if(touch) await select.selectOption('audio')
+ else await nav.getByRole('button',{name:'Audio & Sound',exact:true}).press('Enter')
+ await show('audio','Audio & Sound','Experience & Controls',true)
+ await page.goBack()
+ await page.waitForURL(u=>u.pathname==='/settings/sources'&&u.searchParams.get('highlight')==='set-refresh-sources')
+ await page.waitForFunction(()=>document.activeElement?.id==='set-refresh-sources')
+ assert.equal(await target.inputValue(),schedule)
+ // Legacy alias is a replace-to-canonical route, not a second independent owner.
+ for(const alias of ['/settings?section=sources&highlight=set-refresh-sources','/settings?highlight=set-refresh-sources']){
+  await page.goto(origin+alias)
+  await page.waitForURL(u=>u.pathname==='/settings/sources'&&u.searchParams.get('highlight')==='set-refresh-sources')
+  await page.waitForFunction(()=>document.activeElement?.id==='set-refresh-sources')
+ }
+ await page.goto(origin+'/settings/audio?section=sources&highlight=set-refresh-sources')
+ await show('audio','Audio & Sound','Experience & Controls')
+ assert.equal(await page.locator('#set-refresh-sources').count(),0)
+ assert.equal(await page.evaluate(()=>document.activeElement?.id==='set-refresh-sources'),false)
+ assert.equal(await prefs(),savedPrefs)
+ console.log(JSON.stringify({settingsRegistry:19,groups:4,presentation:touch?'compact select':'keyboard categories',canonicalAlias:true,restoredHighlight:true,preferencesUnchanged:true}))
+}
+
+const host='127.0.0.1'
+const s=await preview({root,configFile:false,build:{outDir},preview:{host,port:0,strictPort:true,open:false}})
+const origin='http://'+host+':'+s.httpServer.address().port
+let browser
+try{
+ const response=await fetch(origin+'/settings/appearance')
+ assert.ok(response.ok)
+ assert.equal(hash(Buffer.from(await response.arrayBuffer())),hash(index))
+ browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM,headless:true})
+ for(const [width,height,touch] of [[1440,900,false],[390,844,true]]){
+  const c=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+  try{
+   const denied=[],errors=[]
+   await c.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin===origin||u.protocol==='data:')return r.continue();denied.push(u.origin);return r.abort()})
+   await c.addInitScript(()=>{
+    if(localStorage.getItem('kinora.version.v1'))return
+    localStorage.setItem('kinora.version.v1','0.6.2')
+    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+    localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
+   })
+   const p=await c.newPage()
+   p.on('pageerror',e=>errors.push(e.message))
+   p.setDefaultTimeout(7000)
+   await verifyOrderedSettingsRoutes(p,origin,touch)
+   assert.deepEqual(denied,[]);assert.deepEqual(errors,[])
+   console.log(JSON.stringify({width,height,touch,index:hash(index),verified:true}))
+  }finally{await c.close()}
+ }
+}finally{try{await browser?.close()}finally{await s.close()}}
