@@ -21,6 +21,7 @@ const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(roo
 await mkdir(output, { recursive: true })
 const width = Number(process.env.KINORA_079_WIDTH ?? 0)
 const red = process.env.KINORA_079_OLD === '1'
+const hubMode = process.env.KINORA_147_HUB === '1'
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 assert.ok(clips.every((c) => c.length > 30000))
 assert.notEqual(sha(clips[0]), sha(clips[1]), 'Use visually distinct authored clips')
@@ -31,7 +32,7 @@ const report = {
   sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
   indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
 }
-const scenes = ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const scenes = hubMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
 const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
 assert.ok(scenes.length && sizes.length)
 const seriesId = 'ls_caption_owned'
@@ -134,7 +135,7 @@ let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(), args: binary?.args, headless: true })
   for (const [w, h] of sizes) for (const scene of scenes) {
-    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, reducedMotion: 'reduce', serviceWorkers: 'block' })
+    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, forcedColors: hubMode && process.env.KINORA_147_FORCED === '1' ? 'active' : 'none', reducedMotion: hubMode ? 'no-preference' : 'reduce', serviceWorkers: 'block' })
     const page = await context.newPage()
     page.setDefaultTimeout(11000)
     const hit = async (control) => w < 600 ? control.tap() : control.click()
@@ -207,6 +208,32 @@ try {
       assert.ok(a.frames > 0)
       assert.equal(a.tracks.length, 0, 'Fixture must start without auto-selected captions')
       assert.deepEqual(receipts.filter((r) => r.endsWith('.webm')), [clipUrls[episodeIds[0]]])
+      if (hubMode) {
+        const forced = process.env.KINORA_147_FORCED === '1'
+        assert.equal(await page.evaluate(()=>matchMedia('(forced-colors: active)').matches),forced)
+        await page.mouse.move(w/2, h-25)
+        const trigger=page.getByTestId('player-control-hub-btn')
+        await trigger.click()
+        const hub=page.getByTestId('player-control-hub')
+        await hub.waitFor()
+        const close=hub.getByRole('button',{name:'Close Playback Control Hub',exact:true})
+        const b=await sample({identity:true,last:a.time})
+        const material=await hub.evaluate(e=>{
+          const drawer=e.closest('.player-drawer')
+          const read=n=>{const s=getComputedStyle(n);return {backdrop:s.backdropFilter,fill:s.backgroundColor,border:s.borderColor,shadow:s.boxShadow}}
+          return {hub:read(e),drawer:read(drawer),role:e.dataset.materialSurface}
+        })
+        assert.equal(material.role,'playerHub')
+        if(forced){assert.equal(material.hub.backdrop,'none');assert.equal(material.drawer.backdrop,'none')}
+        assert.ok(b.frames>a.frames)
+        await capture('147-playing-hub-'+(forced?'forced':'normal'))
+        await close.click()
+        await hub.waitFor({state:'hidden'})
+        const after=await sample({identity:true,last:b.time})
+        assert.ok(after.frames>b.frames)
+        report.records.push({scope:'147-live-hub',forced,w,h,material,frames:[a.frames,b.frames,after.frames]})
+        continue
+      }
       let b, final
       if (scene === 'sidecar-offset') {
         await captionSelect('Alpha authored CC (Sidecar)')
