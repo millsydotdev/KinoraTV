@@ -179,6 +179,7 @@ export function Search() {
   const isVoiceSearchEnabled = useFeatureFlag('voiceSearch')
   const isSmartCollectionsEnabled = useFeatureFlag('smartCollections')
   const input = useRef<HTMLInputElement>(null)
+  const keyboardOpener = useRef<HTMLButtonElement>(null)
   const suggestionsPanel = useRef<HTMLDivElement>(null)
   const results = useRef<HTMLDivElement>(null)
   const needle = q.trim().toLowerCase()
@@ -1198,6 +1199,7 @@ export function Search() {
           )}
           <button
             type="button"
+            ref={keyboardOpener}
             className="icon-btn vk-toggle-btn"
             onClick={() => setVkOpen(true)}
             aria-label="Open on-screen keyboard"
@@ -1575,14 +1577,16 @@ export function Search() {
         value={q}
         onChange={(val) => {
           setQ(val)
-          setParams(val ? { q: val } : {})
           setShowSuggestions(true)
         }}
         onSubmit={() => {
           setVkOpen(false)
           input.current?.focus()
         }}
-        onClose={() => setVkOpen(false)}
+        onClose={() => {
+          setVkOpen(false)
+          keyboardOpener.current?.focus({ preventScroll: true })
+        }}
         title="Search Catalogue & Guide"
         placeholder="Enter title, channel or genre..."
         urlMode={false}
