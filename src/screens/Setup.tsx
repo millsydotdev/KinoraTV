@@ -35,7 +35,7 @@ import {
   ACCENTS,
   SPATIAL_ENVIRONMENTS,
   THEME_PRESETS,
-  applyThemeTokensToElement,
+  resolveAppearance,
   type AccentName,
 } from '../lib/theme'
 import {
@@ -1112,10 +1112,18 @@ function AppearanceStep({
   useLayoutEffect(() => {
     const root = document.documentElement
     const applyConfig = (config: AppearanceLookSettings, reduceMotion: boolean, reduceTransparency: boolean) => {
-      applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, systemTheme)
       const setTokens = (tokens: Record<string, string>) => {
-        for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
+        for (const [name, value] of Object.entries(tokens)) {
+          if (root.style.getPropertyValue(name) === value.trim() && root.style.getPropertyPriority(name) === '') continue
+          root.style.setProperty(name, value)
+        }
       }
+      const appearance = resolveAppearance({
+        theme: config.theme, accent: config.accent, customAccent: config.customAccent,
+        appearance: config.appearance, themeMode: config.themeMode, systemTheme,
+      })
+      root.dataset.theme = appearance.theme
+      setTokens(appearance.tokens)
       const geometry = resolveGeometry(config.geometry)
       const typography = resolveTypography(config.typography, savedPrefs.textSize)
       const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
