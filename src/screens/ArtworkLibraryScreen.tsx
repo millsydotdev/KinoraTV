@@ -436,6 +436,8 @@ function ArtworkUploadModal({
   const toast = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const hasExplicitChoice = useRef(false)
+  const imageSelectionGeneration = useRef(0)
+  useEffect(() => () => { imageSelectionGeneration.current++ }, [])
   const { catalogue, libraries } = useLocalMedia()
   const { demoTitles, isKidsMode, xtreamSources, xtreamCatalogue } = store
   const includeSamples = demoTitles || (typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1')
@@ -513,10 +515,12 @@ function ArtworkUploadModal({
   }
 
   const handleFileChange = async (file: File) => {
+    const generation = ++imageSelectionGeneration.current
     setErrorMsg(null)
     setIsProcessing(true)
     try {
       const processed = await validateAndProcessImageFile(file)
+      if (generation !== imageSelectionGeneration.current) return
       setFileData({
         ...processed,
         fileName: file.name,
@@ -535,9 +539,11 @@ function ArtworkUploadModal({
         setTargetKind('movie')
       }
     } catch (err) {
-      setErrorMsg((err as Error).message || 'Invalid image file.')
+      if (generation === imageSelectionGeneration.current) {
+        setErrorMsg((err as Error).message || 'Invalid image file.')
+      }
     } finally {
-      setIsProcessing(false)
+      if (generation === imageSelectionGeneration.current) setIsProcessing(false)
     }
   }
 
