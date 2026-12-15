@@ -57,6 +57,24 @@ export function GuidedTourHost() {
     ? (pathname === LAB_PREVIEW_ROUTE && ownerProfileId === store.activeProfile.id ? labPreview : undefined)
     : savedTour
   const currentStep = tour?.steps[tourStep]
+  // This Setup checklist has instructions and actions down the full page.
+  // Its local slot gives guidance real layout space without blocking them.
+  const usesDevicesSlot = currentStep?.id === 'setup-devices' && pathname === '/setup'
+  const [devicesSlot, setDevicesSlot] = useState<HTMLElement | null>(null)
+  const inlineDevices = usesDevicesSlot ? devicesSlot : null
+
+  useLayoutEffect(() => {
+    if (!usesDevicesSlot) {
+      setDevicesSlot(null)
+      return
+    }
+    const locate = () => setDevicesSlot(document.querySelector<HTMLElement>('[data-tour="setup-devices-guide"]'))
+    locate()
+    const observer = new MutationObserver(locate)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [usesDevicesSlot])
+
 
   useEffect(() => {
     const start = (event: Event) => {
@@ -266,7 +284,7 @@ export function GuidedTourHost() {
   }, [currentStep, target, ownerProfileId, replayOf, tourContext, tourId, tourStep])
 
   useLayoutEffect(() => {
-    if (!tourId || !calloutRef.current) return
+    if (!tourId || !calloutRef.current || inlineDevices) return
     const place = (next: TourPosition) => setPosition((previous) =>
       previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset &&
       previous.placement === next.placement && previous.sideWidth === next.sideWidth &&
@@ -294,7 +312,7 @@ export function GuidedTourHost() {
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
       : placeTourCallout({ ...bounds, targetRect, sideWidth, tv }))
-  }, [currentStep?.presentation, targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
+  }, [currentStep?.presentation, inlineDevices, targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return
@@ -420,9 +438,9 @@ export function GuidedTourHost() {
       aria-label="Guided tour"
       aria-labelledby="guided-tour-title"
       data-interaction={currentStep.interaction}
-      data-placement={position.placement}
+      data-placement={inlineDevices ? 'inline' : position.placement}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
-      style={{ left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
+      style={inlineDevices ? undefined : { left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
     >
       <div className="guided-tour-callout-body">
         <div className="guided-tour-topline">
@@ -469,9 +487,9 @@ export function GuidedTourHost() {
 
   return createPortal(
     <>
-      {targetRect && <GuidedTourSpotlight target={targetRect} viewport={viewport} reduceMotion={store.prefs.reduceMotion} />}
+      {targetRect && !inlineDevices && <GuidedTourSpotlight target={targetRect} viewport={viewport} reduceMotion={store.prefs.reduceMotion} />}
       {callout}
     </>,
-    document.body,
+    inlineDevices ?? document.body,
   )
 }

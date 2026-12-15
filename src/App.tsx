@@ -111,7 +111,7 @@ function Shell() {
   const store = useStore()
   const playbackCtx = useUniversalPlayback()
   const updater = useUpdater()
-  const { prefs, setPref, setupDone, mediaLibrary } = store
+  const { prefs, setViewMode, setupDone, mediaLibrary } = store
   const navigate = useNavigate()
   useEffect(() => {
     ;(window as unknown as { __kinora_navigate?: (to: string | number) => void }).__kinora_navigate = (to: string | number) => {
@@ -819,9 +819,7 @@ function Shell() {
       // View mode toggle: Ctrl+Shift+T or Cmd+Shift+T
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 't' || e.key === 'T')) {
         e.preventDefault()
-        const nextMode = prefs.viewMode === 'tv' ? 'desktop' : 'tv'
-        setPref('viewMode', nextMode)
-        setPref('layoutMode', nextMode === 'tv' ? 'tv' : 'standard')
+        setViewMode()
         return
       }
 
@@ -893,9 +891,7 @@ function Shell() {
       }
     })
     const unregMode = registerCommandHandler('toggleViewMode', (cmd) => {
-      const nextMode = cmd.payload?.mode ?? (prefs.viewMode === 'tv' ? 'desktop' : 'tv')
-      setPref('viewMode', nextMode)
-      setPref('layoutMode', nextMode === 'tv' ? 'tv' : 'standard')
+      setViewMode(cmd.payload?.mode)
     })
     const unregSettings = registerCommandHandler('openSettings', () => {
       navigate('/settings')
@@ -911,7 +907,7 @@ function Shell() {
       unregMode()
       unregSettings()
     }
-  }, [navigate, prefs.viewMode, setPref, openCommandPalette, closeCommandPalette])
+  }, [navigate, prefs.viewMode, setViewMode, openCommandPalette, closeCommandPalette])
 
   useEffect(() => {
     if (updater.state.stage === 'updated' && !isWhatsNewAnnouncementResolved(APP_VERSION, store.activeProfile.id)) {

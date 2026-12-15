@@ -704,6 +704,45 @@
   .setup--appearance-tv .setup-appearance-step .setup-actions { gap: 16px; }
 }
 
+/* Device review and completion retain a readable single column at 4K.
+   Keep a bounded reading line instead of stretching cards across the TV. */
+@media (min-width: 3000px) and (min-height: 1500px) {
+  .setup--summary-tv {
+    --setup-tv-summary-width: 1520px;
+  }
+  .setup--summary-tv .setup-head {
+    width: min(100%, calc(var(--setup-tv-summary-width) + 2 * var(--gutter)));
+    margin-inline: auto;
+    padding-block: 40px 24px;
+  }
+  .setup--summary-tv .setup-head .setup-checklist-heading h2,
+  .setup--summary-tv .setup-checklist-label { font-size: 1.35rem; }
+  .setup--summary-tv .setup-head .setup-checklist-heading p,
+  .setup--summary-tv .setup-checklist-status { font-size: 1.15rem; }
+  .setup--summary-tv .setup-checklist-items { gap: 16px; }
+  .setup--summary-tv .setup-checklist-item { min-height: 64px; padding: 12px 18px; }
+  .setup--summary-tv .setup-body {
+    justify-content: flex-start;
+    padding-block-start: clamp(96px, 8vh, 180px);
+  }
+  .setup--summary-tv .setup-card {
+    width: min(var(--setup-tv-summary-width), 100%);
+    gap: 24px;
+    font-size: 1.5rem;
+    line-height: 1.45;
+  }
+  .setup--summary-tv .setup-card > h1 { font-size: 3.5rem; line-height: 1.12; }
+  .setup--summary-tv .setup-card > p { max-inline-size: 64ch; }
+  .setup--summary-tv .setup-card-box { gap: 16px; padding: 24px 28px; }
+  .setup--summary-tv .setup-option-card { padding: 16px 20px; }
+  .setup--summary-tv .setup-option-card strong { font-size: 1.4rem; }
+  .setup--summary-tv .setup-option-card .faint { font-size: 1.15rem; }
+  .setup--summary-tv :is(.setup-head .btn, .setup-card .btn, .setup-card .chip) {
+    min-height: 64px;
+    font-size: 1.25rem;
+  }
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .setup-interest, .setup-tv-actions > *, .setup-studio-nav, .setup-studio-preview, .setup-studio-current { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--surface); }
 }

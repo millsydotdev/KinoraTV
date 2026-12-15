@@ -805,7 +805,7 @@ export function PageHeader({
 }) {
   const navigate = useNavigate()
   const now = useNow()
-  const { prefs, setPref } = useStore()
+  const { prefs, setViewMode } = useStore()
   const openNav = useContext(NavMenuContext)
   const [castOpen, setCastOpen] = useState(false)
   const [quickSearchOpen, setQuickSearchOpen] = useState(false)
@@ -869,11 +869,7 @@ export function PageHeader({
             className={`icon-btn header-view-mode-btn ${prefs.viewMode === 'tv' ? 'is-tv-mode' : ''}`}
             aria-label={prefs.viewMode === 'tv' ? 'Switch to Desktop Mode (Ctrl+Shift+T)' : 'Switch to TV Box Mode (Ctrl+Shift+T)'}
             title={prefs.viewMode === 'tv' ? 'Switch to Desktop Mode (Ctrl+Shift+T)' : 'Switch to TV Box Mode (Ctrl+Shift+T)'}
-            onClick={() => {
-              const nextMode = prefs.viewMode === 'tv' ? 'desktop' : 'tv'
-              setPref('viewMode', nextMode)
-              setPref('layoutMode', nextMode === 'tv' ? 'tv' : 'standard')
-            }}
+            onClick={() => setViewMode()}
           >
             <Icon name="desktop" size={18} />
           </button>

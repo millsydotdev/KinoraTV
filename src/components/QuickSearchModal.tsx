@@ -211,11 +211,7 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
       badgeText: 'Action',
       actionLabel: 'Toggle',
       keywords: ['tv', 'mode', '10ft', 'layout', 'couch', 'remote'],
-      run: () => {
-        const nextMode = store.prefs.viewMode === 'tv' ? 'desktop' : 'tv'
-        store.setPref('viewMode', nextMode)
-        store.setPref('layoutMode', nextMode === 'tv' ? 'tv' : 'standard')
-      },
+      run: () => store.setViewMode(),
     },
     {
       id: 'act-theme',

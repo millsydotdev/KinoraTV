@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultPrefs, dropSourceRefs, emptyLibrary, sanitizePrefs } from './store'
+import { defaultPrefs, dropSourceRefs, emptyLibrary, prefsForViewMode, sanitizePrefs } from './store'
 import { defaultAppearance } from '../lib/theme'
 import { defaultMaterial } from '../lib/material'
 
@@ -34,6 +34,18 @@ describe('saved preferences', () => {
     expect((defaultPrefs as any).reduceTransparency).toBe(false)
     expect(sanitizePrefs({ ...defaultPrefs, reduceTransparency: true } as any).reduceTransparency).toBe(true)
     expect(sanitizePrefs({ ...defaultPrefs, reduceTransparency: 'yes' } as any).reduceTransparency).toBe(false)
+  })
+
+  it('restores each profile’s desktop layout after switching to TV and relaunching', () => {
+    for (const layoutMode of ['standard', 'compact', 'wide'] as const) {
+      const old = sanitizePrefs({ ...defaultPrefs, layoutMode, accent: 'violet' })
+      const tv = prefsForViewMode(old)
+      expect(tv).toMatchObject({ layoutMode: 'tv', viewMode: 'tv', desktopLayoutMode: layoutMode })
+      const reloaded = sanitizePrefs(JSON.parse(JSON.stringify(tv)))
+      expect(prefsForViewMode(reloaded, 'desktop')).toEqual(old)
+    }
+    const legacyTv = sanitizePrefs({ ...defaultPrefs, viewMode: 'tv', layoutMode: 'tv', desktopLayoutMode: 'tv' } as any)
+    expect(prefsForViewMode(legacyTv)).toMatchObject({ layoutMode: 'standard', viewMode: 'desktop' })
   })
 
   it('defaults interface sounds on and keeps an explicit opt-out', () => {

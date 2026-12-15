@@ -252,7 +252,7 @@ export function Setup() {
   }
 
   return (
-    <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : step === 'appearance' && store.prefs.viewMode === 'tv' ? 'setup--flow setup--appearance-tv' : 'setup--flow'}`}>
+    <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : step === 'appearance' && store.prefs.viewMode === 'tv' ? 'setup--flow setup--appearance-tv' : (step === 'devices' || step === 'done') && store.prefs.viewMode === 'tv' ? 'setup--flow setup--summary-tv' : 'setup--flow'}`}>
       {step !== 'advanced' && <header className="setup-head">
         <Logo />
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={saveAndLeave}>Save and leave</button>}
@@ -1415,6 +1415,8 @@ function DevicesStep({
           </div>
           {viewingModeError && <p className="field-error" role="alert">Kinora could not save the viewing mode. Check available storage and try again.</p>}
         </div>
+
+        <div data-tour="setup-devices-guide" />
 
         <div className="setup-option-card">
           <div className="set-text">

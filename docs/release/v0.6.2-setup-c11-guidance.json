@@ -1,0 +1,371 @@
+{
+  "sha": "98826327c6e98068816f8d94e7d6be597257de22",
+  "diffSha256": "27d3bd1fcbb749f77d5f2ea4f121a193c28989b03ef09bef3f85a197b0f60635",
+  "indexSha256": "48303d86c118deb1be97562f6a915fd43a16f072c42d1d36c0c44471550285a5",
+  "baseline": false,
+  "requireGuidanceClear": true,
+  "cases": [
+    {
+      "label": "tv-4k",
+      "width": 3840,
+      "height": 2160,
+      "mode": "tv",
+      "observations": [
+        {
+          "title": "Devices and controls",
+          "titleFontPx": 56,
+          "card": {
+            "top": 463.6875,
+            "right": 2680,
+            "bottom": 1344,
+            "left": 1160,
+            "width": 1520,
+            "height": 880.3125
+          },
+          "scrollWidth": 3840,
+          "rows": [
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          "actions": [
+            {
+              "top": 1280,
+              "right": 1550.515625,
+              "bottom": 1344,
+              "left": 1160,
+              "width": 390.515625,
+              "height": 64
+            },
+            {
+              "top": 1280,
+              "right": 1873.15625,
+              "bottom": 1344,
+              "left": 1562.515625,
+              "width": 310.640625,
+              "height": 64
+            },
+            {
+              "top": 1280,
+              "right": 2007.625,
+              "bottom": 1344,
+              "left": 1885.15625,
+              "width": 122.46875,
+              "height": 64
+            }
+          ],
+          "image": {
+            "filename": "tv-4k-devices.png",
+            "sha256": "c6c4ccadab0722182c097e6d9ee32e47e8a97a08894c5366bb4ff53daaf41c5e"
+          }
+        },
+        {
+          "title": "Setup review",
+          "titleFontPx": 56,
+          "card": {
+            "top": 463.6875,
+            "right": 2680,
+            "bottom": 1035.984375,
+            "left": 1160,
+            "width": 1520,
+            "height": 572.296875
+          },
+          "scrollWidth": 3840,
+          "rows": [],
+          "actions": [
+            {
+              "top": 971.984375,
+              "right": 1395.609375,
+              "bottom": 1035.984375,
+              "left": 1160,
+              "width": 235.609375,
+              "height": 64
+            },
+            {
+              "top": 971.984375,
+              "right": 1669.421875,
+              "bottom": 1035.984375,
+              "left": 1407.609375,
+              "width": 261.8125,
+              "height": 64
+            },
+            {
+              "top": 971.984375,
+              "right": 1839.296875,
+              "bottom": 1035.984375,
+              "left": 1681.421875,
+              "width": 157.875,
+              "height": 64
+            }
+          ],
+          "image": {
+            "filename": "tv-4k-review.png",
+            "sha256": "7b588f5c7d348fb5e39910e3520184050d9146e03a5786c31657051f856b017b"
+          }
+        }
+      ],
+      "guidance": {
+        "placement": "inline",
+        "box": [
+          1189,
+          783,
+          2651,
+          1101.828125
+        ],
+        "viewportSafe": true,
+        "controls": [],
+        "copy": [],
+        "visibleCopy": [],
+        "image": {
+          "filename": "tv-4k-active-guidance.png",
+          "sha256": "7988c3ae1a740e0f4e897a57e9ffa75edbed01ea4d3c1d53fe4b53f0e6186395"
+        }
+      },
+      "keyboardDeferPreserved": true
+    },
+    {
+      "label": "tv-1080",
+      "width": 1920,
+      "height": 1080,
+      "mode": "tv",
+      "observations": [
+        {
+          "title": "Devices and controls",
+          "titleFontPx": 32,
+          "card": {
+            "top": 265.1875,
+            "right": 1340,
+            "bottom": 970.671875,
+            "left": 580,
+            "width": 760,
+            "height": 705.484375
+          },
+          "scrollWidth": 1920,
+          "rows": [
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          "actions": [
+            {
+              "top": 922.671875,
+              "right": 908.015625,
+              "bottom": 970.671875,
+              "left": 580,
+              "width": 328.015625,
+              "height": 48
+            },
+            {
+              "top": 922.671875,
+              "right": 1178.53125,
+              "bottom": 970.671875,
+              "left": 920.015625,
+              "width": 258.515625,
+              "height": 48
+            },
+            {
+              "top": 922.671875,
+              "right": 1304.109375,
+              "bottom": 970.671875,
+              "left": 1190.53125,
+              "width": 113.578125,
+              "height": 48
+            }
+          ],
+          "image": {
+            "filename": "tv-1080-devices.png",
+            "sha256": "3e672e17c3ff48ac9056b91467de494ad987ae6b9aa387de6779c90f2bc64322"
+          }
+        },
+        {
+          "title": "Setup review",
+          "titleFontPx": 51.2,
+          "card": {
+            "top": 414.90625,
+            "right": 1280,
+            "bottom": 820.96875,
+            "left": 640,
+            "width": 640,
+            "height": 406.0625
+          },
+          "scrollWidth": 1920,
+          "rows": [],
+          "actions": [
+            {
+              "top": 772.96875,
+              "right": 844.09375,
+              "bottom": 820.96875,
+              "left": 640,
+              "width": 204.09375,
+              "height": 48
+            },
+            {
+              "top": 772.96875,
+              "right": 1081.140625,
+              "bottom": 820.96875,
+              "left": 856.09375,
+              "width": 225.046875,
+              "height": 48
+            },
+            {
+              "top": 772.96875,
+              "right": 1229.4375,
+              "bottom": 820.96875,
+              "left": 1093.140625,
+              "width": 136.296875,
+              "height": 48
+            }
+          ],
+          "image": {
+            "filename": "tv-1080-review.png",
+            "sha256": "7697acddea6af8cbf7562e14ec7761f30a7b2f349ad89476647623b22deb8ac3"
+          }
+        }
+      ],
+      "guidance": {
+        "placement": "inline",
+        "box": [
+          597,
+          457.484375,
+          1323,
+          776.3125
+        ],
+        "viewportSafe": true,
+        "controls": [],
+        "copy": [],
+        "visibleCopy": [],
+        "image": {
+          "filename": "tv-1080-active-guidance.png",
+          "sha256": "1d862f8ce17a3ecc190f6af5ad8fe881cf2c64821ddb31b1a4d0813ec87e7793"
+        }
+      },
+      "keyboardDeferPreserved": true
+    },
+    {
+      "label": "desktop-4k",
+      "width": 3840,
+      "height": 2160,
+      "mode": "desktop",
+      "observations": [
+        {
+          "title": "Devices and controls",
+          "titleFontPx": 32,
+          "card": {
+            "top": 814.015625,
+            "right": 2300,
+            "bottom": 1489.84375,
+            "left": 1540,
+            "width": 760,
+            "height": 675.828125
+          },
+          "scrollWidth": 3840,
+          "rows": [
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          "actions": [
+            {
+              "top": 1445.84375,
+              "right": 1844.390625,
+              "bottom": 1489.84375,
+              "left": 1540,
+              "width": 304.390625,
+              "height": 44
+            },
+            {
+              "top": 1445.84375,
+              "right": 2093.875,
+              "bottom": 1489.84375,
+              "left": 1856.390625,
+              "width": 237.484375,
+              "height": 44
+            },
+            {
+              "top": 1445.84375,
+              "right": 2209.234375,
+              "bottom": 1489.84375,
+              "left": 2105.875,
+              "width": 103.359375,
+              "height": 44
+            }
+          ],
+          "image": {
+            "filename": "desktop-4k-devices.png",
+            "sha256": "72d21fbddb65f2d12871fb5c29a38d5efb2c5c87320be2852061951294a28cbc"
+          }
+        },
+        {
+          "title": "Setup review",
+          "titleFontPx": 51.2,
+          "card": {
+            "top": 950.90625,
+            "right": 2240,
+            "bottom": 1352.96875,
+            "left": 1600,
+            "width": 640,
+            "height": 402.0625
+          },
+          "scrollWidth": 3840,
+          "rows": [],
+          "actions": [
+            {
+              "top": 1308.96875,
+              "right": 1788.203125,
+              "bottom": 1352.96875,
+              "left": 1600,
+              "width": 188.203125,
+              "height": 44
+            },
+            {
+              "top": 1308.96875,
+              "right": 2008.0625,
+              "bottom": 1352.96875,
+              "left": 1800.203125,
+              "width": 207.859375,
+              "height": 44
+            },
+            {
+              "top": 1308.96875,
+              "right": 2142.96875,
+              "bottom": 1352.96875,
+              "left": 2020.0625,
+              "width": 122.90625,
+              "height": 44
+            }
+          ],
+          "image": {
+            "filename": "desktop-4k-review.png",
+            "sha256": "12f8e74403b4b9bd26d714cc1b895ff2b2e43058317491a20b0bedfe83184dde"
+          }
+        }
+      ],
+      "guidance": {
+        "placement": "inline",
+        "box": [
+          1557,
+          906.78125,
+          2283,
+          1184.484375
+        ],
+        "viewportSafe": true,
+        "controls": [],
+        "copy": [],
+        "visibleCopy": [],
+        "image": {
+          "filename": "desktop-4k-active-guidance.png",
+          "sha256": "3c1dce5a535877d49bb77ba5c83cf2fa872be727713732a9603a28a19a7e204b"
+        }
+      },
+      "keyboardDeferPreserved": true
+    }
+  ],
+  "browser": "141.0.7390.0",
+  "passed": true
+}

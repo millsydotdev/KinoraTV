@@ -123,6 +123,7 @@ export interface Prefs {
   sidebarCollapsed: boolean
   homeHubCollapsed: boolean
   layoutMode: 'standard' | 'compact' | 'wide' | 'tv'
+  desktopLayoutMode: 'standard' | 'compact' | 'wide'
   viewMode: 'desktop' | 'tv'
   showArtworkBackgrounds: boolean
   animatedTransitions: boolean
@@ -186,7 +187,7 @@ export const defaultPrefs: Prefs = {
   audioLanguage: 'English',
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
   timeFormat: '24h', guideZoom: 3, guideArt: true, guideColumnWidth: 'standard', guideShowMetadata: true, guidePrimeTimeHour: 20, guideShowOverview: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
-  layoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'slate',
+  layoutMode: 'standard', desktopLayoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'slate',
   appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'balanced', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: SPATIAL_ENVIRONMENTS[0].secondary, environmentTint: SPATIAL_ENVIRONMENTS[0].tint }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
@@ -261,6 +262,16 @@ function usePersisted<T>(key: string, fallback: () => T, sanitize: (v: T) => T =
   return [value, setValue] as const
 }
 
+/** Change the effective layout and view together, preserving this profile's desktop choice. */
+export function prefsForViewMode(prefs: Prefs, requestedMode?: Prefs['viewMode']): Prefs {
+  const mode = requestedMode ?? (prefs.viewMode === 'tv' ? 'desktop' : 'tv')
+  if (mode === 'tv') {
+    return { ...prefs, viewMode: 'tv', layoutMode: 'tv', desktopLayoutMode: prefs.layoutMode === 'tv' ? prefs.desktopLayoutMode : prefs.layoutMode }
+  }
+  const layout = prefs.layoutMode === 'tv' ? prefs.desktopLayoutMode : prefs.layoutMode
+  return { ...prefs, viewMode: 'desktop', layoutMode: layout }
+}
+
 /** Stored preferences come from localStorage, so out-of-range values (or ones from older builds) fall back to defaults. */
 export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
   const {
@@ -269,6 +280,8 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
   } = stored
   const pick = <K extends keyof Prefs>(key: K, allowed: readonly Prefs[K][]) => (allowed.includes(p[key]) ? p[key] : defaultPrefs[key])
   const appearance = p.appearance && typeof p.appearance === 'object' ? p.appearance : defaultAppearance
+  const savedLayout = pick('layoutMode', ['standard', 'compact', 'wide', 'tv'])
+  const savedDesktopLayout = pick('desktopLayoutMode', ['standard', 'compact', 'wide'])
   const theme = pick('theme', Object.keys(THEME_BG) as ThemeName[])
   const themeModes = [...(Object.keys(THEME_BG) as ThemeName[]), 'system'] as const
   const themeMode = themeModes.includes(p.themeMode as ThemeName | 'system') ? p.themeMode : theme
@@ -297,7 +310,8 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     reduceTransparency: p.reduceTransparency === true,
     sidebarCollapsed: Boolean(p.sidebarCollapsed),
     homeHubCollapsed: Boolean(p.homeHubCollapsed),
-    layoutMode: pick('layoutMode', ['standard', 'compact', 'wide', 'tv']),
+    layoutMode: savedLayout,
+    desktopLayoutMode: savedLayout === 'tv' ? savedDesktopLayout : savedLayout,
     viewMode: (p.viewMode === 'tv' || p.layoutMode === 'tv') ? 'tv' : pick('viewMode', ['desktop', 'tv']),
     showArtworkBackgrounds: p.showArtworkBackgrounds !== false,
     animatedTransitions: p.animatedTransitions !== false,
@@ -2065,6 +2079,8 @@ function useStoreValue(
   const keepHistory = prefs.keepHistory
   const setPref = useCallback(<K extends keyof Prefs>(key: K, value: Prefs[K]) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs])
 
+  const setViewMode = useCallback((mode?: Prefs['viewMode']) => setPrefs((current) => prefsForViewMode(current, mode)), [setPrefs])
+
   const persistCheckedProfilePrefs = useCallback((value: Prefs) => {
     const next = sanitizePrefs(value)
     try {
@@ -2433,7 +2449,7 @@ function useStoreValue(
   )
 
   return {
-    library: effectiveLibrary, prefs, setPref, sources: demoActive ? src.sources : [], ...actions,
+    library: effectiveLibrary, prefs, setPref, setViewMode, sources: demoActive ? src.sources : [], ...actions,
     favouritesOwner, setLocalFavouriteChecked,
     setupDone: !shouldOfferOnboarding(setup) || (setup.status === 'recovery_required' && continuedRecoveryProfile === profileId),
     setupStep: setup.step,
