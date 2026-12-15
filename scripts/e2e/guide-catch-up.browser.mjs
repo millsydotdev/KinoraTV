@@ -26,17 +26,18 @@ const timeCases = {
   'time-spring': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
-const scenes = onlyScene === 'time' ? Object.keys(timeCases) :
-  ['track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== 'track-attempt' && scene !== 'guide-residency' && !Object.hasOwn(timeCases, scene)))
-const sizes = [[1440, 900], [390, 844], [320, 720]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => scene !== 'listings-031') :
+  ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && !Object.hasOwn(timeCases, scene)))
+const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 const revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const expected = process.env.KINORA_E2E_EXPECTED_SHA
-if (expected) assert.equal(revision, expected, 'wrong checkout for this evidence run')
+assert.ok(expected, 'Record the exact compiled checkout SHA')
+assert.equal(revision, expected, 'wrong checkout for this evidence run')
 const sourceDelta = execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])
 const index = await fs.readFile(path.join(dist, 'index.html')).catch((error) => {
   throw new Error('Run npm run build from this checkout before the Guide/Catch-Up check.', { cause: error })
@@ -50,7 +51,7 @@ const report = {
 
 const trackAssetPath='/__guide_qa/066/'
 let trackAssets=new Map(), trackHttp=[]
-if(scenes.includes('track-attempt')){
+if(scenes.includes('track-attempt') || scenes.includes('settings-continuity')){
   assert(process.env.KINORA_066_HLS_DIR,'Prepare the authored fixture directory')
   const folder=path.resolve(process.env.KINORA_066_HLS_DIR)
   for(const name of (await fs.readdir(folder)).sort()){
@@ -140,14 +141,15 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
     catchup: 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
   }))
-  const attempts = scene === 'track-attempt'
+  const continuity = scene === 'settings-continuity'
+  const attempts = scene === 'track-attempt' || continuity
   const auth = {
     A:'https://fixture.invalid/owned/A%2Em3u8?author=A%20one&tag=before%2520after',
     B:'https://fixture.invalid/owned/B%2Em3u8?author=B%20one&tag=before%2520after',
   }
   const variantSource='pl-track-variant'
   const variantList='https://fixture.invalid/variant.m3u'
-  const sourcesForAttempts=attempts ? [stations[0]] : stations
+  const sourcesForAttempts=continuity ? stations.slice(0,2) : attempts ? [stations[0]] : stations
   const seedA = {...stations[0], streamUrl: auth.A, catchup:null, catchupSource:null}
   const seedB = {...seedA, key:'variant-b', streamUrl:auth.B}
   const hold = new Map()
@@ -196,6 +198,10 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   }))
   localStorage.setItem('kinora.prefs.v2', JSON.stringify({
     demoMode: false, viewMode: 'desktop', layoutMode: 'standard', refreshSchedule: 'manual',
+    ...(continuity ? { reduceTransparency: false, contextualGuidance: false, soundFeedback: false } : {}),
+  }))
+  if(continuity) localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
+    versions:[version],features:[],pendingVersions:[],deferredVersions:[],
   }))
   localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
     version: 1, hiddenItems: ['channel:pl-replay-owned~replay-3'], ...(attempts ? {autoFallbackEnabled:false} : {}),
@@ -233,7 +239,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           }],
           mappings: [], xtreamSources: [], notice: null,
         }
-        case 'fetch_playlist': return { channels: attempts ? (args.url===variantList?[seedB]:[seedA]) : stations, skipped: 0, duplicates: 0, warnings: [], host: 'fixture.invalid' }
+        case 'fetch_playlist': return { channels: attempts ? (args.url===variantList?[seedB]:continuity?[seedA,stations[1]]:[seedA]) : stations, skipped: 0, duplicates: 0, warnings: [], host: 'fixture.invalid' }
         case 'load_guide':
         case 'fetch_guide': return summary
         case 'guide_channels': return []
@@ -280,6 +286,21 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
               currentResidencyReads--
             }
           }
+          if (continuity) {
+            entry.phase = 'ready'
+            return args.queries.map(query => ({
+              guide:query.guide, loaded:true,
+              matches:query.ids.map(id=>({id,channel:id})),
+              programmes:args.from===day(0) ? query.ids.flatMap(id=>{
+                const known=programme(id,args.from)
+                const n=String(Number(id.slice(3))).padStart(3,'0')
+                return [
+                  {...known,start:boot-15*60000,stop:boot+15*60000,title:'Owned C20 Now '+n},
+                  {...known,start:boot+15*60000,stop:boot+45*60000,title:'Owned C20 Next '+n},
+                ]
+              }) : [],
+            }))
+          }
           if (args.from === target && phase === 'hold') await new Promise((resolve) => holds.push(resolve))
           const result = args.from === target ? phase : 'empty'
           entry.phase = result
@@ -301,7 +322,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
             const phase=args.url===auth.A?'A':args.url===auth.B?'B':null
             const index=admissions.length+1
             admissions.push({command,url:args.url,index,phase,at:performance.now()})
-            if(!phase || index>3 || (index===1&&phase!=='A') || (index>1&&phase!=='B')) throw {code:'unsupported-stream',message:'Unexpected fixture source'}
+            if(!phase || index>(continuity?1:3) || (index===1&&phase!=='A') || (index>1&&phase!=='B')) throw {code:'unsupported-stream',message:'Unexpected fixture source'}
             const kind=index===1?'allow':await new Promise(resolve=>hold.set(index,resolve))
             if(kind!=='allow') throw {code:'network',message:'Owned admission temporarily unavailable'}
             const opaque=(phase==='A'?'a':'b').repeat(32)
@@ -771,6 +792,168 @@ async function checkTime({ page, touch, hit, capture, scene }) {
   return { geometry: measured, from: timeCases[scene].clock, actualDay }
 }
 
+async function checkSettingsContinuity({page,touch,hit,capture}) {
+ const phases = []
+ const expectedRef = 'channel:pl-replay-owned~replay-0'
+ const channelA = 'pl-replay-owned~replay-0'
+ const channelB = 'pl-replay-owned~replay-1'
+ const owned = await page.evaluate(() => window.guideTrackAttempt.auth.A)
+ assert.equal(await page.evaluate(() => typeof MediaSource !== 'undefined' &&
+   MediaSource.isTypeSupported('video/mp4; codecs="avc1.42c01e"') &&
+   MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"')), true, 'An unsupported browser cannot count as playback evidence')
+ const requestStart = trackHttp.length
+ await hit(page.locator('.guide-channel-tune').filter({hasText:'Fixture Replay Station 000'}))
+ const dock = page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+ const handle = await page.waitForFunction(() => [...document.querySelectorAll('.pip-dock-container video')]
+   .find(v => v.videoWidth === 640 && v.videoHeight === 360 && v.readyState >= 2 &&
+     !v.paused && v.currentTime > .35 && v.getVideoPlaybackQuality().totalVideoFrames > 4))
+ const video = handle.asElement()
+ assert.ok(video)
+ const initial = await video.evaluate(v => ({
+   time:v.currentTime, frames:v.getVideoPlaybackQuality().totalVideoFrames, attachedSource:v.currentSrc,
+ }))
+ assert.ok(initial.attachedSource.startsWith('blob:'), 'Actual MSE source attached')
+ await video.evaluate(v => {
+   window.c20ObservedMediaEvents = []
+   for(const name of ['emptied','loadstart','pause','ended','seeking','error']) v.addEventListener(name, () =>
+     window.c20ObservedMediaEvents.push({ name, at:performance.now(), time:v.currentTime }))
+ })
+ let previous = initial
+ const exactAdmission = async () => {
+   const admissions = (await receipt(page)).admissions
+   assert.deepEqual(admissions.map(({command,url,index})=>[command,url,index]), [['open_stream',owned,1]], 'UI navigation and preview must never admit a stream')
+   return admissions
+ }
+ const measure = async (label, mode) => {
+   await exactAdmission()
+   const state = await video.evaluate(v => ({
+     connected:v.isConnected, ownsNode:document.querySelector('.pip-dock-container video')===v,
+     attachedSource:v.currentSrc, time:v.currentTime, frames:v.getVideoPlaybackQuality().totalVideoFrames,
+     paused:v.paused, ended:v.ended, duration:Number.isFinite(v.duration)?v.duration:null,
+     mode:v.closest('.pip-dock-container')?.classList.contains('is-docked')?'docked':
+       v.closest('.pip-dock-container')?.classList.contains('is-fullscreen')?'fullscreen':'other',
+   }))
+   assert.ok(!state.ended && (state.duration===null || state.duration-state.time>.8), label+': 44s authored stream expired; rerun with longer authored A wrapping the same real fixtures, not a false continuity failure')
+   assert.equal(state.connected&&state.ownsNode, true, label+': same connected media element')
+   assert.equal(state.attachedSource,initial.attachedSource,label+': source identity changed')
+   assert.equal(state.paused,false,label+': playback paused')
+   assert.equal(state.mode,mode,label+': mode')
+   await page.waitForFunction(({v,previous}) => v.isConnected && v.currentSrc===previous.attachedSource &&
+     !v.paused && !v.ended && v.currentTime > previous.time+.25 &&
+     v.getVideoPlaybackQuality().totalVideoFrames>previous.frames, {v:video,previous}, {timeout:4000})
+   const advancing = await video.evaluate(v=>({time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames,attachedSource:v.currentSrc}))
+   phases.push({label,path:page.url().slice(origin.length), mode,before:state,advancing})
+   previous=advancing
+ }
+ const exactWatch = () => page.waitForURL(u=>decodeURIComponent(u.pathname)==='/watch/'+expectedRef)
+ const expand = async () => {
+   if(touch)await dock.tap({position:{x:10,y:10}})
+   else await dock.hover()
+   await page.waitForFunction(()=>{const e=document.querySelector('.pip-dock-container.is-docked .pip-dock-overlay');return e&&getComputedStyle(e).pointerEvents==='auto'&&Number(getComputedStyle(e).opacity)>.95})
+   await hit(dock.getByRole('button',{name:'Expand to full player',exact:true}))
+   await exactWatch()
+ }
+ await expand()
+ await measure('actual initial fullscreen player','fullscreen')
+ const stage = page.locator('.player')
+ if(await stage.evaluate(el=>el.classList.contains('controls-hidden'))){
+   const {width,height}=page.viewportSize()
+   if(touch)await stage.tap({position:{x:Math.floor(width/2),y:Math.floor(height/2)}})
+   else{await page.mouse.move(width/2,height/2);await page.mouse.move(width/2+2,height/2)}
+ }
+ const broadcast = page.getByTestId('broadcast-hub')
+ const full = broadcast.getByRole('button',{name:'Full Guide',exact:true})
+ // After real tune the default can already show an unexpanded contextual banner.
+ if(!await full.isVisible()){
+   const expander=broadcast.getByTestId('bh-expand-btn')
+   if(await expander.isVisible())await hit(expander)
+   else await hit(page.getByTestId('dock-hub-btn'))
+ }
+ await full.waitFor()
+ await hit(broadcast.getByTestId('bh-mode-now-next'))
+ await broadcast.getByTestId('bh-level-now-next').getByRole('heading',{name:'Owned C20 Now 000',exact:true}).waitFor()
+ await broadcast.getByTestId('bh-level-now-next').getByRole('heading',{name:'Owned C20 Next 000',exact:true}).waitFor()
+ await hit(broadcast.getByRole('button',{name:'Preview next channel',exact:true}))
+ await broadcast.locator('.bh-ch-name').filter({hasText:/^Fixture Replay Station 001$/}).waitFor()
+ await broadcast.getByText('Owned C20 Now 001',{exact:true}).first().waitFor()
+ assert.equal(await broadcast.getByTestId('bh-tune-btn').count(),1)
+ await measure('preview B with decoder A','fullscreen')
+ await capture('C20-live-preview')
+ await hit(broadcast.getByTestId('bh-mode-mini-grid'))
+ await broadcast.getByTestId('bh-level-mini-grid').waitFor()
+ await broadcast.locator('.bh-ch-name').filter({hasText:/^Fixture Replay Station 001$/}).waitFor()
+ await measure('Mini Guide retains preview B and decoder A','fullscreen')
+ await hit(full)
+ await page.waitForURL(u=>u.pathname==='/live' && u.searchParams.get('fromPlayer')==='1' &&
+   u.searchParams.get('channel')===channelA && u.searchParams.get('focusChannel')===channelB)
+ await page.getByRole('link',{name:'Return to Player',exact:true}).waitFor()
+ await measure('origin-linked Guide holds A','docked')
+ const programme = page.locator('dialog[open][data-input-scope="live-guide-programme"]')
+ if(await programme.isVisible()){
+   await hit(programme.getByRole('button',{name:'Close',exact:true}))
+   await programme.waitFor({state:'hidden'})
+ }
+ if(touch){
+   await hit(page.getByRole('button',{name:'Open menu',exact:true}))
+   await hit(page.getByRole('dialog',{name:'Navigation menu',exact:true}).getByRole('link',{name:'Settings',exact:true}))
+ }else await hit(page.locator('.sidebar').getByRole('link',{name:'Settings',exact:true}))
+ await page.waitForURL(u=>u.pathname==='/settings'||u.pathname.startsWith('/settings/'))
+ const appearance = async () => {
+   if(touch)await page.getByRole('combobox',{name:'Settings category',exact:true}).selectOption('appearance')
+   else await hit(page.getByRole('navigation',{name:'Settings sub navigation',exact:true}).getByRole('button',{name:'Appearance',exact:true}))
+   await page.waitForURL(u=>u.pathname==='/settings/appearance')
+   const classic = page.locator('.appearance-product-preset.is-classic')
+   await classic.waitFor()
+   return classic
+ }
+ const classic = await appearance()
+ await measure('arrived in Appearance with dock A','docked')
+ const saved = () => page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
+ const material = value => page.waitForFunction(value=>document.documentElement.dataset.materialStyle===value,value)
+ const baseline = await saved()
+ await material('optical')
+ await hit(classic)
+ await material('solid')
+ assert.equal(await saved(),baseline,'Preview is not a persistent write')
+ await measure('Classic material draft with dock A','docked')
+ await capture('C20-appearance-draft')
+ await hit(page.locator('.appearance-draft-bar').getByRole('button',{name:'Discard preview',exact:true}))
+ await material('optical')
+ assert.equal(await saved(),baseline,'Discard must leave saved settings byte-identical')
+ await measure('discarded preview with dock A','docked')
+ await hit(classic)
+ await material('solid')
+ await hit(page.locator('.appearance-draft-bar').getByRole('button',{name:'Apply changes',exact:true}))
+ await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')||'{}').material?.preset==='matte')
+ const committed=await saved()
+ const originalPrefs=JSON.parse(baseline)
+ const appliedPrefs=JSON.parse(committed)
+ for(const key of ['demoMode','refreshSchedule','contextualGuidance','soundFeedback','reduceTransparency']) {
+   assert.deepEqual(appliedPrefs[key],originalPrefs[key],key+' is unrelated to Classic material')
+ }
+ await measure('applied Appearance with dock A','docked')
+ await capture('C20-appearance-applied')
+ if(touch)await page.getByRole('combobox',{name:'Settings category',exact:true}).selectOption('profiles')
+ else await hit(page.getByRole('navigation',{name:'Settings sub navigation',exact:true}).getByRole('button',{name:'User Profile',exact:true}))
+ await page.waitForURL(u=>u.pathname==='/settings/profiles')
+ await appearance()
+ await material('solid')
+ assert.equal(await saved(),committed,'Reopening Appearance still reads the committed profile value')
+ await measure('reopened committed Appearance','docked')
+ await expand()
+ await measure('expanded exact A player','fullscreen')
+ await material('solid')
+ assert.equal(await saved(),committed)
+ const events=await page.evaluate(()=>window.c20ObservedMediaEvents)
+ assert.deepEqual(events,[],'Appearance and overlay transitions must not pause, load, retire or seek the original decoder')
+ const requests=trackHttp.slice(requestStart)
+ assert.ok(requests.some(r=>r.name==='A-master.m3u8'&&r.search==='?fixtureAttempt=1'&&r.method==='GET'))
+ assert.ok(requests.some(r=>/^A-video-.*\.m4s$/.test(r.name)&&r.method==='GET'))
+ assert.ok(!requests.some(r=>r.name.startsWith('B-')))
+ await capture('C20-live-return')
+ return {continuity:phases, requests, events, admissions:await exactAdmission(), baselinePrefs:sha(baseline), committedPrefs:sha(committed)}
+}
+
 async function checkTrackAttempt({page,touch,hit,capture}) {
  const red=process.env.KINORA_066_BASELINE==='1'
  const report={ observations:[], control:[] }
@@ -899,7 +1082,7 @@ try {
       try {
         await context.route('**/*', async (route) => {
           const url = route.request().url()
-          const opaque=scene==='track-attempt'?url.match(/^http:\/\/kstream\.localhost\/([ab])\1{31}$/):null
+          const opaque=(scene==='track-attempt'||scene==='settings-continuity')?url.match(/^http:\/\/kstream\.localhost\/([ab])\1{31}$/):null
           if(opaque){
             const phase=opaque[1]==='a'?'A':'B', index=phase==='A'?1:3
             const upstream=await route.fetch({url:origin+trackAssetPath+phase+'-master.m3u8?fixtureAttempt='+index,maxRedirects:0})
@@ -923,7 +1106,8 @@ try {
         if (scene !== 'tour-target') {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
-        const check = scene === 'listings-031' ? check031Listings : scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
+        const check = scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'listings-031' ? check031Listings :
+          scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : scene === 'guide-residency' ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')

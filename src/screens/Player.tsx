@@ -871,7 +871,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
         activeStream.ref === item.ref &&
         activeStream.streamUrl === realStreamUrl
       ) {
-        return
+        // Reusing the shared decoder still owns the fullscreen presentation.
+        // Returning to Guide or Settings releases it back to the same dock.
+        return () => { setPipMode('docked') }
       }
 
       playStream({
