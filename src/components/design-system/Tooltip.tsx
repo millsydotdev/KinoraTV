@@ -36,7 +36,7 @@ export function Tooltip({
     <TooltipPrimitive.Provider delayDuration={320} skipDelayDuration={150}>
       <TooltipPrimitive.Root open={open && !suppress} onOpenChange={(next) => setOpen(next && !suppress)}>
         <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
-        {!suppress && (
+        {open && !suppress && (
           <TooltipPrimitive.Portal>
             <TooltipPrimitive.Content
               className={`ds-tooltip ds-tooltip-floating ${isRich ? 'ds-tooltip-rich' : ''} material-surface ${className}`.trim()}

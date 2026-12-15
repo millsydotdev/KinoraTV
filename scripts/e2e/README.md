@@ -98,3 +98,7 @@ Use `KINORA_271_SURFACE=local KINORA_271_LINEAGE=green` for the narrower owned T
 ## Representative material and feedback grammar
 
 Run `node scripts/e2e/material-grammar.browser.mjs` from the built app checkout against its loopback production preview. Set `KINORA_ORIGIN` to the preview, `PW_REQUIRE` to the browser tools' package path, and `KINORA_E2E_EVIDENCE_DIR` to a scratch directory. Standard, Compact, Wide, and TV layouts are selected in Settings. The Library checks hold and then release unchanged app bytes to observe actual loading, then exercise keyboard focus, modal validation, successful creation and persistence. This verifies Chromium UI and a TV-sized viewport, not physical TV input.
+
+## Shared production components inside the development Material Lab
+
+With the dev server bound to loopback, set `KINORA_ORIGIN` to its origin, `PW_REQUIRE` to the browser tools' package path and optionally `KINORA_E2E_EVIDENCE_DIR`. Run `node scripts/e2e/material-lab-component-roles.browser.mjs` from the app checkout. The keyboard/pointer and touch runs exercise the real control and overlay hierarchy, including Escape dismissal of a hovered tooltip and reopen. The Hub is a mounted paint specimen, not a live decoder. The development route is intentionally absent from production builds.
