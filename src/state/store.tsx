@@ -2290,7 +2290,9 @@ function useStoreValue(
     })
   }, [mediaLibrary.allResources])
 
+  const dvrReadSequence = useRef(0)
   const refreshDvrState = useCallback(async () => {
+    const sequence = ++dvrReadSequence.current
     setDvrAvailability('checking')
     try {
       const [recs, rules, cfg, storage] = await Promise.all([
@@ -2300,13 +2302,15 @@ function useStoreValue(
         // A disk-telemetry failure is not a failed recording or rule read.
         dvrGetStorageInfo().catch(() => null),
       ])
+      if (sequence !== dvrReadSequence.current) return
       setRecordings(recs)
       setSeriesRules(rules)
       setDvrConfig(cfg)
       setDvrStorageInfo(storage)
       setDvrAvailability('available')
+      return recs
     } catch {
-      setDvrAvailability('unavailable')
+      if (sequence === dvrReadSequence.current) setDvrAvailability('unavailable')
     }
   }, [])
 
@@ -2402,7 +2406,7 @@ function useStoreValue(
     },
     deleteRecording: async (recordingId: string, deleteFiles = true) => {
       await dvrDeleteRecording(recordingId, deleteFiles)
-      await refreshDvrState()
+      return refreshDvrState()
     },
     protectRecording: async (recordingId: string, isProtected: boolean) => {
       const rec = await dvrProtectRecording(recordingId, isProtected)

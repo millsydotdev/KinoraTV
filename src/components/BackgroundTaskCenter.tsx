@@ -9,12 +9,13 @@ import './BackgroundTaskCenter.css'
 export interface BackgroundTask {
   id: string
   actorId: string
+  visibility?: 'profile'
   name: string
   stage: string
   result?: string
   warningCount?: number
   progress?: number // 0-100 or undefined for indeterminate
-  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unconfirmed'
   startedAt: number
   completedAt?: number
   error?: string
@@ -23,10 +24,11 @@ export interface BackgroundTask {
 interface BackgroundTaskContextType {
   tasks: BackgroundTask[]
   activeTasks: BackgroundTask[]
-  startTask: (name: string, initialStage: string, progress?: number) => string
+  startTask: (name: string, initialStage: string, progress?: number, visibility?: 'profile') => string
   updateTask: (id: string, updates: { stage?: string; progress?: number }) => void
   completeTask: (id: string, result?: string, warningCount?: number) => void
   failTask: (id: string, error: string) => void
+  unconfirmTask: (id: string, result: string) => void
   cancelTask: (id: string) => void
   clearCompleted: () => void
 }
@@ -37,11 +39,12 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
   const { activeProfile: { id: profileId } } = useProfiles()
   const [tasks, setTasks] = useState<BackgroundTask[]>([])
 
-  const startTask = useCallback((name: string, initialStage: string, progress?: number): string => {
+  const startTask = useCallback((name: string, initialStage: string, progress?: number, visibility?: 'profile'): string => {
     const id = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const newTask: BackgroundTask = {
       id,
       actorId: profileId,
+      visibility,
       name,
       stage: initialStage,
       progress,
@@ -74,22 +77,31 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
     setTasks((prev) => prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'cancelled', completedAt: Date.now(), error: 'Cancelled' } : t)))
   }, [])
 
-  const clearCompleted = useCallback(() => {
-    setTasks((prev) => prev.filter((t) => t.status === 'running'))
+  const unconfirmTask = useCallback((id: string, result: string) => {
+    setTasks((prev) => prev.map((t) => (t.id === id && t.status === 'running'
+      ? { ...t, status: 'unconfirmed', completedAt: Date.now(), result }
+      : t)))
   }, [])
 
-  const activeTasks = tasks.filter((t) => t.status === 'running')
+  const clearCompleted = useCallback(() => {
+    setTasks((prev) => prev.filter((t) =>
+      t.status === 'running' || (t.visibility === 'profile' && t.actorId !== profileId)))
+  }, [profileId])
+
+  const visibleTasks = tasks.filter((t) => t.visibility !== 'profile' || t.actorId === profileId)
+  const activeTasks = visibleTasks.filter((t) => t.status === 'running')
 
   return (
     <BackgroundTaskContext.Provider
       value={{
-        tasks,
+        tasks: visibleTasks,
         activeTasks,
         startTask,
         updateTask,
         completeTask,
         failTask,
         cancelTask,
+        unconfirmTask,
         clearCompleted,
       }}
     >
@@ -106,6 +118,7 @@ const defaultBackgroundTaskContext: BackgroundTaskContextType = {
   completeTask: () => {},
   failTask: () => {},
   cancelTask: () => {},
+  unconfirmTask: () => {},
   clearCompleted: () => {},
 }
 
@@ -180,14 +193,14 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
           {tasks.length === 0 && <p className="ds-task-list">No background tasks.</p>}
           {tasks.length > 0 && <ul className="ds-task-list">
             {tasks.map((t) => {
-              const message = t.status === 'running' ? t.stage : t.status === 'failed' ? t.error : t.status === 'completed' ? t.result : undefined
+              const message = t.status === 'running' ? t.stage : t.status === 'failed' ? t.error : t.result
               const warningCount = t.status === 'completed' ? t.warningCount ?? 0 : 0
               return (
                 <li key={t.id} className={`ds-task-item ds-task-item-${t.status}`}>
                   <div className="ds-task-item-header">
                     <span className="ds-task-item-name">{t.name}</span>
                     <span className={`ds-task-status-pill ds-task-pill-${warningCount ? 'warning' : t.status}`}>
-                      {t.status === 'running' ? 'Active' : t.status === 'completed' ? (warningCount ? 'Done with warnings' : 'Done') : t.status === 'failed' ? 'Failed' : 'Cancelled'}
+                      {t.status === 'running' ? 'Active' : t.status === 'completed' ? (warningCount ? 'Done with warnings' : 'Done') : t.status === 'failed' ? 'Failed' : t.status === 'unconfirmed' ? 'Not confirmed' : 'Cancelled'}
                     </span>
                   </div>
                   {detail !== 'essential' && warningCount > 0 && (

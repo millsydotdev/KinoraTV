@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { BackgroundTaskProvider, BackgroundTaskTrigger } from '../components/BackgroundTaskCenter'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Recording, SeriesRule } from '../lib/native'
 import { StoreContext } from '../state/store'
@@ -24,23 +26,33 @@ const recording: Recording = {
 
 function deferred<T>() {
   let reject!: (error: Error) => void
-  const promise = new Promise<T>((_resolve, rejectPromise) => { reject = rejectPromise })
-  return { promise, reject }
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise })
+  return { promise, reject, resolve }
 }
 
-function mount(store: Record<string, unknown>) {
+function mount(store: Record<string, unknown>, useTaskProjection = false) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
-  act(() => {
-    root.render(
-      <MemoryRouter initialEntries={['/recordings']}>
-        <StoreContext.Provider value={store as never}>
-          <Routes><Route path="/recordings" element={<Recordings />} /><Route path="/watch/:ref" element={<p>Opened recording playback</p>} /></Routes>
-        </StoreContext.Provider>
-      </MemoryRouter>,
-    )
-  })
+  function ProfileControls() {
+    const { switchProfile } = useProfiles()
+    return <>
+      <button id="guest-rec-profile" onClick={() => switchProfile('qa_guest')}>Guest</button>
+      <button id="owner-rec-profile" onClick={() => switchProfile('default')}>Owner</button>
+      <BackgroundTaskTrigger />
+    </>
+  }
+  const app = (
+    <MemoryRouter initialEntries={['/recordings']}>
+      <StoreContext.Provider value={store as never}>
+        <Routes><Route path="/recordings" element={<Recordings />} /><Route path="/watch/:ref" element={<p>Opened recording playback</p>} /></Routes>
+      </StoreContext.Provider>
+    </MemoryRouter>
+  )
+  act(() => root.render(useTaskProjection
+    ? <ProfileProvider><BackgroundTaskProvider><ProfileControls />{app}</BackgroundTaskProvider></ProfileProvider> : app))
+
   return { host, unmount: () => { act(() => root.unmount()); host.remove() } }
 }
 
@@ -233,6 +245,52 @@ describe('Recordings action recovery', () => {
     unmount()
   })
 
+  it('keeps the real cancellation result private to its starting profile and rejects an unrelated acknowledgment', async () => {
+    const action = deferred<Recording>()
+    const unrelated = { ...recording, id: 'rec-other', status: 'cancelled' as const }
+    const store = storeWith([recording])
+    store.cancelRecording.mockReturnValueOnce(action.promise)
+      .mockResolvedValueOnce(unrelated)
+    const profileKey = 'kinora.profiles.v1'
+    const activeKey = 'kinora.active_profile.v1'
+    const profiles = localStorage.getItem(profileKey)
+    const active = localStorage.getItem(activeKey)
+    localStorage.setItem(profileKey, JSON.stringify([
+      { id: 'default', name: 'Owned recorder', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'qa_guest', name: 'Guest recorder', avatarColor: '#345678', avatarIcon: 'user', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem(activeKey, 'default')
+    const { host, unmount } = mount(store, true)
+    const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
+    const row = () => host.querySelector('.ds-task-item')
+    const cancel = '[data-testid="recording-card-rec-fixture"] .recording-actions button'
+    try {
+      await click(cancel)
+      await click('.ds-task-btn')
+      expect(row()?.textContent).toContain('Active')
+      expect(row()?.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
+      expect(row()?.textContent).not.toContain(recording.title)
+      await click('#guest-rec-profile')
+      expect(host.querySelector('.ds-task-btn')).toBeNull()
+      await act(async () => action.resolve({ ...recording, status: 'cancelled' }))
+      expect(host.querySelector('.ds-task-btn')).toBeNull()
+      expect(toast).not.toHaveBeenCalled()
+      await click('#owner-rec-profile')
+      const taskTrigger = host.querySelector('.ds-task-btn')!
+      if (taskTrigger.getAttribute('aria-expanded') !== 'true') await click('.ds-task-btn')
+      expect(row()?.textContent).toContain('Scheduled recording cancelled.')
+      await click(cancel)
+      expect(row()?.textContent).toContain('Not confirmed')
+      expect(row()?.textContent).not.toContain('Scheduled recording cancelled.')
+    } finally {
+      unmount()
+      if (profiles === null) localStorage.removeItem(profileKey)
+      else localStorage.setItem(profileKey, profiles)
+      if (active === null) localStorage.removeItem(activeKey)
+      else localStorage.setItem(activeKey, active)
+    }
+  })
+
   it('prevents duplicate cancellation while the backend is pending and restores the action after failure', async () => {
     const action = deferred<Recording>()
     const store = storeWith([recording])
@@ -260,6 +318,7 @@ describe('Recordings action recovery', () => {
     const store = storeWith([active, decoy])
     store.deleteRecording.mockReturnValueOnce(action.promise).mockImplementationOnce(async () => {
       store.recordings = [decoy]
+      return [decoy]
     })
     store.refreshDvrState.mockImplementation(async () => {
       store.recordings = [{ ...active, status: 'failed', errorMessage: 'Fixture capture stopped while deleting' }, decoy]

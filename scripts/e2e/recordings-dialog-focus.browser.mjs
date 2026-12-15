@@ -21,15 +21,22 @@ const wanted = Number(process.env.KINORA_092_WIDTH ?? 0)
 const sizes = [[1440,900],[390,844]].filter(([w]) => wanted === 0 || wanted === w)
 assert.ok(sizes.length)
 const red = process.env.KINORA_092_OBSERVE_OLD_DIALOG_FOCUS === '1'
+const taskMode = process.env.KINORA_089_RECORDING_EVIDENCE === '1'
+if (taskMode) assert.ok(!red && process.env.KINORA_E2E_EXPECTED_SHA, 'Require the exact candidate in recording-task mode')
 const out = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/recording-dialog-focus'))
 await mkdir(out, { recursive: true })
 const head = execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
 if (process.env.KINORA_E2E_EXPECTED_SHA) assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const receipt = {
-  head, red, builtIndexSha256: digest(await readFile(path.join(root, 'dist', 'index.html'))),
+  head, red, taskMode, builtIndexSha256: digest(await readFile(path.join(root, 'dist', 'index.html'))),
   sourceDiffSha256: digest(execFileSync('git', ['-C',root,'diff','--binary','HEAD','--','src','index.html','package*.json','vite.config.*'])),
   locale: 'en-US', timezone: 'Europe/London', runs: [], failures: [],
+}
+if (taskMode) {
+  const served = await fetch(origin + '/recordings')
+  assert.ok(served.ok)
+  assert.equal(digest(Buffer.from(await served.arrayBuffer())), receipt.builtIndexSha256)
 }
 const times = {
   earlier: '2026-10-25T00:30:00.000Z',
@@ -37,7 +44,7 @@ const times = {
   evening: '2026-10-25T18:45:00.000Z',
 }
 
-function seed({ times }) {
+function seed({ times, taskMode }) {
   if (localStorage.getItem('kinora.test.092.clock') !== 'yes') {
     localStorage.setItem('kinora.test.092.clock','yes')
     localStorage.setItem('kinora.version.v1','0.6.2')
@@ -48,6 +55,16 @@ function seed({ times }) {
       startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
     }))
     localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({ versions:['0.6.2'], features:[], pendingVersions:[], deferredVersions:[] }))
+    if (taskMode) {
+      localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+        { id: 'default', name: 'Owned Recorder Tester', avatarColor: '#b9182b', avatarIcon: 'user', isKids: false, createdAt: 1 },
+        { id: 'qa_rec_guest', name: 'Guest Recorder Tester', avatarColor: '#176d93', avatarIcon: 'user', isKids: false, createdAt: 2 },
+      ]))
+      localStorage.setItem('kinora.active_profile.v1', 'default')
+      for (const key of ['kinora.onboarding.v2', 'kinora.whats_new_seen.v2']) {
+        localStorage.setItem(key + '.qa_rec_guest', localStorage.getItem(key === 'kinora.onboarding.v2' ? key : key + '.default'))
+      }
+    }
   }
   const make = (id, title, start, status='scheduled') => ({
     id: 'rec-clock-' + id, title, status,
@@ -57,7 +74,7 @@ function seed({ times }) {
     isProtected:false,seriesRuleId:null,createdAt:1780000000,
     errorMessage:status==='failed' ? 'Owned fixture has no captured media.' : null,
   })
-  const recordings = [
+  let recordings = [
     make('earlier','Owned Repeated Hour Earlier',times.earlier),
     make('later','Owned Repeated Hour Later',times.later,'failed'),
     make('evening','Owned Evening Schedule',times.evening),
@@ -65,11 +82,12 @@ function seed({ times }) {
   ]
   window.isTauri = true
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
-  window.kinora092 = { reads:0, unexpected:[] }
+  const trace = window.kinora092 = { reads:0, unexpected:[], calls:[], refused: 0, releaseCancel:null }
+  let refuseRead = false
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow:{label:'main'}, currentWebview:{label:'main',windowLabel:'main'} },
     transformCallback:()=>0, convertFileSrc:(value)=>value,
-    async invoke(command) {
+    async invoke(command, args = {}) {
       if (command === 'app_info') return { version:'0.6.2', os:'linux', arch:'x86_64', tauriVersion:'2.0.0' }
       if (command === 'load_sources') return { sources:[], guides:[], mappings:[], xtreamSources:[], notice:null }
       if (command === 'get_local_libraries') return []
@@ -78,7 +96,29 @@ function seed({ times }) {
         paddingStartMins: 1, paddingEndMins: 2, retentionDays: null, keepMaxEpisodes: null,
         isActive: false, createdAt: 1780000000,
       }]
-      if (command === 'dvr_get_recordings') { window.kinora092.reads++; return recordings }
+      if (command === 'dvr_get_recordings') {
+        trace.reads++
+        if (refuseRead) {
+          refuseRead = false
+          trace.refused++
+          throw { code: 'storage', message: 'Authored DVR read refusal' }
+        }
+        return recordings
+      }
+      if (taskMode && command === 'dvr_cancel_recording' && args.recordingId === 'rec-clock-earlier') {
+        trace.calls.push({ command, id: args.recordingId, actor: localStorage.getItem('kinora.active_profile.v1') })
+        await new Promise(resolve => { trace.releaseCancel = resolve })
+        trace.releaseCancel = null
+        const updated = { ...recordings.find(item => item.id === args.recordingId), status: 'cancelled' }
+        recordings = recordings.map(item => item.id === updated.id ? updated : item)
+        return updated
+      }
+      if (taskMode && command === 'dvr_delete_recording' && args.recordingId === 'rec-clock-evening' && args.deleteFiles === true) {
+        trace.calls.push({ command, id: args.recordingId, actor: localStorage.getItem('kinora.active_profile.v1') })
+        recordings = recordings.filter(item => item.id !== args.recordingId)
+        refuseRead = true
+        return null
+      }
       if (/^dvr_(start|stop|schedule|cancel|delete|set|save)|^open_/.test(command)) {
         window.kinora092.unexpected.push(command)
         throw { code:'storage', message:'Only bounded disposable schedule reads are allowed' }
@@ -99,7 +139,7 @@ try {
     const errors=[]
     p.on('pageerror', e => errors.push(e.message))
     await context.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort())
-    await context.addInitScript(seed,{times})
+    await context.addInitScript(seed,{times,taskMode})
     await p.clock.setFixedTime(new Date('2026-10-24T12:00:00Z'))
     const observe={w,h,phases:[]}
     const hit = (element) => touch ? element.tap() : element.press('Enter')
@@ -134,6 +174,63 @@ try {
     try {
       await open('/recordings')
       await card('later').waitFor()
+      if (taskMode) {
+        const trigger = p.getByRole('button', { name: /^Background tasks, \d+ running$/ })
+        const tasks = p.getByRole('group', { name: 'Background Tasks', exact: true })
+        const task = name => tasks.locator('.ds-task-item').filter({ has: p.getByText(name, { exact: true }) })
+        const openTasks = async () => {
+          if (await trigger.getAttribute('aria-expanded') !== 'true') await hit(trigger)
+          await tasks.waitFor()
+        }
+        const switchTo = async (from, to, id) => {
+          if (await tasks.isVisible()) await hit(trigger)
+          await hit(p.getByRole('button', { name: 'Profile: ' + from, exact: true }))
+          await hit(p.getByRole('menu', { name: 'Profile Switcher', exact: true }).getByRole('menuitem', { name: to, exact: true }))
+          await p.waitForFunction(id => localStorage.getItem('kinora.active_profile.v1') === id, id)
+        }
+        await hit(card('earlier').getByRole('button', { name: 'Cancel', exact: true }))
+        await p.waitForFunction(() => typeof window.kinora092.releaseCancel === 'function')
+        await openTasks()
+        const cancellation = task('Cancel scheduled recording')
+        await cancellation.getByText('Active', { exact: true }).waitFor()
+        assert.equal(await cancellation.getByRole('progressbar').getAttribute('aria-valuenow'), null)
+        assert.doesNotMatch(await cancellation.innerText(), /Owned Repeated Hour Earlier/)
+        await capture('private-cancellation-pending')
+        await switchTo('Owned Recorder Tester', 'Guest Recorder Tester', 'qa_rec_guest')
+        await trigger.waitFor({ state: 'hidden' })
+        await p.evaluate(() => window.kinora092.releaseCancel())
+        await card('earlier').getByText('cancelled', { exact: true }).waitFor()
+        assert.equal(await trigger.count(), 0)
+        assert.equal(await p.getByText(/Cancelled scheduled recording "Owned Repeated Hour Earlier"/).count(), 0)
+        observe.phases.push('Guest cannot see the pending/completed task or old profile toast')
+        await switchTo('Guest Recorder Tester', 'Owned Recorder Tester', 'default')
+        await openTasks()
+        await cancellation.getByText('Scheduled recording cancelled.', { exact: true }).waitFor()
+        await hit(trigger)
+        const deletion = dialog('Confirm Delete Recording')
+        await hit(card('evening').getByRole('button', { name: 'Delete Owned Evening Schedule', exact: true }))
+        await hit(deletion.getByRole('button', { name: 'Delete Permanently', exact: true }))
+        await deletion.waitFor({ state: 'hidden' })
+        await openTasks()
+        await task('Delete recording').getByText('Not confirmed', { exact: true }).waitFor()
+        assert.equal(await task('Delete recording').getByText('Recording removed.', { exact: true }).count(), 0)
+        await capture('deletion-readback-unconfirmed')
+        await hit(trigger)
+        await hit(p.getByRole('button', { name: 'Refresh recordings', exact: true }))
+        await card('evening').waitFor({ state: 'hidden' })
+        await card('later').waitFor()
+        const trace = await p.evaluate(() => window.kinora092)
+        assert.deepEqual(trace.calls, [
+          { command: 'dvr_cancel_recording', id: 'rec-clock-earlier', actor: 'default' },
+          { command: 'dvr_delete_recording', id: 'rec-clock-evening', actor: 'default' },
+        ])
+        assert.equal(trace.refused, 1)
+        assert.deepEqual(trace.unexpected, [])
+        assert.deepEqual(errors, [])
+        observe.phases.push('Refused deletion readback remains unknown; explicit refresh verifies the list without repeating mutation')
+        receipt.runs.push({ ...observe, calls: trace.calls })
+        continue
+      }
       const newRule = dialog('New Series Recording Rule')
       await roundTrip({owner:header,surface:newRule,first:newRule.getByRole('button',{name:'Close series rule modal',exact:true}),
         last:newRule.getByRole('button',{name:'Save Series Rule',exact:true}),label:'new-rule'})
@@ -178,7 +275,7 @@ try {
   }
 } finally {
   await browser?.close()
-  await writeFile(path.join(out,'receipt-092-recording-dialogs.json'),JSON.stringify(receipt,null,2)+'\n')
+  await writeFile(path.join(out,taskMode ? 'receipt-089-recording-tasks.json' : 'receipt-092-recording-dialogs.json'),JSON.stringify(receipt,null,2)+'\n')
 }
 assert.deepEqual(receipt.failures,[],'Review the exact Recordings focus ownership evidence')
 console.log('Recording dialogs: '+receipt.runs.length+' real app viewport cases; '+out)

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Icon, type IconName } from '../components/Icon'
+import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
+import { useProfiles } from '../state/profiles'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
 import { StateBlock } from '../components/ui'
@@ -78,8 +80,19 @@ function RecordingStart({ unixSecs, format }: { unixSecs: number; format: '24h' 
 }
 
 export function Recordings() {
+  const { activeProfile } = useProfiles()
+  return <RecordingsView key={activeProfile.id} />
+}
+
+function RecordingsView() {
   const store = useStore()
   const toast = useToast()
+  const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
+  const visibleView = useRef(true)
+  useLayoutEffect(() => {
+    visibleView.current = true
+    return () => { visibleView.current = false }
+  }, [])
   const navigate = useNavigate()
   const nowSecs = Math.floor(useNow() / 1000)
 
@@ -190,23 +203,30 @@ export function Recordings() {
     deleteLock.current = true
     setDeletingRecordingId(rec.id)
     setDeleteFailure(null)
+    const task = startTask('Delete recording', 'Waiting for the recorder…', undefined, 'profile')
     try {
-      await store.deleteRecording(rec.id, true)
+      const snapshot = await store.deleteRecording(rec.id, true)
+      const removed = snapshot !== undefined && snapshot.every((entry) => entry.id && entry.id !== rec.id)
+      if (removed) completeTask(task, 'Recording removed.')
+      else unconfirmTask(task, 'The recording list could not confirm the deletion. Open Recordings to check its current state.')
+      if (!visibleView.current) return
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true })
+        if (visibleView.current && document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true })
       })
-      toast(`Deleted "${rec.title}"`)
+      toast(removed ? `Deleted "${rec.title}"` : 'Deletion could not be confirmed. Refresh Recordings to check.')
       setDeleteTarget(null)
     } catch {
+      failTask(task, 'Could not delete the recording.')
+      if (!visibleView.current) return
       setDeleteFailure({ id: rec.id, title: rec.title })
       try {
         await store.refreshDvrState()
       } finally {
-        setDeleteTarget(null)
+        if (visibleView.current) setDeleteTarget(null)
       }
     } finally {
       deleteLock.current = false
-      setDeletingRecordingId(null)
+      if (visibleView.current) setDeletingRecordingId(null)
     }
   }
   const storage = store.dvrStorageInfo
@@ -257,25 +277,49 @@ export function Recordings() {
     navigate(`/watch/${encodeURIComponent(recordingRef(rec.id))}`)
   }
 
+  const stoppingIds = useRef(new Set<string>())
   const handleStop = async (rec: Recording) => {
+    if (stoppingIds.current.has(rec.id)) return
+    stoppingIds.current.add(rec.id)
+    const task = startTask('Stop recording', 'Waiting for the recorder…', undefined, 'profile')
     try {
       const stopped = await store.stopRecording(rec.id)
-      toast(stopped.status === 'failed' ? stopped.errorMessage || 'No media was captured.' : `Stopped recording "${rec.title}"`)
+      if (stopped.id === rec.id && stopped.status === 'completed') {
+        completeTask(task, 'Capture stopped.')
+        if (visibleView.current) toast(`Stopped recording "${rec.title}"`)
+      } else if (stopped.id === rec.id && stopped.status === 'failed') {
+        failTask(task, 'The recorder reported a capture failure.')
+        if (visibleView.current) toast('The recorder reported a capture failure. Check Recording diagnostics.')
+      } else {
+        unconfirmTask(task, 'The recorder did not confirm that capture stopped.')
+        if (visibleView.current) toast('Could not confirm that capture stopped.')
+      }
     } catch {
-      toast('Could not stop recording')
+      failTask(task, 'Could not stop the recording.')
+      if (visibleView.current) toast('Could not stop recording')
+    } finally {
+      stoppingIds.current.delete(rec.id)
     }
   }
 
   const handleCancel = async (rec: Recording) => {
     if (cancellingRecordingId) return
     setCancellingRecordingId(rec.id)
+    const task = startTask('Cancel scheduled recording', 'Waiting for the recorder…', undefined, 'profile')
     try {
-      await store.cancelRecording(rec.id)
-      toast(`Cancelled scheduled recording "${rec.title}"`)
+      const cancelled = await store.cancelRecording(rec.id)
+      if (cancelled.id === rec.id && cancelled.status === 'cancelled') {
+        completeTask(task, 'Scheduled recording cancelled.')
+        if (visibleView.current) toast(`Cancelled scheduled recording "${rec.title}"`)
+      } else {
+        unconfirmTask(task, 'The recorder did not confirm that the schedule was cancelled.')
+        if (visibleView.current) toast('Could not confirm that the schedule was cancelled.')
+      }
     } catch {
-      toast('Could not cancel recording')
+      failTask(task, 'Could not cancel the recording.')
+      if (visibleView.current) toast('Could not cancel recording')
     } finally {
-      setCancellingRecordingId(null)
+      if (visibleView.current) setCancellingRecordingId(null)
     }
   }
 

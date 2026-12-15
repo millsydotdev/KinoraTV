@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon, type IconName } from './Icon'
 import { Art } from './ui'
 import { Dialog } from './Dialog'
+import { useBackgroundTasks } from './BackgroundTaskCenter'
 import {
   cancelDownload,
   deleteDownload,
@@ -38,6 +39,7 @@ export interface DownloadsModalProps {
 
 type FilterTab = 'all' | 'queue' | 'completed'
 type DestructiveDownloadAction = 'cancel' | 'delete'
+type ReportedDownloadAction = DestructiveDownloadAction | 'pause' | 'resume' | 'retry'
 type DownloadConfirmation = { id: string; action: DestructiveDownloadAction }
 const completedCancelMessage = 'This download already finished. Use Delete to remove the saved file.'
 type CapacityView = DownloadStorageCapacity | { status: 'checking' }
@@ -63,6 +65,7 @@ function isInDownloadQueue(item: DownloadItem): boolean {
 }
 
 export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allowOfflineMediaPlayback = true }: DownloadsModalProps) {
+  const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
   const [titleQuery, setTitleQuery] = useState('')
@@ -239,6 +242,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     options: {
       requiresItem?: boolean
       skipSuccessRefresh?: boolean
+      task?: ReportedDownloadAction
       failureMessage?: (current: DownloadItem[] | undefined) => string
     } = {},
   ) => {
@@ -247,17 +251,41 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     actionsInFlight.current.set(id, label)
     setPendingActions(new Map(actionsInFlight.current))
     setActionError(null)
+    const taskId = options.task && startTask(
+      { pause: 'Pause download', resume: 'Resume download', retry: 'Retry download', cancel: 'Cancel download', delete: 'Delete download' }[options.task],
+      'Waiting for the downloads service…', undefined, 'profile',
+    )
     try {
       const result = await action()
       if (options.requiresItem && !result) throw new Error('Download state was not confirmed.')
-      if (!options.skipSuccessRefresh && generation === viewGeneration.current) {
-        await refreshDownloads()
+      const list = !options.skipSuccessRefresh && generation === viewGeneration.current
+        ? await refreshDownloads() : undefined
+      if (taskId && options.task) {
+        const operation = options.task
+        const item = list?.find((entry) => entry.id === id)
+        const accepted = list !== undefined && generation === viewGeneration.current && (
+          operation === 'pause' ? item?.status === 'paused'
+            : operation === 'cancel' ? item?.status === 'cancelled'
+              : operation === 'delete' ? !item
+                : item?.status === 'queued' || item?.status === 'downloading' || item?.status === 'completed'
+        )
+        if (!accepted) {
+          unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
+        } else {
+          completeTask(taskId,
+            operation === 'pause' ? 'Download paused.' : operation === 'cancel' ? 'Download cancelled.'
+              : operation === 'delete' ? 'Download removed.' : item?.status === 'completed' ? 'The download has already finished.'
+                : item?.status === 'queued' ? 'Download queued.' : 'Download in progress.',
+          )
+        }
       }
     } catch {
+      const genericMessage = 'Could not update this download. Check its status and try again.'
+      if (taskId) failTask(taskId, genericMessage)
       if (generation === viewGeneration.current) {
         const current = await refreshDownloads()
         if (generation === viewGeneration.current) {
-          setActionError(options.failureMessage?.(current) ?? 'Could not update this download. Check its status and try again.')
+          setActionError(options.failureMessage?.(current) ?? genericMessage)
         }
       }
     } finally {
@@ -268,8 +296,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     }
   }
 
-  const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), { requiresItem: true })
-  const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), { requiresItem: true })
+  const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), { requiresItem: true, task: 'pause' })
+  const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), { requiresItem: true, task: retry ? 'retry' : 'resume' })
   const requestConfirmation = (item: DownloadItem, action: DestructiveDownloadAction, opener: HTMLButtonElement) => {
     if (actionsInFlight.current.has(item.id)) return
     confirmationOpener.current = opener
@@ -312,12 +340,13 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
         return
       }
       void runAction(intent.id, 'Cancelling', () => cancelDownload(intent.id), {
+        task: 'cancel',
         failureMessage: (updated) => updated?.some((entry) => entry.id === intent.id && entry.status === 'completed')
           ? completedCancelMessage
           : 'Could not cancel this download. Check its status and try again.',
       })
     } else {
-      void runAction(intent.id, 'Deleting', () => deleteDownload(intent.id))
+      void runAction(intent.id, 'Deleting', () => deleteDownload(intent.id), { task: 'delete' })
     }
   }
 

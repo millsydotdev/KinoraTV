@@ -3,6 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DownloadsModal } from './DownloadsModal'
+import { BackgroundTaskProvider, BackgroundTaskTrigger } from './BackgroundTaskCenter'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import * as nativeModule from '../lib/native'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -95,6 +97,64 @@ describe('DownloadsModal', () => {
     vi.resetAllMocks()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('projects checked download operations only to the starting profile and never publishes unsupported success', async () => {
+    const profileKey = 'kinora.profiles.v1'
+    const activeKey = 'kinora.active_profile.v1'
+    const oldProfiles = localStorage.getItem(profileKey)
+    const oldActive = localStorage.getItem(activeKey)
+    localStorage.setItem(profileKey, JSON.stringify([
+      { id: 'default', name: 'Owned test', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'qa_guest', name: 'Guest test', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem(activeKey, 'default')
+    const item = mockItems[0]!
+    const paused = { ...item, status: 'paused' as const }
+    const downloading = vi.mocked(nativeModule.getDownloads)
+    downloading.mockResolvedValueOnce([item])
+    let settlePause!: (value: nativeModule.DownloadItem) => void
+    vi.mocked(nativeModule.pauseDownload).mockReturnValueOnce(new Promise(resolve => { settlePause = resolve }))
+      .mockResolvedValueOnce(paused)
+    function Surface() {
+      const { activeProfile, switchProfile } = useProfiles()
+      return <>
+        <button id="open-guest" type="button" onClick={() => switchProfile('qa_guest')}>Guest</button>
+        <button id="open-owner" type="button" onClick={() => switchProfile('default')}>Owner</button>
+        <BackgroundTaskTrigger />
+        <DownloadsModal key={activeProfile.id} open onClose={() => {}} />
+      </>
+    }
+    const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
+    const task = (text: string) => [...host.querySelectorAll('.ds-task-item')].find(row => row.textContent?.includes(text))
+    try {
+      await act(async () => root.render(<ProfileProvider><BackgroundTaskProvider><Surface /></BackgroundTaskProvider></ProfileProvider>))
+      await click('[aria-label="Pause Interstellar"]')
+      await click('.ds-task-btn')
+      const active = task('Pause download')
+      expect(active?.textContent).toContain('Active')
+      expect(active?.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
+      downloading.mockRejectedValueOnce(new Error('readback refused'))
+      await act(async () => settlePause(paused))
+      expect(task('Pause download')?.textContent).toContain('Not confirmed')
+      expect(task('Pause download')?.textContent).not.toContain('Download paused.')
+      downloading.mockResolvedValueOnce([paused])
+      await click('[aria-label="Pause Interstellar"]')
+      expect(task('Pause download')?.textContent).toContain('Download paused.')
+      await click('#open-guest')
+      expect(host.querySelector('.ds-task-btn')).toBeNull()
+      expect(task('Pause download')).toBeUndefined()
+      await click('#open-owner')
+      const trigger = host.querySelector<HTMLButtonElement>('.ds-task-btn')!
+      if (trigger.getAttribute('aria-expanded') !== 'true') await click('.ds-task-btn')
+      expect(task('Pause download')?.textContent).toContain('Download paused.')
+      expect(vi.mocked(nativeModule.pauseDownload).mock.calls).toEqual([[item.id], [item.id]])
+    } finally {
+      if (oldProfiles === null) localStorage.removeItem(profileKey)
+      else localStorage.setItem(profileKey, oldProfiles)
+      if (oldActive === null) localStorage.removeItem(activeKey)
+      else localStorage.setItem(activeKey, oldActive)
+    }
   })
 
   it('reports real free download space and does not mistake a failed probe for a full disk', async () => {
