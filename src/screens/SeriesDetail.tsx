@@ -571,7 +571,6 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const episodes = activeSeason?.episodes ?? []
   const providerGenres = details?.genre?.split(/[,;|\/]/).map((genre) => genre.trim()).filter(Boolean) ?? []
   const providerCast = details?.cast?.split(/[,;]/).map((person) => person.trim()).filter(Boolean) ?? []
-  const invalidRouteEpisode = Boolean(details && routeEpisodeId && !seasons.some((season) => season.episodes.some((episode) => String(episode.id) === String(routeEpisodeId))) && selectedEpisodeId === routeEpisodeId)
   const seasonRefs = episodes.map((e) => `episode:xt:${show.sourceId}:${show.id}/${e.id}`)
   const seasonWatched = seasonRefs.length > 0 && seasonRefs.every((r) => store.library.watched.includes(r))
 
@@ -580,9 +579,18 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const watchedEps = allEpisodes.filter((e) => store.library.watched.includes(`episode:xt:${show.sourceId}:${show.id}/${e.id}`)).length
   const nextUnwatchedEpisode = allEpisodes.find((e) => !store.library.watched.includes(`episode:xt:${show.sourceId}:${show.id}/${e.id}`)) ?? allEpisodes[0]
   const isStarted = watchedEps > 0
-  const playLabel = isStarted ? (nextUnwatchedEpisode && watchedEps < totalEps ? 'Resume' : 'Watch again') : 'Play Series'
-  const playSub = nextUnwatchedEpisode && isStarted && watchedEps < totalEps ? `S${nextUnwatchedEpisode.seasonNumber}·E${nextUnwatchedEpisode.number}` : null
-  const targetEpisode = nextUnwatchedEpisode || allEpisodes[0]
+  const requestedEpisode = routeEpisodeId ? allEpisodes.find((episode) => String(episode.id) === routeEpisodeId) : undefined
+  const invalidRouteEpisode = Boolean(details && routeEpisodeId && !requestedEpisode)
+  // A deep link owns one exact episode. A missing target must not admit a sibling by default.
+  const targetEpisode = routeEpisodeId ? requestedEpisode : nextUnwatchedEpisode
+  const episodeProgress = requestedEpisode
+    ? progressOf(store.library, `episode:xt:${show.sourceId}:${show.id}/${requestedEpisode.id}`)
+    : null
+  const playLabel = requestedEpisode
+    ? (episodeProgress ? 'Resume Episode' : 'Play Episode')
+    : isStarted ? (nextUnwatchedEpisode && watchedEps < totalEps ? 'Resume' : 'Watch again') : 'Play Series'
+  const playSub = requestedEpisode ? `S${requestedEpisode.seasonNumber}·E${requestedEpisode.number}`
+    : nextUnwatchedEpisode && isStarted && watchedEps < totalEps ? `S${nextUnwatchedEpisode.seasonNumber}·E${nextUnwatchedEpisode.number}` : null
 
   const ref = `series:xt:${show.sourceId}:${show.id}`
   const inWatchlist = store.library.watchlist.includes(ref)
@@ -948,7 +956,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           open={trailerOpen}
           onClose={() => setTrailerOpen(false)}
           title={show.name}
-          playFullUrl={allEpisodes[0] ? `/watch/${encodeURIComponent(`episode:xt:${show.sourceId}:${show.id}/${allEpisodes[0].id}`)}` : undefined}
+          playFullUrl={targetEpisode ? `/watch/${encodeURIComponent(`episode:xt:${show.sourceId}:${show.id}/${targetEpisode.id}`)}` : undefined}
         />
       )}
     </article>

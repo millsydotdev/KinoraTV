@@ -567,6 +567,30 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(episodeDialog?.textContent).toContain('2023-10-12')
   })
 
+  it.each([['3', '/watch/episode:xt:src-1:201/3'], ['not-listed', null]])('does not substitute an unrelated primary action for exact provider episode %s', async (episode, expected) => {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={[`/series/xt:src-1:201/episode/${episode}`]}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: 1, lastSuccess: 1,
+            movies: 3, series: 2, liveChannels: 0, connected: true, server: null, enabled: true,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes><Route path="/series/:id/episode/:epId" element={<SeriesDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+    const primary = host.querySelector('header.detail-hero a.btn-primary[href^="/watch/"]')
+    if (expected) {
+      expect(primary?.textContent).toContain('Play Episode')
+      expect(decodeURIComponent(primary?.getAttribute('href') ?? '')).toBe(expected)
+      expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Season 2')
+    } else {
+      expect(host.textContent).toContain('The requested episode is not available in this series.')
+      expect(primary).toBeNull()
+    }
+  })
+
   it('does not reuse the series poster as an episode still or series backdrop', async () => {
     mockNative.loadXtreamArtwork.mockImplementation(async (key) => `data:image/mock,${key}`)
     mockNative.loadXtreamSeries.mockResolvedValueOnce({

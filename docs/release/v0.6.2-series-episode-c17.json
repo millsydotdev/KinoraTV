@@ -1,0 +1,96 @@
+[
+  {
+    "head": "0999435721f17e28fcf0084cd682ca0aa764efbc",
+    "indexSha": "12b4fe5122529147c5f14ac4681088b98893fdbc39cd7db54208f525408f07ec",
+    "diffSha": "fd8b86ea928f52ca705818094f2b0cb249fce40addac387c0c3c482a9843b09d",
+    "clips": [
+      "e0f70a6b8fb783a1bdd15f6cd8563c08f5f3aa9ea8613c2be2d8df9bae86f7d0",
+      "a29bde3cb5eb7797f397c2da4035956dfb416b4a8e1a71d6ef5b9d1237b8b543"
+    ],
+    "records": [
+      {
+        "w": 1440,
+        "kind": "local authored decode, exact episode, truthful unknown/empty/specials and actual progress",
+        "film": null,
+        "episode": {
+          "time": 5.213908,
+          "frames": 129
+        },
+        "checkpoint": {
+          "pos": 5,
+          "dur": 15,
+          "at": 1797374988112
+        },
+        "served": [
+          "le_271later"
+        ],
+        "provider": {
+          "knownEpisode": "episode:xt:xt-c17-maker:100/exact",
+          "relatedExact": true,
+          "collectionRef": "series:xt:xt-c17-maker:100",
+          "unknownPrimaryCount": 0,
+          "red": false,
+          "liveProviderContact": false
+        },
+        "images": [
+          {
+            "filename": "D06-1440-C17-exact-provider-drawer.png",
+            "sha256": "b05ff7c0adf7c0cbab87440b95f0d65fa550406999151b401d3e3fb96b2c368f"
+          },
+          {
+            "filename": "D06-1440-exact-local-numbered-episode.png",
+            "sha256": "72ac613fd2c8ad5d2ef84dd8fba7f93ff40d85ae01b1e86b5003c6116380170d"
+          }
+        ]
+      }
+    ],
+    "failures": []
+  },
+  {
+    "head": "0999435721f17e28fcf0084cd682ca0aa764efbc",
+    "indexSha": "12b4fe5122529147c5f14ac4681088b98893fdbc39cd7db54208f525408f07ec",
+    "diffSha": "fd8b86ea928f52ca705818094f2b0cb249fce40addac387c0c3c482a9843b09d",
+    "clips": [
+      "e0f70a6b8fb783a1bdd15f6cd8563c08f5f3aa9ea8613c2be2d8df9bae86f7d0",
+      "a29bde3cb5eb7797f397c2da4035956dfb416b4a8e1a71d6ef5b9d1237b8b543"
+    ],
+    "records": [
+      {
+        "w": 390,
+        "kind": "local authored decode, exact episode, truthful unknown/empty/specials and actual progress",
+        "film": null,
+        "episode": {
+          "time": 5.215654,
+          "frames": 129
+        },
+        "checkpoint": {
+          "pos": 5,
+          "dur": 15,
+          "at": 1797375000467
+        },
+        "served": [
+          "le_271later"
+        ],
+        "provider": {
+          "knownEpisode": "episode:xt:xt-c17-maker:100/exact",
+          "relatedExact": true,
+          "collectionRef": "series:xt:xt-c17-maker:100",
+          "unknownPrimaryCount": 0,
+          "red": false,
+          "liveProviderContact": false
+        },
+        "images": [
+          {
+            "filename": "D06-390-C17-exact-provider-drawer.png",
+            "sha256": "cae4f8f54172cfb9d336219ff07750a565357098470edd412129dc015aadbe4a"
+          },
+          {
+            "filename": "D06-390-exact-local-numbered-episode.png",
+            "sha256": "1e03291196360b8614a70cd7fda68568a088b115b2a611657a62ba74db92a20a"
+          }
+        ]
+      }
+    ],
+    "failures": []
+  }
+]

@@ -23,7 +23,7 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty','collection-manual','saved-lists'].includes(surface))
+assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined'].includes(surface))
 const home=surface.startsWith('home')
 const savedLists=surface==='saved-lists'
 if(savedLists&&process.env.KINORA_272_LIBRARY_SHA){
@@ -46,11 +46,11 @@ const clips=(surface==='curated'?[]:['ALPHA','BETA']).map(key=>{
 if(clips.length)assert.notEqual(clips[0].hash,clips[1].hash)
 const ids={movie:'lm_271film',series:'ls_271series',special:'le_271special',first:'le_271first',later:'le_271later',missing:'le_271unknown'}
 const names={movie:'Survey Light (authored local film)',series:'Field Station (authored local series)',special:'Compass Special',first:'Optical Relay',later:'Paper Bearings'}
-const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args,headless:true})
+const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args.filter(arg=>arg!=='--single-process'),headless:true})
 const cases=Number(process.env.KINORA_271_WIDTH??0)
 assert([0,1440,390].includes(cases))
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -96,8 +96,20 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
  if(manualCollection&&sessionStorage.getItem('fixture-d07-index')==='held'){
   window.kinoraD07Wait=new Promise(resolve=>window.kinoraD07Release=resolve)
  }
+ const providerId='xt-c17-maker',otherProviderId='xt-c17-other'
+ const source=(id,name,series)=>({id,name,addedAt:1765000000,lastSuccess:1765000000,movies:0,series,enabled:true})
+ const providerSources=providerProof?[source(providerId,'Authored Relay Source',3),source(otherProviderId,'Other Relay Source',1)]:[]
+ const title=(id,name,categoryId)=>({id,name,categoryId,year:2024,plot:'Source-supplied series overview.',extension:'webm',artworkKey:'authored:c17:series:'+id})
+ const providerList=sourceId=>({movies:[],series:sourceId===providerId?[
+  title('100','Provider Field Radio','c17-drama'),title('200','Same Source Drama','c17-drama'),title('300','Different Category','c17-news'),
+ ]:sourceId===otherProviderId?[title('100','Other Source Drama','c17-drama')]:[]})
+ const episode=(id,number,title,plot,runtimeSeconds,releaseDate)=>({id,number,title,plot,runtimeSeconds,releaseDate,extension:'webm',artworkKey:'authored:c17:episode:'+id})
+ const seriesDetails={plot:'An authored series description for the exact configured source.',genre:'Drama, Mystery',cast:'Ada Relay, Bea Field',seasons:[
+  {number:1,episodes:[episode('first',1,'First Relay','Season one, not the requested episode.',1200,'2024-07-01')]},
+  {number:2,episodes:[episode('exact',4,'Last Relay','The exact second-season episode description.',1440,'2024-08-09')]},
+ ]}
  window.isTauri=true
- window.kinora271={reads:0,streams:[],unexpected:[]}
+ window.kinora271={reads:0,streams:[],unexpected:[],providerLoads:[],providerCatalogueLoads:[]}
  window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
  const original=window.fetch
  window.fetch=function(input,init){
@@ -115,11 +127,21 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
   return original.call(window,input,init)
  }
  window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback(){return 0},unregisterCallback(){},convertFileSrc:v=>v,
-  async invoke(cmd){
+  async invoke(cmd, args){
    switch(cmd){
     case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
     case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
-    case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[]}
+    case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:providerSources}
+    case 'is_xtream_connected':return providerProof&&providerSources.some(item=>item.id===args?.sourceId)
+    case 'load_xtream_catalogue':
+     if(!providerProof)return null
+     window.kinora271.providerCatalogueLoads.push(args?.sourceId)
+     return providerList(args?.sourceId)
+    case 'xtream_series_details':
+     if(providerProof&&args?.sourceId===providerId&&args?.seriesId==='100'){
+      window.kinora271.providerLoads.push({sourceId:args.sourceId,seriesId:args.seriesId});return seriesDetails
+     }
+     window.kinora271.unexpected.push({cmd,args});throw{code:'blocked',message:'Unexpected authored provider fixture identity'}
     case 'get_local_libraries':return[library]
     case 'get_local_media_catalogue':window.kinora271.reads++;
      if(manualCollection)await window.kinoraD07Wait
@@ -155,7 +177,7 @@ async function run(w,h,demo){
    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>w===390?loc.tap():loc.press('Enter')
@@ -537,10 +559,67 @@ async function run(w,h,demo){
    return {w,scope:'owned-rail playback lineage',href,selected:names.later,episode}
   }
 
+  let provider=null
+  if(surface==='c17-combined'){
+   const sourceId='xt-c17-maker',providerSeries='100',title='Provider Field Radio'
+   const seriesUrl='/series/'+encodeURIComponent(`xt:${sourceId}:${providerSeries}`)
+   const wanted=`episode:xt:${sourceId}:${providerSeries}/exact`
+   const collectionRef=`series:xt:${sourceId}:${providerSeries}`
+   const hero=page.locator('header.detail-hero')
+   const heroPlay=hero.locator('a.btn-primary[href^="/watch/"]')
+   const drawer=page.getByRole('dialog',{name:'S02 E04: Last Relay',exact:true})
+   await page.goto(base+seriesUrl+'?season=2&episode=exact')
+   const titleNode=hero.locator('h1')
+   await titleNode.waitFor()
+   assert.equal(await titleNode.textContent(),title)
+   await hero.getByText(/Authored Relay Source/).waitFor()
+   await hero.locator('.detail-hero-content > .meta').getByText('2024',{exact:true}).waitFor()
+   await hero.getByText('Provider catalogue',{exact:true}).waitFor()
+   await hero.getByText('An authored series description for the exact configured source.',{exact:true}).waitFor()
+   await hero.getByText('Drama · Mystery',{exact:true}).waitFor()
+   await drawer.waitFor()
+   await drawer.getByText('The exact second-season episode description.',{exact:true}).waitFor()
+   await drawer.getByText('2024-08-09',{exact:true}).waitFor()
+   await drawer.getByText('24 min',{exact:true}).waitFor()
+   await drawer.getByText('Ada Relay',{exact:true}).waitFor()
+   const primary=drawer.getByRole('link',{name:'Play S02 E04: Last Relay',exact:true})
+   await exactPlay(primary,wanted)
+   assert.equal(await drawer.locator('a.btn-primary[href^="/watch/"]').count(),1)
+   const red=process.env.KINORA_232_PROVIDER_BASELINE==='1'
+   await exactPlay(heroPlay,red?wanted.replace('/exact','/first'):wanted)
+   await widthCheck();await screenshot('C17-exact-provider-drawer')
+   await act(btn('Close episode details',drawer))
+   await drawer.waitFor({state:'hidden'})
+   assert.equal(await tab('Season 2').getAttribute('aria-selected'),'true')
+   const related=page.locator('.detail-more')
+   await heading('More In This Category',related).waitFor()
+   assert.deepEqual(await related.locator('a.card-poster').evaluateAll(links=>links.map(a=>a.getAttribute('href'))),['/series/xt:xt-c17-maker:200'])
+   await act(btn('Add to a collection'))
+   const collections=page.getByRole('dialog',{name:'Add to a collection',exact:true})
+   await collections.getByPlaceholder('Collection name').fill('C17 authored collection')
+   await act(btn('Create',collections))
+   await collections.getByRole('checkbox',{name:/C17 authored collection/}).waitFor()
+   await act(btn('Done',collections));await collections.waitFor({state:'hidden'})
+   const readCollections=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('kinora.library.v2')??'{}').collections)
+   assert.deepEqual((await readCollections()).find(c=>c.name==='C17 authored collection')?.items,[collectionRef])
+   await page.goto(base+seriesUrl+'?season=2&episode=unlisted')
+   await page.getByText('The requested episode is not available in this series.',{exact:true}).waitFor()
+   assert.equal(await heroPlay.count(),red?1:0)
+   assert.deepEqual((await readCollections()).find(c=>c.name==='C17 authored collection')?.items,[collectionRef])
+   const providerLoads=await page.evaluate(()=>window.kinora271.providerLoads)
+   assert.ok(providerLoads.length>=1)
+   assert.ok(providerLoads.every(request=>request.sourceId===sourceId&&request.seriesId===providerSeries))
+   assert.deepEqual(await page.evaluate(()=>window.kinora271.unexpected),[])
+   assert.deepEqual(served,[])
+   provider={knownEpisode:wanted,relatedExact:true,collectionRef,unknownPrimaryCount:await heroPlay.count(),red,liveProviderContact:false}
+   if(red)return {w,provider}
+  }
   const movieRef='local-movie:'+ids.movie
   const seriesPath='/series/'+encodeURIComponent(seriesRef)
   const primary=()=>page.locator('header.detail-hero .detail-actions a.btn-primary')
   const selection=()=>page.locator('.episode-item[aria-current="true"]')
+  let film=null
+  if(!provider){
   await page.goto(base+'/movies/'+encodeURIComponent(movieRef))
   await heading(names.movie).waitFor()
   await heading('Local File Details').waitFor()
@@ -550,10 +629,11 @@ async function run(w,h,demo){
   await exactPlay(primary(),movieRef)
   await widthCheck();await screenshot('incomplete-local-movie')
   await act(primary())
-  const film=await moveVideo(ids.movie,0.45)
+  film=await moveVideo(ids.movie,0.45)
   assert(served.includes(ids.movie))
   await page.goBack()
   await heading(names.movie).waitFor()
+  }
   await page.goto(base+seriesPath+'/episode/'+ids.later)
   await heading(names.series).waitFor()
   await selection().getByRole('heading',{name:names.later,exact:true}).waitFor()
@@ -594,11 +674,11 @@ async function run(w,h,demo){
   assert.equal(await selection().count(),0)
   assert.equal(await page.evaluate(()=>window.kinora271.reads>0&&window.kinora271.unexpected.length===0),true)
   assert.deepEqual(errors,[])
-  return {w,kind:'local authored decode, exact episode, truthful unknown/empty/specials and actual progress',film,episode,checkpoint,served:[...new Set(served)]}
+  return {w,kind:'local authored decode, exact episode, truthful unknown/empty/specials and actual progress',film,episode,checkpoint,served:[...new Set(served)],...(provider?{provider}:{})}
  }catch(err){
   const page=context.pages()[0]
   if(page){
-    console.error(JSON.stringify(await page.evaluate(()=>({path:location.pathname+location.search,focus:document.activeElement?.outerHTML?.slice(0,180), headings:[...document.querySelectorAll('h1,h2')].map(e=>e.textContent).slice(0,15), labels:[...document.querySelectorAll('button[aria-label]')].map(e=>e.getAttribute('aria-label')).filter(l=>l?.includes('detail')).slice(0,12),images:[...document.querySelectorAll('.detail-hero img,[role=dialog] img')].map(i=>[i.alt,i.currentSrc,i.naturalWidth]).slice(0,12)})).catch(()=>null)))
+    console.error(JSON.stringify(await page.evaluate(()=>({path:location.pathname+location.search,focus:document.activeElement?.outerHTML?.slice(0,180), headings:[...document.querySelectorAll('h1,h2')].map(e=>e.textContent).slice(0,15), fixture:window.kinora271, labels:[...document.querySelectorAll('button[aria-label]')].map(e=>e.getAttribute('aria-label')).filter(l=>l?.includes('detail')).slice(0,12),images:[...document.querySelectorAll('.detail-hero img,[role=dialog] img')].map(i=>[i.alt,i.currentSrc,i.naturalWidth]).slice(0,12)})).catch(()=>null)))
     if(out)await page.screenshot({path:path.join(out,'failed.png'),animations:'disabled'}).catch(()=>{})
   }
   throw err
