@@ -1,0 +1,97 @@
+[
+  {
+    "sha": "afd5ea95d1b8ede39ce3e4bbfac8e8847fe89dba",
+    "width": 1440,
+    "height": 900,
+    "touch": false,
+    "tv": false,
+    "screenshot": {
+      "filename": "header-1440x900.png",
+      "sha256": "077d794ba9bb14d9ed3e47720af9c2b55e6be25c0e5951d2df6409fbdddd6cb9"
+    },
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": true,
+    "directLandingHonest": true,
+    "ownedForwardSurvivesReload": true,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "afd5ea95d1b8ede39ce3e4bbfac8e8847fe89dba",
+    "width": 1024,
+    "height": 768,
+    "touch": false,
+    "tv": false,
+    "screenshot": {
+      "filename": "header-1024x768.png",
+      "sha256": "9aa5cab5f01155374d6fb3b20e55292a165869b5ecd2b261a4aa70e437338815"
+    },
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": true,
+    "directLandingHonest": true,
+    "ownedForwardSurvivesReload": true,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "afd5ea95d1b8ede39ce3e4bbfac8e8847fe89dba",
+    "width": 390,
+    "height": 844,
+    "touch": true,
+    "tv": false,
+    "screenshot": {
+      "filename": "header-390x844.png",
+      "sha256": "695eea2e78dfd63366053ef6d888822371ff2920007581e9adaa17f0f8621dc5"
+    },
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": false,
+    "directLandingHonest": false,
+    "ownedForwardSurvivesReload": false,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "afd5ea95d1b8ede39ce3e4bbfac8e8847fe89dba",
+    "width": 568,
+    "height": 320,
+    "touch": true,
+    "tv": false,
+    "screenshot": {
+      "filename": "header-568x320.png",
+      "sha256": "61f64663ab4c8bb52d7141620622b8b474e2bf940c3a7f470cd4adc065d05aac"
+    },
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": false,
+    "directLandingHonest": false,
+    "ownedForwardSurvivesReload": false,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "afd5ea95d1b8ede39ce3e4bbfac8e8847fe89dba",
+    "width": 1920,
+    "height": 1080,
+    "touch": false,
+    "tv": true,
+    "screenshot": {
+      "filename": "header-1920x1080.png",
+      "sha256": "63d7325a84b843c7bd8e68c51bab7d894f7855a54b2013b890a58c05a43f67f7"
+    },
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": true,
+    "directLandingHonest": true,
+    "ownedForwardSurvivesReload": true,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  }
+]

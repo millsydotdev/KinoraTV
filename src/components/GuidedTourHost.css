@@ -7,6 +7,11 @@
 .guided-tour-callout { position: fixed; z-index: calc(var(--z-modal, 200) + 2); width: var(--guided-tour-safe-width, min(380px, calc(100vw - 24px))); --guided-tour-inset: 18px;
   --guided-tour-safe-top: env(safe-area-inset-top, 0px); --guided-tour-safe-bottom: env(safe-area-inset-bottom, 0px);
   --guided-tour-safe-left: env(safe-area-inset-left, 0px); --guided-tour-safe-right: env(safe-area-inset-right, 0px); max-height: var(--guided-tour-max-height, calc(100vh - 24px)); overflow: visible; padding: var(--guided-tour-inset); border-radius: var(--r-xl); color: var(--text); }
+/* Opening a desktop flyout focuses its child before the guide measures its
+   new anchor. The retiring group callout must not intercept that child. */
+body:has(.sidebar-flyout:focus-within) .guided-tour-callout[data-target-context='sidebar-group'] {
+  visibility: hidden;
+}
 .guided-tour-callout-body { max-height: max(0px, calc(var(--guided-tour-max-height, 100vh - 24px) - var(--guided-tour-inset) - var(--guided-tour-inset) - 4px)); overflow: auto; }
 .guided-tour-callout::before { position: absolute; width: 10px; height: 10px; border: 1px solid var(--line-strong); background: var(--surface-2); content: ''; transform: rotate(45deg); }
 .guided-tour-callout:is([data-placement='center'], [data-placement='dock'], [data-placement='sheet'], [data-placement='inline'])::before { content: none; }

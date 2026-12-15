@@ -7,6 +7,7 @@ import type { Channel, Programme } from '../data/types'
 import { clock, useNow } from '../lib/time'
 import { useStore } from '../state/store'
 import { useProfiles, type UserProfile } from '../state/profiles'
+import { useHeaderNavigation } from './HeaderNavigation'
 import { Icon } from './Icon'
 import { Tooltip } from './design-system/Tooltip'
 import { useNotifications } from './Notifications'
@@ -818,7 +819,7 @@ export function PageHeader({
   actions?: ReactNode
   leadingSystemControl?: ReactNode
 }) {
-  const navigate = useNavigate()
+  const history = useHeaderNavigation()
   const now = useNow()
   const { prefs, setViewMode } = useStore()
   const openNav = useContext(NavMenuContext)
@@ -852,7 +853,8 @@ export function PageHeader({
         <button
           type="button"
           className="header-history-btn"
-          onClick={() => navigate(-1)}
+          disabled={!history.canBack}
+          onClick={() => history.move(-1)}
           aria-label="Go back"
           title="Back"
         >
@@ -861,7 +863,8 @@ export function PageHeader({
         <button
           type="button"
           className="header-history-btn"
-          onClick={() => navigate(1)}
+          disabled={!history.canForward}
+          onClick={() => history.move(1)}
           aria-label="Go forward"
           title="Forward"
         >

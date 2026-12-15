@@ -6,6 +6,7 @@ import { useProfiles } from '../state/profiles'
 import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
 import { focusAndReveal } from '../lib/remoteNav'
+import { navigationTourTarget } from '../lib/tourNavigationTargets'
 import { Icon, type IconName } from './Icon'
 import { KPlayMark } from './KPlayMark'
 import { Tooltip } from './design-system/Tooltip'
@@ -995,7 +996,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             to={section.to ?? '/'}
                             end={section.to === '/'}
                             className={`sidebar-root-btn${active ? ' is-active material-surface' : ''}`}
-                            data-tour={section.id === 'reading' ? 'nav-books' : section.id === 'sources' ? 'nav-sources' : section.id === 'help' ? 'nav-help' : section.id === 'home' ? 'nav-home' : undefined}
+                            data-tour={navigationTourTarget(section.to)}
                             data-material-surface="sidebarSelection"
                             aria-label={section.label}
                             title={glyphHints ? undefined : hint}
@@ -1082,7 +1083,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                                 to={child.to}
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
                                 aria-current={childActive ? 'page' : undefined}
-                                data-tour={child.to === '/live' ? 'nav-live' : child.to === '/movies' ? 'nav-films' : child.to === '/music' ? 'nav-music' : child.to === '/radio' ? 'nav-radio' : child.to === '/podcasts' ? 'nav-podcasts' : child.to === '/books' ? 'nav-books' : child.to === '/audiobooks' ? 'nav-audiobooks' : undefined}
+                                data-tour={navigationTourTarget(child.to)}
                                 onClick={(event) => selectMobileDestination(event, child.to, child.to.includes('?') && childActive)}
                               >
                                 <Icon name={child.icon} size={16} className="sidebar-child-icon" />
@@ -1166,6 +1167,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 key={childId(section, child)}
                 to={child.to}
                 className={`sidebar-flyout-link${isLeafActive(child) ? ' is-active' : ''}`}
+                data-tour={navigationTourTarget(child.to)}
                 aria-current={isLeafActive(child) ? 'page' : undefined}
                 onClick={() => closeFlyout(isLeafActive(child))}
               >

@@ -58,8 +58,9 @@ export function placeTourOverview({ viewLeft, viewTop, viewRight, viewBottom, sa
     : { left: viewRight - width, top: viewTop, arrowOffset: 0, safeWidth: width, maxHeight, placement: 'dock' }
 }
 
-export function placeTourCallout({ targetRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }: {
+export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }: {
   targetRect: TargetRect | null
+  protectedRect?: TargetRect
   viewLeft: number
   viewTop: number
   viewRight: number
@@ -77,22 +78,23 @@ export function placeTourCallout({ targetRect, viewLeft, viewTop, viewRight, vie
     return { left: viewLeft + (safeWidth - width) / 2, top: viewTop + (safeHeight - visibleHeight) / 2,
       safeWidth: width, maxHeight: safeHeight, arrowOffset: 0, placement: 'center' }
   }
-  const rightSpace = viewRight - targetRect.right - 16
-  const leftSpace = targetRect.left - viewLeft - 16
-  const belowSpace = viewBottom - targetRect.bottom - 14
-  const aboveSpace = targetRect.top - viewTop - 14
+  const exclusion = protectedRect ?? targetRect
+  const rightSpace = viewRight - exclusion.right - 16
+  const leftSpace = exclusion.left - viewLeft - 16
+  const belowSpace = viewBottom - exclusion.bottom - 14
+  const aboveSpace = exclusion.top - viewTop - 14
   const verticalTop = clamp(targetRect.top + (targetRect.height - visibleHeight) / 2, viewTop, viewBottom - visibleHeight)
   const minimumSideWidth = Math.max(aboveSpace, belowSpace) < height ? Math.min(tv ? 380 : 256, sideWidth) : sideWidth
   const sideArrow = clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, visibleHeight - 18)
   if (targetRect.left < viewLeft + safeWidth * 0.42 && rightSpace >= minimumSideWidth) {
-    return { left: targetRect.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: safeHeight, placement: 'right' }
+    return { left: exclusion.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: safeHeight, placement: 'right' }
   } else if (targetRect.right > viewLeft + safeWidth * 0.58 && leftSpace >= minimumSideWidth) {
     const available = Math.min(sideWidth, leftSpace)
-    return { left: targetRect.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: safeHeight, placement: 'left' }
+    return { left: exclusion.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: safeHeight, placement: 'left' }
   } else {
     const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
     const maxHeight = Math.min(safeHeight, Math.max(64, below ? belowSpace : aboveSpace))
-    const top = below ? targetRect.bottom + 14 : targetRect.top - Math.min(height, maxHeight) - 14
+    const top = below ? exclusion.bottom + 14 : exclusion.top - Math.min(height, maxHeight) - 14
     const left = clamp(targetRect.left + (targetRect.width - width) / 2, viewLeft, viewRight - width)
     return { left, top: clamp(top, viewTop, viewBottom - Math.min(height, maxHeight)),
       safeWidth: width, arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, width - 18), maxHeight, placement: below ? 'below' : 'above' }

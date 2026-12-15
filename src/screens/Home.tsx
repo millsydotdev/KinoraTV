@@ -5,6 +5,7 @@ import { addDays, startOfDay } from '../data/channels'
 import type { Channel } from '../data/types'
 import { Icon, type IconName } from '../components/Icon'
 import type { OnboardingInterest } from '../lib/onboarding'
+import { navigationTourTarget } from '../lib/tourNavigationTargets'
 import { Card } from '../components/design-system/Card'
 import { PageHeader } from '../components/PageHeader'
 import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
@@ -570,6 +571,7 @@ export function HomeQuickJump({ className = '', interests = [] }: HomeQuickJumpP
             to={dest.to}
             className={`home-quick-jump-pill${personalised && !featuredPaths.has(dest.to) ? ' home-quick-jump-fallback' : ''}`}
             aria-label={dest.label}
+            data-tour-ribbon-target={navigationTourTarget(dest.to)}
           >
             <span className="home-quick-jump-icon">
               <Icon name={dest.icon} size={18} />

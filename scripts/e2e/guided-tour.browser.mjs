@@ -22,7 +22,11 @@ const timeout = 8000
 const progressKey = 'kinora.guided_tour.v2.default.getting-started'
 const evidenceDirectory = process.env.KINORA_E2E_EVIDENCE_DIR
 const landscape = process.env.KINORA_TOUR_LANDSCAPE === '1'
-const viewport = landscape ? { width: 568, height: 320 } : { width: 375, height: 812 }
+const semanticNav = process.env.KINORA_178_SHELL ?? ''
+assert.ok(['', 'collapsed', 'tv'].includes(semanticNav))
+const viewport = semanticNav === 'tv' ? {width:1920,height:1080}
+  : semanticNav === 'collapsed' ? {width:1440,height:900}
+  : landscape ? { width: 568, height: 320 } : { width: 375, height: 812 }
 
 assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Production preview is missing; run npm run build first')
 const { chromium: playwright } = browserRequire('playwright-core')
@@ -72,6 +76,83 @@ async function assertTargetAndCalloutFit(page) {
   assert.ok(canClickTarget, 'Guidance or another overlay covers the centre of the focused target')
 }
 
+async function verifySemanticShell(page, shell) {
+  const panel=page.locator('.guided-tour-callout')
+  const key='kinora.guided_tour.v2.default.first-run'
+  const read=()=>page.evaluate(k=>localStorage.getItem(k),key)
+  const readAssets=()=>page.evaluate(()=>Object.fromEntries(
+    Object.entries(localStorage).filter(([name])=>name.startsWith('kinora.sources')||name.startsWith('kinora.library'))))
+  const assets=await readAssets()
+  await page.getByRole('button',{name:'Guided tour: Your Kinora',exact:true}).press('Enter')
+  await page.waitForURL(url=>url.pathname==='/')
+  await waitForStep(page,1,'Home')
+  await panel.getByRole('button',{name:'Next',exact:true}).click()
+  await waitForStep(page,2,'Search Kinora')
+  await panel.getByRole('button',{name:'Next',exact:true}).click()
+  await waitForStep(page,3,'Open Films')
+  const checkpoint=await read()
+  assert.equal(JSON.parse(checkpoint).stepId,'open-films')
+  const unchanged=async()=>{
+    assert.equal(await read(),checkpoint)
+    assert.equal(new URL(page.url()).pathname,'/')
+    assert.deepEqual(await readAssets(),assets)
+    assert.equal(await page.evaluate(()=>[...document.querySelectorAll('video,audio')].some(e=>!e.paused)),false)
+  }
+  if(shell==='collapsed'){
+    const parent='[data-tour="nav-group-films"]'
+    const child='.sidebar-flyout [data-tour="nav-films"]'
+    const flyout=page.locator('.sidebar-flyout').filter({has:page.locator('[data-tour="nav-films"]')})
+    await page.waitForFunction(()=>document.documentElement.dataset.sidebar==='collapsed')
+    await waitForFocus(page,parent)
+    await page.keyboard.press('Enter')
+    await flyout.waitFor()
+    await waitForFocus(page,child)
+    // The sidebar's layout effect focuses the new child before the guided
+    // resolver measures it. Sample from frames, then require a disjoint menu.
+    const measured = await page.waitForFunction(selector=>{
+      const el=document.activeElement, guide=document.querySelector('.guided-tour-callout'), menu=el?.closest('.sidebar-flyout')
+      if(!el?.matches(selector)||!guide||!menu||getComputedStyle(guide).visibility!=='visible')return
+      const g=guide.getBoundingClientRect(), m=menu.getBoundingClientRect()
+      return g.right<=m.left || g.left>=m.right || g.bottom<=m.top || g.top>=m.bottom
+    },child)
+    await measured.dispose()
+    await assertTargetAndCalloutFit(page)
+    await unchanged()
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.closest('.sidebar-flyout') && !document.activeElement?.matches('[data-tour="nav-films"]'))
+    assert.equal(await page.locator(child).count(),1)
+    await unchanged()
+    // Escape closes only the flyout; the same semantic step selects its parent again.
+    await page.keyboard.press('Escape')
+    await flyout.waitFor({state:'hidden'})
+    await waitForFocus(page,parent)
+    await waitForStep(page,3,'Open Films')
+    await unchanged()
+    await page.keyboard.press('Enter')
+    await waitForFocus(page,child)
+    await screenshot(page,'178-collapsed-flyout-film-target')
+  }else{
+    await page.waitForFunction(()=>document.documentElement.dataset.mode==='tv')
+    const child='.home-quick-jump [data-tour-ribbon-target="nav-films"]'
+    await waitForFocus(page,child)
+    await assertTargetAndCalloutFit(page)
+    await unchanged()
+    await page.keyboard.press('ArrowRight')
+    await waitForFocus(page,'.home-quick-jump a[href="/series"]')
+    assert.equal(await page.locator(child).count(),1)
+    await unchanged()
+    await page.keyboard.press('ArrowLeft')
+    await waitForFocus(page,child)
+    await screenshot(page,'178-tv-ribbon-film-target')
+  }
+  await page.keyboard.press('Enter')
+  await page.waitForURL(url=>url.pathname==='/movies')
+  await waitForStep(page,4,'Explore Films')
+  assert.equal(JSON.parse(await read()).stepId,'explore-films')
+  assert.deepEqual(await readAssets(),assets)
+  console.log(JSON.stringify({id:'178',shell,navigation:true,checkpointRetained:true,noMediaWrite:true}))
+}
+
 let browser
 try {
   await waitForPreview()
@@ -89,17 +170,25 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   // Minimum first-run fixture: this profile has already completed onboarding.
-  await page.addInitScript(() => {
+  await page.addInitScript((shell) => {
     if (localStorage.getItem('kinora.tour.replay-seeded')) return
     localStorage.setItem('kinora.tour.replay-seeded', 'yes')
     localStorage.setItem('kinora.version.v1', '0.6.2')
+    if(shell){
+      localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:shell==='tv'?'tv':'desktop',layoutMode:shell==='tv'?'tv':'standard',sidebarCollapsed:shell==='collapsed',demoMode:false,contextualGuidance:false}))
+      localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
+    }
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
-      version: 2, status: 'completed', path: 'easy', step: 'done', interests: [], completedSteps: [], unresolvedRequirements: [],
+      version: 2, status: 'completed', path: 'easy', step: 'done', interests: shell ? ['films'] : [], completedSteps: [], unresolvedRequirements: [],
       pendingOperations: [], startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
     }))
-  })
+  },semanticNav)
 
   await page.goto(`${baseUrl}/help`, { waitUntil: 'domcontentloaded' })
+  if(semanticNav){
+    await verifySemanticShell(page,semanticNav)
+    assert.deepEqual(errors,[])
+  } else {
   const helpSearch = page.getByRole('searchbox', { name: 'Search Help and Learning' })
   const releaseGuide = page.getByRole('button', { name: 'What’s New and version history', exact: true })
   for (const spelling of ['whats new', "what's new", 'what’s new']) {
@@ -170,6 +259,7 @@ try {
   assert.deepEqual(errors, [], 'Unexpected browser exceptions')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width, 'Page overflows the compact viewport')
   process.stdout.write('PASS: compact keyboard tour followed real drawer/Sources targets, paused, then resumed after navigation.\n')
+  }
 } finally {
   await browser?.close()
   vite.kill('SIGTERM')

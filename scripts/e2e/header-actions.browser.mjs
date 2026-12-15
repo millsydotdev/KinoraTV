@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -40,6 +42,55 @@ try {
       const activate=button=>touch?button.tap():button.press('Enter')
       const header=page.locator('header.page-header')
       await page.goto(appRoute)
+      const back=header.getByRole('button',{name:'Go back',exact:true})
+      const forward=header.getByRole('button',{name:'Go forward',exact:true})
+      const activateOwnedHistory=async(label,destination)=>{
+        const button=header.getByRole('button',{name:label,exact:true})
+        try {
+          // pushState updates the URL before a concurrent route's actual header commits.
+          // locator.press does not check enabled state.
+          await page.waitForFunction(label=>{
+            const node=[...document.querySelectorAll('header.page-header button')].find(button=>button.getAttribute('aria-label')===label)
+            return node && !node.disabled && node.getClientRects().length>0
+          },label)
+          await button.focus()
+          assert.equal(await button.evaluate(node=>document.activeElement===node),true)
+          await page.keyboard.press('Enter')
+          await page.waitForURL(destination)
+        } catch(error) {
+          console.error(JSON.stringify(await page.evaluate(label=>({
+            label,path:location.pathname+location.search,index:window.history.state?.idx??null,
+            owned:typeof window.history.state?.kinoraNavigationOwner==='string',
+            controls:[...document.querySelectorAll('header.page-header .header-history-btn')].map(button=>({
+              label:button.getAttribute('aria-label'),disabled:button.disabled,focused:button===document.activeElement,
+            })),
+            heading:document.querySelector('header.page-header h1')?.textContent??null,events:window.kinoraHeaderProofEvents??[],
+          }),label)))
+          throw error
+        }
+      }
+      if(!touch){
+        await back.waitFor()
+        await page.evaluate(()=>{
+          window.kinoraHeaderProofEvents=[]
+          const record=(type,label=null)=>window.kinoraHeaderProofEvents.push({
+            type,label,path:location.pathname+location.search,index:window.history.state?.idx??null,
+            owned:typeof window.history.state?.kinoraNavigationOwner==='string',
+          })
+          document.addEventListener('click',event=>{
+            const owner=event.target.closest?.('.header-history-btn')
+            if(owner) record('click',owner.getAttribute('aria-label'))
+          },true)
+          window.addEventListener('popstate',()=>record('pop'))
+        })
+        const redHistory=process.env.KINORA_164_HISTORY_BASELINE==='1'
+        assert.equal(await back.isEnabled(),redHistory,'direct landing Back must not claim an owned entry')
+        assert.equal(await forward.isEnabled(),redHistory,'direct landing Forward must not claim an owned entry')
+        if(redHistory){
+          console.log(JSON.stringify({sha,width,redHistory,directLandingFabricatesBothDirections:true}))
+          continue
+        }
+      }
       const suggestions=page.locator('#header-search-dropdown')
       const search=header.locator('#header-search-input')
       await search.fill('a')
@@ -85,12 +136,27 @@ try {
       await page.waitForURL(exactSearch)
       assert.equal(await page.evaluate(()=>history.length),historyBefore+1,'one path entry per submit')
       if(!touch){
-        await activate(header.getByRole('button',{name:'Go back',exact:true}))
-        await page.waitForURL(appRoute)
-        await activate(header.getByRole('button',{name:'Go forward',exact:true}))
-        await page.waitForURL(exactSearch)
-        await activate(header.getByRole('button',{name:'Go back',exact:true}))
-        await page.waitForURL(appRoute)
+        await header.getByRole('heading',{name:'Search',exact:true}).waitFor()
+        assert.equal(await forward.isDisabled(),true)
+        await activateOwnedHistory('Go back',appRoute)
+        await page.reload({waitUntil:'domcontentloaded'})
+        assert.equal(await back.isDisabled(),true)
+        assert.equal(await forward.isEnabled(),true,'owned Forward survives a reload of its earlier entry')
+        await activateOwnedHistory('Go forward',exactSearch)
+        await activateOwnedHistory('Go back',appRoute)
+        await search.fill('branchqa164')
+        await search.press('Enter')
+        await page.waitForURL(url=>url.pathname==='/search'&&url.searchParams.get('q')==='branchqa164')
+        await header.getByRole('heading',{name:'Search',exact:true}).waitFor()
+        await page.waitForFunction(()=>{
+          const current=window.history.state
+          const saved=JSON.parse(sessionStorage.getItem('kinora.navigation-owner.v1')??'null')
+          const forward=document.querySelector('header.page-header button[aria-label="Go forward"]')
+          return forward?.disabled && saved?.scope===current?.kinoraNavigationOwner &&
+            saved?.index===current?.idx && saved?.high===current?.idx
+        },null,{timeout:5000})
+        assert.equal(await forward.isDisabled(),true,'a new route prunes the prior forward path')
+        await activateOwnedHistory('Go back',appRoute)
       }else{
         await header.getByRole('button',{name:'Open menu',exact:true}).waitFor()
         assert.equal(await header.getByRole('button',{name:'Go back',exact:true}).count(),0)
@@ -117,7 +183,15 @@ try {
       await activate(page.getByRole('button',{name:'Close casting menu',exact:true}))
       await unsupported.waitFor({state:'hidden'})
       assert.deepEqual(errors,[])
-      console.log(JSON.stringify({sha,width,height,touch,tv,singleUserSearch:true,focusRetained:true,safeBounds:true,inAppBackForward:!touch,statusControls:true,honestDeviceUnavailable:true}))
+      let screenshot
+      const evidence=process.env.KINORA_164_EVIDENCE_DIR
+      if(evidence){
+        mkdirSync(evidence,{recursive:true})
+        const filename='header-'+width+'x'+height+'.png'
+        const png=await page.screenshot({path:path.join(evidence,filename),animations:'disabled'})
+        screenshot={filename,sha256:createHash('sha256').update(png).digest('hex')}
+      }
+      console.log(JSON.stringify({sha,width,height,touch,tv,screenshot,singleUserSearch:true,focusRetained:true,safeBounds:true,inAppBackForward:!touch,directLandingHonest:!touch,ownedForwardSurvivesReload:!touch,statusControls:true,honestDeviceUnavailable:true}))
     } finally { await context.close() }
   }
 } finally { await browser.close() }

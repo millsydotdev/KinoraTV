@@ -57,6 +57,7 @@ export function GuidedTourHost() {
     ? (pathname === LAB_PREVIEW_ROUTE && ownerProfileId === store.activeProfile.id ? labPreview : undefined)
     : savedTour
   const currentStep = tour?.steps[tourStep]
+  const targetFlyout = target?.closest<HTMLElement>('.sidebar-flyout') ?? null
   // This Setup checklist has instructions and actions down the full page.
   // Its local slot gives guidance real layout space without blocking them.
   const usesDevicesSlot = currentStep?.id === 'setup-devices' && pathname === '/setup'
@@ -171,12 +172,16 @@ export function GuidedTourHost() {
       return () => cancelAnimationFrame(frame)
     }
 
+    const isTvHome = pathname === '/' && (store.prefs.viewMode === 'tv' || store.prefs.layoutMode === 'tv')
+    const selectors = isTvHome && currentStep.interaction === 'navigate'
+      ? [...currentStep.targets.map((selector) => selector.replace('[data-tour=', '[data-tour-ribbon-target=')), ...currentStep.targets]
+      : currentStep.targets
     const reduceMotion = () => store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches
     let focusFrame = 0
     const findTarget = () => {
       const element = readerSurface
         ? resolveTourTarget(['[data-tour="reader-find"]', '[data-tour="reader-contents"]'], readerSurface)
-        : resolveTourTarget(currentStep.targets)
+        : resolveTourTarget(selectors)
 
       if (!element) {
         targetRef.current = null
@@ -252,7 +257,7 @@ export function GuidedTourHost() {
       window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', scroll, true)
     }
-  }, [currentStep, pathname, readerSurface, store.prefs.reduceMotion])
+  }, [currentStep, pathname, readerSurface, store.prefs.layoutMode, store.prefs.reduceMotion, store.prefs.viewMode])
 
   useEffect(() => {
     if ((!target && currentStep?.presentation !== 'overview') || typeof ResizeObserver === 'undefined') return
@@ -261,7 +266,7 @@ export function GuidedTourHost() {
         const rect = rectOf(target)
         setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
       }
-      setViewport((previous) => previous.width === window.innerWidth && previous.height === window.innerHeight
+      setViewport((previous) => !targetFlyout && previous.width === window.innerWidth && previous.height === window.innerHeight
         ? previous : { width: window.innerWidth, height: window.innerHeight })
       if (calloutRef.current) {
         const callout = calloutRef.current.getBoundingClientRect()
@@ -270,9 +275,10 @@ export function GuidedTourHost() {
       }
     })
     if (target) observer.observe(target)
+    if (targetFlyout) observer.observe(targetFlyout)
     if (calloutRef.current) observer.observe(calloutRef.current)
     return () => observer.disconnect()
-  }, [target, tourStep, currentStep?.presentation, readerSurface])
+  }, [target, targetFlyout, tourStep, currentStep?.presentation, readerSurface])
 
   useEffect(() => {
     if (currentStep?.presentation !== 'overview') return
@@ -333,8 +339,8 @@ export function GuidedTourHost() {
       ((visual?.height ?? window.innerHeight) <= 560 && window.matchMedia('(pointer: coarse)').matches))
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
-      : placeTourCallout({ ...bounds, targetRect, sideWidth, tv }))
-  }, [currentStep?.presentation, inlineDevices, readerSurface, targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
+      : placeTourCallout({ ...bounds, targetRect, protectedRect: targetFlyout ? rectOf(targetFlyout) : undefined, sideWidth, tv }))
+  }, [currentStep?.presentation, inlineDevices, readerSurface, targetRect, target, targetFlyout, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return
@@ -342,6 +348,9 @@ export function GuidedTourHost() {
       // The active overlay gets first refusal, just as it does for mapped
       // remote Back. Otherwise capture cancels the native dialog dismissal.
       if (event.key !== 'Escape' || event.defaultPrevented || readerSurface?.isConnected || getTopOverlay()) return
+      // The compact sidebar's flyout is not a modal overlay. Its own Escape
+      // handler closes it and returns focus without dismissing the tour.
+      if (document.activeElement?.closest('.sidebar-flyout, [aria-controls^="sidebar-flyout-"][aria-expanded="true"]')) return
       event.preventDefault()
       pause()
     }
@@ -366,6 +375,9 @@ export function GuidedTourHost() {
       }
       if (action !== 'left' && action !== 'right' && action !== 'up' && action !== 'down') return
       if (active?.matches('input, textarea, select, [contenteditable="true"]')) return
+      // Ribbon links remain a real directional navigation surface, even when
+      // one is highlighted as the guided target.
+      if (active?.closest('.home-quick-jump-track')) return
       const actions = getFocusableCandidates(callout)
       const choices = target && target.tabIndex >= 0 && target.isConnected ? [target, ...actions] : actions
       if (!choices.length) return
@@ -469,6 +481,7 @@ export function GuidedTourHost() {
       aria-labelledby="guided-tour-title"
       data-interaction={currentStep.interaction}
       data-placement={inlineDevices ? 'inline' : position.placement}
+      data-target-context={target?.matches('[data-tour^="nav-group-"]') && !targetFlyout ? 'sidebar-group' : undefined}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
       style={inlineDevices ? undefined : { left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
     >

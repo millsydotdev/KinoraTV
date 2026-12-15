@@ -53,6 +53,7 @@ const DownloadsModal = lazy(() => import('./components/DownloadsModal').then((m)
 import { AudioPlayerBar } from './components/AudioPlayerBar'
 import { OfflineBanner } from './components/OfflineBanner'
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
+import { HeaderNavigationProvider } from './components/HeaderNavigation'
 import { GuidedTourHost } from './components/GuidedTourHost'
 import { WhatsNewModal, isWhatsNewAnnouncementResolved, prepareWhatsNewForStartup } from './components/WhatsNewModal'
 import { AmbientScreensaver } from './components/AmbientScreensaver'
@@ -1166,23 +1167,25 @@ function NotFound() {
 export function App() {
   return (
     <BrowserRouter>
-      <ProfileProvider>
-        <UIStateProvider>
-          <StoreProvider>
-            <LocalMediaProvider>
-              <NotificationProvider>
-                <BackgroundTaskProvider>
-                  <ToastProvider>
-                    <UpdaterProvider>
-                      <Shell />
-                    </UpdaterProvider>
-                  </ToastProvider>
-                </BackgroundTaskProvider>
-              </NotificationProvider>
-            </LocalMediaProvider>
-          </StoreProvider>
-        </UIStateProvider>
-      </ProfileProvider>
+      <HeaderNavigationProvider>
+        <ProfileProvider>
+          <UIStateProvider>
+            <StoreProvider>
+              <LocalMediaProvider>
+                <NotificationProvider>
+                  <BackgroundTaskProvider>
+                    <ToastProvider>
+                      <UpdaterProvider>
+                        <Shell />
+                      </UpdaterProvider>
+                    </ToastProvider>
+                  </BackgroundTaskProvider>
+                </NotificationProvider>
+              </LocalMediaProvider>
+            </StoreProvider>
+          </UIStateProvider>
+        </ProfileProvider>
+      </HeaderNavigationProvider>
     </BrowserRouter>
   )
 }
