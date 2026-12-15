@@ -762,7 +762,7 @@ export function SeriesBrowse() {
                   return (
                     <StreamingCard
                       key={s.id}
-                      to="/library?tab=local"
+                      to={`/series/${encodeURIComponent(routeId)}`}
                       title={s.title}
                       sub={[
                         s.year,

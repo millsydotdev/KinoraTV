@@ -1501,13 +1501,12 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
       <header className="detail-hero">
         <Art
           src={localBackdrop.src ?? ''}
-          alt={seriesItem.title}
           contentId={ref}
           artworkType="series-backdrop"
           candidateSrcs={localBackdrop.candidateSrcs}
           fitMode="backdrop"
           eager
-          className="detail-backdrop"
+          className="detail-backdrop detail-local-series-backdrop"
           fallbackIcon="series"
           fallbackYear={seriesItem.year ?? undefined}
         />

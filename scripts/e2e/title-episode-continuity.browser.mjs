@@ -1,0 +1,388 @@
+#!/usr/bin/env node
+// D06 product browser acceptance. Only a loopback production preview and two pre-existing authored WebM fixtures.
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {readFileSync,mkdirSync} from 'node:fs'
+import path from 'node:path'
+import {pathToFileURL} from 'node:url'
+const base=new URL(process.env.KINORA_E2E_ORIGIN??'http://127.0.0.1:4191').origin
+assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/)
+const tools=path.resolve(process.env.KINORA_BROWSER_TOOLS??'../.kinora-browser-tools/node_modules')
+const {chromium}=await import(pathToFileURL(path.join(tools,'playwright-core/index.mjs')))
+const bundled=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/esm/index.js')))).default
+const sha=(x)=>createHash('sha256').update(x).digest('hex')
+const out=process.env.KINORA_E2E_EVIDENCE_DIR
+if(out)mkdirSync(out,{recursive:true})
+const state=JSON.parse(readFileSync('package.json','utf8'))
+const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
+const indexSha=sha(readFileSync(path.join(process.env.KINORA_APP_DIST??'dist','index.html')))
+const served=await fetch(base+'/movies',{redirect:'error'})
+assert.equal(served.status,200)
+assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview must serve the exact recorded compiled dist')
+const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
+if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
+const surface=process.env.KINORA_271_SURFACE??'both'
+assert(['both','curated','local'].includes(surface))
+const clips=(surface==='curated'?[]:['ALPHA','BETA']).map(key=>{
+ const location=process.env['KINORA_079_CLIP_'+key]
+ const expected=process.env['KINORA_271_CLIP_'+key+'_SHA']
+ assert(location&&/^[0-9a-f]{64}$/.test(expected??''),'Supply exact already authored #079 fixture and independently known digest.')
+ const data=readFileSync(location)
+ assert.equal(sha(data),expected)
+ assert.ok(data.length>30000&&data.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3])))
+ const probe=JSON.parse(execFileSync('ffprobe',['-v','error','-show_entries','stream=codec_name,codec_type,width,height:format=duration','-of','json',location],{encoding:'utf8'}))
+ assert(probe.streams.some(s=>s.codec_type==='video'&&s.width===640&&s.height===360))
+ assert(Number(probe.format.duration)>12)
+ return {data,hash:expected,duration:Number(probe.format.duration)}
+})
+if(clips.length)assert.notEqual(clips[0].hash,clips[1].hash)
+const ids={movie:'lm_271film',series:'ls_271series',special:'le_271special',first:'le_271first',later:'le_271later',missing:'le_271unknown'}
+const names={movie:'Survey Light (authored local film)',series:'Field Station (authored local series)',special:'Compass Special',first:'Optical Relay',later:'Paper Bearings'}
+const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args,headless:true})
+const cases=Number(process.env.KINORA_271_WIDTH??0)
+assert([0,1440,390].includes(cases))
+const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
+function seed({version,demo,ids,names,durations}){
+ if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
+ const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
+ put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
+ put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['films','series'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
+ put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
+ localStorage.setItem('kinora.version.v1',version)
+ // No progress/history/watch/selection seeds. One authored positive cast record exercises
+ // existing display hierarchy; negative title intentionally has no metadata record.
+ if(demo){
+  put('kinora.metadata_cache.v1',{'movie:glasshouse':{id:'fixture-271-cast',tmdbId:0,title:'Glasshouse',cast:['Authored Cast Entry'],director:'Authored Director Entry',genres:[]}})
+  return
+ }
+ const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:'mixed',autoScan:false,scanIntervalHours:24}
+ const makeEp=(id,title,seasonNumber,episodeNumber,durationSecs,resolution)=>({id,title,seasonNumber,episodeNumber,durationSecs,resolution,seriesId:ids.series,filePath:'/fixture-owned/d06/'+id+'.webm',container:'webm',fileSizeBytes:0,artPath:null})
+ const catalogue={music:[],totalMediaBytes:0,
+  movies:[{id:ids.movie,libraryId:library.id,title:names.movie,filePath:'/fixture-owned/d06/film.webm',year:null,edition:null,resolution:null,container:'webm',fileSizeBytes:0,durationSecs:null,artPath:null,backdropPath:null,discoveredAt:1,modifiedAt:1}],
+  series:[{id:ids.series,libraryId:library.id,title:names.series,folderPath:'/fixture-owned/d06/title',year:null,artPath:null,backdropPath:null,seasons:[
+   {seasonNumber:0,episodes:[makeEp(ids.special,names.special,0,1,null,null)]},
+   {seasonNumber:2,episodes:[makeEp(ids.first,names.first,2,1,durations[0],'640×360'),makeEp(ids.later,names.later,2,4,durations[1],'640×360')]},
+   {seasonNumber:5,episodes:[]},
+  ]}],
+ }
+ window.isTauri=true
+ window.kinora271={reads:0,streams:[],unexpected:[]}
+ window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
+ const original=window.fetch
+ window.fetch=function(input,init){
+  const raw=typeof input==='string'?input:input?.url??input?.href
+  const prefix='kstream://localhost/local/'
+  if(raw?.startsWith(prefix)){
+   const m=raw.slice(prefix.length).match(/^([A-Za-z0-9_]+)\/stream$/)
+   if(!m||![ids.movie,ids.special,ids.first,ids.later].includes(m[1])){
+    window.kinora271.unexpected.push(raw)
+    throw Error('Unexpected local media fixture identity')
+   }
+   window.kinora271.streams.push(m[1])
+   return original.call(window,location.origin+'/__kinora271/'+m[1]+'.webm',init)
+  }
+  return original.call(window,input,init)
+ }
+ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback(){return 0},unregisterCallback(){},convertFileSrc:v=>v,
+  async invoke(cmd){
+   switch(cmd){
+    case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
+    case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+    case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[]}
+    case 'get_local_libraries':return[library]
+    case 'get_local_media_catalogue':window.kinora271.reads++;return catalogue
+    case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return[]
+    case 'open_stream':case 'open_local_media_stream':
+     window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected local fixture admission'}
+    default:return null
+   }
+  }
+ }
+}
+async function run(w,h,demo){
+ const browser=await launch()
+ try{
+ const context=await browser.newContext({viewport:{width:w,height:h},hasTouch:w===390,reducedMotion:'reduce',serviceWorkers:'block'})
+ const errors=[], served=[]
+ try{
+  await context.route('**/*',async r=>{
+   const raw=r.request().url(),u=new URL(raw)
+   if(raw.startsWith('data:')||raw.startsWith('blob:'+base+'/'))return r.continue()
+   if(u.origin!==base)return r.abort()
+   if(!u.pathname.startsWith('/__kinora271/'))return r.continue()
+   const m=u.pathname.match(/^\/__kinora271\/([A-Za-z0-9_]+)\.webm$/)
+   const id=m?.[1]
+   const clip=id===ids.movie||id===ids.first?clips[0]:id===ids.special||id===ids.later?clips[1]:null
+   assert(clip,'Only explicitly authored local asset identities are served')
+   served.push(id)
+   const [,first,last]=r.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)||[]
+   const lo=Number(first??0),hi=Math.min(Number(last??clip.data.length-1),clip.data.length-1)
+   const headers={'Cache-Control':'no-store','Accept-Ranges':'bytes'}
+   if(lo>hi)return r.fulfill({status:416,headers:{...headers,'Content-Range':'bytes */'+clip.data.length}})
+   if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
+   return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
+  })
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration)})
+  const page=await context.newPage()
+  page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
+  const act=loc=>w===390?loc.tap():loc.press('Enter')
+  const btn=(name,within=page)=>within.getByRole('button',{name,exact:true})
+  const tab=(name,within=page)=>within.getByRole('tab',{name,exact:true})
+  const heading=(title,within=page)=>within.getByRole('heading',{name:title,exact:true})
+  const view=()=>page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}))
+  const widthCheck=async()=>{const v=await view();assert(v.scroll<=v.width+1,JSON.stringify(v));return v}
+  const screenshot=async kind=>{if(out)await page.screenshot({path:path.join(out,'D06-'+w+'-'+kind+'.png'),animations:'disabled'})}
+  const assets=names=>page.waitForFunction(names=>names.every(name=>[...document.images].some(img=>img.alt===name&&img.complete&&img.naturalWidth>0)),names)
+  const href=(node)=>node.getAttribute('href')
+  const sameWatch=async(ref)=>page.waitForURL(u=>decodeURIComponent(u.pathname)==='/watch/'+ref)
+  const exactPlay=async(loc,ref)=>assert.equal(decodeURIComponent(await href(loc)),'/watch/'+ref)
+  const moveVideo=async(id,target=0)=>{
+   const ref=(id===ids.movie?'local-movie:':'local-episode:')+id
+   await sameWatch(ref)
+   const frame=await page.waitForFunction(({ref,target})=>{
+    const video=document.querySelector('.pip-video-element')
+    const current=window.__kinoraPlayback
+    if(!video||current?.activeStream?.ref!==ref||video.videoWidth!==640||video.videoHeight!==360||
+      video.paused||video.currentTime<=target||video.getVideoPlaybackQuality().totalVideoFrames<4)return
+    return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
+   },{ref,target})
+   return frame.jsonValue()
+  }
+  if(demo){
+   await page.goto(base+'/movies')
+   const nav=page.getByRole('navigation',{name:'Movies browsing sections'})
+   await btn('All Movies',nav).waitFor()
+   assert.equal(await btn('All Movies',nav).getAttribute('aria-pressed'),'true')
+   await page.locator('.streaming-card-title').first().waitFor()
+   await act(btn('A-Z',nav))
+   const grid=page.locator('.grid-posters a.card-poster')
+   await grid.first().waitFor()
+   const order=()=>grid.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('href')))
+   await page.getByRole('combobox',{name:'Sort',exact:true}).selectOption('oldest')
+   await page.waitForURL(u=>u.searchParams.get('sort')==='oldest')
+   const older=await order()
+   await page.getByRole('combobox',{name:'Sort',exact:true}).selectOption('newest')
+   await page.waitForURL(u=>u.searchParams.get('sort')==='newest')
+   await page.waitForFunction(older=>JSON.stringify([...document.querySelectorAll('.grid-posters a.card-poster')].map(a=>a.getAttribute('href')))!==JSON.stringify(older),older)
+   assert.notDeepEqual(await order(),older)
+   await page.getByPlaceholder('Search movies...', {exact:true}).fill('Low Orbit')
+   const movieGrid=page.locator('.grid-posters a.card-poster[href="/movies/low-orbit"]')
+   await movieGrid.waitFor()
+   assert.equal(await grid.count(),1)
+   await act(movieGrid)
+   await page.waitForURL(u=>u.pathname==='/movies/low-orbit')
+   await heading('Low Orbit').waitFor()
+   await heading('Story & Synopsis').waitFor()
+   await page.getByText(/A maintenance engineer is the last person aboard/).first().waitFor()
+   await page.waitForFunction(()=>[...document.querySelectorAll('.detail-backdrop img,.detail-hero-poster-wrap img')].some(i=>i.complete&&i.naturalWidth>0&&new URL(i.currentSrc||i.src).pathname==='/art/low-orbit.jpg'))
+   assert.equal(await page.locator('.detail-hero a[href^="/watch/"]').count(),0,'sample film must not advertise a real stream')
+   await page.getByText('No playable source connected',{exact:true}).waitFor()
+   await act(tab('Cast & Crew'))
+   await heading('Cast & Crew').waitFor()
+   await page.getByText('Cast and crew credits are not available for this title yet.',{exact:true}).waitFor()
+   await widthCheck();await screenshot('movie-details')
+   await page.goto(base+'/movies/glasshouse')
+   await heading('Glasshouse').waitFor()
+   await act(tab('Cast & Crew'))
+   const cast=page.getByRole('link',{name:/Authored Cast Entry/})
+   const director=page.getByRole('link',{name:/Authored Director Entry/})
+   await cast.waitFor();await director.waitFor()
+   assert.equal(new URL(await cast.getAttribute('href'),base).searchParams.get('q'),'Authored Cast Entry')
+   await page.goto(base+'/movies/low-orbit')
+   await heading('Low Orbit').waitFor()
+   await act(tab('Cast & Crew'))
+   await page.getByText('Cast and crew credits are not available for this title yet.',{exact:true}).waitFor()
+   assert.equal(await cast.count(),0)
+
+   await page.goto(base+'/series')
+   const seriesNav=page.getByRole('navigation',{name:'TV Shows navigation'})
+   await btn('Browse',seriesNav).waitFor()
+   assert.equal(await btn('Browse',seriesNav).getAttribute('aria-pressed'),'true')
+   await page.locator('.streaming-card-title').first().waitFor()
+   await act(btn('A-Z',seriesNav))
+   await page.getByPlaceholder('Search TV shows...',{exact:true}).fill('The Ninth Ward')
+   const card=page.locator('.grid-posters a.card-poster[href="/series/ninth-ward"]')
+   await card.waitFor()
+   assert.equal(await grid.count(),1)
+   await act(card)
+   await heading('The Ninth Ward').waitFor()
+   const season2=tab('Season 2',page.getByRole('tablist',{name:'Seasons'}))
+   await act(season2);await page.waitForURL(u=>u.searchParams.get('season')==='2')
+   const first=btn('View details for Return Fare')
+   const buttonId=await first.evaluate(el=>{window.kinora271Opener=el;return el.getAttribute('aria-label')})
+   assert.equal(buttonId,'View details for Return Fare')
+   await act(first)
+   const dialogA=page.getByRole('dialog',{name:'S02 E01: Return Fare',exact:true})
+   const close=btn('Close episode details',dialogA)
+   await close.waitFor()
+   if(w===1440)await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Close episode details')
+   const art=async(dialog,title)=>{
+    const img=dialog.getByRole('img',{name:title,exact:true})
+    await img.waitFor()
+    await page.waitForFunction(title=>[...document.querySelectorAll('[role="dialog"] img')].some(i=>i.alt===title&&i.complete&&i.naturalWidth>0),title)
+    return img.evaluate(i=>i.currentSrc||i.src)
+   }
+   const a=await art(dialogA,'Return Fare')
+   assert.match(new URL(a).pathname,/\/art\/ninth-ward-2\.jpg$/)
+   await dialogA.getByText(/Six months on, a familiar face asks/).waitFor()
+   if(w===1440)await page.keyboard.press('ArrowRight')
+   else await page.getByRole('button',{name:/Next Episode.*Signal Failure/}).tap()
+   const dialogB=page.getByRole('dialog',{name:'S02 E02: Signal Failure',exact:true})
+   await dialogB.waitFor()
+   const b=await art(dialogB,'Signal Failure')
+   assert.match(new URL(b).pathname,/\/art\/ninth-ward-3\.jpg$/)
+   assert.notEqual(a,b)
+   assert.equal(await dialogA.count(),0)
+   await widthCheck();await screenshot('episode-drawer')
+   if(w===390){
+    await page.setViewportSize({width:844,height:390})
+    await dialogB.waitFor()
+    await widthCheck()
+    await page.setViewportSize({width:w,height:h})
+    await dialogB.waitFor()
+    await widthCheck()
+   }
+   if(w===1440)await page.keyboard.press('Escape')
+   else await btn('Close episode details',dialogB).tap()
+   await dialogB.waitFor({state:'hidden'})
+   if(w===1440)await page.waitForFunction(()=>document.activeElement===window.kinora271Opener)
+   assert.equal(await season2.getAttribute('aria-selected'),'true')
+   await page.goBack()
+   await page.waitForURL(u=>u.pathname==='/series')
+   await card.waitFor()
+   assert.equal(await page.getByPlaceholder('Search TV shows...',{exact:true}).inputValue(),'The Ninth Ward')
+   if(w===1440)await card.evaluate(el=>new Promise((resolve,reject)=>{
+    const start=performance.now()
+    const f=()=>{if(document.activeElement===el)resolve(true);else if(performance.now()-start>1500)reject(Error('Exact Series browser card did not regain keyboard focus'));else requestAnimationFrame(f)}
+    f()
+   }))
+   const away=base+'/series/ninth-ward/episode/s3e2'
+   await page.goto(away)
+   await page.getByRole('dialog',{name:'S03 E02: Crosswalk',exact:true}).waitFor()
+   assert.deepEqual(errors,[])
+   return {w,kind:'real curated browse and detail surfaces (source calls blocked)',poster:'/art/low-orbit.jpg',stills:[new URL(a).pathname,new URL(b).pathname],resize:w===390,exactBackFocus:w===1440}
+  }
+
+  const seriesRef='local-series:'+ids.series
+  if(process.env.KINORA_271_LINEAGE){
+   const wanted='/series/'+encodeURIComponent('local-series:'+ids.series)
+   await page.goto(base+'/series')
+   const owned=page.locator('a.streaming-card-poster').filter({hasText:names.series})
+   await owned.waitFor()
+   const href=await owned.getAttribute('href')
+   await act(owned)
+   if(process.env.KINORA_271_LINEAGE==='old'){
+    assert.equal(href,'/library?tab=local')
+    await page.waitForURL(u=>u.pathname==='/library'&&u.searchParams.get('tab')==='local')
+    return {w,scope:'owned-rail old',href,landed:new URL(page.url()).pathname}
+   }
+   assert.equal(href,wanted)
+   await page.waitForURL(u=>decodeURIComponent(u.pathname)==='/series/local-series:'+ids.series)
+   await heading(names.series).waitFor()
+   const backdropFallback=page.locator('.detail-backdrop .art-fallback')
+   await backdropFallback.waitFor({state:'attached'})
+   assert.equal(await backdropFallback.isVisible(),process.env.KINORA_271_LINEAGE==='art-old')
+   assert.equal(await page.locator('.detail-hero-poster-wrap .fallback-title').textContent(),names.series+' poster')
+   await screenshot('owned-series-fallback')
+   if(process.env.KINORA_271_LINEAGE==='art-old')return {w,scope:'owned-rail visible duplicate artwork fallback',href}
+   await act(tab('Season 2'))
+   const card=page.locator('.episode-item').filter({has:heading(names.later)})
+   await card.waitFor()
+   const play=card.getByRole('link',{name:'Play '+names.later,exact:true})
+   await exactPlay(play,'local-episode:'+ids.later)
+   await act(play)
+   const episode=await moveVideo(ids.later,0.45)
+   assert.deepEqual([...new Set(served)],[ids.later])
+   await page.goBack()
+   await card.waitFor()
+   assert.equal(await tab('Season 2').getAttribute('aria-selected'),'true')
+   await page.goBack()
+   await page.waitForURL(u=>u.pathname==='/series')
+   await owned.waitFor()
+   assert.deepEqual(errors,[])
+   return {w,scope:'owned-rail playback lineage',href,selected:names.later,episode}
+  }
+
+  const movieRef='local-movie:'+ids.movie
+  const seriesPath='/series/'+encodeURIComponent(seriesRef)
+  const primary=()=>page.locator('header.detail-hero .detail-actions a.btn-primary')
+  const selection=()=>page.locator('.episode-item[aria-current="true"]')
+  await page.goto(base+'/movies/'+encodeURIComponent(movieRef))
+  await heading(names.movie).waitFor()
+  await heading('Local File Details').waitFor()
+  await page.getByText('Unknown',{exact:true}).waitFor()
+  await page.getByText('Local Media Library',{exact:true}).waitFor()
+  assert.equal(await page.locator('header.detail-hero .detail-backdrop img').count(),0)
+  await exactPlay(primary(),movieRef)
+  await widthCheck();await screenshot('incomplete-local-movie')
+  await act(primary())
+  const film=await moveVideo(ids.movie,0.45)
+  assert(served.includes(ids.movie))
+  await page.goBack()
+  await heading(names.movie).waitFor()
+  await page.goto(base+seriesPath+'/episode/'+ids.later)
+  await heading(names.series).waitFor()
+  await selection().getByRole('heading',{name:names.later,exact:true}).waitFor()
+  await exactPlay(primary(),'local-episode:'+ids.later)
+  assert.equal(await tab('Season 2').getAttribute('aria-selected'),'true')
+  assert.equal(await selection().count(),1)
+  assert.equal(await page.getByText('S02 E04',{exact:true}).count()>0,true)
+  assert.equal(await page.getByText('S02 E02',{exact:true}).count(),0)
+  await widthCheck();await screenshot('exact-local-numbered-episode')
+
+  // Real natural decoder progress, not fake progress/time seek or a preseeded file record.
+  await act(primary())
+  const episode=await moveVideo(ids.later,5.2)
+  const checkpoint=await page.waitForFunction(ref=>{
+   const data=JSON.parse(localStorage.getItem('kinora.library.v2')??'{}').progress
+   return data?.[ref]?.pos>=5&&data[ref].dur>12?data[ref]:null
+  },'local-episode:'+ids.later).then(value=>value.jsonValue())
+  assert(served.includes(ids.later))
+  assert.equal(served.includes(ids.first),false)
+  await page.goBack()
+  await selection().getByRole('heading',{name:names.later,exact:true}).waitFor()
+  await exactPlay(primary(),'local-episode:'+ids.later)
+  assert.match(await primary().innerText(),/Resume/)
+  assert.equal(await selection().getByRole('progressbar').count(),1)
+  assert.equal(await page.locator('.episode-item').filter({has:heading(names.first)}).getByRole('progressbar').count(),0)
+
+  await act(tab('Specials'));await page.waitForURL(u=>u.searchParams.get('season')==='0'&&!u.pathname.includes('/episode/'))
+  await heading(names.special).waitFor()
+  await exactPlay(primary(),'local-episode:'+ids.special)
+  assert.equal(await page.locator('.episode-card-meta').getByText(/\d+ min/).count(),0,'missing duration must never invent 45 minutes')
+  await act(tab('Season 5'));await page.getByText('No indexed episodes in this season.',{exact:true}).waitFor()
+  assert.equal(await primary().count(),0)
+  await page.reload();await page.getByText('No indexed episodes in this season.',{exact:true}).waitFor()
+  assert.equal(await tab('Season 5').getAttribute('aria-selected'),'true')
+  await page.goto(base+seriesPath+'/episode/'+ids.missing)
+  await page.getByRole('status').getByText('This episode is not in the current local library. Choose another episode below.',{exact:true}).waitFor()
+  assert.equal(await primary().count(),0,'unknown exact episode URL must not silently play a sibling')
+  assert.equal(await selection().count(),0)
+  assert.equal(await page.evaluate(()=>window.kinora271.reads>0&&window.kinora271.unexpected.length===0),true)
+  assert.deepEqual(errors,[])
+  return {w,kind:'local authored decode, exact episode, truthful unknown/empty/specials and actual progress',film,episode,checkpoint,served:[...new Set(served)]}
+ }catch(err){
+  const page=context.pages()[0]
+  if(page){
+    console.error(JSON.stringify(await page.evaluate(()=>({path:location.pathname+location.search,focus:document.activeElement?.outerHTML?.slice(0,180), headings:[...document.querySelectorAll('h1,h2')].map(e=>e.textContent).slice(0,15), labels:[...document.querySelectorAll('button[aria-label]')].map(e=>e.getAttribute('aria-label')).filter(l=>l?.includes('detail')).slice(0,12),images:[...document.querySelectorAll('.detail-hero img,[role=dialog] img')].map(i=>[i.alt,i.currentSrc,i.naturalWidth]).slice(0,12)})).catch(()=>null)))
+    if(out)await page.screenshot({path:path.join(out,'failed.png'),animations:'disabled'}).catch(()=>{})
+  }
+  throw err
+ }finally{await context.close()}
+ }finally{await browser.close()}
+}
+ for(const [w,h] of [[1440,900],[390,844]].filter(([w])=>cases===0||cases===w)){
+  for(const demo of [true,false].filter(d=>surface==='both'||(surface==='curated')===d)){
+   try{
+    const record=await run(w,h,demo)
+    result.records.push(record)
+    console.log(JSON.stringify(record))
+   }catch(e){
+    result.failures.push({w,demo,message:e.stack??e.message})
+    console.error(w,demo,e)
+   }
+  }
+ }
+ console.log(JSON.stringify(result))
+ assert.equal(result.failures.length,0,'Real paired D06 journeys did not all pass.')

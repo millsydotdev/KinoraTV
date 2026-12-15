@@ -88,3 +88,9 @@ With a production preview bound to loopback, run `node scripts/e2e/tour-guidance
 ## Illustrated Reader presentation and PDF surface
 
 With a current production build, run `node scripts/e2e/reader-illustrated-presentation.browser.mjs`. The runner checks real illustrated EPUB and PDF rendering, themes and reading controls, actual browser fullscreen, PDF zoom and navigation, and reopened preferences on desktop and phone. Fixtures are authored and temporary; no provider or installed-device behavior is implied.
+
+## Movie, series and episode continuity
+
+Run `node scripts/e2e/title-episode-continuity.browser.mjs` against a current loopback production preview, with `KINORA_BROWSER_TOOLS` pointing to the runner's Playwright Core and Sparticuz Chromium modules. Use `KINORA_271_SURFACE=curated` for sample catalogue and drawer checks without video fixtures. For the owned-media arm, provide two independently digest-checked authored 640×360 WebM clips, each longer than 12 seconds, using `KINORA_079_CLIP_ALPHA`, `KINORA_079_CLIP_BETA`, `KINORA_271_CLIP_ALPHA_SHA` and `KINORA_271_CLIP_BETA_SHA`. The local catalogue bridge is isolated; playback, browser navigation and progress writes are real.
+
+Use `KINORA_271_SURFACE=local KINORA_271_LINEAGE=green` for the narrower owned TV rail, exact episode playback and Back regression. `KINORA_271_LINEAGE=old` asserts the former generic Library destination. This is not an installed indexer, licensed provider or physical device test.
