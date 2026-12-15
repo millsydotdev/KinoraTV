@@ -19,6 +19,7 @@ const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromiu
 const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
+const guideBadgeScene = 'guide-catchup-badges-063'
 const timeCases = {
   'record-admission-089': { clock: '2026-12-12T12:00:00Z', startRoute: '/live' },
   'artwork-232': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
@@ -29,8 +30,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+  [guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -139,12 +140,13 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   const delayedGuide = scene === 'guide-delayed-063'
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
-  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
+  const badges = scene === 'guide-catchup-badges-063'
+  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
     streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
-    catchup: 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
+    catchup: badges && i === 2 ? 'none' : 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
   }))
   const continuity = scene === 'settings-continuity'
@@ -259,7 +261,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
-          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission || delayedGuide) {
+          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission || delayedGuide || badges) {
             entry.phase = 'ready'
             const date = new Date(args.from).toISOString().slice(0,10)
             return args.queries.map(query => ({
@@ -267,8 +269,8 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
               matches: query.ids.map(id => ({ id, channel: id })),
               programmes: query.ids.flatMap(id => [11,13].map(hour => ({
                 ...programme(id,args.from),
-                start: args.from + hour*3600000,
-                stop: args.from + (hour+2)*3600000,
+                start: args.from + hour*3600000 + (badges && id !== 'rc-2' ? 45*60000 : 0),
+                stop: args.from + (hour+(badges ? 1 : 2))*3600000,
                 title: 'Owned listing '+date+' '+id+' '+hour,
                 ...(scene === 'artwork-232' && id === 'rc-0' && hour === 11 ? { icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIKl4KRAwQCgAoWgXpgxIHoAAAAABJRU5ErkJggg==' } : {}),
               }))),
@@ -651,6 +653,33 @@ async function checkGuide({ page, hit, capture }) {
   assert.deepEqual(trace.admissions, [])
   await capture('checked-empty')
   return { trace }
+}
+
+async function checkGuideCatchupBadges({ page, hit, capture }) {
+  const cell = (i) => page.getByRole('gridcell', { name: new RegExp('^Owned listing 2026-12-12 rc-' + i + ' 11,') })
+  await cell(0).waitFor()
+  await cell(1).waitFor()
+  const glyph = (i, state) => cell(i).locator('.prog-catchup-indicator.is-' + state)
+  assert.match(await cell(0).getAttribute('aria-label'), /catch-up available/)
+  assert.match(await cell(1).getAttribute('aria-label'), /catch-up window not reported by source/)
+  assert.equal(await glyph(0, 'available').locator('svg.tabler-icon-history').isVisible(), true)
+  assert.equal(await glyph(1, 'unknown').locator('svg.tabler-icon-info-circle').isVisible(), true)
+  // The third station deliberately supplies no replay capability.
+  assert.equal(await cell(2).locator('.prog-catchup-indicator').count(), 0)
+  await capture('different-replay-and-information-glyphs')
+  const details = page.locator('dialog[open][data-input-scope="live-guide-programme"]')
+  await hit(cell(0))
+  await details.getByRole('link', { name: 'Watch on Catch-up', exact: true }).waitFor()
+  assert.equal(await details.getByRole('link', { name: 'Try Catch-up', exact: true }).count(), 0)
+  await page.keyboard.press('Escape')
+  await details.waitFor({ state: 'hidden' })
+  await hit(cell(1))
+  await details.getByText('Catch-up window not reported by source', { exact: true }).waitFor()
+  await details.getByRole('link', { name: 'Try Catch-up', exact: true }).waitFor()
+  assert.equal(await details.getByRole('link', { name: 'Watch on Catch-up', exact: true }).count(), 0)
+  assert.deepEqual((await receipt(page)).admissions, [])
+  await capture('touch-readable-unknown-archive-detail')
+  return { available: await cell(0).getAttribute('aria-label'), unknown: await cell(1).getAttribute('aria-label'), guideBrowseDidNotAdmit: true }
 }
 
 async function checkCatchUp({ page, touch, hit, capture }) {
@@ -1392,7 +1421,7 @@ try {
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await check({ page, touch, hit, capture, scene })
+        const run = await (scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 import { access } from 'node:fs/promises'
 import { preview } from 'vite'
 import path from 'node:path'
@@ -8,14 +9,16 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
-const bin = process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(tools, '@sparticuz/chromium/build/index.js')))).default
+const require = createRequire(path.join(tools, '..', 'package.json'))
+const packed = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromium')
+const bin = packed?.default ?? packed
 const server = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port: 0, strictPort: true, open: false } })
 let browser
 try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
-  browser = await chromium.launch({ headless: true, args: bin?.args, executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
+  browser = await chromium.launch({ headless: true, args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
   for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
     const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
     try {
@@ -33,12 +36,15 @@ try {
         ['Accent colour','set-accent-colour','appearance'],
         ['Theme presets','set-curated-visual-presets','appearance'],
         ['Text size and motion','set-text-scale','appearance'],
+        ['Glass material controls','material-preset','appearance',true,false],
+        ['Material performance tier','material-performance-tier','appearance',true,true],
+        ['Live material preview','appearance-studio-stage-title','appearance',false,false,false],
         ['Automatic refresh schedule','set-refresh-sources','sources'],
         ['Notifications','set-notifications','notifications'],
         ['Feature flags','set-feature-flags','labs'],
         ['Updates','set-updates','about'],
       ]
-      for(const [label,id,section] of destinations) {
+      for(const [label,id,section,materialOpen=false,advancedOpen=false,fineTuneOpen=section==='appearance'] of destinations) {
         await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
         const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
         await input.waitFor()
@@ -60,8 +66,13 @@ try {
         }
         await page.waitForURL(u=>u.pathname==='/settings/'+section && u.searchParams.get('highlight')===id)
         await page.waitForFunction(id=>document.activeElement?.id===id,id)
-        if (section === 'appearance') assert.equal(await page.locator('details.appearance-customize').evaluate(e=>e.open),true)
+        if (section === 'appearance') {
+          assert.equal(await page.locator('details.appearance-customize').evaluate(e=>e.open),fineTuneOpen)
+          assert.equal(await page.locator('details.appearance-material-disclosure').evaluate(e=>e.open),materialOpen)
+          assert.equal(await page.locator('details.settings-material-advanced').filter({has:page.locator('#material-performance-tier')}).evaluate(e=>e.open),advancedOpen)
+        }
         const target=page.locator('#'+id)
+        if(materialOpen) assert.equal(await target.evaluate(element=>element instanceof HTMLSelectElement),true)
         const shown=await target.evaluate(e=>{const b=e.getBoundingClientRect();return b.bottom>0&&b.top<innerHeight&&b.right>0&&b.left<innerWidth})
         assert.equal(shown,true)
         assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),before)

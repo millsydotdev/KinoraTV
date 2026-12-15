@@ -1085,11 +1085,34 @@ describe('Live TV with a guide', () => {
       .find((programme) => programme.textContent?.includes('Earlier Show'))!
 
     expect(earlier.getAttribute('aria-label')).toContain('catch-up window not reported by source')
+    const unknown = earlier.querySelector('.prog-catchup-indicator.is-unknown')
+    expect(unknown?.getAttribute('aria-hidden')).toBe('true')
+    expect(unknown?.querySelector('svg')?.classList.contains('tabler-icon-info-circle')).toBe(true)
+    expect(earlier.querySelector('.prog-catchup-indicator.is-available')).toBeNull()
     await click(earlier)
     expect(text()).toContain('Catch-up window not reported by source')
     expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Try Catch-up'))).toBe(true)
     expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Watch on Catch-up'))).toBe(false)
     expect(text()).not.toContain('7 days available')
+  })
+
+  it('uses a separate replay glyph for a programme with a reported catch-up window', async () => {
+    native.fetchPlaylist.mockResolvedValueOnce({
+      ...fresh,
+      channels: fresh.channels.map((channel) => channel.key === 'tvg:one'
+        ? { ...channel, catchup: 'default', catchupSource: '?start=${start}', catchupDays: 1 }
+        : channel),
+    })
+    await mount('/live')
+    const earlier = [...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
+      .find((programme) => programme.textContent?.includes('Earlier Show'))!
+    expect(earlier.getAttribute('aria-label')).toContain('catch-up available')
+    const available = earlier.querySelector('.prog-catchup-indicator.is-available')
+    expect(available?.getAttribute('aria-hidden')).toBe('true')
+    expect(available?.querySelector('svg')?.classList.contains('tabler-icon-history')).toBe(true)
+    await click(earlier)
+    expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Watch on Catch-up'))).toBe(true)
+    expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Try Catch-up'))).toBe(false)
   })
 
   it('offers Start Over for an in-progress programme with an active archive route', async () => {

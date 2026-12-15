@@ -2472,9 +2472,14 @@ export function LiveTV() {
                                       {past && catchupAvailability !== 'unavailable' && (
                                         <span
                                           title={catchupAvailability === 'available' ? 'Catch-up available' : 'Catch-up window not reported by source'}
-                                          style={{ color: 'var(--accent)', marginRight: 4, display: 'inline-flex', alignItems: 'center' }}
+                                          className={`prog-catchup-indicator is-${catchupAvailability}`}
+                                          aria-hidden="true"
+                                          style={{
+                                            color: catchupAvailability === 'available' ? 'var(--accent)' : 'currentColor',
+                                            marginRight: 4, display: 'inline-flex', alignItems: 'center',
+                                          }}
                                         >
-                                          <Icon name="history" size={10} />
+                                          <Icon name={catchupAvailability === 'available' ? 'history' : 'info'} size={10} />
                                         </span>
                                       )}
                                       {progRec?.status === 'recording' && (

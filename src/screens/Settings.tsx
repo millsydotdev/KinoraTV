@@ -9,7 +9,7 @@ import { Dialog } from '../components/Dialog'
 import { NativeGlassSwitch } from '../vendor/liquid-glass/controls/native-glass-switch'
 import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
 import { Icon, type IconName } from '../components/Icon'
-import { SidebarCustomizationSettings } from '../components/Sidebar'
+import { SidebarCustomizationSettings } from './settings/SidebarCustomizationSettings'
 import { useToast } from '../components/Toast'
 import { NotificationContext } from '../components/Notifications'
 import { PageHeader } from '../components/PageHeader'
@@ -174,7 +174,9 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
 type SettingDirectLink = { label: string; section: string; rowId: string; keywords: string; description?: string }
 const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look' },
-  { label: 'Glass material controls', section: 'appearance', rowId: 'appearance-studio-stage-title', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth' },
+  { label: 'Glass material controls', section: 'appearance', rowId: 'material-preset', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth', description: 'Choose a material preset, then fine-tune the surface controls below.' },
+  { label: 'Material performance tier', section: 'appearance', rowId: 'material-performance-tier', keywords: 'performance rendering quality tier full optical balanced lightweight solid fallback backdrop sampling', description: 'Choose which backdrop effects this appearance requests.' },
+  { label: 'Live material preview', section: 'appearance', rowId: 'appearance-studio-stage-title', keywords: 'live spatial studio stage preview backdrop scene cinema dark warm room high detail', description: 'Compare visual material roles over artwork without opening media.' },
   { label: 'Saved appearance looks', section: 'appearance', rowId: 'set-save-this-preview', keywords: 'my looks preset export import duplicate preview apply revert' },
   { label: 'Text size and motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'geometry corner radius typography font text scale line height density motion reduced' },
   { label: 'Accent colour', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color colour environment red blue green teal custom secondary' },
@@ -1427,7 +1429,7 @@ function AppearanceSection({
             <MaterialRange label="Elevation" property="elevation" min={0} max={100} step={1} value={prefs.material.values.elevation * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'elevation', value / 100)} />
             <MaterialRange label="Material depth" property="depth" min={0} max={100} step={1} value={prefs.material.values.depth * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'depth', value / 100)} />
             <MaterialRange label="Ambient illumination" property="ambient" min={0} max={100} step={1} value={prefs.material.values.ambient * 100} unit="%" onChange={(value) => updateMaterialValue(prefs.material, setPref, 'ambient', value / 100)} />
-            <label className="settings-toggle-row settings-material-tier-row"><span className="settings-toggle-info"><span className="settings-toggle-title" id="material-tier-label">Performance tier</span><span className="settings-toggle-desc" id="material-tier-hint">Full and balanced can blur. Lightweight and solid avoid backdrop sampling.</span></span><select className="ds-select" aria-labelledby="material-tier-label" aria-describedby="material-tier-hint" value={prefs.material.values.tier} onChange={(event) => setPref('material', { ...prefs.material, values: { ...prefs.material.values, tier: event.target.value as MaterialConfig['values']['tier'] } })}><option value="full">Full optical</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid fallback</option></select></label>
+            <label className="settings-toggle-row settings-material-tier-row"><span className="settings-toggle-info"><span className="settings-toggle-title" id="material-tier-label">Performance tier</span><span className="settings-toggle-desc" id="material-tier-hint">Full and balanced can blur. Lightweight and solid avoid backdrop sampling.</span></span><select id="material-performance-tier" className="ds-select" aria-labelledby="material-tier-label" aria-describedby="material-tier-hint" value={prefs.material.values.tier} onChange={(event) => setPref('material', { ...prefs.material, values: { ...prefs.material.values, tier: event.target.value as MaterialConfig['values']['tier'] } })}><option value="full">Full optical</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid fallback</option></select></label>
           </details>
         </div>
         <div className="settings-material-surfaces">
@@ -1717,11 +1719,15 @@ function Section({ id }: { id: string }) {
     if (!highlight) return
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(highlight)
-      if (!target || !target.closest('.settings-center-col')) return
-      // Settings Search can link directly into the closed native Appearance disclosure.
-      const fineTune = id === 'appearance' ? target.closest<HTMLDetailsElement>('details.appearance-customize') : null
-      if (fineTune && !fineTune.open) fineTune.open = true
-      if (target.closest('[inert]')) return
+      const settingsContent = target?.closest('.settings-center-col')
+      if (!target || !settingsContent || target.closest('[inert]')) return
+      // Reveal only the native disclosures that contain the actual setting.
+      // Some items sit inside both a workspace and a detailed control group.
+      const closed: HTMLDetailsElement[] = []
+      for (let node = target.parentElement; node && node !== settingsContent; node = node.parentElement) {
+        if (node instanceof HTMLDetailsElement && !node.open) closed.push(node)
+      }
+      for (const disclosure of closed.reverse()) disclosure.open = true
       if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
       target.focus({ preventScroll: true })
       target.scrollIntoView({ behavior: 'instant', block: 'center' })

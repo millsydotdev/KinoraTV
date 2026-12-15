@@ -3,7 +3,8 @@ import { act, useCallback, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import { Sidebar, SidebarCustomizationSettings } from './Sidebar'
+import { Sidebar } from './Sidebar'
+import { SidebarCustomizationSettings } from '../screens/settings/SidebarCustomizationSettings'
 import { StoreProvider } from '../state/store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -547,6 +548,22 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(primaryOrder().slice(0, 3)).toEqual(['home', 'live', 'movies-series'])
     expect(moveHome('up').disabled).toBe(true)
     expect(document.activeElement).toBe(moveHome('down'))
+
+    const unrelated = JSON.stringify({ density: 'compact', hidden: ['discover'] })
+    await act(async () => {
+      localStorage.setItem('kinora.sidebar.customization.v1.guest', unrelated)
+      window.dispatchEvent(new StorageEvent('storage', { key: 'kinora.sidebar.customization.v1.guest', newValue: unrelated }))
+    })
+    expect(panel.querySelector<HTMLSelectElement>('select')?.value).toBe('comfortable')
+    expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('comfortable')
+    const activeWrite = JSON.stringify({ density: 'compact' })
+    await act(async () => {
+      localStorage.setItem('kinora.sidebar.customization.v1.default', activeWrite)
+      window.dispatchEvent(new StorageEvent('storage', { key: 'kinora.sidebar.customization.v1.default', newValue: activeWrite }))
+    })
+    expect(panel.querySelector<HTMLSelectElement>('select')?.value).toBe('compact')
+    expect(container.querySelector('.sidebar')?.getAttribute('data-density')).toBe('compact')
+    expect(localStorage.getItem('kinora.sidebar.customization.v1.guest')).toBe(unrelated)
 
     const favouriteLibrary = panel.querySelector<HTMLButtonElement>('[aria-label="Add Media Library to favourites"]')!
     favouriteLibrary.focus()

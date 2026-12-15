@@ -7,7 +7,8 @@ import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
 import { focusAndReveal } from '../lib/remoteNav'
 import { navigationTourTarget } from '../lib/tourNavigationTargets'
-import { Icon, type IconName } from './Icon'
+import { childId, navGroups, orderSidebarItems, useSidebarCustomization, type NavLeaf, type NavSection } from '../lib/sidebarNavigation'
+import { Icon } from './Icon'
 import { KPlayMark } from './KPlayMark'
 import { Tooltip } from './design-system/Tooltip'
 import './Sidebar.css'
@@ -24,27 +25,6 @@ export function Logo() {
   )
 }
 
-interface NavLeaf {
-  to: string
-  label: string
-  icon: IconName
-  exact?: boolean
-}
-
-interface NavSection {
-  id: string
-  label: string
-  icon: IconName
-  to?: string
-  children?: NavLeaf[]
-}
-
-interface NavGroup {
-  id: string
-  title?: string
-  sections: NavSection[]
-}
-
 interface SidebarFlyout {
   sectionId: string
   top: number
@@ -53,331 +33,11 @@ interface SidebarFlyout {
   keepsCompactReveal: boolean
 }
 
-const navGroups: NavGroup[] = [
-  {
-    id: 'primary',
-    sections: [
-      {
-        id: 'home',
-        label: 'Home',
-        icon: 'home',
-        to: '/',
-      },
-      {
-        id: 'live',
-        label: 'Live TV',
-        icon: 'live',
-        to: '/live',
-        children: [
-          { to: '/live', label: 'TV Guide', icon: 'calendar', exact: true },
-          { to: '/live?view=channels', label: 'Channels', icon: 'grid' },
-          { to: '/live?tab=catchup', label: 'Catch-Up', icon: 'rotateCw' },
-          { to: '/recordings', label: 'Recordings', icon: 'record' },
-        ],
-      },
-      {
-        id: 'movies-series',
-        label: 'Movies & Series',
-        icon: 'film',
-        to: '/movies',
-        children: [
-          { to: '/movies', label: 'Movies', icon: 'film' },
-          { to: '/series', label: 'TV Shows', icon: 'series' },
-        ],
-      },
-      {
-        id: 'library',
-        label: 'Media Library',
-        icon: 'library',
-        to: '/library',
-      },
-      {
-        id: 'sources',
-        label: 'Sources',
-        icon: 'sources',
-        to: '/sources',
-      },
-      {
-        id: 'help',
-        label: 'Help & Learning',
-        icon: 'info',
-        to: '/help',
-      },
-    ],
-  },
-  {
-    id: 'audio-reading',
-    title: 'Audio & Books',
-    sections: [
-      {
-        id: 'audio',
-        label: 'Audio',
-        icon: 'audio',
-        to: '/radio',
-        children: [
-          { to: '/radio', label: 'Radio', icon: 'radio' },
-          { to: '/music', label: 'Music', icon: 'music' },
-          { to: '/podcasts', label: 'Podcasts', icon: 'podcast' },
-          { to: '/audiobooks', label: 'Audiobooks', icon: 'book' },
-        ],
-      },
-      {
-        id: 'reading',
-        label: 'Books',
-        icon: 'book',
-        to: '/books',
-      },
-    ],
-  },
-  {
-    id: 'explore-group',
-    title: 'Discover',
-    sections: [
-      {
-        id: 'genres',
-        label: 'Browse Genres',
-        icon: 'tag',
-        to: '/discover',
-      },
-      {
-        id: 'discover',
-        label: 'Discover',
-        icon: 'compass',
-        to: '/documentaries',
-        children: [
-          { to: '/documentaries', label: 'Documentaries', icon: 'documentary' },
-          { to: '/news', label: 'News', icon: 'news' },
-          { to: '/sports', label: 'Sports', icon: 'sports' },
-          { to: '/education', label: 'Education', icon: 'education' },
-          { to: '/culture', label: 'Culture & Arts', icon: 'palette' },
-          { to: '/nature-science', label: 'Nature & Space', icon: 'nature' },
-          { to: '/gaming', label: 'Gaming', icon: 'gaming' },
-          { to: '/language', label: 'Languages', icon: 'globe' },
-          { to: '/archives', label: 'Media Archives', icon: 'archive' },
-        ],
-      },
-    ],
-  },
-]
-
 const STORAGE_KEY = 'kinora.sidebar.sections.v2'
 const COMPACT_PINNED_KEY = 'kinora.sidebar.pinned.v1.'
 const WIDTH_KEY = 'kinora.sidebar.width.v1.'
-const CUSTOMIZATION_KEY = 'kinora.sidebar.customization.v1.'
-const PROTECTED_ROOT_DESTINATIONS = new Set(['home', 'sources', 'help'])
 const MIN_SIDEBAR_WIDTH = 244
 const MAX_SIDEBAR_WIDTH = 360
-const childId = (section: NavSection, leaf: NavLeaf) => `${section.id}:${leaf.to}`
-const SIDEBAR_ITEM_IDS = navGroups.flatMap((group) => group.sections.flatMap((section) => [section.id, ...(section.children ?? []).map((leaf) => childId(section, leaf))]))
-
-interface SidebarCustomization {
-  order: string[]
-  favorites: string[]
-  hidden: string[]
-  density: 'comfortable' | 'compact'
-}
-
-const defaultCustomization: SidebarCustomization = { order: [], favorites: [], hidden: [], density: 'comfortable' }
-
-function sidebarOrderRank(customization: SidebarCustomization, id: string): number {
-  const index = customization.order.indexOf(id)
-  return index < 0 ? customization.order.length + SIDEBAR_ITEM_IDS.indexOf(id) : index
-}
-
-function orderSidebarItems<T>(items: readonly T[], getId: (item: T) => string, customization: SidebarCustomization): T[] {
-  return [...items].sort((a, b) => {
-    const aId = getId(a)
-    const bId = getId(b)
-    const favoriteDelta = Number(customization.favorites.includes(bId)) - Number(customization.favorites.includes(aId))
-    return favoriteDelta || sidebarOrderRank(customization, aId) - sidebarOrderRank(customization, bId)
-  })
-}
-
-function loadCustomization(profileId: string): SidebarCustomization {
-  try {
-    const saved = JSON.parse(localStorage.getItem(CUSTOMIZATION_KEY + profileId) ?? '{}')
-    const valid = (value: unknown) => Array.isArray(value) ? [...new Set(value.filter((id): id is string => SIDEBAR_ITEM_IDS.includes(id)))] : []
-    return {
-      order: valid(saved.order),
-      favorites: valid(saved.favorites),
-      hidden: valid(saved.hidden).filter((id) => !PROTECTED_ROOT_DESTINATIONS.has(id)),
-      density: saved.density === 'compact' ? 'compact' : 'comfortable',
-    }
-  } catch {
-    return defaultCustomization
-  }
-}
-
-function saveCustomization(profileId: string, value: SidebarCustomization) {
-  try { localStorage.setItem(CUSTOMIZATION_KEY + profileId, JSON.stringify(value)) } catch {}
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('kinora:sidebar-customization', { detail: { profileId, value } }))
-  }
-}
-
-export function SidebarCustomizationSettings() {
-  const { activeProfile } = useProfiles()
-  const profileId = activeProfile?.id ?? 'default'
-  const [state, setState] = useState(() => ({ profileId, value: loadCustomization(profileId) }))
-  const customization = state.profileId === profileId ? state.value : loadCustomization(profileId)
-
-  useEffect(() => {
-    const sync = (event: Event) => {
-      const detail = (event as CustomEvent<{ profileId: string; value: SidebarCustomization }>).detail
-      if (detail?.profileId === profileId) setState({ profileId, value: detail.value })
-    }
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === CUSTOMIZATION_KEY + profileId) {
-        setState({ profileId, value: loadCustomization(profileId) })
-      }
-    }
-    window.addEventListener('kinora:sidebar-customization', sync)
-    window.addEventListener('storage', onStorage)
-    return () => {
-      window.removeEventListener('kinora:sidebar-customization', sync)
-      window.removeEventListener('storage', onStorage)
-    }
-  }, [profileId])
-
-  const update = (next: SidebarCustomization) => {
-    setState({ profileId, value: next })
-    saveCustomization(profileId, next)
-  }
-
-  const editor = useRef<HTMLDivElement>(null)
-  const pendingFocus = useRef<{ profileId: string; id: string; action: 'up' | 'down' | 'favourite' } | null>(null)
-  useLayoutEffect(() => {
-    const next = pendingFocus.current
-    pendingFocus.current = null
-    if (!next || next.profileId !== profileId || !editor.current) return
-    const row = [...editor.current.querySelectorAll<HTMLElement>('[data-navigation-item]')]
-      .find((item) => item.dataset.navigationItem === next.id)
-    const preferred = row?.querySelector<HTMLButtonElement>(`[data-navigation-action="${next.action}"]`)
-    const reverse = next.action === 'up' ? 'down' : 'up'
-    const target = preferred?.disabled ? row?.querySelector<HTMLButtonElement>(`[data-navigation-action="${reverse}"]`) : preferred
-    if (target && !target.disabled) target.focus()
-  }, [customization, profileId])
-
-  const retainFocus = (button: HTMLButtonElement, id: string, action: 'up' | 'down' | 'favourite') => {
-    if (document.activeElement === button) pendingFocus.current = { profileId, id, action }
-  }
-
-  const move = (id: string, direction: -1 | 1, siblings: string[], button: HTMLButtonElement) => {
-    const index = siblings.indexOf(id)
-    const neighbour = siblings[index + direction]
-    if (index < 0 || !neighbour) return
-    const order = [...SIDEBAR_ITEM_IDS].sort((a, b) => sidebarOrderRank(customization, a) - sidebarOrderRank(customization, b))
-    const from = order.indexOf(id)
-    const to = order.indexOf(neighbour)
-    ;[order[from], order[to]] = [order[to]!, order[from]!]
-    retainFocus(button, id, direction === -1 ? 'up' : 'down')
-    update({ ...customization, order })
-  }
-
-  const row = (label: string, id: string, siblings: string[], child = false) => (
-    <div className={`settings-navigation-row${child ? ' is-child' : ''}`} key={id} data-navigation-item={id}>
-      <span>{label}</span>
-      <div className="settings-navigation-actions">
-        <button
-          type="button"
-          aria-label={`${customization.favorites.includes(id) ? 'Remove' : 'Add'} ${label} ${customization.favorites.includes(id) ? 'from' : 'to'} favourites`}
-          aria-pressed={customization.favorites.includes(id)}
-          data-navigation-action="favourite"
-          onClick={(event) => {
-            retainFocus(event.currentTarget, id, 'favourite')
-            update({
-              ...customization,
-              favorites: customization.favorites.includes(id)
-                ? customization.favorites.filter((item) => item !== id)
-                : [...customization.favorites, id],
-            })
-          }}
-        >
-          <Icon name="star" size={14} />
-        </button>
-        <button
-          type="button"
-          aria-label={`${customization.hidden.includes(id) ? 'Show' : 'Hide'} ${label}`}
-          aria-pressed={customization.hidden.includes(id)}
-          disabled={PROTECTED_ROOT_DESTINATIONS.has(id)}
-          onClick={() => update({
-            ...customization,
-            hidden: customization.hidden.includes(id)
-              ? customization.hidden.filter((item) => item !== id)
-              : [...customization.hidden, id],
-          })}
-        >
-          {customization.hidden.includes(id) ? 'Show' : 'Hide'}
-        </button>
-        <button
-          type="button"
-          aria-label={`Move ${label} up`}
-          disabled={siblings.indexOf(id) === 0}
-          data-navigation-action="up"
-          onClick={(event) => move(id, -1, siblings, event.currentTarget)}
-        >
-          ↑
-        </button>
-        <button
-          type="button"
-          aria-label={`Move ${label} down`}
-          disabled={siblings.indexOf(id) === siblings.length - 1}
-          data-navigation-action="down"
-          onClick={(event) => move(id, 1, siblings, event.currentTarget)}
-        >
-          ↓
-        </button>
-      </div>
-    </div>
-  )
-
-  return (
-    <div ref={editor} className="settings-navigation-customization" role="group" aria-label="Navigation customization">
-      <p>Changes apply to this profile. Favourites stay above other destinations in their group. Home, Sources, and Help stay visible.</p>
-      <div className="settings-navigation-toolbar">
-        <label className="settings-navigation-density">
-          <span>Navigation density</span>
-          <select
-            aria-label="Navigation density"
-            value={customization.density}
-            onChange={(event) => update({ ...customization, density: event.target.value === 'compact' ? 'compact' : 'comfortable' })}
-          >
-            <option value="comfortable">Comfortable</option>
-            <option value="compact">Compact</option>
-          </select>
-        </label>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={() => update(defaultCustomization)}
-        >
-          Reset navigation
-        </button>
-      </div>
-      {navGroups.map((group) => {
-        const sections = orderSidebarItems(group.sections, (section) => section.id, customization)
-        const sameTier = (items: string[], id: string) => items.filter((item) => customization.favorites.includes(item) === customization.favorites.includes(id))
-        const sectionIds = sections.map((section) => section.id)
-        return (
-          <section key={group.id} className="settings-navigation-group" aria-label={group.title ?? 'Main destinations'}>
-            <h3>{group.title ?? 'Main destinations'}</h3>
-            {sections.map((section) => {
-              const getId = (leaf: NavLeaf) => childId(section, leaf)
-              const children = orderSidebarItems(section.children ?? [], getId, customization)
-              const childIds = children.map(getId)
-              return (
-                <div key={section.id} className="settings-navigation-branch">
-                  {row(section.label, section.id, sameTier(sectionIds, section.id))}
-                  {children.map((leaf) => row(leaf.label, getId(leaf), sameTier(childIds, getId(leaf)), true))}
-                </div>
-              )
-            })}
-          </section>
-        )
-      })}
-    </div>
-  )
-}
 
 const SIDEBAR_FLYOUT_GAP = 8
 
@@ -453,7 +113,6 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const [compactFocusInside, setCompactFocusInside] = useState(false)
   const [sidebarWidthState, setSidebarWidthState] = useState(() => ({ profileId, value: loadSidebarWidth(profileId) }))
   const [dragWidth, setDragWidth] = useState<number | null>(null)
-  const [customizationState, setCustomizationState] = useState(() => ({ profileId, value: loadCustomization(profileId) }))
   const [initialCollapsed] = useState(getSynchronousSidebarCollapsed)
   const [isCompactViewport, setIsCompactViewport] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -479,25 +138,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const sidebarWidth = sidebarWidthState.profileId === profileId ? sidebarWidthState.value : loadSidebarWidth(profileId)
   const visibleSidebarWidth = dragWidth ?? sidebarWidth
   const resizingEnabled = !isCompactViewport && !isMobileViewport && !collapsed && !open
-  const customization = customizationState.profileId === profileId ? customizationState.value : loadCustomization(profileId)
+  const [customization] = useSidebarCustomization(profileId)
 
-  useEffect(() => {
-    const sync = (event: Event) => {
-      const detail = (event as CustomEvent<{ profileId: string; value: SidebarCustomization }>).detail
-      if (detail?.profileId === profileId) setCustomizationState({ profileId, value: detail.value })
-    }
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === CUSTOMIZATION_KEY + profileId) {
-        setCustomizationState({ profileId, value: loadCustomization(profileId) })
-      }
-    }
-    window.addEventListener('kinora:sidebar-customization', sync)
-    window.addEventListener('storage', onStorage)
-    return () => {
-      window.removeEventListener('kinora:sidebar-customization', sync)
-      window.removeEventListener('storage', onStorage)
-    }
-  }, [profileId])
   // The compact desktop breakpoint is a visual icon dock too, even when the
   // user has not explicitly pinned the sidebar closed.
   const iconDock = (collapsed || isCompactViewport) && !isMobileViewport && !open
