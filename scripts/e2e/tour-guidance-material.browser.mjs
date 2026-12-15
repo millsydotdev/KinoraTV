@@ -10,13 +10,22 @@ const { chromium } = await import(pathToFileURL(path.join(browserModules,'playwr
 const binary = process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(browserModules,'@sparticuz/chromium/build/esm/index.js')))).default
 const base = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
 assert.equal(new URL(base).hostname,'127.0.0.1')
+const onlySources=process.env.KINORA_TOUR_SOURCES==='1'
+const previewIndex=await fetch(base+'/help')
+assert.equal(previewIndex.status,200)
+assert.deepEqual(Buffer.from(await previewIndex.arrayBuffer()),readFileSync(new URL('../../dist/index.html',import.meta.url)))
 const launch=async()=>chromium.launch({headless:true,args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath()})
 if(process.env.KINORA_TOUR_PROFILE==='1') for(const touch of [false,true]) {
  const browser=await launch()
  try{await replayTourProfileAuthority(browser,base,version,touch)}
  finally{await browser.close()}
 }
- if(process.env.KINORA_TOUR_GEOMETRY==='1' || process.env.KINORA_TOUR_PROFILE!=='1') for(const [width,height,forcedColors] of [[1440,900,'none'],[390,844,'none'],[390,844,'active']]) {
+if(onlySources) for(const touch of [false,true]){
+ const browser=await launch()
+ try{await replayDuplicateSourceTargets(browser,base,version,touch)}
+ finally{await browser.close()}
+}
+ if(process.env.KINORA_TOUR_GEOMETRY==='1' || (!onlySources && process.env.KINORA_TOUR_PROFILE!=='1')) for(const [width,height,forcedColors] of [[1440,900,'none'],[390,844,'none'],[390,844,'active']]) {
   const touch=width===390
   const browser=await launch()
   const c=await browser.newContext({viewport:{width,height},hasTouch:touch,forcedColors,reducedMotion:'reduce',serviceWorkers:'block'})
@@ -140,8 +149,14 @@ async function replayTourProfileAuthority(browser, base, version, touch) {
     await callout.getByText('My Bookshelf appears after this profile saves a book. You can finish the tour without adding one.',{exact:true}).waitFor()
     assert.equal(await callout.getAttribute('data-target-missing'),'true')
     assert.equal(await page.locator('[data-tour-spotlight]').count(),0)
+    await page.waitForFunction(()=>document.querySelector('.guided-tour-callout')?.dataset.placement==='center')
+    assert.equal(await callout.evaluate(e=>getComputedStyle(e,'::before').content),'none','detached fallback has no pointer')
+
    } else {
     await page.locator('[data-tour-spotlight]').waitFor()
+    await page.waitForFunction(()=>{const el=document.querySelector('.guided-tour-callout');return el&&el.dataset.placement!=='center'})
+    assert.notEqual(await callout.evaluate(e=>getComputedStyle(e,'::before').content),'none','anchored callout retains its pointer')
+
     await page.waitForFunction(()=>document.activeElement?.matches('[data-tour="book-open"]'))
    }
   }
@@ -185,4 +200,68 @@ async function replayTourProfileAuthority(browser, base, version, touch) {
   assert.deepEqual(errors,[])
   console.log('PASS independent browser route/profile/reload/empty-target tour authority touch='+touch)
  } finally {await context.close()}
+}
+
+async function replayDuplicateSourceTargets(browser,origin,appVersion,touch){
+ const context=await browser.newContext({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+ const remote=[],errors=[]
+ try{
+  await context.route('**/*',r=>{
+   if(new URL(r.request().url()).origin===origin)return r.continue()
+   remote.push(r.request().resourceType())
+   return r.abort()
+  })
+  await context.addInitScript(version=>{
+   localStorage.setItem('kinora.version.v1',version)
+   localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:1,completedAt:1,legacyConfigured:false}))
+   localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+  },appVersion)
+  const p=await context.newPage()
+  p.setDefaultTimeout(7500)
+  p.on('pageerror',e=>errors.push(e.message))
+  const hit=l=>touch?l.tap():l.press('Enter')
+  const coach=p.locator('.guided-tour-callout')
+  const ring=p.locator('.guided-tour-ring')
+  const marker='[data-tour="source-add"]'
+  const header=marker+'.sources-add-header'
+  const empty=marker+':not(.sources-add-header)'
+  const saved=()=>p.evaluate(()=>localStorage.getItem('kinora.guided_tour.v2.default.getting-started'))
+  const sourceRecords=()=>p.evaluate(()=>Object.fromEntries(Object.keys(localStorage).filter(k=>/^kinora\.(sources|playlists|guide|guides|xtream|xtreamSources)(\.|$)/.test(k)).sort().map(k=>[k,localStorage.getItem(k)])))
+  const target=selector=>p.waitForFunction(selector=>{
+   const e=document.querySelector(selector),r=document.querySelector('.guided-tour-ring')
+   if(!e||!r||document.activeElement!==e)return false
+   const b=e.getBoundingClientRect()
+   return Math.abs(Number(r.getAttribute('x'))-Math.max(0,b.left-10))<1 &&
+     Math.abs(Number(r.getAttribute('y'))-Math.max(0,b.top-10))<1 &&
+     Math.abs(Number(r.getAttribute('width'))-(b.width+20))<1
+  },selector)
+  await p.goto(origin+'/help')
+  const before=await sourceRecords()
+  await hit(p.getByRole('button',{name:'Guided tour: getting started',exact:true}))
+  await hit(coach.getByRole('button',{name:/^(Next|Skip this step)$/}).filter({visible:true}).first())
+  await p.waitForURL('**/sources')
+  await coach.getByRole('heading',{name:'Add a source',exact:true}).waitFor()
+  await p.waitForFunction(marker=>document.querySelectorAll(marker).length===2,marker)
+  await target(header)
+  const progress=await saved()
+  const setInert=(selector,set)=>p.locator(selector).evaluate((e,set)=>e.toggleAttribute('inert',set),set)
+  // Real product links with deliberately changed disposable eligibility. No app
+  // state injection or claim that the ordinary page always hides its header.
+  await setInert(header,true)
+  try{await target(empty)}catch(error){
+   assert.fail('Eligible duplicate Add Source was not focused and highlighted on '+(touch?'touch':'desktop')+': '+error.message)
+  }
+  assert.equal(await saved(),progress)
+  await setInert(empty,true)
+  await ring.waitFor({state:'hidden'})
+  await p.waitForFunction(()=>document.querySelector('.guided-tour-callout')?.dataset.targetMissing==='true')
+  await setInert(header,false)
+  await target(header)
+  assert.equal(await saved(),progress)
+  assert.equal(new URL(p.url()).pathname,'/sources')
+  assert.deepEqual(await sourceRecords(),before)
+  assert.deepEqual(remote.filter(type=>type!=='image'),[])
+  assert.deepEqual(errors,[])
+  console.log(JSON.stringify({touch,eligibleDuplicate:true,noTargetHonest:true,primaryRecoverable:true,noActionOrProgressWrite:true}))
+ }finally{await context.close()}
 }

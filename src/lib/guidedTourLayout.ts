@@ -29,8 +29,8 @@ export const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(
 
 export function resolveTourTarget(selectors: readonly string[]): HTMLElement | null {
   return selectors
-    .map((selector) => {
-      try { return document.querySelector<HTMLElement>(selector) } catch { return null }
+    .flatMap((selector) => {
+      try { return Array.from(document.querySelectorAll<HTMLElement>(selector)) } catch { return [] }
     })
     .find((candidate) => {
       if (!candidate || candidate.getClientRects().length === 0) return false
