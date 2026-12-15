@@ -27,10 +27,10 @@ export const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) =>
 
 export const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(left && left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom && left.width === right.width && left.height === right.height && left.radius === right.radius)
 
-export function resolveTourTarget(selectors: readonly string[]): HTMLElement | null {
+export function resolveTourTarget(selectors: readonly string[], scope: ParentNode = document): HTMLElement | null {
   return selectors
     .flatMap((selector) => {
-      try { return Array.from(document.querySelectorAll<HTMLElement>(selector)) } catch { return [] }
+      try { return Array.from(scope.querySelectorAll<HTMLElement>(selector)) } catch { return [] }
     })
     .find((candidate) => {
       if (!candidate || candidate.getClientRects().length === 0) return false

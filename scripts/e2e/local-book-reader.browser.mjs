@@ -12,9 +12,11 @@ const root = process.cwd()
 const browserModules = path.resolve(process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const port = Number(process.env.KINORA_E2E_PORT ?? 4177)
 const baseUrl = `http://127.0.0.1:${port}`
+const tourReader=process.env.KINORA_178_READER==='1'
 const mode=process.env.KINORA_146_MODE
+const usePreview=Boolean(mode||tourReader)
 if(mode)assert(['normal','forced','reduced','app-reduced'].includes(mode))
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', ...(mode?['preview']:[]), '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', ...(usePreview?['preview']:[]), '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   cwd: root,
   stdio: 'ignore',
 })
@@ -36,7 +38,7 @@ try {
     await delay(250)
   }
   if (!ready) throw new Error('Vite did not become ready at /books')
-  if(mode)assert.deepEqual(Buffer.from(await (await fetch(baseUrl+'/books')).arrayBuffer()),readFileSync(path.join(root,'dist/index.html')))
+  if(usePreview)assert.deepEqual(Buffer.from(await (await fetch(baseUrl+'/books')).arrayBuffer()),readFileSync(path.join(root,'dist/index.html')))
 
   browser = await playwright.launch({
     args: chromium?.args,
@@ -57,7 +59,24 @@ try {
   page.setDefaultTimeout(8000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(`${baseUrl}/books`, { waitUntil: 'domcontentloaded' })
+  const tourProgress = () => page.evaluate(() => localStorage.getItem('kinora.guided_tour.v2.default.books-basics'))
+  let initialTour
+  if(tourReader){
+   const version=JSON.parse(readFileSync(path.join(root,'package.json'),'utf8')).version
+   await page.addInitScript(version=>{
+    localStorage.setItem('kinora.version.v1',version)
+    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+    localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+   },version)
+   await page.goto(`${baseUrl}/help`)
+   await page.getByRole('button',{name:'Guided tour: Books and reading',exact:true}).click()
+   await page.waitForURL('**/books')
+   await page.locator('.guided-tour-callout').getByRole('heading',{name:'Open a local book',exact:true}).waitFor()
+   initialTour=await tourProgress()
+   assert.deepEqual(JSON.parse(initialTour),{step:0,stepId:'open-local-book',status:'in_progress'})
+  } else {
+   await page.goto(`${baseUrl}/books`,{waitUntil:'domcontentloaded'})
+  }
   await page.getByRole('button', { name: 'Open a local book' }).waitFor()
 
   const fixture = Buffer.from([
@@ -78,6 +97,39 @@ try {
   const reader = page.getByRole('dialog', { name: 'Reading: browser e2e fixture' })
   await reader.waitFor()
   await reader.getByRole('heading', { name: 'Chapter 1' }).waitFor()
+  if(tourReader){
+   const guidance=reader.locator('.guided-tour-callout')
+   await guidance.getByRole('heading',{name:'Find your place in the reader',exact:true}).waitFor()
+   await reader.locator('[data-tour-spotlight]').waitFor()
+   await page.waitForFunction(()=>document.activeElement?.matches('[data-tour="reader-contents"]'))
+   const contents=reader.getByRole('button',{name:/^Contents/})
+   assert.equal(await contents.getAttribute('aria-expanded'),'false')
+   const hit=await contents.evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+   })
+   assert.ok(hit,'the displayed top-layer guidance must not cover Contents')
+   assert.equal(await reader.getByRole('searchbox',{name:'Search this book'}).count(),0)
+   await contents.click()
+   const search=reader.getByRole('searchbox',{name:'Search this book'})
+   await search.waitFor()
+   await page.waitForFunction(()=>document.activeElement?.matches('[data-tour="reader-find"]'))
+   await search.fill('generated local fixture')
+   assert.equal(await search.inputValue(),'generated local fixture')
+   assert.equal(await tourProgress(),initialTour)
+   await search.fill('')
+   await contents.click()
+   await page.keyboard.press('Escape')
+   await reader.waitFor({state:'hidden'})
+   await page.locator('.guided-tour-callout').getByRole('heading',{name:'Open a local book',exact:true}).waitFor()
+   assert.equal(await tourProgress(),initialTour)
+   await page.locator('.guided-tour-callout').getByRole('button',{name:'Next',exact:true}).click()
+   await page.locator('.guided-tour-callout').getByRole('heading',{name:'Find a saved book',exact:true}).waitFor()
+   await page.locator('.guided-tour-callout').getByRole('button',{name:'Finish tour',exact:true}).click()
+   assert.equal(JSON.parse(await tourProgress()).status,'completed')
+   assert.deepEqual(errors,[])
+   console.log('PASS: Books tour moved into the actual native HTML dialog, followed Contents to mounted Reader search, and resumed the original Books step after Escape.')
+  }else {
   await page.keyboard.press('ArrowRight')
   await reader.getByRole('heading', { name: 'Chapter 2' }).waitFor()
 
@@ -129,6 +181,7 @@ try {
   if (errors.length) throw new Error(`Browser console exceptions: ${errors.join('; ')}`)
 
   process.stdout.write('PASS: local text book imported, read, persisted, and reopened in Chromium.\n')
+  }
 } finally {
   await browser?.close()
   vite.kill('SIGTERM')

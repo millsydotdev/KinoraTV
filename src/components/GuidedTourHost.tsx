@@ -75,6 +75,21 @@ export function GuidedTourHost() {
     return () => observer.disconnect()
   }, [usesDevicesSlot])
 
+  const opensBook = tourId === 'books-basics' && currentStep?.id === 'open-local-book' && pathname === '/books'
+  const [readerPortal, setReaderPortal] = useState<HTMLElement | null>(null)
+  const readerSurface = opensBook ? readerPortal : null
+
+  useLayoutEffect(() => {
+    if (!opensBook) {
+      setReaderPortal(null)
+      return
+    }
+    const inspect = () => setReaderPortal(document.querySelector<HTMLElement>('dialog.book-reader-overlay[open] .book-reader-surface'))
+    inspect()
+    const observer = new MutationObserver(inspect)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
+    return () => observer.disconnect()
+  }, [opensBook])
 
   useEffect(() => {
     const start = (event: Event) => {
@@ -159,7 +174,9 @@ export function GuidedTourHost() {
     const reduceMotion = () => store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches
     let focusFrame = 0
     const findTarget = () => {
-      const element = resolveTourTarget(currentStep.targets)
+      const element = readerSurface
+        ? resolveTourTarget(['[data-tour="reader-find"]', '[data-tour="reader-contents"]'], readerSurface)
+        : resolveTourTarget(currentStep.targets)
 
       if (!element) {
         targetRef.current = null
@@ -178,7 +195,10 @@ export function GuidedTourHost() {
         cancelAnimationFrame(focusFrame)
         focusFrame = requestAnimationFrame(() => {
           if (targetRef.current === element && element.isConnected && !element.closest('[inert], [aria-hidden="true"]')) {
-            element.focus({ preventScroll: true })
+            // Spotlighting a text field is not consent to open a touch keyboard.
+            if (!(readerSurface && element instanceof HTMLInputElement && window.matchMedia('(pointer: coarse)').matches)) {
+              element.focus({ preventScroll: true })
+            }
           }
         })
       }
@@ -214,6 +234,7 @@ export function GuidedTourHost() {
       }
     }
     document.addEventListener('transitionend', drawerSettled)
+    readerSurface?.closest('dialog')?.addEventListener('animationend', scheduleFindTarget)
     const visual = window.visualViewport
     visual?.addEventListener('resize', resize)
     visual?.addEventListener('scroll', scroll)
@@ -225,12 +246,13 @@ export function GuidedTourHost() {
       cancelAnimationFrame(focusFrame)
       observer.disconnect()
       document.removeEventListener('transitionend', drawerSettled)
+      readerSurface?.closest('dialog')?.removeEventListener('animationend', scheduleFindTarget)
       visual?.removeEventListener('resize', resize)
       visual?.removeEventListener('scroll', scroll)
       window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', scroll, true)
     }
-  }, [currentStep, pathname, store.prefs.reduceMotion])
+  }, [currentStep, pathname, readerSurface, store.prefs.reduceMotion])
 
   useEffect(() => {
     if ((!target && currentStep?.presentation !== 'overview') || typeof ResizeObserver === 'undefined') return
@@ -250,7 +272,7 @@ export function GuidedTourHost() {
     if (target) observer.observe(target)
     if (calloutRef.current) observer.observe(calloutRef.current)
     return () => observer.disconnect()
-  }, [target, tourStep, currentStep?.presentation])
+  }, [target, tourStep, currentStep?.presentation, readerSurface])
 
   useEffect(() => {
     if (currentStep?.presentation !== 'overview') return
@@ -312,19 +334,19 @@ export function GuidedTourHost() {
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
       : placeTourCallout({ ...bounds, targetRect, sideWidth, tv }))
-  }, [currentStep?.presentation, inlineDevices, targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
+  }, [currentStep?.presentation, inlineDevices, readerSurface, targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return
     const onKeyDown = (event: KeyboardEvent) => {
       // The active overlay gets first refusal, just as it does for mapped
       // remote Back. Otherwise capture cancels the native dialog dismissal.
-      if (event.key !== 'Escape' || event.defaultPrevented || getTopOverlay()) return
+      if (event.key !== 'Escape' || event.defaultPrevented || readerSurface?.isConnected || getTopOverlay()) return
       event.preventDefault()
       pause()
     }
     const onDirectional = (event: Event) => {
-      if (event.defaultPrevented || !calloutRef.current || getTopOverlay()) return
+      if (event.defaultPrevented || readerSurface?.isConnected || !calloutRef.current || getTopOverlay()) return
       const { action, source } = (event as CustomEvent<{ action?: string; source?: string }>).detail ?? {}
       if (source !== 'remote' && source !== 'gamepad' && store.prefs.viewMode !== 'tv' && store.prefs.layoutMode !== 'tv') return
       if (action === 'back') {
@@ -366,7 +388,7 @@ export function GuidedTourHost() {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('kinora:input-action', onDirectional)
     }
-  }, [tourId, tourStep, ownerProfileId, replayOf, store.prefs.viewMode, store.prefs.layoutMode])
+  }, [tourId, tourStep, ownerProfileId, replayOf, readerSurface, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId?.startsWith('setup-step-') || ownerProfileId !== store.activeProfile.id) return
@@ -429,6 +451,14 @@ export function GuidedTourHost() {
     if (isLastStep) finish('skipped')
     else move(tourStep + 1)
   }
+  const readerFind = target?.dataset.tour === 'reader-find'
+  const readerGuide = readerSurface
+    ? readerFind
+      ? 'Type in the highlighted field to find text. Close the reader when you are ready to continue the Books tour.'
+      : target
+        ? 'Use the highlighted control to open navigation for this book. Close the reader when you are ready to continue the Books tour.'
+        : 'This book has no available navigation control to highlight. Close the reader when you are ready to continue the Books tour.'
+    : null
   const callout = (
     <aside
       ref={calloutRef}
@@ -450,10 +480,10 @@ export function GuidedTourHost() {
         <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
           <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
         </div>
-        <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' ? -1 : undefined}>{currentStep.title}</h2>
-        <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description}</p>
-        {target && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
-        <div className="guided-tour-actions">
+        <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
+        <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
+        {target && !readerSurface && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
+        {!readerSurface && <div className="guided-tour-actions">
           <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
           <button type="button" className="btn btn-primary" onClick={() => {
             if (currentStep.interaction === 'activate' && tourStep === tour.steps.length - 1) finish('skipped')
@@ -465,9 +495,9 @@ export function GuidedTourHost() {
                 ? 'Skip this step'
                 : tourStep === tour.steps.length - 1 ? 'Finish tour' : 'Next'}
           </button>
-        </div>
+        </div>}
         <div className="guided-tour-secondary-actions" role="group" aria-label="Other tour actions">
-          {!primarySkipsStep && (
+          {!readerSurface && !primarySkipsStep && (
             <button type="button" className="btn btn-ghost" onClick={skipStep}>
               {isLastStep ? 'Skip final step' : 'Skip this step'}
             </button>
@@ -490,6 +520,6 @@ export function GuidedTourHost() {
       {targetRect && !inlineDevices && <GuidedTourSpotlight target={targetRect} viewport={viewport} reduceMotion={store.prefs.reduceMotion} />}
       {callout}
     </>,
-    inlineDevices ?? document.body,
+    readerSurface ?? inlineDevices ?? document.body,
   )
 }

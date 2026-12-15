@@ -455,7 +455,7 @@ export function BookReaderModal({
             <>
               <button
                 type="button"
-                className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`}
+                className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`} data-tour="reader-contents"
                 onClick={() => setShowToc((v) => !v)}
                 aria-expanded={showToc}
                 title={isComicMode ? 'Comic pages and bookmarks' : 'Table of contents and bookmarks'}
@@ -479,7 +479,7 @@ export function BookReaderModal({
           {isPdfMode && (
             <button
               type="button"
-              className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`}
+              className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`} data-tour="reader-contents"
               onClick={() => setShowToc((v) => !v)}
               aria-expanded={showToc}
               title="PDF bookmarks"
@@ -621,7 +621,7 @@ export function BookReaderModal({
         >
           {!pageOnly && <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span>Find in book</span>
-            <input type="search" aria-label="Search this book" value={bookSearch} onChange={(event) => setBookSearch(event.target.value)} />
+            <input type="search" aria-label="Search this book" data-tour="reader-find" value={bookSearch} onChange={(event) => setBookSearch(event.target.value)} />
           </label>}
           {!pageOnly && searchTerm && visibleChapters.length === 0 && <p role="status">No matching sections in this book.</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
