@@ -20,6 +20,7 @@ const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const timeCases = {
+  'listings-031': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
   'time-midnight': { clock: '2026-12-12T23:10:00Z', startRoute: '/live', expectedDay: 1 },
   'time-inspected': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1', expectedDay: 0 },
   'time-spring': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
@@ -131,7 +132,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   const target = day(-1)
   const playlist = 'pl-replay-owned'
   const guide = 'gd-replay-owned'
-  const stations = Array.from({ length: scene === 'guide-residency' ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || scene === 'listings-031') ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: 'Replay QA', logo: null, language: null, country: null,
@@ -240,6 +241,20 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
+          if (scene === 'listings-031') {
+            entry.phase = 'ready'
+            const date = new Date(args.from).toISOString().slice(0,10)
+            return args.queries.map(query => ({
+              guide: query.guide, loaded: true,
+              matches: query.ids.map(id => ({ id, channel: id })),
+              programmes: query.ids.flatMap(id => [11,13].map(hour => ({
+                ...programme(id,args.from),
+                start: args.from + hour*3600000,
+                stop: args.from + (hour+2)*3600000,
+                title: 'Owned listing '+date+' '+id+' '+hour,
+              }))),
+            }))
+          }
           if (scene === 'guide-residency') {
             const targetOwner = args.from === target && ids.includes('rc-0')
             currentResidencyReads++
@@ -323,6 +338,56 @@ const waitPastReceipt = (page, phase, ids) => page.waitForFunction(({ phase, ids
 }, { phase, ids })
 const exactPast = (trace, phase, id) => trace.requests.some((result) =>
   result.from === trace.target && result.phase === phase && result.ids.length === 1 && result.ids[0] === id)
+
+async function check031Listings({page,touch,capture}) {
+ const press=locator=>touch?locator.tap():locator.press('Enter')
+ const originGuide=new URL(page.url())
+ assert.equal(originGuide.pathname,'/live')
+ const tools=page.getByRole('button',{name:'Live TV tools',exact:true})
+ const day=page.locator('.whats-on-tools label').filter({has:page.getByText('Day',{exact:true})}).getByRole('combobox')
+ async function open(name,route){
+  await press(tools)
+  await press(page.getByRole('menu',{name:'Live TV tools menu'}).getByRole('menuitem',{name,exact:true}))
+  await page.waitForURL(u=>u.pathname===route)
+ }
+ const focus=()=>page.evaluate(()=>{const e=document.activeElement;return {name:e?.getAttribute('aria-label'),text:e?.textContent?.trim().slice(0,65),tag:e?.tagName}})
+ async function back(){
+  await press(page.locator('#main').getByRole('link',{name:'TV Guide',exact:true}))
+  await page.waitForURL(u=>u.pathname===originGuide.pathname&&u.searchParams.get('guideDay')===originGuide.searchParams.get('guideDay'))
+  await tools.waitFor()
+  // Route focus restoration is scheduled after the new screen mounts.
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 180)))
+  return focus()
+ }
+ await open('Now & Next listings','/live/now-next')
+ await page.getByRole('heading',{name:'Now & Next',exact:true}).waitFor()
+ const now=page.getByRole('list',{name:'Now and next by channel'})
+ await now.getByText('Owned listing 2026-12-12 rc-0 11',{exact:true}).waitFor()
+ await now.getByText('Owned listing 2026-12-12 rc-0 13',{exact:true}).waitFor()
+ assert.equal(await day.count(),0)
+ const focusNow=await focus()
+ await capture('now-next-settled')
+ const returnNow=await back()
+ await open("What's On",'/live/whats-on')
+ await page.getByRole('heading',{name:'What’s On',exact:true}).waitFor()
+ const list=page.locator('.whats-on-results')
+ await list.getByText('Owned listing 2026-12-12 rc-0 11',{exact:true}).waitFor()
+ const focusOn=await focus()
+ await capture('whats-on-settled')
+ if(touch)await day.selectOption('1')
+ else {assert.equal(await day.inputValue(),'0');await day.press('ArrowDown')}
+ await page.waitForURL(u=>u.pathname==='/live/whats-on'&&u.searchParams.get('day')==='1')
+ await list.getByText('Owned listing 2026-12-13 rc-0 11',{exact:true}).waitFor()
+ assert.equal(await list.getByText('Owned listing 2026-12-12 rc-0 11',{exact:true}).count(),0)
+ await capture('whats-on-next-day')
+ const channels = page.locator('.whats-on-tools label').filter({has:page.getByText('Channels',{exact:true})}).getByRole('combobox')
+ await channels.selectOption('favourites')
+ await page.waitForURL(u=>u.searchParams.get('channels')==='favourites'&&u.searchParams.get('day')==='1')
+ const returnOn=await back()
+ const trace=await receipt(page)
+ assert.deepEqual(trace.admissions,[],'browsing never tunes or records')
+ return {focusNow,focusOn,returnNow,returnOn,originGuide:originGuide.pathname+originGuide.search}
+}
 
 async function checkGuide({ page, hit, capture }) {
   const channel = 'Fixture Replay Station 005'
@@ -858,7 +923,7 @@ try {
         if (scene !== 'tour-target') {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
-        const check = scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
+        const check = scene === 'listings-031' ? check031Listings : scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : scene === 'guide-residency' ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
