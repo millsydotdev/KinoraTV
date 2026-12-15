@@ -10,15 +10,15 @@ await mkdir(out,{recursive:true})
 const req=createRequire(process.env.PW_REQUIRE)
 const {chromium}=req('playwright-core')
 const packed=req('@sparticuz/chromium');const bin=packed.default??packed
-const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bin.executablePath(),args:bin.args,headless:true})
 const read=l=>l.evaluate(el=>{
   const s=getComputedStyle(el),r=el.getBoundingClientRect()
   return {role:el.getAttribute('data-material-surface'),w:r.width,h:r.height,x:r.left,y:r.top,
     background:s.backgroundColor,filter:s.backdropFilter,shadow:s.boxShadow,
     modal:el.matches(':modal'),scrim:el.matches('dialog')?getComputedStyle(el,'::backdrop').backgroundColor:null}
 })
-try {
 for(const reduced of [false,true]){
+  const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bin.executablePath(),args:bin.args,headless:true})
+  try {
   const ctx=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',serviceWorkers:'block'})
   try{
   await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
@@ -53,6 +53,13 @@ for(const reduced of [false,true]){
   const dlg=await read(modal)
   assert.equal(dlg.role,'dialog')
   assert.equal(dlg.modal,true)
+  if(reduced){
+    assert.equal(overlay.filter,'none')
+    assert.equal(dlg.filter,'none')
+  }else{
+    assert.match(overlay.filter,/blur\(12px\)/)
+    assert.match(dlg.filter,/blur\(8px\)/)
+  }
   assert.ok(dlg.w>0&&dlg.h>0)
   const underlay=p.getByRole('button',{name:'New collection',exact:true,includeHidden:true})
   const laidOut=await read(underlay)
@@ -68,5 +75,5 @@ for(const reduced of [false,true]){
   assert.deepEqual(errors,[])
   console.log(JSON.stringify({reduced,overlay,dialog:dlg,underlayBefore:canvas,underlayAfter:laidOut,noDataWrites:true}))
   } finally{await ctx.close()}
+  } finally{await browser.close()}
 }
-} finally{await browser.close()}

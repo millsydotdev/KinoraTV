@@ -123,6 +123,25 @@ describe('material configuration', () => {
     expect(result.tokens['--material-blur-effective-global']).toBe('12px')
   })
 
+  it('gives scrim-backed dialogs a lower Balanced budget without rewriting requested values', () => {
+    const balanced = resolveMaterial({...defaultSpatialMaterial,values:{...defaultSpatialMaterial.values,tier:'balanced'}})
+    expect(balanced.surfaces.menu.effective.blur).toBe(12)
+    expect(balanced.surfaces.dialog.effective.blur).toBe(8)
+    expect(balanced.surfaces.dialog.requested.blur).toBeGreaterThan(8)
+    expect(balanced.surfaces.mediaCard.effective.blur).toBe(0)
+    const full = resolveMaterial({
+      ...defaultSpatialMaterial,
+      values: { ...defaultSpatialMaterial.values, tier: 'full' },
+      surfaces: { dialog: { blur: 24 } },
+    })
+    expect(full.surfaces.dialog.effective.blur).toBe(24)
+    const reduced = resolveMaterial(defaultSpatialMaterial, {
+      reducedTransparency: true, forcedColors: false, increasedContrast: false, backdropFilterSupported: true,
+    })
+    expect(reduced.tokens['--material-dialog-filter-effective']).toBe('none')
+    expect(reduced.tokens['--material-menu-filter-effective']).toBe('none')
+  })
+
   it('forces opaque surfaces and disables sampling for Solid and accessibility fallbacks', () => {
     const solid = resolveMaterial({ ...defaultMaterial, values: { ...defaultMaterial.values, tier: 'solid' }, surfaces: { sidebar: { opacity: 0.35, blur: 24 } } })
     const reduced = resolveMaterial(defaultMaterial, { reducedTransparency: true, forcedColors: false, increasedContrast: false, backdropFilterSupported: true })

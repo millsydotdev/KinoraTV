@@ -288,7 +288,9 @@ export function resolveMaterial(config: unknown, environment: MaterialEnvironmen
       resolvedBlur = 0
       if (requestedSurface.blur > 0) surfaceConstraints.push(`${surfaceTier} tier disables backdrop sampling.`)
     } else {
-      const blurLimit = surfaceTier === 'balanced' ? 12 : 32
+      // True dialogs already separate their content with a modal scrim and
+      // stronger fill. Keep their backdrop budget lower than floating chrome.
+      const blurLimit = surfaceTier === 'balanced' ? (id === 'dialog' ? 8 : 12) : 32
       resolvedBlur = Math.min(blurLimit, resolvedBlur)
       if (requestedSurface.blur > blurLimit) surfaceConstraints.push(`${surfaceTier} tier caps blur at ${blurLimit}px.`)
     }
