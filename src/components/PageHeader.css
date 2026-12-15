@@ -237,7 +237,7 @@
   position: fixed;
   width: clamp(340px, 30vw, 480px);
   max-width: calc(100vw - 32px);
-  max-height: 440px;
+  max-height: min(440px, var(--header-search-space, 50dvh));
   overflow-y: auto;
   border-radius: 12px;
 
@@ -341,6 +341,12 @@
 
 .header-search-footer {
   display: flex;
+  width: 100%;
+  flex: none;
+  min-height: 44px;
+  text-align: left;
+  font-family: inherit;
+  border: 0;
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
@@ -668,7 +674,7 @@
 
 [data-mode='tv'] .header-search-popover {
   width: clamp(400px, 32vw, 560px);
-  max-height: 520px;
+  max-height: min(520px, var(--header-search-space, 50dvh));
 }
 
 [data-mode='tv'] .header-search-item {

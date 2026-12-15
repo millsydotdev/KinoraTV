@@ -1,3 +1,4 @@
+import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -803,6 +804,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const streamOption = streamOptions.find((option) => option.id === streamOptionId) ?? streamOptions[0]
   const realStreamUrl = fromPlaylist ? (streamOption?.streamUrl ?? null) : itemStreamUrl
 
+  const runRecording = useTrackedRecordingChange(store.activeProfile.id)
   const playerDvrRequests = useRef(new Set<string>())
   const playerDvrAvailable = isTauri() && store.dvrAvailability === 'available' && Boolean(store.dvrConfig)
   const recordingStreamFor = (target: Channel) => (
@@ -825,17 +827,19 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     try {
       const existing = playerRecordingFor(target)
       if (existing) {
-        const stopped = await store.stopRecording(existing.id)
-        toast(stopped.status === 'failed' ? 'No media was captured before recording stopped.' : `Stopped recording "${existing.title}"`)
+        const result = await runRecording({ action: 'stop', channelId: target.id, recordingId: existing.id },
+          () => store.stopRecording(existing.id))
+        if (result.isCurrent()) toast(result.ok ? `Stopped recording "${existing.title}"` : result.error !== null ? 'Could not change recording. Check the source and DVR storage, then try again.' : result.message)
       } else {
         const title = selected?.title ?? `${target.name} Live Broadcast`
-        await store.startRecording(target.id, target.name, title, {
-          channelLogo: target.logoUrl,
-          programmeId: selected?.id,
-          description: selected?.desc,
-          streamUrl: recordingStreamFor(target),
-        })
-        toast(`Started recording "${title}"`)
+        const result = await runRecording({ action: 'start', channelId: target.id, programmeId: selected?.id },
+          () => store.startRecording(target.id, target.name, title, {
+            channelLogo: target.logoUrl,
+            programmeId: selected?.id,
+            description: selected?.desc,
+            streamUrl: recordingStreamFor(target),
+          }))
+        if (result.isCurrent()) toast(result.ok ? `Started recording "${title}"` : result.error !== null ? 'Could not change recording. Check the source and DVR storage, then try again.' : result.message)
       }
     } catch {
       toast('Could not change recording. Check the source and DVR storage, then try again.')

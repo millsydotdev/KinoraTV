@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpdsCatalogModal } from './OpdsCatalogModal'
+import { BackgroundTaskProvider, BackgroundTaskTrigger } from './BackgroundTaskCenter'
 import type { OpdsEntry, OpdsFeedResult } from '../lib/opds'
 
 const { fetchOpdsCatalogue, fetchFeedXml, loadCachedArtwork, startDownload, toast, catalogs, markOpdsCatalogValidated } = vi.hoisted(() => ({
@@ -97,7 +98,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
       ? feed('page-2', [textBook])
       : firstPage)
     fetchFeedXml.mockResolvedValue('# Chapter One\n\nThe complete fixture text.')
-    startDownload.mockResolvedValue({ id: 'download-1', status: 'queued' })
+    startDownload.mockImplementation(async (url: string) => ({ id: 'download-1', status: 'queued', url }))
     const onOpenBook = vi.fn()
     const onDownloadStarted = vi.fn()
 
@@ -274,10 +275,15 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('pending-download', [entry('pending', [
       { rel: 'acquisition', href: 'https://books.example.test/pending.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
-    let resolveDownload!: (value: { id: string; status: string }) => void
+    let resolveDownload!: (value: { id: string; status: string; url: string }) => void
     startDownload.mockReturnValue(new Promise((resolve) => { resolveDownload = resolve }))
 
-    await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/pending" />))
+    await act(async () => root.render(
+      <BackgroundTaskProvider>
+        <BackgroundTaskTrigger />
+        <OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/pending" />
+      </BackgroundTaskProvider>,
+    ))
     await vi.waitFor(() => expect(host.querySelector('.opds-acq-btn')).not.toBeNull())
     const acquire = host.querySelector<HTMLButtonElement>('.opds-acq-btn')!
     await act(async () => { acquire.click(); acquire.click() })
@@ -286,8 +292,17 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(acquire.getAttribute('aria-busy')).toBe('true')
     expect(acquire.textContent).toContain('Starting download...')
     expect(startDownload).toHaveBeenCalledOnce()
+    const trigger = host.querySelector<HTMLButtonElement>('.ds-task-btn')!
+    await act(async () => trigger.click())
+    const row = () => host.querySelector('.ds-task-item')!
+    expect(row().textContent).toContain('Start download')
+    expect(row().textContent).toContain('Active')
+    expect(row().querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
+    expect(row().textContent).not.toContain('pending.epub')
 
-    await act(async () => resolveDownload({ id: 'download-pending', status: 'queued' }))
+    await act(async () => resolveDownload({ id: 'download-pending', status: 'queued', url: 'https://books.example.test/pending.epub' }))
+    expect(row().textContent).toContain('Download queued. Follow the transfer in Downloads.')
+    expect(row().textContent).not.toContain('file is complete')
     expect(acquire.disabled).toBe(false)
     expect(acquire.getAttribute('aria-busy')).toBe('false')
   })
@@ -392,7 +407,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
       { rel: 'acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
-    startDownload.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'download-retried', status: 'queued' })
+    startDownload.mockResolvedValueOnce(null).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
 
     await act(async () => {
       root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/download" />)
@@ -414,7 +429,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
       { rel: 'acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
-    startDownload.mockRejectedValueOnce(new Error('Native queue unavailable')).mockResolvedValueOnce({ id: 'download-retried', status: 'queued' })
+    startDownload.mockRejectedValueOnce(new Error('Native queue unavailable')).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
 
     await act(async () => {
       root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/download" />)

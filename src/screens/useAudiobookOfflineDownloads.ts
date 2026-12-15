@@ -1,12 +1,14 @@
+import { useTrackedDownloadAdmission } from '../components/useTrackedDownloadAdmission'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AudiobookChapter, FeedAudiobook } from '../lib/audiobookFeed'
 import {
   audiobookOfflineExtension, exactAudiobookDownload, isCompleteAudiobookDownload, loadAudiobookDownloadBindings,
   openSavedAudiobookChapter, saveAudiobookDownloadBinding, type AudiobookDownloadBindings,
 } from '../lib/audiobookOffline'
-import { getDownloads, startDownload, type DownloadItem } from '../lib/native'
+import { getDownloads, type DownloadItem } from '../lib/native'
 
 export function useAudiobookOfflineDownloads(profileId: string, bookId: string | null) {
+  const startDownload = useTrackedDownloadAdmission()
   const [bindings, setBindings] = useState<AudiobookDownloadBindings | null>(() => {
     try { return loadAudiobookDownloadBindings(localStorage, profileId) } catch { return null }
   })

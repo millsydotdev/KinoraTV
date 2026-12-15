@@ -1,3 +1,4 @@
+import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
 import { useEffect, useMemo, useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
 import { Dialog } from './Dialog'
@@ -5,7 +6,6 @@ import { Icon } from './Icon'
 import { Art } from './ui'
 import { useToast } from './Toast'
 import { useStore } from '../state/store'
-import { startDownload } from '../lib/native'
 import { writeClipboardText } from '../lib/clipboard'
 import { fetchPodcastFeed, type PodcastEpisode, type PodcastParseResult } from '../lib/podcast'
 import {
@@ -31,6 +31,7 @@ export function PodcastFeedModal(props: PodcastFeedModalProps) {
 }
 
 function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeedModalProps & { profileId: string }) {
+  const startDownload = useTrackedDownloadAdmission()
   const store = useStore()
   const toast = useToast()
   const [searchQuery, setSearchQuery] = useState('')

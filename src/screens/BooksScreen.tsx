@@ -1,3 +1,4 @@
+import { useTrackedDownloadAdmission } from '../components/useTrackedDownloadAdmission'
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -21,7 +22,7 @@ import {
   type BookshelfEntry,
 } from '../state/bookshelf'
 import { cachedFileMatchesEdition, loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
-import { getDownloads, inNativeShell, startDownload, type DownloadItem } from '../lib/native'
+import { getDownloads, inNativeShell, type DownloadItem } from '../lib/native'
 import { getOfflinePlaybackUrl, statusLabel } from '../lib/downloader'
 import { useStore } from '../state/store'
 import './Bookshelf.css'
@@ -31,6 +32,7 @@ const BOOKSHELF_PAGE_SIZE = 8
 const sameBookTitle = (left: string, right: string) => left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase()
 
 export function BooksScreen() {
+  const startDownload = useTrackedDownloadAdmission()
   const toast = useToast()
   const store = useStore()
   const { activeProfile } = useProfiles()

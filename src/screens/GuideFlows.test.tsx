@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { BackgroundTaskProvider, useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import {
   IngestError, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type Recording, type SavedGuide,
   type SavedMapping, type SavedSource, type SavedState,
@@ -26,12 +27,15 @@ import { Settings } from './Settings'
 import { AddSource, Sources } from './Sources'
 
 const native = vi.hoisted(() => ({
-  inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
+  isTauri: vi.fn(() => false), inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(),
   dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({ isFullscreen: async () => false, onResized: async () => () => {} }),
+}))
 vi.mock('hls.js', () => ({
   default: class { static isSupported = () => true; static Events = {}; static ErrorTypes = {}; on() {} attachMedia() {} loadSource() {} destroy() {} },
 }))
@@ -102,16 +106,22 @@ function Navigator() {
   activeStore = useStore()
   return null
 }
-async function mount(path: string, withProfile = false) {
+function TaskProbe() {
+  const { tasks } = useBackgroundTasks()
+  return <output data-recording-tasks hidden>{JSON.stringify(tasks)}</output>
+}
+async function mount(path: string, withProfile = false, withTasks = false) {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   const Wrapper = withProfile ? ProfileProvider : ({ children }: { children: ReactNode }) => children
+  const Tasks = withTasks ? BackgroundTaskProvider : ({ children }: { children: ReactNode }) => children
   await act(async () => {
     root!.render(
       <MemoryRouter initialEntries={[path]}><Wrapper>
         <StoreProvider>
-          <ToastProvider>
+          <Tasks><ToastProvider>
+            {withTasks && <TaskProbe />}
             <Navigator />
             <Routes>
               <Route path="/" element={<Home />} />
@@ -121,7 +131,7 @@ async function mount(path: string, withProfile = false) {
               <Route path="/watch/:ref" element={<Player />} />
               <Route path="/settings/:section" element={<Settings />} />
             </Routes>
-          </ToastProvider>
+          </ToastProvider></Tasks>
         </StoreProvider>
       </Wrapper></MemoryRouter>,
     )
@@ -149,6 +159,7 @@ const loaded = (guides: SavedGuide[] = [savedGuide], mappings: SavedMapping[] = 
 const openSource = (name: string) => click([...document.querySelectorAll('.source-main')].find((b) => b.textContent?.includes(name))!)
 
 beforeEach(() => {
+  native.isTauri.mockReturnValue(false)
   // Fixed midday: the listings below span three hours around now and must not cross a local midnight.
   vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 9, 20, 11) })
   now = Date.now()
@@ -175,7 +186,9 @@ beforeEach(() => {
   native.dvrGetConfig.mockResolvedValue(DVR_CONFIG)
   native.dvrGetStorageInfo.mockResolvedValue(null)
   native.dvrScheduleRecording.mockResolvedValue({ id: 'rec-fixture', status: 'scheduled' })
-  native.dvrStartRecording.mockResolvedValue({ id: 'rec-live-fixture', status: 'recording' })
+  native.dvrStartRecording.mockImplementation(async (id, _name, _title, opts) => ({
+    id: 'rec-live-fixture', channelId: id, programmeId: opts?.programmeId ?? null, status: 'recording',
+  }))
   native.openStream.mockResolvedValue({ url: `kstream://localhost/${'1'.repeat(32)}`, session: 1 })
   native.closeStream.mockResolvedValue(undefined)
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
@@ -894,6 +907,60 @@ describe('Live TV with a guide', () => {
     await click(button('Schedule Recording'))
     expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('synthetic schedule failure')
     expect(text()).not.toContain('Scheduled recording for "Next Show"')
+  })
+
+  it('keeps Guide and Player recording feedback tied to the requested channel, programme and native outcome', async () => {
+    await mount('/live', false, true)
+    const task = () => JSON.parse(document.querySelector('[data-recording-tasks]')?.textContent ?? '[]')[0]
+    const select = (title: string) => click([...row('Channel One').querySelectorAll('.prog')]
+      .find((item) => item.textContent?.includes(title))!)
+    const recording = { id: 'authored-test-recording', channelId: channelId('tvg:one') }
+    const alert = () => document.querySelector('.panel-actions [role="alert"]')?.textContent
+    const held = deferred<Recording>()
+    native.dvrScheduleRecording.mockReturnValueOnce(held.promise)
+    await select('Next Show')
+    await click(button('Schedule Recording'))
+    expect(task()).toMatchObject({ name: 'Schedule recording', visibility: 'profile', status: 'running' })
+    expect(task()).not.toHaveProperty('progress')
+    const [, , , requested, , options] = native.dvrScheduleRecording.mock.calls.at(-1)!
+    await act(async () => held.resolve({
+      ...recording, programmeId: options.programmeId, startTime: requested + 60, status: 'scheduled',
+    } as Recording))
+    expect(task()).toMatchObject({ status: 'unconfirmed' })
+    expect(alert()).toContain('did not confirm')
+    expect(text()).not.toContain('Scheduled recording for "Next Show"')
+    native.dvrScheduleRecording.mockResolvedValueOnce({
+      ...recording, programmeId: options.programmeId, startTime: requested, status: 'failed',
+    } as Recording)
+    await click(button('Schedule Recording'))
+    expect(task()).toMatchObject({ status: 'failed' })
+    expect(alert()).toContain('capture failure')
+    native.dvrScheduleRecording.mockResolvedValueOnce({
+      ...recording, programmeId: options.programmeId, startTime: requested, status: 'scheduled',
+    } as Recording)
+    await click(button('Schedule Recording'))
+    expect(task()).toMatchObject({ status: 'completed', result: 'Recording scheduled.' })
+    expect(alert()).toBeUndefined()
+
+    await select('Current Show')
+    native.dvrStartRecording.mockImplementationOnce(async (_channel, _name, _title, opts) => ({
+      ...recording, programmeId: opts.programmeId, status: 'failed',
+    } as Recording))
+    await click(button('Record Now'))
+    expect(task()).toMatchObject({ name: 'Start recording', status: 'failed' })
+    expect(alert()).toContain('capture failure')
+    expect(text()).not.toContain('Recording "Current Show" on Channel One')
+
+    native.isTauri.mockReturnValue(true)
+    await navigate('/watch/' + encodeURIComponent('channel:' + recording.channelId))
+    const record = document.querySelector('[data-testid="player-record-btn"]')
+    expect(record).not.toBeNull()
+    native.dvrStartRecording.mockImplementationOnce(async (_channel, _name, _title, opts) => ({
+      ...recording, channelId: 'unrelated-channel', programmeId: opts.programmeId, status: 'recording',
+    } as Recording))
+    await click(record!)
+    expect(task()).toMatchObject({ name: 'Start recording', status: 'unconfirmed' })
+    expect(text()).not.toContain('Started recording "Current Show"')
   })
 
   it('keeps Guide recording actions available when only disk telemetry fails to load', async () => {

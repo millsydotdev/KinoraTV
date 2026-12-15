@@ -515,7 +515,7 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
-  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({ top: 64, right: 24 })
+  const [popoverPos, setPopoverPos] = useState({ top: 64, right: 24, maxHeight: 0 })
   const containerRef = useRef<HTMLDivElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -596,9 +596,13 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
     const updatePosition = () => {
       const rect = containerRef.current?.getBoundingClientRect()
       if (!rect) return
+      const top = Math.round(rect.bottom + 8)
+      const viewport = window.visualViewport
+      const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight
       setPopoverPos({
-        top: Math.round(rect.bottom + 8),
+        top,
         right: Math.max(16, Math.round(window.innerWidth - rect.right)),
+        maxHeight: Math.max(0, Math.floor(bottom - top - 12)),
       })
     }
     updatePosition()
@@ -614,16 +618,33 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
     document.addEventListener('mousedown', handleClickOutside)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
+    const viewport = window.visualViewport
+    viewport?.addEventListener('resize', updatePosition)
+    viewport?.addEventListener('scroll', updatePosition)
     return () => {
+      viewport?.removeEventListener('resize', updatePosition)
+      viewport?.removeEventListener('scroll', updatePosition)
       document.removeEventListener('mousedown', handleClickOutside)
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
   }, [isOpen, query])
 
+  useEffect(() => {
+    const dropdown = dropdownRef.current
+    if (!isOpen || activeIndex < 0 || !dropdown) return
+    const item = dropdown.querySelector(`#header-search-option-${activeIndex}`)
+    if (!item) return
+    const box = dropdown.getBoundingClientRect()
+    const option = item.getBoundingClientRect()
+    // Move only the popup scrollport, which keeps the narrow-screen header in place.
+    if (option.bottom > box.bottom) dropdown.scrollTop += option.bottom - box.bottom
+    else if (option.top < box.top) dropdown.scrollTop += option.top - box.top
+  }, [activeIndex, isOpen])
+
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault()
-    if (activeIndex >= 0 && activeIndex < suggestions.length) {
+    if (isOpen && activeIndex >= 0 && activeIndex < suggestions.length) {
       const selected = suggestions[activeIndex]
       if (selected) {
         setIsOpen(false)
@@ -649,13 +670,13 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setActiveIndex((prev) => (prev > 0 ? prev - 1 : suggestions.length - 1))
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && isOpen && query.trim()) {
       e.preventDefault()
       e.stopPropagation()
       setIsOpen(false)
       setActiveIndex(-1)
-      inputRef.current?.blur()
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault()
       handleSubmit()
     }
   }
@@ -685,8 +706,10 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
           onKeyDown={handleKeyDown}
           autoComplete="off"
           spellCheck={false}
+          role="combobox"
           aria-autocomplete="list"
-          aria-controls="header-search-dropdown"
+          aria-controls={isOpen && query.trim() ? 'header-search-options' : undefined}
+          aria-activedescendant={isOpen && suggestions[activeIndex] ? `header-search-option-${activeIndex}` : undefined}
           aria-expanded={isOpen && Boolean(query.trim())}
         />
         {query ? (
@@ -724,16 +747,16 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
           style={{
             top: `${popoverPos.top}px`,
             right: `${popoverPos.right}px`,
-          }}
-          role="listbox"
+            '--header-search-space': `${popoverPos.maxHeight}px`,
+          } as React.CSSProperties}
         >
-          {suggestions.length > 0 ? (
-            <div className="header-search-suggestions">
+          <div id="header-search-options" role="listbox" aria-label="Quick search results" className="header-search-suggestions">
               {suggestions.map((item, idx) => {
                 const isSelected = idx === activeIndex
                 return (
                   <div
                     key={item.id}
+                    id={`header-search-option-${idx}`}
                     role="option"
                     aria-selected={isSelected}
                     className={`header-search-item ${isSelected ? 'is-selected' : ''}`}
@@ -752,32 +775,24 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
                   </div>
                 )
               })}
-            </div>
-          ) : (
-            <div className="header-search-empty">
+          </div>
+          {suggestions.length === 0 && (
+            <div className="header-search-empty" role="status">
               <span>No quick results found</span>
             </div>
           )}
 
-          <div
+          <button
+            type="button"
             className="header-search-footer"
-            role="button"
-            tabIndex={0}
             onClick={() => {
               setIsOpen(false)
               navigate(`/search?q=${encodeURIComponent(query.trim())}`)
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                setIsOpen(false)
-                navigate(`/search?q=${encodeURIComponent(query.trim())}`)
-              }
-            }}
           >
-            <span>Press Enter to search catalog for &ldquo;{query.trim()}&rdquo;</span>
+            <span>Search the full catalogue for &ldquo;{query.trim()}&rdquo;</span>
             <Icon name="right" size={14} />
-          </div>
+          </button>
         </div>,
         document.body,
       )}

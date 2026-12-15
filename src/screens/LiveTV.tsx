@@ -1,3 +1,4 @@
+import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CHANNEL_GROUPS, GUIDE_DAYS, MIN, addDays, startOfDay } from '../data/channels'
@@ -2777,6 +2778,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const store = useStore()
   const toast = useToast()
   const { prefs } = store
+  const runRecording = useTrackedRecordingChange(store.activeProfile.id)
   const dvrIdentity = JSON.stringify([p.channelId, p.id, p.start])
   const pendingDvrRef = useRef(new Set<string>())
   const [pendingDvr, setPendingDvr] = useState<ReadonlySet<string>>(() => new Set())
@@ -2815,14 +2817,28 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
         : store.dvrAvailability === 'unavailable' || !store.dvrConfig
           ? 'DVR status unavailable.'
           : null
-  const runDvrAction = async (action: () => Promise<unknown>, success: string) => {
+  const runDvrAction = async (
+    action: Parameters<typeof runRecording>[1],
+    success: string,
+    expectation?: Parameters<typeof runRecording>[0],
+  ) => {
     if (pendingDvrRef.current.has(dvrIdentity)) return
     pendingDvrRef.current.add(dvrIdentity)
     setPendingDvr(new Set(pendingDvrRef.current))
     setDvrError((previous) => previous?.identity === dvrIdentity ? null : previous)
     try {
-      await action()
-      toast(success)
+      if (!expectation) {
+        await action()
+        toast(success)
+        return
+      }
+      const result = await runRecording(expectation, action)
+      if (!result.isCurrent()) return
+      if (result.ok) toast(success)
+      else {
+        const message = result.error instanceof Error ? result.error.message : result.message
+        setDvrError({ identity: dvrIdentity, message })
+      }
     } catch (error) {
       setDvrError({ identity: dvrIdentity, message: error instanceof Error ? error.message : 'DVR action failed.' })
     } finally {
@@ -2852,7 +2868,9 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     if (!channel || !canRecord || existingRec || onNow || ended) return
     void runDvrAction(() => store.scheduleRecording(channel.id, channel.name, p.title, scheduleStart, scheduleEnd, {
       channelLogo: channel.logoUrl, programmeId: p.id, description: p.desc, paddingStart, paddingEnd,
-    }), `Scheduled recording for "${p.title}"`)
+    }), `Scheduled recording for "${p.title}"`, {
+      action: 'schedule', channelId: channel.id, programmeId: p.id, startTime: scheduleStart,
+    })
   }
 
   const rating = useMemo(() => {
@@ -3053,13 +3071,17 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
         )}
         {canManageRecording && existingRec?.status === 'recording' && (
           <button type="button" className="btn btn-ghost" disabled={dvrBusy}
-            onClick={() => void runDvrAction(() => store.stopRecording(existingRec.id), `Stopped recording "${p.title}"`)}>
+            onClick={() => void runDvrAction(() => store.stopRecording(existingRec.id), `Stopped recording "${p.title}"`, {
+              action: 'stop', channelId: existingRec.channelId, recordingId: existingRec.id,
+            })}>
             <Icon name="close" size={16} />Stop Recording
           </button>
         )}
         {canManageRecording && existingRec?.status === 'scheduled' && (
           <button type="button" className="btn btn-ghost" disabled={dvrBusy}
-            onClick={() => void runDvrAction(() => store.cancelRecording(existingRec.id), `Cancelled scheduled recording for "${p.title}"`)}>
+            onClick={() => void runDvrAction(() => store.cancelRecording(existingRec.id), `Cancelled scheduled recording for "${p.title}"`, {
+              action: 'cancel', channelId: existingRec.channelId, recordingId: existingRec.id,
+            })}>
             <Icon name="close" size={16} />Cancel Recording
           </button>
         )}
@@ -3070,7 +3092,9 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
               programmeId: p.id,
               description: p.desc,
               durationSecs: Math.max(60, Math.round((p.stop - now) / 1000)),
-            }), `Recording "${p.title}" on ${channel.name}`)}>
+            }), `Recording "${p.title}" on ${channel.name}`, {
+              action: 'start', channelId: channel.id, programmeId: p.id,
+            })}>
             <Icon name="record" size={16} />Record Now
           </button>
         ) : (

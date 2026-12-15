@@ -1,10 +1,11 @@
+import { useTrackedDownloadAdmission } from '../components/useTrackedDownloadAdmission'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { movieById, movies } from '../data/catalog'
 import { localMovieRef, mediaServerMovieRef, movieRef, runtimeLabel } from '../data/refs'
 import { mediaServerManager, type MediaServerItem } from '../lib/mediaServer'
 import { useLocalMedia } from '../state/localMedia'
-import { startDownload, type LocalMovie, type XtreamMovieDetails } from '../lib/native'
+import { type LocalMovie, type XtreamMovieDetails } from '../lib/native'
 import { Icon } from '../components/Icon'
 import { Tabs } from '../components/design-system/Tabs'
 import { TitleActions } from '../components/TitleActions'
@@ -1025,6 +1026,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
 }
 
 function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; serverName: string }) {
+  const startDownload = useTrackedDownloadAdmission()
   const store = useStore()
   const toast = useToast()
   const [collecting, setCollecting] = useState(false)

@@ -1,3 +1,4 @@
+import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
 /**
  * OPDS Catalogue Browser Modal for Kinora.
  *
@@ -21,7 +22,7 @@ import {
   type OpdsFeedResult,
 } from '../lib/opds'
 import { getOpdsCatalogs, markOpdsCatalogValidated, saveOpdsCatalog } from '../state/opdsCatalogs'
-import { inNativeShell, startDownload, type DownloadItem } from '../lib/native'
+import { inNativeShell, type DownloadItem } from '../lib/native'
 import type { ParsedBook } from '../lib/bookParser'
 import { readOpdsTextEdition, type OpdsEditionSource } from '../lib/opds/textEdition'
 import './OpdsCatalogModal.css'
@@ -36,6 +37,7 @@ export interface OpdsCatalogModalProps {
 }
 
 export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogConnected, onOpenBook, onDownloadStarted }: OpdsCatalogModalProps) {
+  const startDownload = useTrackedDownloadAdmission()
   const toast = useToast()
   const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [currentUrl, setCurrentUrl] = useState<string>(

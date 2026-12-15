@@ -1,3 +1,4 @@
+import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { episodeCode, episodeRef, movieRef, runtimeLabel, seriesRef } from '../data/refs'
@@ -5,7 +6,6 @@ import type { Title } from '../data/types'
 import { seriesNextUp } from '../lib/library'
 import { minutesLeft } from '../lib/time'
 import { useStore } from '../state/store'
-import { startDownload } from '../lib/native'
 import { CollectionDialog } from './CollectionDialog'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
@@ -14,6 +14,7 @@ import { ShareModal } from './ShareModal'
 
 /** Primary watch action plus library toggles, shared by the hero and both detail pages. */
 export function TitleActions({ title, compact = false, infoHref }: { title: Title; compact?: boolean; infoHref?: string }) {
+  const startDownload = useTrackedDownloadAdmission()
   const store = useStore()
   const toast = useToast()
   const [collecting, setCollecting] = useState(false)

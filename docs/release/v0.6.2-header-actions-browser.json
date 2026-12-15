@@ -1,0 +1,67 @@
+[
+  {
+    "sha": "f31d16960e7a0d7cce9b4b87cb8e90a91096d204",
+    "width": 1440,
+    "height": 900,
+    "touch": false,
+    "tv": false,
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": true,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "f31d16960e7a0d7cce9b4b87cb8e90a91096d204",
+    "width": 1024,
+    "height": 768,
+    "touch": false,
+    "tv": false,
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": true,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "f31d16960e7a0d7cce9b4b87cb8e90a91096d204",
+    "width": 390,
+    "height": 844,
+    "touch": true,
+    "tv": false,
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": false,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "f31d16960e7a0d7cce9b4b87cb8e90a91096d204",
+    "width": 568,
+    "height": 320,
+    "touch": true,
+    "tv": false,
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": false,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  },
+  {
+    "sha": "f31d16960e7a0d7cce9b4b87cb8e90a91096d204",
+    "width": 1920,
+    "height": 1080,
+    "touch": false,
+    "tv": true,
+    "singleUserSearch": true,
+    "focusRetained": true,
+    "safeBounds": true,
+    "inAppBackForward": true,
+    "statusControls": true,
+    "honestDeviceUnavailable": true
+  }
+]

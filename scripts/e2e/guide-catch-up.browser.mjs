@@ -20,6 +20,7 @@ const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const timeCases = {
+  'record-admission-089': { clock: '2026-12-12T12:00:00Z', startRoute: '/live' },
   'artwork-232': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
   'listings-031': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
   'time-midnight': { clock: '2026-12-12T23:10:00Z', startRoute: '/live', expectedDay: 1 },
@@ -27,7 +28,7 @@ const timeCases = {
   'time-spring': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
-const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232'].includes(scene)) :
+const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
   ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
     (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
@@ -135,8 +136,9 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   const playlist = 'pl-replay-owned'
   const guide = 'gd-replay-owned'
   const secondaryGuide = 'gd-replay-secondary'
+  const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
-  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
@@ -172,6 +174,8 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   let phase = 'hold'
   const requests = [], admissions = [], holds = []
   const residentHolds = new Map()
+  let ownedRecording = null
+  window.qa089Recording = { calls: [], release: null }
   let targetRound = 0, currentResidencyReads = 0
   window.guideFixture = {
     target, requests, admissions, residencyCore: [day(0), day(1)], residencyPeak: 0,
@@ -254,7 +258,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
-          if (scene === 'listings-031' || scene === 'artwork-232') {
+          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission) {
             entry.phase = 'ready'
             const date = new Date(args.from).toISOString().slice(0,10)
             return args.queries.map(query => ({
@@ -348,11 +352,40 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           }
           // Keep treating it as an unexpected admission in other Guide scenes.
         case 'open_xtream_catchup':
-        case 'dvr_start_recording':
+        case 'dvr_start_recording': {
+          if (command === 'dvr_start_recording' && recordAdmission) {
+            const trace = window.qa089Recording
+            const requestedChannel = 'pl-replay-owned~replay-0'
+            if (args.channelId !== requestedChannel || args.title !== 'Owned listing 2026-12-12 rc-0 11' ||
+              !args.programmeId?.startsWith(requestedChannel+'@')) throw Error('Only the authored programme may start a fixture recording.')
+            const n = trace.calls.push({ id: args.programmeId, channel: args.channelId })
+            if (n === 1) {
+              await new Promise(resolve => { trace.release = resolve })
+              trace.release = null
+            }
+            if (n > 3) throw Error('Unexpected native recording attempt.')
+            const item = { id: 'owned-089-recording-'+n, title: args.title, channelId: args.channelId,
+              channelName: args.channelName, programmeId: n === 2 ? requestedChannel+'@0' : args.programmeId,
+              channelLogo: null, description: null, startTime: Math.floor(boot / 1000), endTime: Math.floor(boot / 1000) + 900,
+              durationSecs: 0, paddingStartMins: 0, paddingEndMins: 0, filePath: null, fileSizeBytes: 0,
+              status: n === 1 ? 'failed' : 'recording', isProtected: false, seriesRuleId: null,
+              createdAt: Math.floor(boot / 1000), errorMessage: n === 1 ? 'Authored failure without captured media.' : null,
+            }
+            if (n === 3) ownedRecording = item
+            return item
+          }
+          admissions.push({ command })
+          throw { code: 'network', message: 'A browse action unexpectedly invoked playback or DVR' }
+        }
         case 'dvr_schedule_recording':
           admissions.push({ command })
           throw { code: 'network', message: 'A browse action unexpectedly invoked playback or DVR' }
+        case 'dvr_get_config':
+          return recordAdmission ? { storagePath: '', maxStorageBytes: 0, minFreeDiskSpaceBytes: 0,
+            defaultPaddingStartMins: 2, defaultPaddingEndMins: 5, retentionDays: 30,
+            autoDeleteUnprotected: false, timeshiftBufferMins: 15 } : null
         case 'dvr_get_recordings':
+          return ownedRecording ? [ownedRecording] : []
         case 'dvr_get_rules':
         case 'get_local_libraries': return []
         default: return null
@@ -493,6 +526,56 @@ async function check031Listings({page,touch,capture}) {
  const trace=await receipt(page)
  assert.deepEqual(trace.admissions,[],'browsing never tunes or records')
  return {focusNow,focusOn,returnNow,returnOn,originGuide:originGuide.pathname+originGuide.search}
+}
+
+async function checkRecordingAdmission({ page, hit, capture }) {
+  const title = 'Owned listing 2026-12-12 rc-0 11'
+  const row = page.getByRole('row').filter({ has: page.locator('.guide-channel-tune')
+    .filter({ hasText: 'Fixture Replay Station 000' }) })
+  const cell = row.getByRole('gridcell', { name: new RegExp('^' + title + ',') })
+  const details = page.locator('dialog[open][data-input-scope="live-guide-programme"]')
+  const trigger = page.getByRole('button', { name: /^Background tasks, \d+ running$/ })
+  const tasks = page.getByRole('group', { name: 'Background Tasks', exact: true })
+  const start = () => tasks.locator('.ds-task-item').filter({ has: page.getByText('Start recording', { exact: true }) }).first()
+  const showTasks = async () => {
+    if (await trigger.getAttribute('aria-expanded') !== 'true') await hit(trigger)
+    await tasks.waitFor()
+  }
+  const record = async () => {
+    if (await tasks.isVisible()) await hit(trigger)
+    await hit(cell)
+    await hit(details.getByRole('button', { name: 'Record Now', exact: true }))
+  }
+  const dismissDetails = async () => {
+    await page.keyboard.press('Escape')
+    await details.waitFor({ state: 'hidden' })
+  }
+  await record()
+  await page.waitForFunction(() => typeof window.qa089Recording.release === 'function')
+  await dismissDetails()
+  await showTasks()
+  await start().getByText('Active', { exact: true }).waitFor()
+  assert.equal(await start().getByRole('progressbar').getAttribute('aria-valuenow'), null)
+  assert.doesNotMatch(await start().innerText(), /Owned listing/)
+  await capture('recording-start-pending')
+  await page.evaluate(() => window.qa089Recording.release())
+  await start().getByText('Failed', { exact: true }).waitFor()
+  await record()
+  await details.getByText('The recorder did not confirm this request.', { exact: true }).waitFor()
+  await dismissDetails()
+  await showTasks()
+  await start().getByText('Not confirmed', { exact: true }).waitFor()
+  await record()
+  await details.getByRole('button', { name: 'Stop Recording', exact: true }).waitFor()
+  await dismissDetails()
+  await showTasks()
+  await start().getByText('Recorder reports capture in progress.', { exact: true }).waitFor()
+  await capture('recording-start-confirmed')
+  const calls = await page.evaluate(() => window.qa089Recording.calls)
+  assert.equal(calls.length, 3)
+  assert(calls.every(call => call.id === calls[0].id && call.channel === calls[0].channel))
+  assert.deepEqual((await receipt(page)).admissions, [])
+  return { calls }
 }
 
 async function checkGuide({ page, hit, capture }) {
@@ -1229,7 +1312,7 @@ try {
         if (scene !== 'tour-target') {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
-        const check = scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
+        const check = scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })
