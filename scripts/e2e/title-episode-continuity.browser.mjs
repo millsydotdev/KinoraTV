@@ -23,7 +23,7 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined'].includes(surface))
+assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock'].includes(surface))
 const home=surface.startsWith('home')
 const savedLists=surface==='saved-lists'
 if(savedLists&&process.env.KINORA_272_LIBRARY_SHA){
@@ -48,9 +48,20 @@ const ids={movie:'lm_271film',series:'ls_271series',special:'le_271special',firs
 const names={movie:'Survey Light (authored local film)',series:'Field Station (authored local series)',special:'Compass Special',first:'Optical Relay',later:'Paper Bearings'}
 const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args.filter(arg=>arg!=='--single-process'),headless:true})
 const cases=Number(process.env.KINORA_271_WIDTH??0)
-assert([0,1440,390].includes(cases))
+assert((surface==='s071-dock'?[1440,844]:[0,1440,390]).includes(cases),'Run one width per process for S07.1')
+const audioPath='/__kinora271/authored-audio.wav'
+const audioHandle='http://kstream.localhost/02480248024802480248024802480248'
+const wav=Buffer.alloc(44+16000*35)
+wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16)
+wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28)
+wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40)
+for(let i=44;i<wav.length;i+=2)wav.writeInt16LE(Math.round(800*Math.sin((i-44)*.12)),i)
+if(surface==='s071-dock'){
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
+}
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,audioDock,audioPath,audioHandle}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -96,6 +107,19 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
  if(manualCollection&&sessionStorage.getItem('fixture-d07-index')==='held'){
   window.kinoraD07Wait=new Promise(resolve=>window.kinoraD07Release=resolve)
  }
+ if(audioDock){
+  const show='owned-248-podcast'
+  const time='2026-12-15T00:00:00Z'
+  put('kinora.podcast.subscriptions.v1',[{
+   id:show,title:'Owned S07.1 series',author:'Local Fixture',feedUrl:location.origin+'/owned-248.xml',
+   subscribedAt:time,lastRefreshedAt:time,episodesCount:8,
+  }])
+  put('kinora.podcast.episodes.v1',{[show]:Array.from({length:8},(_,i)=>({
+   id:'s071-episode-'+i,guid:'s071-episode-'+i,podcastId:show,title:'Audio layout episode '+(i+1),
+   description:'Authored local PCM for the layout and playback handoff.',publishedDate:time,
+   audioUrl:location.origin+audioPath,mimeType:'audio/wav',duration:'0:35',durationMs:35000,
+  }))})
+ }
  const providerId='xt-c17-maker',otherProviderId='xt-c17-other'
  const source=(id,name,series)=>({id,name,addedAt:1765000000,lastSuccess:1765000000,movies:0,series,enabled:true})
  const providerSources=providerProof?[source(providerId,'Authored Relay Source',3),source(otherProviderId,'Other Relay Source',1)]:[]
@@ -110,6 +134,9 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
  ]}
  window.isTauri=true
  window.kinora271={reads:0,streams:[],unexpected:[],providerLoads:[],providerCatalogueLoads:[]}
+ let activeAudioSession=null
+ let nextAudioSession=24800
+ if(audioDock)window.kinora271.audioSessions=[]
  window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
  const original=window.fetch
  window.fetch=function(input,init){
@@ -147,7 +174,22 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
      if(manualCollection)await window.kinoraD07Wait
      return emptyCatalogue||manualCollection&&sessionStorage.getItem('fixture-d07-index')==='absent'?{movies:[],series:[],music:[],totalMediaBytes:0}:catalogue
     case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return[]
-    case 'open_stream':case 'open_local_media_stream':
+    case 'open_stream':
+     if(audioDock&&args?.url===location.origin+audioPath&&activeAudioSession===null){
+      activeAudioSession=++nextAudioSession
+      window.kinora271.audioSessions.push({kind:'open',session:activeAudioSession})
+      return {url:audioHandle,session:activeAudioSession,format:'direct'}
+     }
+     window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected audio fixture admission'}
+    case 'close_stream':
+     if(!audioDock)return null
+     if(activeAudioSession!==null&&args?.session===activeAudioSession){
+      window.kinora271.audioSessions.push({kind:'close',session:activeAudioSession})
+      activeAudioSession=null
+      return null
+     }
+     window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected audio fixture session release'}
+    case 'open_local_media_stream':
      window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected local fixture admission'}
     default:return null
    }
@@ -157,13 +199,25 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
 async function run(w,h,demo){
  const browser=await launch()
  try{
- const context=await browser.newContext({viewport:{width:w,height:h},hasTouch:w===390,acceptDownloads:surface==='collection-manual',reducedMotion:'reduce',serviceWorkers:'block'})
+ const touch=w===390||surface==='s071-dock'&&w===844
+ const rotateDock=surface==='s071-dock'&&w===844
+ const viewport=rotateDock?{width:390,height:844}:{width:w,height:h}
+ const context=await browser.newContext({viewport,hasTouch:touch,acceptDownloads:surface==='collection-manual',reducedMotion:'reduce',serviceWorkers:'block'})
  const errors=[], served=[]
  try{
   await context.route('**/*',async r=>{
    const raw=r.request().url(),u=new URL(raw)
    if(raw.startsWith('data:')||raw.startsWith('blob:'+base+'/'))return r.continue()
+   if(surface==='s071-dock'&&raw===audioHandle){
+    const [,first,last]=r.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)||[]
+    const lo=Number(first??0),hi=Math.min(Number(last??wav.length-1),wav.length-1)
+    const headers={'Cache-Control':'no-store','Accept-Ranges':'bytes','Access-Control-Allow-Origin':base}
+    if(lo>hi)return r.fulfill({status:416,headers:{...headers,'Content-Range':'bytes */'+wav.length}})
+    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+wav.length
+    return r.fulfill({status:first?206:200,contentType:'audio/wav',headers,body:wav.subarray(lo,hi+1)})
+   }
    if(u.origin!==base)return r.abort()
+   if(surface==='s071-dock'&&u.pathname===audioPath)return r.abort()
    if(!u.pathname.startsWith('/__kinora271/'))return r.continue()
    const m=u.pathname.match(/^\/__kinora271\/([A-Za-z0-9_]+)\.webm$/)
    const id=m?.[1]
@@ -177,10 +231,10 @@ async function run(w,h,demo){
    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined',audioDock:surface==='s071-dock',audioPath,audioHandle})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
-  const act=loc=>w===390?loc.tap():loc.press('Enter')
+  const act=loc=>touch?loc.tap():loc.press('Enter')
   const btn=(name,within=page)=>within.getByRole('button',{name,exact:true})
   const tab=(name,within=page)=>within.getByRole('tab',{name,exact:true})
   const heading=(title,within=page)=>within.getByRole('heading',{name:title,exact:true})
@@ -202,6 +256,123 @@ async function run(w,h,demo){
     return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
    },{ref,target})
    return frame.jsonValue()
+  }
+  if(surface==='s071-dock'){
+   const seriesPage='/series/'+encodeURIComponent('local-series:'+ids.series)+'/episode/'+ids.later
+   await page.goto(base+seriesPage)
+   await heading(names.series).waitFor()
+   const primary=page.locator('header.detail-hero .detail-actions a.btn-primary')
+   await exactPlay(primary,'local-episode:'+ids.later)
+   await act(primary)
+   const decoded=await moveVideo(ids.later,0.2)
+   await page.evaluate(()=>{window.s071Video=document.querySelector('.pip-video-element')})
+   await page.goBack()
+   await heading(names.series).waitFor()
+   const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+   await dock.waitFor()
+   const drawer=page.getByRole('dialog',{name:'Navigation menu',exact:true})
+   const nav=rotateDock?drawer:page.locator('aside.sidebar')
+   const diagnostic=async(name,target)=>{
+     await target.scrollIntoViewIfNeeded()
+     console.log(JSON.stringify({scope:'S07.1 navigation',name,...await target.evaluate(el=>{
+       const r=el.getBoundingClientRect(),v=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+       return {width:innerWidth,height:innerHeight,targetLabel:el.getAttribute('aria-label')||el.textContent?.trim(),hit:el.contains(v),hitTag:v?.tagName,hitLabel:v?.getAttribute('aria-label'),dock:!!v?.closest('.pip-dock-container'),enabled:!el.disabled}
+     })}))
+   }
+   if(rotateDock){
+     const openMenu=page.getByRole('button',{name:'Open menu',exact:true})
+     await diagnostic('portrait app-menu opener',openMenu)
+     await act(openMenu)
+     await drawer.waitFor()
+     await page.waitForFunction(()=>history.state?.kinoraMobileDrawer===true)
+   }
+   const group=nav.getByRole('button',{name:'Audio',exact:true})
+   await diagnostic('Audio group',group)
+   if(await group.getAttribute('aria-expanded')!=='true')await act(group)
+   await page.waitForFunction(()=>[...document.querySelectorAll('aside.sidebar button[aria-controls]')].some(button=>
+     button.getAttribute('aria-label')==='Audio' && button.getAttribute('aria-expanded')==='true' &&
+     document.getElementById(button.getAttribute('aria-controls'))))
+   const owner=await group.getAttribute('aria-controls')
+   assert.match(owner,/^sidebar-(children|flyout)-audio$/)
+   const podcast=page.locator('#'+owner).getByRole('link',{name:'Podcasts',exact:true})
+   assert.equal(await podcast.getAttribute('href'),'/podcasts')
+   await diagnostic('exact Podcast route button',podcast)
+   await act(podcast)
+   await page.waitForURL(base+'/podcasts')
+   if(rotateDock){
+     await drawer.waitFor({state:'hidden'})
+     const portraitClock=await page.evaluate(()=>{
+      const v=window.s071Video
+      if(v!==document.querySelector('.pip-dock-container video')||v.paused)throw Error('Portrait drawer replaced the original video')
+      return v.currentTime
+     })
+     await page.setViewportSize({width:w,height:h})
+     await page.waitForFunction(({width,height,time})=>{
+      const v=document.querySelector('.pip-dock-container video')
+      return innerWidth===width&&innerHeight===height&&matchMedia('(pointer: coarse)').matches&&
+        v===window.s071Video&&!v.paused&&v.readyState>=2&&v.currentTime>time
+     },{width:w,height:h,time:portraitClock})
+   }
+   const audioTitle='Audio layout episode 8'
+   const play=btn('Play '+audioTitle)
+   const queue=btn('Queue '+audioTitle)
+   await play.waitFor()
+   await play.scrollIntoViewIfNeeded()
+   await page.waitForFunction(prior=>{
+    const v=document.querySelector('.pip-dock-container video')
+    return v===window.s071Video&&!v.paused&&v.currentTime>prior
+   },decoded.time)
+   if(!touch){
+    await queue.focus()
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(await play.evaluate(el=>el===document.activeElement),true,'reverse Tab must hit Play, not the dock or page shell')
+   }
+   const bounds=await play.evaluate(el=>{
+    const d=document.querySelector('.pip-dock-container').getBoundingClientRect()
+    const n=document.querySelector('#main'), p=el.getBoundingClientRect()
+    const control=document.elementFromPoint(p.left+p.width/2,p.top+p.height/2)
+    return {playHit:el.contains(control), blockedByDock:!!control?.closest('.pip-dock-container'), dockTop:d.top, mainBottom:n.getBoundingClientRect().bottom, scrollY:getComputedStyle(n).overflowY}
+   })
+   await screenshot('S071-video-docked')
+   const measureOnly=process.env.KINORA_248_DOCK_MEASURE_ONLY==='1'
+   if(measureOnly)return {w,h,scope:'playback dock geometry only',bounds,rotatedAfterPortraitDrawer:rotateDock,sameDecodedVideo:true}
+   assert.ok(bounds.playHit,JSON.stringify(bounds))
+   if(touch)assert.ok(bounds.mainBottom<=bounds.dockTop-7,JSON.stringify(bounds))
+   await act(play)
+   await page.waitForFunction(handle=>{
+    const a=document.querySelector('aside.audio-player-bar audio')
+    return a&&!a.paused&&a.readyState>=2&&a.currentTime>.25&&a.currentSrc===handle
+      &&a.webkitAudioDecodedByteCount>0&&(!window.s071Video.isConnected||window.s071Video.paused)
+   },audioHandle)
+   await dock.waitFor({state:'hidden'})
+   const info=page.locator('.audio-player-info')
+   const measured=await page.waitForFunction(()=>{
+    const b=document.querySelector('.audio-player-bar')
+    if(!b)return
+    const height=Math.ceil(b.getBoundingClientRect().height+(parseFloat(getComputedStyle(b).bottom)||0))
+    const reserved=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--audio-bar-height'))
+    if(height>0&&reserved===height)return {height,reserved}
+   }).then(v=>v.jsonValue())
+   await act(info)
+   const now=page.getByRole('dialog',{name:touch?'Now Playing':'Now Playing: '+audioTitle,exact:true})
+   await now.waitFor()
+   await now.getByRole('button',{name:touch?'Minimize Now Playing':'Close now playing overlay',exact:true}).waitFor()
+   await screenshot('S071-expanded-audio')
+   if(touch)await act(now.getByRole('button',{name:'Minimize Now Playing',exact:true}))
+   else await page.keyboard.press('Escape')
+   await now.waitFor({state:'hidden'})
+   assert.equal(await info.evaluate(el=>el===document.activeElement),true)
+   if(touch){
+    await act(btn('More audio controls'))
+    await act(page.getByRole('menuitem',{name:'Stop playback',exact:true}))
+   }else await act(btn('Stop playback'))
+   await page.locator('.audio-player-bar audio').waitFor({state:'detached'})
+   await page.waitForFunction(()=>window.kinora271.audioSessions.some(entry=>entry.kind==='close'))
+   const lifecycle=await page.evaluate(()=>window.kinora271)
+   assert.deepEqual(lifecycle.audioSessions,[{kind:'open',session:24801},{kind:'close',session:24801}])
+   assert.deepEqual(lifecycle.unexpected,[])
+   assert.deepEqual(errors,[])
+   return {w,h,scope:'S07.1 real video-to-audio handoff with measured compact and expanded layouts',bounds,measured,rotatedAfterPortraitDrawer:rotateDock,restoredFocus:true,videoRetired:true,ownedAudioClosed:true,nativeDevice:false}
   }
   if(savedLists){
    const red=process.env.KINORA_272_SAVED_BASELINE==='1'
@@ -685,7 +856,7 @@ async function run(w,h,demo){
  }finally{await context.close()}
  }finally{await browser.close()}
 }
- for(const [w,h] of [[1440,900],[390,844]].filter(([w])=>cases===0||cases===w)){
+ for(const [w,h] of (surface==='s071-dock'?[[1440,900],[844,390]]:[[1440,900],[390,844]]).filter(([w])=>cases===0||cases===w)){
   for(const demo of [true,false].filter(d=>surface==='both'||(surface==='curated')===d)){
    try{
     const record=await run(w,h,demo)
