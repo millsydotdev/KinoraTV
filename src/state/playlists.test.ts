@@ -96,8 +96,8 @@ describe('refresh and removal', () => {
     expect([s.status, s.lastSuccess, s.lastAttempt, s.channels.length]).toEqual(['failed', 100, 200, 2])
     expect(statusText(s)).toBe('Refresh failed · 2 channels kept')
     expect(statusTone(s)).toBe('failing')
-    const retry = await runImport(h.update, 'pl-a', 2, async () => report([entry()]), () => 300)
-    expect(retry).toEqual({ ok: true })
+    const retry = await runImport(h.update, 'pl-a', 2, async () => report([entry()], { warnings: ['Line 12: skipped a bad entry.'] }), () => 300)
+    expect(retry).toEqual({ ok: true, warningCount: 1 })
     expect(h.get()[0]?.lastSuccess).toBe(300)
   })
 

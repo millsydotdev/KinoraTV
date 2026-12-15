@@ -99,7 +99,7 @@ export function toSavedGuide(g: GuideSource): SavedGuide {
 type Update = (fn: (list: GuideSource[]) => GuideSource[]) => void
 
 export type GuideImportOutcome =
-  | { kind: 'applied' }
+  | { kind: 'applied'; warningCount?: number }
   | { kind: 'failed'; error: string }
   | { kind: 'ignored' }
   | { kind: 'superseded' }
@@ -138,7 +138,7 @@ export async function runGuideImport(
   update((l) => l.map((g) => (g.id === id && g.op === op
     ? { ...g, status: 'ready', summary, error: null, lastSuccess: t }
     : g)))
-  return { kind: 'applied' }
+  return summary.warnings.length ? { kind: 'applied', warningCount: summary.warnings.length } : { kind: 'applied' }
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`

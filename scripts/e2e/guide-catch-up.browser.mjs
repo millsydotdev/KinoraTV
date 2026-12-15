@@ -28,8 +28,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232'].includes(scene)) :
-  ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && !Object.hasOwn(timeCases, scene)))
+  ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -134,7 +134,9 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   const target = day(-1)
   const playlist = 'pl-replay-owned'
   const guide = 'gd-replay-owned'
-  const stations = Array.from({ length: (scene === 'guide-residency' || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
+  const secondaryGuide = 'gd-replay-secondary'
+  const mixed = scene === 'guide-mixed-080'
+  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
@@ -238,7 +240,10 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           guides: [{
             id: guide, origin: 'url', name: 'Owned archive guide', url: 'https://fixture.invalid/replay.xml',
             label: 'Authored guide', addedAt: boot - 120_000, lastSuccess: boot - 60_000, playlists: [playlist],
-          }],
+          }, ...(mixed ? [{
+            id: secondaryGuide, origin: 'url', name: 'Owned second guide', url: 'https://fixture.invalid/second.xml',
+            label: 'Second authored guide', addedAt: boot - 100_000, lastSuccess: boot - 60_000, playlists: [playlist],
+          }] : [])],
           mappings: [], xtreamSources: [], notice: null,
         }
         case 'fetch_playlist': return { channels: attempts ? (args.url===variantList?[seedB]:continuity?[seedA,stations[1]]:[seedA]) : stations, skipped: 0, duplicates: 0, warnings: [], host: 'fixture.invalid' }
@@ -264,8 +269,9 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
               }))),
             }))
           }
-          if (scene === 'guide-residency') {
+          if (scene === 'guide-residency' || mixed) {
             const targetOwner = args.from === target && ids.includes('rc-0')
+            if (mixed) entry.owners = args.queries.map(({ guide, ids }) => ({ guide, ids: [...ids] }))
             currentResidencyReads++
             window.guideFixture.residencyPeak = Math.max(window.guideFixture.residencyPeak, currentResidencyReads)
             try {
@@ -274,17 +280,21 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
                 entry.phase = 'held'
                 await new Promise((resolve) => residentHolds.set(entry.slot, resolve))
               } else await new Promise((resolve) => setTimeout(resolve, 12))
-              const label = entry.slot === 1 ? 'Evicted old window' : entry.slot === 2 ? 'Rechecked current window'
+              const label = entry.slot === 1 ? 'Evicted old window' : entry.slot === 2 ? (mixed ? 'Provisional same member' : 'Rechecked current window')
                 : 'Owned calendar window ' + new Date(args.from).toISOString().slice(0, 10)
-              entry.phase = entry.slot === 1 ? 'late' : entry.slot === 2 ? 'current' : 'ready'
-              return args.queries.map((query) => ({
-                guide: query.guide, loaded: true,
-                matches: query.ids.map((id) => ({ id, channel: id })),
-                programmes: query.ids.map((id) => ({
-                  ...programme(id, args.from), start: args.from, stop: args.to,
-                  title: id === 'rc-0' ? label : 'Other owned station ' + id,
-                })),
-              }))
+              entry.phase = entry.slot === 1 ? 'late' : entry.slot === 2 ? (mixed ? 'partial' : 'current') : entry.slot === 3 && mixed ? 'empty' : 'ready'
+              return args.queries.map((query) => {
+                const answered = mixed && entry.slot === 2 && query.guide === secondaryGuide
+                  ? query.ids.filter((id) => id !== 'rc-0') : query.ids
+                return {
+                  guide: query.guide, loaded: true,
+                  matches: answered.map((id) => ({ id, channel: id })),
+                  programmes: answered.filter((id) => !(mixed && entry.slot === 3 && id === 'rc-0')).map((id) => ({
+                    ...programme(id, args.from), start: args.from, stop: args.to,
+                    title: id === 'rc-0' ? label : 'Other owned station ' + id,
+                  })),
+                }
+              })
             } finally {
               currentResidencyReads--
             }
@@ -746,7 +756,8 @@ async function checkTourTarget({ page, touch, hit, capture }) {
   return { missing: JSON.parse(savedMissing), missingHint: hint, recoveredSameStep: true, reachable, finished, admissions, decoder: { first, after: decoded } }
 }
 
-async function checkGuideResidency({ page, hit, capture }) {
+async function checkGuideResidency({ page, hit, capture, scene }) {
+  const mixed = scene === 'guide-mixed-080'
   const older = process.env.KINORA_GUIDE_RESIDENCY_RED === '1'
   const coordinator = process.env.KINORA_GUIDE_RESIDENCY_COORDINATOR === '1'
   const trace = () => page.evaluate(() => ({
@@ -799,6 +810,43 @@ async function checkGuideResidency({ page, hit, capture }) {
   await targetPhase(2, 'held')
   assert.equal(await cell('Evicted old window').count(), 0)
   await releaseTicket(2)
+  if (mixed) {
+    await targetPhase(2, 'partial')
+    const provisional = cell('Provisional same member')
+    await provisional.waitFor()
+    assert.match(await provisional.getAttribute('aria-label'), /last available listing, read-only details/)
+    const sibling = page.getByRole('row').filter({ has: page.locator('.guide-channel-tune')
+      .filter({ hasText: 'Fixture Replay Station 001' }) }).getByRole('gridcell', { name: /^Other owned station rc-1,/ })
+    await sibling.waitFor()
+    assert.doesNotMatch(await sibling.getAttribute('aria-label'), /last available listing/)
+    await hit(provisional)
+    const details = page.locator('dialog[open][data-input-scope="live-guide-programme"]')
+    await details.getByText('Last available listing', { exact: true }).waitFor()
+    assert.equal(await details.getByRole('button', { name: /watch|record|set reminder/i }).count(), 0)
+    await capture('mixed-receipt-read-only')
+    await hit(details.getByRole('button', { name: 'Retry listings', exact: true }))
+    await targetPhase(3, 'held')
+    await releaseTicket(3)
+    await targetPhase(3, 'empty')
+    await details.getByText('This programme is no longer in the checked schedule.', { exact: true }).waitFor()
+    await row.getByText('No listings in this period', { exact: true }).waitFor()
+    assert.equal(await provisional.count(), 0, 'authoritative empty must retire the old programme')
+    await releaseTicket(1)
+    await targetPhase(1, 'late')
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(await cell('Evicted old window').count(), 0)
+    assert.equal(await provisional.count(), 0)
+    await sibling.waitFor()
+    const final = await trace()
+    const retry = final.starts.find(({ slot }) => slot === 3)
+    assert.deepEqual(retry?.owners.map(({ guide, ids }) => ({ guide, ids: [...ids].sort() })).sort((a, b) => a.guide.localeCompare(b.guide)), [
+      { guide: 'gd-replay-owned', ids: ['rc-0'] },
+      { guide: 'gd-replay-secondary', ids: ['rc-0'] },
+    ], 'retry must ask both owners for the same member, not promote the sibling result or reread its member')
+    assert.deepEqual((await receipt(page)).admissions, [])
+    await capture('explicit-empty-after-late-receipt')
+    return { red: false, mixed: true, initial, final }
+  }
   await targetPhase(2, 'current')
   await cell('Rechecked current window').waitFor()
   await releaseTicket(1)
@@ -1183,7 +1231,7 @@ try {
         }
         const check = scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
-          scene === 'tour-target' ? checkTourTarget : scene === 'guide-residency' ? checkGuideResidency : checkCatchUp
+          scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })

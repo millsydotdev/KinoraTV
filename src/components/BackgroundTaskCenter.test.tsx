@@ -78,6 +78,7 @@ it('keeps actual task outcomes in every feedback mode without exposing another p
       <button id="tasks-start" type="button" onClick={() => {
         ownId=startTask('Guide request','Fetching listings…')
         completeTask(startTask('Folder scan','Indexing files…'),'0 indexed, 0 removed')
+        completeTask(startTask('Guide update','Fetching guide…'), undefined, 2)
         failTask(startTask('Playlist refresh','Downloading…'),'Could not refresh playlist. Try again.')
         cancelTask(startTask('Superseded check','Waiting…'))
       }}>Start owned tasks</button>
@@ -96,11 +97,14 @@ it('keeps actual task outcomes in every feedback mode without exposing another p
     for(const outcome of ['Active','Done','Failed','Cancelled']) expect(text()).toContain(outcome)
     expect(text()).not.toContain('Fetching listings')
     expect(text()).not.toContain('0 indexed')
+    expect(text()).toContain('Done with warnings')
+    expect(text()).not.toContain('2 import warnings')
     expect(host.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
 
     await render('detailed')
     expect(text()).toContain('Fetching listings')
     expect(text()).toContain('0 indexed, 0 removed')
+    expect(text()).toContain('2 import warnings. See source details.')
     expect(text()).toContain('Could not refresh playlist')
     expect(text()).not.toContain('Indexing files')
     expect(text()).not.toContain('Waiting…')

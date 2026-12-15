@@ -1195,7 +1195,13 @@ function useStoreValue(
         }
         const days = new Map(e.key === epgKey ? e.days : NO_DAYS)
         const programmes = new Map(days.get(day))
+        // Every answering owner reports the whole day for this member, not a delta.
+        // An acknowledged empty retry must clear provisional slots rather than promote
+        // them to current listings. Keep unrelated members and incomplete rows intact.
+        const checkedMembers = new Set(checked)
+        for (const id of checkedMembers) programmes.set(id, dayProgrammes.get(id) ?? [])
         for (const [id, items] of dayProgrammes) {
+          if (checkedMembers.has(id)) continue
           const existing = programmes.get(id)
           if (!existing || existing.length === 0) {
             programmes.set(id, items)

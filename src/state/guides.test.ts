@@ -67,7 +67,8 @@ describe('saving and restoring guides', () => {
 describe('refreshing a guide', () => {
   it('a success replaces the summary and stamps the time', async () => {
     const h = harness([guide('gd-a', [], { status: 'saved', summary: summary({ programmes: 3 }), lastSuccess: 1 })])
-    await runGuideImport(h.update, 'gd-a', 1, async () => summary({ programmes: 7 }), () => 99)
+    const outcome = await runGuideImport(h.update, 'gd-a', 1, async () => summary({ programmes: 7, warnings: ['A listing was skipped.'] }), () => 99)
+    expect(outcome).toEqual({ kind: 'applied', warningCount: 1 })
     expect(h.get()[0]).toMatchObject({ status: 'ready', summary: { programmes: 7 }, lastSuccess: 99, error: null })
     expect(guideStatusText(h.get()[0]!, NOW)).toBe('Guide · 7 programmes')
   })

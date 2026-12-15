@@ -120,6 +120,10 @@
   background: rgb(16 185 129 / 0.15);
   color: #34d399;
 }
+.ds-task-pill-warning {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
 .ds-task-pill-failed {
   background: rgb(239 68 68 / 0.15);
   color: #f87171;

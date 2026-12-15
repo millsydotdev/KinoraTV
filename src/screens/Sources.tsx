@@ -590,7 +590,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
       })
       if (!taskId) {
         if (!result.ok && !result.superseded) toast(result.error)
-      } else if (result.ok) completeTask(taskId)
+      } else if (result.ok) completeTask(taskId, undefined, result.warningCount)
       else if (result.superseded) cancelTask(taskId)
       else failTask(taskId, result.error)
     } catch {
@@ -920,7 +920,7 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
     const taskId = startTask(`Updating ${g.name}`, 'Fetching XMLTV guide…')
     try {
       const result = await store.refreshGuide(g)
-      if (result.kind === 'applied') completeTask(taskId)
+      if (result.kind === 'applied') completeTask(taskId, undefined, result.warningCount)
       else if (result.kind === 'failed') failTask(taskId, result.error)
       else cancelTask(taskId)
     } catch {

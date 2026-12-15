@@ -261,7 +261,7 @@ export const fail = (list: PlaylistSource[], id: string, op: number, message: st
 export const removeSource = (list: PlaylistSource[], id: string) => list.filter((s) => s.id !== id)
 
 export const playlistImportSuperseded = { ok: false, superseded: true, error: 'Playlist refresh was cancelled or replaced.' } as const
-export type PlaylistImportOutcome = { ok: true } | { ok: false; error: string; superseded?: true }
+export type PlaylistImportOutcome = { ok: true; warningCount?: number } | { ok: false; error: string; superseded?: true }
 export type PlaylistImportObserver = () => (() => void)
 type PlaylistImportOwner = { op: number; onRetire?: () => void }
 
@@ -326,7 +326,7 @@ export async function runImport(
   if (!isCurrent()) return playlistImportSuperseded
   if (report) {
     update((l) => succeed(l, id, op, report, now()))
-    return { ok: true }
+    return report.warnings.length ? { ok: true, warningCount: report.warnings.length } : { ok: true }
   }
   update((l) => fail(l, id, op, DESKTOP_ONLY))
   return { ok: false, error: DESKTOP_ONLY }

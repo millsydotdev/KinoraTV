@@ -22,6 +22,8 @@ const before={
 }
 const red=process.env.KINORA_089_REMOUNT_OLD==='1'
 const actorMode=process.env.KINORA_089_ACTOR_EVIDENCE==='1'
+const warningMode=process.env.KINORA_089_WARNING_EVIDENCE==='1'
+if(warningMode)assert.ok(!red,'Use the exact candidate path for the import warning proof')
 if(red)assert.ok(!actorMode,'Run ordinary RED independently; use Technical actor evidence on GREEN')
 for(const [file,expected] of Object.entries(before))assert.equal(git(['rev-parse',anchor+':'+file]),expected,file)
 const working=Object.fromEntries(await Promise.all(Object.keys(before).map(async p=>[p,sha(await readFile(p))])))
@@ -45,7 +47,7 @@ await mkdir(out,{recursive:true})
 const widthOnly=Number(process.env.KINORA_089_WIDTH)
 assert.ok([1440,390].includes(widthOnly),'Run one viewport per Chromium process')
 const widths=[widthOnly]
-const result={anchor,head,index,before,working,red,actorMode,records:[],failures:[]}
+const result={anchor,head,index,before,working,red,actorMode,warningMode,records:[],failures:[]}
 const src='pl-owned-089-remount', label='Owned queued playlist', trackTask='Refreshing '+label
 const owner='Fixture source owner', guest='Fixture source Guest', guestId='qa-089-guest'
 try{
@@ -64,7 +66,7 @@ try{
     if(u.origin===origin||u.protocol==='data:')return request.continue()
     foreign.push(u.origin);return request.abort()
    })
-   await ctx.addInitScript(({src,label,owner,guest,guestId,actorMode})=>{
+   await ctx.addInitScript(({src,label,owner,guest,guestId,actorMode,warningMode})=>{
     if(location.hostname!=='127.0.0.1')return
     const version='0.6.2', now=Date.now(), sourceURL='https://owned-remount.invalid/playlist.m3u'
     const put=(k,v)=>{if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify(v))}
@@ -89,7 +91,7 @@ try{
      streamDisplay:'https://owned-remount.invalid/…',
     }))
     const show={A:source('A',1),B:source('B',2),C:source('C',3)}
-    const report=type=>({channels:show[type],skipped:0,duplicates:0,warnings:[],host:'owned-remount.invalid'})
+    const report=type=>({channels:show[type],skipped:warningMode&&type==='C'?1:0,duplicates:0,warnings:warningMode&&type==='C'?['Line 8: skipped a missing stream address.']:[],host:'owned-remount.invalid'})
     const savedFormat=type=>({
      sources:[{id:src,origin:'url',url:sourceURL,label:'Owned fixture address',name:label,addedAt:now-10000,lastSuccess:now-5000,
       skipped:0,duplicates:0,channels:show[type].map(({key,tvgId,name,group,chno,logo})=>({key,tvgId,name,group,chno,logo}))}],
@@ -139,7 +141,7 @@ try{
       }
      }
     }
-   },{src,label,owner,guest,guestId,actorMode})
+   },{src,label,owner,guest,guestId,actorMode,warningMode})
 
    await page.goto(origin+'/sources',{waitUntil:'domcontentloaded'})
    const btn=(name,scope=page)=>scope.getByRole('button',{name,exact:true})
@@ -256,7 +258,12 @@ try{
    if(actorMode){assert.notEqual(freshId,firstId);assert.equal(await originalId(oldTask),firstId)}
    await release(3,'C')
    await settled(3)
-   await badge(fresh,'Done').waitFor()
+   await badge(fresh,warningMode?'Done with warnings':'Done').waitFor()
+   if(warningMode){
+    assert.equal(await badge(fresh,'Done').count(),0,'A warning-bearing success must not appear clean')
+    assert.equal(await fresh.getByText('Line 8: skipped a missing stream address.',{exact:true}).count(),0,'Keep raw parser details in the source view')
+    if(actorMode)await fresh.getByText('1 import warning. See source details.',{exact:true}).waitFor()
+   }
    await badge(oldTask,red?'Done':'Cancelled').waitFor()
    if(actorMode)assert.equal(await originalId(fresh),freshId)
    await note('fresh-accepted-retry')
@@ -265,6 +272,10 @@ try{
 
    await openSheet()
    await details.getByText('3 in 1 group',{exact:true}).waitFor()
+   if(warningMode){
+    await hit(details.getByText('Import notes (1)',{exact:true}))
+    await details.getByText('Line 8: skipped a missing stream address.',{exact:true}).waitFor()
+   }
    assert.equal(await details.getByText('Refresh cancelled',{exact:true}).count(),0)
    await page.waitForFunction(()=>window.__089.saves.some(entry=>entry.keys.join(',')==='owned-C-0,owned-C-1,owned-C-2'))
    await shot('fresh-accepted-source-readback')

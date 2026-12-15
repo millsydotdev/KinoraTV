@@ -2156,9 +2156,14 @@ export function LiveTV() {
             {visible.length === 0 ? emptyView : (
               <>
                 <div className="grid-cards">
-                  {shown.map((c, index) => (
-                    <ChannelCard key={c.id} dataTour={index === 0 ? 'live-channel' : undefined} channel={c} now={store.programmeAt(c, now)} next={store.nextProgramme(c, now)} to={`/live?channel=${c.id}`} format={prefs.timeFormat} selected={reallyPlaying && (c.id === playing?.id || activeStream?.ref === channelRef(c.id))} at={now} />
-                  ))}
+                  {shown.map((c, index) => {
+                    const current = store.programmeAt(c, now)
+                    const upcoming = store.nextProgramme(c, now)
+                    const nowConfirmed = store.guideWindowReadiness(listingsDay, c) === 'ready'
+                    // The next item can belong to tomorrow, whose Guide receipt is separate.
+                    const nextConfirmed = upcoming && store.guideWindowReadiness(startOfDay(upcoming.start), c) === 'ready'
+                    return <ChannelCard key={c.id} dataTour={index === 0 ? 'live-channel' : undefined} channel={c} now={current} nowConfirmed={nowConfirmed} next={nextConfirmed ? upcoming : undefined} to={`/live?channel=${c.id}`} format={prefs.timeFormat} selected={reallyPlaying && (c.id === playing?.id || activeStream?.ref === channelRef(c.id))} at={now} />
+                  })}
                 </div>
                 {showMore}
               </>

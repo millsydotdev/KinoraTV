@@ -834,8 +834,8 @@ export function WideCard({ to, title, sub, backdropUrl, artworkKey, focus = 50, 
 export const idleLabel = (c: Channel) => (c.sourceId ? 'No guide information' : 'Off air')
 
 /** Live channel card: wordmark and LIVE badge on top, programme, progress and next slot below. */
-export function ChannelCard({ channel, now, next, to, format, selected, at, dataTour }: {
-  channel: Channel; now?: Programme; next?: Programme; to: string; format: '24h' | '12h'; selected?: boolean; at: number; dataTour?: string
+export function ChannelCard({ channel, now, next, to, format, selected, at, dataTour, nowConfirmed = true }: {
+  channel: Channel; now?: Programme; next?: Programme; to: string; format: '24h' | '12h'; selected?: boolean; at: number; dataTour?: string; nowConfirmed?: boolean
 }) {
   const store = useContext(StoreContext)
   const playbackCtx = useUniversalPlayback()
@@ -847,7 +847,8 @@ export function ChannelCard({ channel, now, next, to, format, selected, at, data
   const isActuallyPlaying = playbackCtx.activeStream?.channel?.id === channel.id && playbackCtx.playbackState.status === 'playing'
   const itemRef = channel.id ? `channel:${channel.id}` : undefined
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, displayName, itemRef)
-  const remainingMins = now && now.stop > at ? Math.max(1, Math.round((now.stop - at) / 60000)) : undefined
+  const lastKnown = Boolean(now && !nowConfirmed)
+  const remainingMins = nowConfirmed && now && now.stop > at ? Math.max(1, Math.round((now.stop - at) / 60000)) : undefined
   const isGenericTitle = Boolean(
     now?.title &&
       /^(news|न्यूज़|breaking news|daily news|weather|मौसम|special|स्पेशल|आस्था स्पेशल|आस्था भजन स्पेशल|teleshopping|shopping|live|off air|no information)$/i.test(
@@ -871,7 +872,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at, data
           className="channel-card-primary"
           data-rail-primary
           data-tour={dataTour}
-          aria-label={`${displayName}: ${now?.title ?? idleLabel(channel)}${failure ? `, stream offline: ${failure.message}` : ''}${next ? `, next at ${clock(next.start, format)}` : ''}${isActuallyPlaying ? ', playing' : selected ? ', selected' : ''}`}
+          aria-label={`${displayName}: ${now?.title ?? idleLabel(channel)}${lastKnown ? ', last known programme' : ''}${failure ? `, stream offline: ${failure.message}` : ''}${next ? `, next at ${clock(next.start, format)}` : ''}${isActuallyPlaying ? ', playing' : selected ? ', selected' : ''}`}
           onClick={() => {
             if (failure && channel.id) store?.clearStreamFailure(channel.id)
           }}
@@ -906,7 +907,7 @@ export function ChannelCard({ channel, now, next, to, format, selected, at, data
                 <span className="badge badge-accent">Playing</span>
               ) : selected ? (
                 <span className="badge">Selected</span>
-              ) : now ? (
+              ) : now && nowConfirmed ? (
                 <span className="badge">Scheduled</span>
               ) : null}
               {!isPlayable && channel.sourceId && !failure && (
@@ -921,13 +922,15 @@ export function ChannelCard({ channel, now, next, to, format, selected, at, data
                 <span className="channel-card-time-left channel-card-error-text" title={failure.message}>
                   Offline
                 </span>
+              ) : lastKnown ? (
+                <span className="channel-card-time-left">Last known</span>
               ) : remainingMins != null ? (
                 <span className="channel-card-time-left">{remainingMins} min left</span>
               ) : null}
             </span>
             {next && <span className="tnum channel-next-info" title={`Next ${clock(next.start, format)} · ${next.title}`}>Next {clock(next.start, format)} · {next.title}</span>}
           </span>
-          {now && <ProgressBar value={(at - now.start) / (now.stop - now.start)} label="Programme progress" />}
+          {now && nowConfirmed && <ProgressBar value={(at - now.start) / (now.stop - now.start)} label="Programme progress" />}
         </div>
         </Link>
         {failure?.canRetry && (

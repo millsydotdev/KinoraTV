@@ -12,6 +12,7 @@ export interface BackgroundTask {
   name: string
   stage: string
   result?: string
+  warningCount?: number
   progress?: number // 0-100 or undefined for indeterminate
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   startedAt: number
@@ -24,7 +25,7 @@ interface BackgroundTaskContextType {
   activeTasks: BackgroundTask[]
   startTask: (name: string, initialStage: string, progress?: number) => string
   updateTask: (id: string, updates: { stage?: string; progress?: number }) => void
-  completeTask: (id: string, result?: string) => void
+  completeTask: (id: string, result?: string, warningCount?: number) => void
   failTask: (id: string, error: string) => void
   cancelTask: (id: string) => void
   clearCompleted: () => void
@@ -57,9 +58,9 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
-  const completeTask = useCallback((id: string, result?: string) => {
+  const completeTask = useCallback((id: string, result?: string, warningCount?: number) => {
     setTasks((prev) =>
-      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'completed', completedAt: Date.now(), result } : t)),
+      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'completed', completedAt: Date.now(), result, warningCount } : t)),
     )
   }, [])
 
@@ -180,14 +181,18 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
           {tasks.length > 0 && <ul className="ds-task-list">
             {tasks.map((t) => {
               const message = t.status === 'running' ? t.stage : t.status === 'failed' ? t.error : t.status === 'completed' ? t.result : undefined
+              const warningCount = t.status === 'completed' ? t.warningCount ?? 0 : 0
               return (
                 <li key={t.id} className={`ds-task-item ds-task-item-${t.status}`}>
                   <div className="ds-task-item-header">
                     <span className="ds-task-item-name">{t.name}</span>
-                    <span className={`ds-task-status-pill ds-task-pill-${t.status}`}>
-                      {t.status === 'running' ? 'Active' : t.status === 'completed' ? 'Done' : t.status === 'failed' ? 'Failed' : 'Cancelled'}
+                    <span className={`ds-task-status-pill ds-task-pill-${warningCount ? 'warning' : t.status}`}>
+                      {t.status === 'running' ? 'Active' : t.status === 'completed' ? (warningCount ? 'Done with warnings' : 'Done') : t.status === 'failed' ? 'Failed' : 'Cancelled'}
                     </span>
                   </div>
+                  {detail !== 'essential' && warningCount > 0 && (
+                    <span className="ds-task-item-stage">{warningCount} import {warningCount === 1 ? 'warning' : 'warnings'}. See source details.</span>
+                  )}
                   {detail !== 'essential' && message && <span className="ds-task-item-stage">{message}</span>}
                   {detail === 'technical' && t.actorId === profileId && (
                     <span className="ds-task-item-stage">Operation ID: <code>{t.id}</code></span>

@@ -211,6 +211,7 @@ describe('scoped Guide requests through StoreProvider', () => {
       requests,
       request: async (id: string, retry = false) => { await act(async () => activeStore.requestGuideDay(day, [id], retry)) },
       failed: (id: string) => activeStore.guideDayFailed(day, activeStore.findChannel(id)!),
+      readiness: (id: string) => activeStore.guideWindowReadiness(day, activeStore.findChannel(id)!),
       titles: (id: string) => activeStore.schedule(activeStore.findChannel(id)!, day).map((p) => p.title),
       loadedAnswer: (xmlId: string, title: string, channel = xmlId): GuideAnswer => ({
         guide: savedGuide.id, loaded: true, matches: [{ id: xmlId, channel }],
@@ -275,6 +276,31 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(probe.titles(oneId)).toEqual(['Listing after retry'])
     await probe.request(oneId)
     expect(probe.requests).toHaveLength(2)
+  })
+
+  it('replaces provisional same-member listings when all Guide owners later confirm an empty window', async () => {
+    const secondGuide = { ...savedGuide, id: 'gd-g2', name: 'Second guide' }
+    native.loadSources.mockResolvedValue(loaded([savedGuide, secondGuide]))
+    await mount('/sources')
+    const probe = captureFutureDay()
+    await probe.request(oneId)
+    const omittedBySecond = { guide: secondGuide.id, loaded: true, matches: [], programmes: [] }
+    await act(async () => probe.requests[0]!.result.resolve([
+      probe.loadedAnswer('One.uk', 'Provisional listing'),
+      omittedBySecond,
+    ]))
+    expect(probe.titles(oneId)).toEqual(['Provisional listing'])
+    expect(probe.readiness(oneId)).toBe('failed')
+
+    await probe.request(oneId, true)
+    expect(probe.requests[1]?.queries).toEqual(probe.requests[0]?.queries)
+    const acknowledged = { id: 'One.uk', channel: 'One.uk' }
+    await act(async () => probe.requests[1]!.result.resolve([
+      { guide: savedGuide.id, loaded: true, matches: [acknowledged], programmes: [] },
+      { ...omittedBySecond, matches: [acknowledged] },
+    ]))
+    expect(probe.titles(oneId)).toEqual([])
+    expect(probe.readiness(oneId)).toBe('ready')
   })
 
   it('marks a rejected channel request failed, then clears it when retrying successfully', async () => {
@@ -1310,6 +1336,8 @@ describe('startup', () => {
     await mount('/live?view=channels')
     const channelOneCard = () => [...document.querySelectorAll('.channel-card')].find((c) => c.textContent?.includes('Channel One'))!
     expect(channelOneCard().textContent).toContain('Current Show')
+    expect(channelOneCard().textContent).toContain('Scheduled')
+    expect(channelOneCard().querySelector('.channel-card-primary')?.getAttribute('href')).toContain('/live?channel=')
 
     // When the background guide refresh completes (changing fetchedAt and epgKey), the next guideProgrammes call is slow:
     const nextQuery = deferred<GuideAnswer[]>()
@@ -1320,6 +1348,12 @@ describe('startup', () => {
     // Previously loaded programmes on Channel One stay visible instead of flashing back to "No guide information"
     expect(channelOneCard().textContent).toContain('Current Show')
     expect(channelOneCard().textContent).not.toContain('No guide information')
+    expect(channelOneCard().textContent).toContain('Last known')
+    expect(channelOneCard().textContent).not.toContain('Scheduled')
+    expect(channelOneCard().textContent).not.toContain('min left')
+    expect(channelOneCard().querySelector('[role="progressbar"]')).toBeNull()
+    expect(channelOneCard().querySelector('.channel-card-primary')?.getAttribute('aria-label')).not.toContain('next at')
+    expect(channelOneCard().querySelector('.channel-card-primary')?.getAttribute('href')).toContain('/live?channel=')
 
     // Once the new query resolves, the updated programme title replaces the previous one
     const updated = answerWith((p) => `Refreshed ${p.title}`)
@@ -1328,6 +1362,9 @@ describe('startup', () => {
     })
     await settle()
     expect(channelOneCard().textContent).toContain('Refreshed Current Show')
+    expect(channelOneCard().textContent).toContain('Scheduled')
+    expect(channelOneCard().textContent).not.toContain('Last known')
+    expect(channelOneCard().querySelector('[role="progressbar"]')).not.toBeNull()
   })
 
   it('RealHero on Home prefers a current programme with genuine EPG artwork and valid title over a placeholder slot', async () => {
