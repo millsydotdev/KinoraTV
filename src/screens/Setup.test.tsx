@@ -847,7 +847,10 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('in_progress')
   })
 
-  it('offers the optional first-run tour from the setup review', async () => {
+  it.each([
+    ['Detailed guided tour', 'first-run'],
+    ['Quick orientation', 'first-run-quick'],
+  ])('offers %s from the setup review', async (label, tourId) => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'in_progress', path: 'advanced', step: 'advanced', interests: ['podcasts'],
       startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
@@ -856,10 +859,11 @@ describe('a new user', () => {
     window.addEventListener('kinora:start-tour', onStartTour)
     await mount('/setup')
     await click('Finish')
-    await click('Take a guided tour')
+    await click(label)
 
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
-    expect(onStartTour).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.objectContaining({ tourId: 'first-run' }) }))
+    expect(onStartTour).toHaveBeenCalledTimes(1)
+    expect(onStartTour).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.objectContaining({ tourId }) }))
     window.removeEventListener('kinora:start-tour', onStartTour)
   })
 

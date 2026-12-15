@@ -172,11 +172,11 @@ export function Setup() {
     invalidateSetupOperations()
     if (store.finishSetup()) navigate(to, { replace: true })
   }
-  const finishWithTour = () => {
+  const finishWithTour = (tourId: 'first-run' | 'first-run-quick') => {
     invalidateSetupOperations()
     if (!store.finishSetup()) return
     navigate('/', { replace: true })
-    window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run', profileId: store.activeProfile.id } }))
+    window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId, profileId: store.activeProfile.id } }))
   }
   const saveAndLeave = () => {
     invalidateSetupOperations()
@@ -415,7 +415,8 @@ export function Setup() {
             )}
 
             <div className="setup-actions">
-              <button type="button" className="btn btn-secondary" onClick={finishWithTour}>Take a guided tour<Icon name="right" size={18} /></button>
+              <button type="button" className="btn btn-secondary" onClick={() => finishWithTour('first-run-quick')}>Quick orientation<Icon name="right" size={18} /></button>
+              <button type="button" className="btn btn-secondary" onClick={() => finishWithTour('first-run')} title="Detailed tour of the media interests you selected">Detailed guided tour<Icon name="right" size={18} /></button>
               {store.playlists.length > 0 && <button type="button" className="btn btn-secondary" onClick={() => leave('/')}>Go to Home</button>}
               <button type="button" className="btn btn-primary" onClick={() => leave(store.playlists.length > 0 ? '/live' : '/')} data-tour="setup-current-action">{store.playlists.length > 0 ? 'Open Live TV' : 'Go to Home'}</button>
             </div>
