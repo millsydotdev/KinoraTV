@@ -6,9 +6,11 @@ These comparisons put the three recovered references beside fresh browser captur
 
 The selected reference is the owner's desktop welcome. It defines the room mood, left-aligned copy, five grouped interests, teal glass controls, one primary setup action, and quieter restore, sample, and defer actions.
 
-![Selected welcome reference beside current Phase 4 at 1440 by 900](comparisons/approved-welcome-side-by-side.webp)
+| Selected desktop reference | Corrected Phase 4 at 1440 × 900 |
+|---|---|
+| ![Selected desktop reference](approved-welcome-reference.webp) | ![Corrected browser capture](a15-welcome-framing/desktop-1440-after.webp) |
 
-The comparison above records the earlier framing: the room television sat farther right and was cropped by the viewport. The current desktop-only treatment uses the existing clean room asset and places it on the right so the full television is visible. The prototype retains its preview disclosure and actual interactive controls.
+The [earlier side-by-side](comparisons/approved-welcome-side-by-side.webp) records the original discrepancy: the room television sat farther right and was cropped at the viewport edge. The corrected desktop-only treatment uses the existing artwork and keeps the full television on screen. The prototype retains its preview disclosure and actual interactive controls.
 
 | Desktop viewport | Earlier build | Current build |
 |---|---|---|
@@ -50,7 +52,7 @@ The earlier routes are preserved in the [concept gallery](../../onboarding-conce
 
 ## Fresh capture set
 
-All captures below are from the current prototype served from its own Vite root on 2026-12-06. PNG originals at the same pixel dimensions are preserved outside the repository in `/home/millsy/.codex/generated_images/Kinora-onboarding-review-2026-12-06/`.
+The numbered captures below are from the isolated prototype served from its own Vite root on 2026-12-06. For desktop Welcome the corrected captures linked above supersede 20–21; the latter preserve the earlier framing. PNG originals at the same pixel dimensions are preserved outside the repository in `/home/millsy/.codex/generated_images/Kinora-onboarding-review-2026-12-06/`.
 
 | Surface | Capture |
 |---|---|
@@ -81,4 +83,15 @@ Earlier Phase 4 screenshots numbered 01 to 19 are historical; they do not show t
 - Browser viewport checks found no horizontal overflow at any listed desktop, mobile, tablet, or TV size. The mobile welcome is vertically scrollable by design.
 - Address rejection and fixture retry use only reserved example hosts. No provider, file, media server, device, account, backup, or network connection is contacted.
 - Browser captures do not verify the native Tauri shell, real remote hardware, assistive technology, localization, or production integrations.
-- Visual approval remains with the owner. The desktop room artwork composition difference is still visible in the direct comparison.
+- Visual approval remains with the owner. The composition is not pixel-identical to the reference; the visible TV crop defect was repaired and the previous framing remains available for comparison.
+
+### Independent A15 evidence check
+
+Original A15 (Assess Onboarding Designs, source lines 242–265) is the isolated Phase 4 comparison and screenshot matrix, not installed production acceptance. At exact source `9c42994a668cd4e062427195d92438c5f05c8a26`, the entire prototype tree matched `a988c90`. The 18 numbered captures, three comparative images and four desktop framing frames decoded and were visually inspected together. This review used retained screenshots, not new browser runs for all 18 cases.
+
+- The eight required Welcome viewports were verified from image dimensions: desktop 1440×900 and 1920×1080; compact phone 320×640; phone 390×844; tablet 834×1112 and 1112×834; TV 1920×1080 and 3840×2160.
+- The mounted screenshots show the Guided Live TV and Review screens, grouped Studio and specific appearance, source, integration and backup sections. The invalid-address and successful local-fixture retry are visibly different states, with no implied live source.
+- Desktop: the cropped television on the original comparison is now fully framed in the retained paired desktop captures at both resolutions. Studio: navigation, active workspace and contextual preview remain distinct; the more complete navigation and one preview item are recorded differences. TV: separate astronaut composition, five available start actions and quieter interests are visible; content density and relative spacing are not identical. The [directional replay](#tv-setup-keyboard-replay) independently shows that all five fit, focus and activate in each TV-sized browser layout.
+- This evidence says nothing about owner approval, production setup, native integrations or physical device behavior.
+
+A fresh [Chromium matrix receipt](a15-current-browser-matrix.json) on the same pinned source records 26 actual captures, with measured dimensions and file hashes. It repeats the eight Welcome layouts and exercises the Studio, Appearance, Sources, Integrations, Backup, guided Live TV, invalid address, successful local fixture retry, and Review on desktop and narrow touch layouts. No outside services or real user data were contacted.

@@ -6,7 +6,7 @@
 
 | Surface | Result |
 |---|---|
-| Desktop welcome, 1440 by 900 and 1920 by 1080 | Full-window room artwork, left-aligned copy, five grouped interest tiles, teal glass treatment, prominent Easy Setup, and quieter alternatives fit. The television composition of the room artwork differs from the selected reference: the prototype image puts the TV farther right and crops it at the viewport edge. |
+| Desktop welcome, 1440 by 900 and 1920 by 1080 | Full-window room artwork, left-aligned copy, five grouped interest tiles, teal glass treatment, prominent Easy Setup, and quieter alternatives fit. The earlier prototype cropped the television; the corrected desktop-only framing keeps the television visible at both widths using the same artwork. |
 | Compact mobile, 320 by 640; mobile, 390 by 844 | Welcome copy, interests, and their selection fit the narrow width. Interest selection appears before the main setup actions. The page scrolls vertically for secondary actions. |
 | Tablet portrait, 834 by 1112; landscape, 1112 by 834 | Desktop composition reflows without horizontal page overflow. |
 | TV, 1920 by 1080 and 3840 by 2160 | TV mode uses astronaut artwork, a reading-distance headline, five large vertical actions, then optional interests. The 4K layout scales up and remains inside the viewport. |
@@ -76,4 +76,4 @@ The latest run passed the prototype build, 9 prototype tests, and 4 Sites worker
 
 ## Limits
 
-The desktop welcome has a known art-composition difference against the selected mockup. It remains for owner review; no new artwork was generated. The Studio and TV screenshots differ in content density from their supplied mockups while retaining the requested layout, grouping, preview, and interaction treatment. Browser checks do not verify Tauri commands, filesystem pickers, network services, native permissions, hardware, physical TV remotes, screen readers, localization, or theme variants. Production dependencies are listed in the [restoration handoff](../ONBOARDING-RESTORATION-HANDOVER.md).
+The desktop welcome is not pixel-identical to the selected mockup; the visibly cropped television was corrected and is shown beside the original framing. Owner approval is still pending; no new artwork was generated. The Studio and TV screenshots differ in content density from their supplied mockups while retaining the requested layout, grouping, preview, and interaction treatment. Browser checks do not verify Tauri commands, filesystem pickers, network services, native permissions, hardware, physical TV remotes, screen readers, localization, or theme variants. Production dependencies are listed in the [restoration handoff](../ONBOARDING-RESTORATION-HANDOVER.md).

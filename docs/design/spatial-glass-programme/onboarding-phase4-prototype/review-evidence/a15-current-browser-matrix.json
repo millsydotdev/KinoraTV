@@ -1,0 +1,336 @@
+{
+  "revision": "9c42994a668cd4e062427195d92438c5f05c8a26",
+  "browser": "141.0.7390.0",
+  "bundler": "repository installed Vite 8.4.1",
+  "captures": [
+    {
+      "name": "desktop-1440-welcome",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Welcome to Kinora",
+      "drawsBackground": true,
+      "tvActions": [],
+      "sha256": "e53d30cf3bc1fc0ad378689caced9606b4d1de62423186d7a3359553e9ee1844"
+    },
+    {
+      "name": "desktop-1440-studio",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Welcome to Kinora",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "896c1ab9db7949ef28bc359bc0681bafa1edab184ae6d5a7690ff85d3257c915"
+    },
+    {
+      "name": "desktop-1440-appearance",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Preview your appearance",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "e4bf9e02549176d6e7e32687b03fe61319d4a7d3117de941a257bda9b83c0950"
+    },
+    {
+      "name": "desktop-1440-sources",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "223f252c1761f2cecaf44a6202d91962ae709bcf753bc789dc7219b34af68db4"
+    },
+    {
+      "name": "desktop-1440-integrations",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Connect only what you need",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "a2e20d8aeb0081c485669e3579ff9ce941f936aac17f950527d301e0ff005091"
+    },
+    {
+      "name": "desktop-1440-backup",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Inspect a prototype backup",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "189bc5050632e90e0797c9ca3e072a47fadbde7650f57ba729137b27f016bb36"
+    },
+    {
+      "name": "desktop-1440-guided",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "e5b7c93fd8e673f3ecc0fc0c8b2338e6ea4c9d001de4d53568859ab9b4a0e118"
+    },
+    {
+      "name": "desktop-1440-invalid",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "c84c5cac8c55f5529f957ada8dedccbf192abd93e4aff448573a77a814a1b56c"
+    },
+    {
+      "name": "desktop-1440-retry",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "dce864001ba8f901b82d1aa10715b425de09a338ebd403132611b47758ce9d45"
+    },
+    {
+      "name": "desktop-1440-review",
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "head": "Your choices are ready to review",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "55230ea9c8dfb111d70f4b5591e202217f969085594b91ba7eac7f5442c8fdc4"
+    },
+    {
+      "name": "desktop-1920-welcome",
+      "mode": "desktop",
+      "width": 1920,
+      "height": 1080,
+      "scrollWidth": 1920,
+      "head": "Welcome to Kinora",
+      "drawsBackground": true,
+      "tvActions": [],
+      "sha256": "6db2f052ca6748cf551764ebf5248f4374bfc49afee99a8c85859ca8f90a9eab"
+    },
+    {
+      "name": "compact-320-welcome",
+      "mode": "touch",
+      "width": 320,
+      "height": 640,
+      "scrollWidth": 320,
+      "head": "Welcome to Kinora",
+      "drawsBackground": true,
+      "tvActions": [],
+      "sha256": "aeb50769eed198f677b95859241ba4143bcd4558f09ee7effe779e992866e486"
+    },
+    {
+      "name": "phone-390-welcome",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Welcome to Kinora",
+      "drawsBackground": true,
+      "tvActions": [],
+      "sha256": "3c025b7e9ee0fc005f3481a423b195b32d017093b8d9ce8e4848ab4da932f000"
+    },
+    {
+      "name": "phone-390-studio",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Welcome to Kinora",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "c21f7f06fc300e2f3435ca106f45ce9b1af1278f19af5dc0c2ef8b2d4dfff0ff"
+    },
+    {
+      "name": "phone-390-appearance",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Preview your appearance",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "be9c316d7ca425d970787fc76fb339bf4acb68576887ce91db46f868d0e783ac"
+    },
+    {
+      "name": "phone-390-sources",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "b4a136b0a217407175babaf2d7f136c5f4cdd03008c0067fbedf5e0136716e80"
+    },
+    {
+      "name": "phone-390-integrations",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Connect only what you need",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "496d35b7b7b1c76c8025dc3b59439b805f4c647b8de9226942dc2e85faae2bc6"
+    },
+    {
+      "name": "phone-390-backup",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Inspect a prototype backup",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "afa224ef23c85406b08487bcb9b7a3751b362133444c9aadccdd052b9b20465b"
+    },
+    {
+      "name": "phone-390-guided",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "a4b31bc3c2910134fd858dd792034d4a25066676179da77497e660b264e0a04a"
+    },
+    {
+      "name": "phone-390-invalid",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "ca28bdf82aa60f7a9609776904a08dd585e94ef589d72e048314a5991d109b8a"
+    },
+    {
+      "name": "phone-390-retry",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Add Live TV",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "6d0a22a7c93b860f6e989e6a6d4b9e78b6d0e0688ceb7f0d8ebbaf5a5e23dc15"
+    },
+    {
+      "name": "phone-390-review",
+      "mode": "touch",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "head": "Your choices are ready to review",
+      "drawsBackground": false,
+      "tvActions": [],
+      "sha256": "c84be3070b927a7aab1b7547e5d3cd3c4508ebf885e6ccb4503747a3174de9ed"
+    },
+    {
+      "name": "tablet-portrait-welcome",
+      "mode": "touch",
+      "width": 834,
+      "height": 1112,
+      "scrollWidth": 834,
+      "head": "Welcome to Kinora",
+      "drawsBackground": true,
+      "tvActions": [],
+      "sha256": "8071b67f5b8202c1b3466432ba8303ca8027d47dbd3f6618583da677b6847707"
+    },
+    {
+      "name": "tablet-landscape-welcome",
+      "mode": "touch",
+      "width": 1112,
+      "height": 834,
+      "scrollWidth": 1112,
+      "head": "Welcome to Kinora",
+      "drawsBackground": true,
+      "tvActions": [],
+      "sha256": "1c8e85f9c3d228ec1bbc6d7928f55e99967f01366da6246fa0a564f1fe57e7af"
+    },
+    {
+      "name": "tv-1080-welcome",
+      "mode": "tv",
+      "width": 1920,
+      "height": 1080,
+      "scrollWidth": 1920,
+      "head": "Your personal media center, your way",
+      "drawsBackground": true,
+      "tvActions": [
+        [
+          547.296875,
+          785.609375
+        ],
+        [
+          547.296875,
+          785.609375
+        ],
+        [
+          547.296875,
+          785.609375
+        ],
+        [
+          547.296875,
+          785.609375
+        ],
+        [
+          547.296875,
+          785.609375
+        ]
+      ],
+      "sha256": "eae24daad796653b7b7b3f67e3dc68934baa4b669cf954cbb45019f905a5c811"
+    },
+    {
+      "name": "tv-4k-welcome",
+      "mode": "tv",
+      "width": 3840,
+      "height": 2160,
+      "scrollWidth": 3840,
+      "head": "Your personal media center, your way",
+      "drawsBackground": true,
+      "tvActions": [
+        [
+          769.203125,
+          1125.171875
+        ],
+        [
+          769.203125,
+          1125.171875
+        ],
+        [
+          769.203125,
+          1125.171875
+        ],
+        [
+          769.203125,
+          1125.171875
+        ],
+        [
+          769.203125,
+          1125.171875
+        ]
+      ],
+      "sha256": "cae25b7b64a68cbe3979ad50124c61c7b53a00b42b7b10ba6a70224ebc4552de"
+    }
+  ],
+  "passed": true
+}
