@@ -563,7 +563,8 @@
 
 /* The floating list overlays other routes' selections; keep those from reading as choices here. */
 .sidebar-flyout.material-surface[data-material-surface='menu'] {
-  --material-opacity-effective: max(92%, var(--material-menu-opacity-effective, 100%));
+  /* Keep settings labels behind the flyout from reading as menu actions. */
+  --material-opacity-effective: 100%;
 }
 
 .sidebar-flyout-title {
