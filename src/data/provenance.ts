@@ -170,8 +170,8 @@ export const CAPABILITY_REGISTRY: Record<ResourceCapability, CapabilityMeta> = {
   },
   'downloadable-book': {
     id: 'downloadable-book',
-    label: 'Digital Book / OPDS',
-    description: 'Public domain literary publication or open educational textbook.',
+    label: 'OPDS Book Catalogue',
+    description: 'Browse a book catalogue. Availability and access terms apply to each edition.',
     icon: 'book',
     isPlayableInApp: false,
     badgeClass: 'capability-downloadable-book',
@@ -247,7 +247,7 @@ export function classifyMediaResource(
     capKey = 'live-audio'
   } else if (resource.resourceType === 'rss') {
     capKey = 'podcast'
-  } else if (resource.resourceType === 'opds' || resource.category === 'books') {
+  } else if (resource.resourceType === 'opds') {
     capKey = 'downloadable-book'
   } else if (resource.resourceType === 'archive') {
     capKey = 'public-archive'

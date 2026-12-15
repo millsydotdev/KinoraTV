@@ -7,7 +7,6 @@ import { publisherFeedHostname, publisherFeedUrl } from '../lib/publisherFeeds'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
-import { BookReaderModal } from './BookReaderModal'
 import { OpdsCatalogModal } from './OpdsCatalogModal'
 import { PodcastFeedModal } from './PodcastFeedModal'
 import './ResourceDetailModal.css'
@@ -67,7 +66,6 @@ export function ResourceDetailModal({
   const [editingNotes, setEditingNotes] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [verificationError, setVerificationError] = useState(false)
-  const [readerOpen, setReaderOpen] = useState(false)
   const [opdsOpen, setOpdsOpen] = useState(false)
   const [podcastFeedOpen, setPodcastFeedOpen] = useState(false)
   const [confirmExternalOpen, setConfirmExternalOpen] = useState(false)
@@ -90,6 +88,8 @@ export function ResourceDetailModal({
   const isPlayable = !publisherFeed && !lessonVideo && hasDirectResourcePlayback(resource)
   const canBrowseEpisodes = !publisherFeed && (resource.category === 'podcasts' || resource.resourceType === 'rss')
   const canOpenExternally = !publisherFeed && !isPlayable && Boolean(resource.url)
+  const isReadingReference = (resource.category === 'books' || resource.category === 'education') &&
+    resource.resourceType !== 'opds' && !lessonVideo && canOpenExternally
   const editingConfig = editingConfigFor === resource.id
   const { provenance, capability } = classifyMediaResource(resource, inLibrary)
 
@@ -218,8 +218,10 @@ export function ResourceDetailModal({
 
           <div className="res-detail-prop">
             <span className="res-detail-prop-label">Kinora Support</span>
-            <span className={`res-detail-prop-val ${resource.supportedByKinora ? 'val-good' : 'val-warn'}`}>
-              {publisherFeed ? 'Headlines and summaries only' : resource.supportedByKinora ? 'Directly Supported' : 'External / Catalog Reference'}
+            <span className={`res-detail-prop-val ${resource.supportedByKinora && !isReadingReference ? 'val-good' : 'val-warn'}`}>
+              {publisherFeed ? 'Headlines and summaries only' : isReadingReference ? 'External / Catalog Reference'
+                : resource.resourceType === 'opds' ? 'Catalogue browsing only'
+                  : resource.supportedByKinora ? 'Directly Supported' : 'External / Catalog Reference'}
             </span>
           </div>
 
@@ -435,7 +437,7 @@ export function ResourceDetailModal({
               </button>
             )}
 
-            {resource.resourceType === 'opds' ? (
+            {resource.resourceType === 'opds' && (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -444,15 +446,10 @@ export function ResourceDetailModal({
                 <Icon name="library" size={16} />
                 <span>Browse OPDS Catalogue</span>
               </button>
-            ) : (resource.category === 'books' || (resource.category === 'education' && !lessonVideo)) && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setReaderOpen(true)}
-              >
-                <Icon name="book" size={16} />
-                <span>Open Book Reader</span>
-              </button>
+            )}
+
+            {isReadingReference && (
+              <p className="faint">This is a source listing, not a book or lesson you can open in Kinora.</p>
             )}
 
             {canBrowseEpisodes && (
@@ -548,15 +545,6 @@ export function ResourceDetailModal({
         open={opdsOpen}
         onClose={() => setOpdsOpen(false)}
         initialCatalogUrl={resource.url}
-      />
-    )}
-    {readerOpen && (
-      <BookReaderModal
-        isOpen={readerOpen}
-        onClose={() => setReaderOpen(false)}
-        title={resource.name}
-        author={resource.provider}
-        sourceName={resource.category.toUpperCase()}
       />
     )}
     {canBrowseEpisodes && podcastFeedOpen && (
