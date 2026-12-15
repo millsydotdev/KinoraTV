@@ -171,12 +171,12 @@
 .appearance-product-copy span { color: var(--text-2); font-size: 0.825rem; line-height: 1.4; }
 .appearance-product-action { align-self: end; color: var(--accent-text); font-size: 0.8125rem; font-weight: 650; }
 .appearance-foundations-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; }
-.appearance-customize { border-top: 1px solid var(--line); margin-top: 4px; }
+.appearance-customize { container: appearance-tuning / inline-size; border-top: 1px solid var(--line); margin-top: 4px; }
 .appearance-customize > summary { display: flex; align-items: center; justify-content: space-between; min-height: 52px; padding: 0 4px; color: var(--text-2); cursor: pointer; font-size: 0.875rem; font-weight: 650; list-style: none; }
 .appearance-customize > summary::-webkit-details-marker { display: none; }
 .appearance-customize > summary::after { content: '+'; color: var(--text-3); font-size: 1.2rem; font-weight: 400; }
 .appearance-customize[open] > summary::after { content: '−'; }
-.appearance-customize-content { display: grid; gap: 16px; padding-bottom: 8px; }
+.appearance-customize-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 8px; }
 .appearance-foundation-control { display: grid; align-content: start; gap: 7px; min-width: 0; color: var(--text); font-size: 0.875rem; }
 .appearance-foundation-control small { display: block; color: var(--text-2); font-size: 0.8125rem; font-weight: 400; }
 .appearance-foundation-control input[type='range'] { width: 100%; accent-color: var(--accent); }
@@ -1103,6 +1103,7 @@
   gap: 6px;
 }
 .appearance-studio-stage {
+  container: studio-stage / inline-size;
   position: relative;
   border-radius: var(--geometry-radius-floating, 16px);
   overflow: hidden;
@@ -1135,6 +1136,11 @@
   border-radius: var(--geometry-radius-navigation, 12px);
   border: 1px solid var(--line-strong);
 }
+/* The scene preview places navigation directly over authored artwork.
+   Keep its real optical role, with a local ink floor under small labels. */
+.appearance-studio-stage .appearance-studio-stage-nav.material-surface {
+  --material-opacity-effective: max(80%, var(--material-sidebar-opacity-effective, var(--material-opacity-effective-global, 80%)));
+}
 .appearance-studio-stage-nav-item {
   display: flex;
   align-items: center;
@@ -1142,7 +1148,7 @@
   padding: 6px 8px;
   border-radius: var(--geometry-radius-navigation-item, 8px);
   font-size: 0.8rem;
-  color: var(--text-2);
+  color: var(--text);
 }
 .appearance-studio-stage-nav-item.is-active {
   background: var(--nav-selected-bg, color-mix(in srgb, var(--accent) 20%, transparent));
@@ -1223,7 +1229,13 @@
   font-size: 0.78rem;
   color: var(--text);
 }
-@media (max-width: 720px) {
+@container appearance-tuning (max-width: 38rem) {
+  #set-colour-environment .settings-toggle-row { flex-wrap: wrap; }
+  #set-colour-environment .settings-toggle-info { flex: 1 1 100%; min-width: 0; }
+}
+/* Settings navigation and the app shell can narrow this panel on desktop.
+   Use the stage's available width, not the browser window. */
+@container studio-stage (max-width: 38rem) {
   .appearance-studio-stage-shell {
     grid-template-columns: 1fr;
   }

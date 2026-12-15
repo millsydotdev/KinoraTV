@@ -85,7 +85,7 @@ function StudioScenePicker({ value, onChange }: {
   }, [])
 
   return (
-    <div className="appearance-stage-scenes" role="group" aria-label="Preview backdrop scene" data-glass-host={showOptics ? '' : undefined}>
+    <div className="appearance-stage-scenes" role="group" aria-label="Preview backdrop scene" aria-describedby="appearance-stage-description" data-glass-host={showOptics ? '' : undefined}>
       {showOptics && <span className="appearance-scene-optic-backdrop" data-appearance-scene-optic={id} aria-hidden="true" />}
       {([
         ['cinema', 'Cinema Dark'],
@@ -1083,7 +1083,7 @@ function AppearanceSection({
         <div className="appearance-foundations-heading">
           <div>
             <h3 className="settings-card-title" id="appearance-studio-stage-title">Live Spatial Studio Stage</h3>
-            <p>Compare the same controls across three artwork backgrounds. The example below does not open media.</p>
+            <p id="appearance-stage-description">Compare the same controls across three artwork backgrounds. The example below does not open media.<span className="sr-only"> Navigation is more opaque in this preview to keep labels readable.</span></p>
           </div>
           <StudioScenePicker value={studioBackdrop} onChange={setStudioBackdrop} />
         </div>
@@ -1108,7 +1108,7 @@ function AppearanceSection({
               <div className="appearance-studio-stage-cards">
                 <div className="appearance-studio-stage-panel material-surface" data-material-surface="content">
                   <strong>{MATERIAL_PRESETS[prefs.material.preset].label}</strong>
-                  <small>Tier: {resolvedMaterial.effective.tier} · Opacity {Math.round(resolvedMaterial.surfaces.sidebar.effective.opacity * 100)}% · Blur {Math.round(resolvedMaterial.surfaces.sidebar.effective.blur)}px</small>
+                  <small>App sidebar · {resolvedMaterial.effective.tier} · {Math.round(resolvedMaterial.surfaces.sidebar.effective.opacity * 100)}% opacity · {Math.round(resolvedMaterial.surfaces.sidebar.effective.blur)}px blur</small>
                   <div className="appearance-studio-stage-controls">
                     <span className="btn btn-primary btn-small">Watch</span>
                     <span className="btn btn-secondary btn-small">Details</span>
