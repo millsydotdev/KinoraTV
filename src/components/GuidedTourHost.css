@@ -37,3 +37,15 @@
 :root[data-mode='tv'] .guided-tour-callout h2 { font-size: 1.45rem; }
 :root[data-mode='tv'] :is(.guided-tour-description, .guided-tour-cue, .guided-tour-topline, .guided-tour-resume-note) { font-size: 1rem; }
 :root[data-mode='tv'] :is(.guided-tour-actions, .guided-tour-secondary-actions) button { min-height: var(--space-touch-target, 52px); font-size: 1rem; }
+
+/* Keep the highlight perceivable when system colours remove optical effects. */
+@media (forced-colors: active) {
+  .guided-tour-focus-wash { display: none; }
+  .guided-tour-ring {
+    forced-color-adjust: none;
+    stroke: Highlight;
+    stroke-width: 2px;
+    filter: none;
+    animation: none;
+  }
+}

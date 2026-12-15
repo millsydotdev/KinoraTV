@@ -102,3 +102,7 @@ Run `node scripts/e2e/material-grammar.browser.mjs` from the built app checkout 
 ## Shared production components inside the development Material Lab
 
 With the dev server bound to loopback, set `KINORA_ORIGIN` to its origin, `PW_REQUIRE` to the browser tools' package path and optionally `KINORA_E2E_EVIDENCE_DIR`. Run `node scripts/e2e/material-lab-component-roles.browser.mjs` from the app checkout. The keyboard/pointer and touch runs exercise the real control and overlay hierarchy, including Escape dismissal of a hovered tooltip and reopen. The Hub is a mounted paint specimen, not a live decoder. The development route is intentionally absent from production builds.
+
+## Guided tour spotlight in forced colours
+
+Run `node scripts/e2e/tour-forced-colours-ring.browser.mjs` against an exact current loopback production preview. Set `KINORA_E2E_ORIGIN`, `KINORA_BROWSER_TOOLS` and optionally `KINORA_E2E_EVIDENCE_DIR`. The replay switches system forced colours while a real tour is open, checks that its target and status stay intact, and exercises the Getting Started source picker group without submitting a source. `KINORA_177_BASELINE=1` checks the formerly animated optical state instead of the fixed static ring.
