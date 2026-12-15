@@ -484,6 +484,7 @@ function ItemGrid({
   items,
   onRemove,
   onReorder,
+  bindSavedItemIdentity = false,
   selectMode = false,
   selectedRefs = [],
   onToggleSelect,
@@ -492,6 +493,7 @@ function ItemGrid({
   items: Resolved[]
   onRemove: (r: Resolved) => void
   onReorder?: (fromIdx: number, toIdx: number) => void
+  bindSavedItemIdentity?: boolean
   selectMode?: boolean
   selectedRefs?: string[]
   onToggleSelect?: (ref: string) => void
@@ -525,7 +527,7 @@ function ItemGrid({
                 />
               </label>
             )}
-            <WideCard to={r.kind === 'channel' ? r.play : r.href} title={r.title} sub={`${{ movie: 'Movie', series: 'Series', episode: 'Episode', channel: 'Channel', catchup: 'Catch-up', recording: 'Recording' }[r.kind]} · ${r.meta}`} backdropUrl={demoTitles ? bundledEditorialStill(r.art) : undefined} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} captionBelow />
+            <WideCard to={r.kind === 'channel' ? r.play : r.href} title={r.title} itemRef={bindSavedItemIdentity ? r.ref : undefined} sub={`${{ movie: 'Movie', series: 'Series', episode: 'Episode', channel: 'Channel', catchup: 'Catch-up', recording: 'Recording' }[r.kind]} · ${r.meta}`} backdropUrl={demoTitles ? bundledEditorialStill(r.art) : undefined} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} captionBelow />
             {onReorder && (
               <div className="reorder-btns" style={{ position: 'absolute', top: 8, right: 38, display: 'flex', gap: 2, zIndex: 5 }}>
                 <button
@@ -598,7 +600,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
       set(seriesRef, series.title, series.artPath, 'Local Media')
       for (const season of series.seasons) {
         for (const episode of season.episodes) {
-          set(localEpisodeRef(episode.id), episode.title || `Episode ${episode.episodeNumber}`, episode.artPath ?? series.artPath, series.title, `/series/${encodeURIComponent(seriesRef)}`)
+          set(localEpisodeRef(episode.id), episode.title || `Episode ${episode.episodeNumber}`, episode.artPath ?? series.artPath, series.title, `/series/${encodeURIComponent(seriesRef)}/episode/${encodeURIComponent(episode.id)}`)
         }
       }
     }
@@ -616,7 +618,9 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const unavailable = targetRefs.filter((ref) => !resolvedRefs.has(ref))
   const unavailableLocal = unavailable.some(isLocal)
   const unavailableExternal = unavailable.some((ref) => !isLocal(ref))
-  const items = all.filter((r) => kind === 'all' || r.kind === kind).sort((a, b) => (sort === 'title' ? a.title.localeCompare(b.title) : 0))
+  const matchesKind = (entry: Resolved, filter: Kind) =>
+    filter === 'all' || entry.kind === filter || (filter === 'series' && entry.kind === 'episode')
+  const items = all.filter((entry) => matchesKind(entry, kind)).sort((a, b) => (sort === 'title' ? a.title.localeCompare(b.title) : 0))
   const kinds: Kind[] = list === 'favourites' ? ['all', 'channel', 'movie', 'series'] : ['all', 'movie', 'series']
   const kindLabel: Record<Kind, string> = { all: 'All', channel: 'Channels', movie: 'Movies', series: 'TV Shows' }
   const remove = (r: Resolved) => {
@@ -656,7 +660,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
         <div className="chips" role="group" aria-label="Type">
           {kinds.map((k) => (
             <button key={k} type="button" className="chip" aria-pressed={kind === k} onClick={() => changeKind(k)}>
-              {kindLabel[k]} <span className="count tnum">{k === 'all' ? all.length : all.filter((r) => r.kind === k).length}</span>
+              {kindLabel[k]} <span className="count tnum">{all.filter((entry) => matchesKind(entry, k)).length}</span>
             </button>
           ))}
           <Link to="/discover" className="chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title="Explore by Genre in Discovery">
@@ -776,6 +780,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           )}
           {others.length > 0 && (
             <ItemGrid
+              bindSavedItemIdentity
               demoTitles={store.demoTitles}
               items={others}
               onRemove={remove}

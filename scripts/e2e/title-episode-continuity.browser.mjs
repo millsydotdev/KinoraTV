@@ -23,8 +23,14 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty','collection-manual'].includes(surface))
+assert(['both','curated','local','home','home-empty','collection-manual','saved-lists'].includes(surface))
 const home=surface.startsWith('home')
+const savedLists=surface==='saved-lists'
+if(savedLists&&process.env.KINORA_272_LIBRARY_SHA){
+ const expected=process.env.KINORA_272_LIBRARY_SHA
+ assert.match(expected,/^[0-9a-f]{64}$/)
+ assert.equal(sha(readFileSync('src/screens/Library.tsx')),expected,'Exact Library product for the saved-list replay')
+}
 const clips=(surface==='curated'?[]:['ALPHA','BETA']).map(key=>{
  const location=process.env['KINORA_079_CLIP_'+key]
  const expected=process.env['KINORA_271_CLIP_'+key+'_SHA']
@@ -44,7 +50,7 @@ const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIU
 const cases=Number(process.env.KINORA_271_WIDTH??0)
 assert([0,1440,390].includes(cases))
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -66,6 +72,20 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection}
    {seasonNumber:2,episodes:[makeEp(ids.first,names.first,2,1,durations[0],'640×360'),makeEp(ids.later,names.later,2,4,durations[1],'640×360')]},
    {seasonNumber:5,episodes:[]},
   ]}],
+ }
+ if(savedLists&&sessionStorage.getItem('fixture-d07-saved')===null){
+  put('kinora.profiles.v1',[
+   {id:'default',name:'Fixture Owner',avatarColor:'#e50d24',avatarIcon:'user',isKids:false,createdAt:1},
+   {id:'guest_272',name:'Fixture Guest',avatarColor:'#2457a4',avatarIcon:'star',isKids:false,createdAt:2},
+  ])
+  localStorage.setItem('kinora.active_profile.v1','default')
+  const first='local-episode:'+ids.first,later='local-episode:'+ids.later,film='local-movie:'+ids.movie
+  const absent='local-episode:'+ids.missing
+  const library={favourites:[],watchlist:[],progress:{},watched:[],history:[],collections:[],reminders:[],recentSearches:[]}
+  put('kinora.library.v2',{...library,watchlist:[first,later,film,absent],favourites:[film,later,absent,first],
+   collections:[{id:'owner-guard-272',name:'Unaffected collection',createdAt:1,items:[later]}]})
+  put('kinora.library.v2.guest_272',{...library,watchlist:[later],favourites:[later,first]})
+  sessionStorage.setItem('fixture-d07-saved','1')
  }
  if(manualCollection&&!localStorage.getItem('kinora.library.v2'))put('kinora.library.v2',{
   collections:[{id:'d07-owned',name:'Owned field recordings',description:'Preserve this collection',createdAt:1765000000,items:[
@@ -135,7 +155,7 @@ async function run(w,h,demo){
    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual'})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>w===390?loc.tap():loc.press('Enter')
@@ -160,6 +180,119 @@ async function run(w,h,demo){
     return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
    },{ref,target})
    return frame.jsonValue()
+  }
+  if(savedLists){
+   const red=process.env.KINORA_272_SAVED_BASELINE==='1'
+   const section=page.locator('#lib-panel')
+   const type=section.getByRole('group',{name:'Type',exact:true})
+   const exactType=name=>type.getByRole('button',{name,exact:true})
+   const tile=title=>section.locator('.item-cell').filter({has:page.getByRole('button',{name:'Options for '+title,exact:true})})
+   const link=title=>tile(title).locator('.card-wide-primary')
+   const menu=name=>page.getByRole('menuitem',{name,exact:true})
+   const openOptions=()=>act(btn('Options for '+names.later,section))
+   const seriesPath='/series/'+encodeURIComponent('local-series:'+ids.series)
+   const firstRef='local-episode:'+ids.first,laterRef='local-episode:'+ids.later
+   const filmRef='local-movie:'+ids.movie,missingRef='local-episode:'+ids.missing
+   const key='kinora.library.v2'
+   const state=()=>page.evaluate(key=>({
+    owner:JSON.parse(localStorage.getItem(key)),guest:localStorage.getItem(key+'.guest_272'),
+    profile:localStorage.getItem('kinora.active_profile.v1'),
+   }),key)
+   const selected=page.locator('.episode-item[aria-current="true"]')
+   const records=[]
+   const scopes=[['watchlist','Watchlist'],['favourites','Favourites']]
+   let expected
+   await page.goto(base+'/library')
+   await heading('Library').waitFor()
+   for(const [id,name] of scopes){
+    await tab(name).waitFor()
+    await act(tab(name))
+    await page.waitForURL(u=>u.pathname==='/library'&&u.searchParams.get('tab')===id)
+    await link(names.later).waitFor()
+    assert.equal(await tab(name).getAttribute('aria-selected'),'true')
+    assert.equal(await section.locator('.item-grid .item-cell').count(),3)
+    await heading('1 saved item unavailable',section).waitFor()
+    assert.equal(await section.getByRole('link',{name:'Manage local folders',exact:true}).getAttribute('href'),'/library?tab=local')
+    assert.equal(await href(link(names.movie)),'/movies/'+encodeURIComponent(filmRef))
+    const before=await state()
+    if(!expected){
+     assert.equal(before.profile,'default')
+     assert.deepEqual(before.owner.watchlist,[firstRef,laterRef,filmRef,missingRef])
+     assert.deepEqual(before.owner.favourites,[filmRef,laterRef,missingRef,firstRef])
+     const guest=JSON.parse(before.guest)
+     assert.deepEqual(guest.watchlist,[laterRef])
+     assert.deepEqual(guest.favourites,[laterRef,firstRef])
+     expected=before
+    }else assert.deepEqual(before,expected)
+    if(red){
+     assert.equal(await href(link(names.first)),seriesPath)
+     assert.equal(await href(link(names.later)),seriesPath)
+     await exactType('TV Shows 0').waitFor()
+     await openOptions()
+     await menu('Add to '+name).waitFor()
+     assert.equal(await menu('Remove from '+name).count(),0)
+     await page.keyboard.press('Escape')
+     await menu('Add to '+name).waitFor({state:'hidden'})
+     await act(exactType('TV Shows 0'))
+     await heading('No tv shows here',section).waitFor()
+     assert.equal(await section.locator('.item-grid .item-cell').count(),0)
+     records.push({name,red:true,collapsedToSeries:true,tvShowsCount:0,menuOfferedAdd:true})
+     continue
+    }
+
+    const e1=seriesPath+'/episode/'+ids.first,e4=seriesPath+'/episode/'+ids.later
+    const assertExactCards=async()=>{
+     assert.equal(await href(link(names.first)),e1)
+     assert.equal(await href(link(names.later)),e4)
+    }
+    await assertExactCards()
+    await act(exactType('TV Shows 2'))
+    assert.equal(await exactType('TV Shows 2').getAttribute('aria-pressed'),'true')
+    assert.equal(await section.locator('.item-grid .item-cell').count(),2)
+    assert.equal(await link(names.movie).count(),0)
+    await assertExactCards()
+    await widthCheck();await screenshot('saved-272-'+id+'-filtered')
+    await act(link(names.later))
+    await page.waitForURL(u=>decodeURIComponent(u.pathname)===decodeURIComponent(e4))
+    await heading(names.later,selected).waitFor()
+    assert.equal(await tab('Season 2').getAttribute('aria-selected'),'true')
+    assert.equal(await selected.filter({has:heading(names.first)}).count(),0)
+    const play=page.locator('header.detail-hero .detail-actions a.btn-primary')
+    assert.equal(decodeURIComponent(await href(play)),'/watch/'+laterRef)
+    await page.goBack()
+    await page.waitForURL(u=>u.pathname==='/library'&&u.searchParams.get('tab')===id)
+    await link(names.later).waitFor()
+    await assertExactCards()
+    assert.deepEqual(await state(),expected,'Opening or returning from details must not write either list')
+    await openOptions()
+    const remove=menu('Remove from '+name)
+    await remove.waitFor()
+    assert.equal(await menu('Add to '+name).count(),0)
+    const opposite=id==='watchlist'?'Remove from Favourites':'Add to Watchlist'
+    await menu(opposite).waitFor()
+    await widthCheck()
+    await act(remove)
+    await link(names.later).waitFor({state:'hidden'})
+    expected={...expected,owner:{...expected.owner,[id]:expected.owner[id].filter(ref=>ref!==laterRef)}}
+    await page.waitForFunction(({id,key,ref})=>!JSON.parse(localStorage.getItem(key))[id].includes(ref),{id,key,ref:laterRef})
+    assert.deepEqual(await state(),expected,'Only the selected owner list and exact episode may change')
+    await page.reload()
+    await link(names.first).waitFor()
+    assert.equal(await href(link(names.first)),e1)
+    assert.equal(await link(names.later).count(),0)
+    await exactType('TV Shows 1').waitFor()
+    await heading('1 saved item unavailable',section).waitFor()
+    assert.deepEqual(await state(),expected,'Reload retains the missing episode, sibling episode, film, opposite list, collection and Guest')
+    records.push({name,tvShowsFiltered:2,exactEpisode:e4,removed:laterRef,retained:expected.owner[id],guestUnchanged:true})
+   }
+   const bridge=await page.evaluate(()=>window.kinora271)
+   assert.ok(bridge.reads>0)
+   assert.deepEqual(bridge.streams,[])
+   assert.deepEqual(bridge.unexpected,[])
+   assert.deepEqual(served,[])
+   assert.deepEqual(errors,[])
+   assert.deepEqual(await state(),expected)
+   return {w,scope:'D07 exact saved local occurrences and owner-isolated mutation',red,records,mediaStarted:false}
   }
   if(surface==='collection-manual'){
    const red=process.env.KINORA_272_BASELINE==='1'
