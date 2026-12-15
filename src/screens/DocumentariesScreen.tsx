@@ -85,7 +85,7 @@ export function DocumentariesScreen() {
               setQuery('')
               event.currentTarget.closest('.documentary-page')?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
             }}>Clear search</button>}
-            {!needle && <Link className="btn btn-secondary" to="/sources?tab=my-sources">Manage connected sources</Link>}
+            {!needle && <Link className="btn btn-secondary" to="/sources?tab=active">Manage connected sources</Link>}
           </section>
         )}
       </div>

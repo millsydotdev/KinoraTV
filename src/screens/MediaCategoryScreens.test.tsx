@@ -210,6 +210,15 @@ describe('Media Category Screens', () => {
     expect(hero).not.toMatch(/Direct MP3|Powered by/i)
   })
 
+  it('routes documentary empty-state recovery to the actual connected sources manager', async () => {
+    await mount(<DocumentariesScreen />, '/documentaries')
+    const empty = host.querySelector<HTMLElement>('section[aria-label="Documentary results"]')
+    expect(empty?.textContent).toContain('No documentary films or series are available in your connected sources.')
+    const manage = Array.from(empty?.querySelectorAll('a') ?? []).find((link) => link.textContent?.trim() === 'Manage connected sources')
+    expect(manage?.getAttribute('href')).toBe('/sources?tab=active')
+    expect(host.querySelector('a[href="/sources?tab=discovery"]')?.textContent).toContain('Find documentary sources')
+  })
+
   it('shows documentary titles from the enabled catalogue, not provider directories or disabled media', async () => {
     const source = { id: 'xt-harbor', name: 'Harbor', addedAt: 1, lastSuccess: 1, movies: 2, series: 1, connected: true, server: null, enabled: true }
     const entry = { id: '101', kind: 'movie' as const, sourceId: source.id, name: 'Harbor Dunes', categoryId: 'a', categoryName: 'Documentary', year: 2024, plot: 'Natural history', extension: 'mp4', artworkKey: 'dunes' }
