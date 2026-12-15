@@ -1,35 +1,18 @@
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { NewsFeedPanel } from './NewsFeedPanel'
-import { Icon } from '../components/Icon'
 
 export function NewsScreen() {
-  const customHero = (
-    <div className="media-hero-banner news-hero">
-      <div className="media-hero-content">
-        <span className="media-hero-kicker">GLOBAL JOURNALISM & WIRE FEEDS</span>
-        <h2 className="media-hero-title">News & Current Affairs</h2>
-        <p className="media-hero-subtitle">
-          Browse news organisations, external articles, feeds and broadcaster media. Each source sets its own access and privacy terms.
-        </p>
-
-        <div className="media-hero-stats">
-          <span className="media-stat-item">
-            <Icon name="info" size={14} /> <strong>Reuters & AP</strong> Wire Feeds
-          </span>
-          <span className="media-stat-separator" aria-hidden="true">·</span>
-          <span className="media-stat-item">
-            <Icon name="live" size={14} /> <strong>Articles &</strong> Video Sources
-          </span>
-          <span className="media-stat-separator" aria-hidden="true">·</span>
-          <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>Source</strong> Details Shown
-          </span>
-        </div>
-      </div>
-    </div>
-  )
-
   const featured = ['res-new-reuters', 'res-new-ap-news', 'res-live-france24-en', 'res-live-dw-en', 'res-live-euronews-en']
 
-  return <MediaCategoryPage categoryId="news" customBannerHero={<>{customHero}<NewsFeedPanel /></>} featuredIds={featured} />
+  return <MediaCategoryPage categoryId="news" featuredIds={featured} customBannerHero={<>
+    <header className="news-route-intro">
+      <h2>News &amp; Current Affairs</h2>
+      <p className="faint">Read your connected feeds first, or browse sources to add to your desk.</p>
+    </header>
+    <NewsFeedPanel />
+    <section className="news-route-directory" aria-labelledby="news-source-directory">
+      <h2 id="news-source-directory">Explore news sources</h2>
+      <p className="faint">Publisher websites, feed directories and broadcaster listings are separate from your headlines. Each source sets its own access and privacy terms.</p>
+    </section>
+  </>} />
 }

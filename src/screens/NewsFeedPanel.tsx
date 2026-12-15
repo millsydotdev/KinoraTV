@@ -122,9 +122,15 @@ function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: A
         </div>
       </article>}
       {articles.length > 0 && <ul className="news-feed-list">
-        {articles.slice(0, limit).map((article) => <li key={article.url}>
-          <div><strong>{article.title}</strong>
+        {articles.slice(0, limit).map((article, index) => {
+          const lead = !sports && index === 0
+          return <li key={article.url} className={lead ? 'news-feed-lead' : undefined}>
+          <div className={!sports ? 'news-feed-story' : undefined}>
+            {lead && <p className="news-feed-lead-label">Lead headline</p>}
+            {lead ? <h3><strong>{article.title}</strong></h3> : <strong>{article.title}</strong>}
+            {lead && <p className="news-feed-lead-byline faint">{current?.feed.title || chosen.name}</p>}
             {article.publishedAt && <time className="faint" dateTime={article.publishedAt}>{new Date(article.publishedAt).toLocaleDateString()}</time>}
+            {lead && !reading && article.summary && <p className="news-feed-lead-summary">{article.summary}</p>}
           </div>
           <button type="button" className="btn btn-secondary btn-small" aria-label={`Read feed summary for ${article.title}`}
             ref={(button) => {
@@ -134,7 +140,8 @@ function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: A
               button.focus()
             }}
             onClick={(event) => { trigger.current = event.currentTarget; setSelected({ article, sourceId: chosen.id }) }}>Read summary</button>
-        </li>)}
+          </li>
+        })}
       </ul>}
       {articles.length > limit && <button type="button" className="btn btn-secondary" onClick={() => {
         const next = articles[limit]

@@ -3,7 +3,9 @@
 // Feed bytes come from an authored bridge fixture; no publisher or playback request is sent.
 // Serve the exact existing built app once; this script never starts Vite.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -11,17 +13,34 @@ const base = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').o
 assert.equal(new URL(base).hostname, '127.0.0.1')
 const tools = path.resolve(process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const version = JSON.parse(readFileSync(path.resolve('package.json'), 'utf8')).version
+const design = process.env.KINORA_274_NEWS_DESK === '1'
+const evidence = process.env.KINORA_E2E_EVIDENCE_DIR
+let designBuild = null
+if (design) {
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+  const revision = execFileSync('git', ['rev-parse','HEAD'], {encoding:'utf8'}).trim()
+  assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+  const sourceDelta=hash(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
+  assert.equal(sourceDelta,process.env.KINORA_274_PRODUCT_DELTA??hash(''))
+  const compiled=hash(readFileSync(path.resolve(process.env.KINORA_274_DIST_INDEX??'dist/index.html')))
+  const response = await fetch(base + '/', {redirect:'error'})
+  assert.ok(response.ok)
+  assert.equal(hash(Buffer.from(await response.arrayBuffer())),compiled)
+  designBuild={revision,sourceDelta,compiled}
+  if (evidence) mkdirSync(evidence,{recursive:true})
+}
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
 const bundle = process.env.KINORA_CHROMIUM ? null
-  : (await import(pathToFileURL(path.join(tools, '@sparticuz/chromium/build/index.js')))).default
+  : (await import(pathToFileURL(path.join(tools, '@sparticuz/chromium/build/esm/index.js')))).default
 const browser = await chromium.launch({
   executablePath: process.env.KINORA_CHROMIUM ?? await bundle.executablePath(),
-  args: bundle?.args, headless: true,
+  args: bundle?.args.filter(arg=>arg!=='--single-process'), headless: true,
 })
 const widthOnly = Number(process.env.KINORA_E2E_WIDTH || 0)
-assert.ok([0, 1440, 390].includes(widthOnly))
+assert.ok((design?[1024,1920,390]:[0,1440,390]).includes(widthOnly))
 const kindOnly = process.env.KINORA_E2E_FEED_KIND
 assert.ok(!kindOnly || ['news','sports'].includes(kindOnly))
+if(design)assert.equal(kindOnly,'news','Design evidence uses connected News, not Sports')
 const integrity = process.env.KINORA_238_PUBLISHER
 assert.ok(!integrity || ['legacy','corrected'].includes(integrity))
 const makeArticles = (family) => Array.from({length:32},(_,i) => {
@@ -41,13 +60,13 @@ async function scenario(w,h,family) {
     serviceWorkers:'block',reducedMotion:'reduce'})
   try {
     await context.route('**/*', (r)=>new URL(r.request().url()).origin===base?r.continue():r.abort())
-    await context.addInitScript(({version,endpoint,xml,family})=>{
+    await context.addInitScript(({version,endpoint,xml,family,tv})=>{
       localStorage.setItem('kinora.version.v1',version)
       localStorage.setItem('kinora.onboarding.v2',JSON.stringify({
         version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],
         unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false,
       }))
-      localStorage.setItem('kinora.prefs.v2',JSON.stringify({demoMode:false}))
+      localStorage.setItem('kinora.prefs.v2',JSON.stringify({demoMode:false,layoutMode:tv?'tv':'standard',viewMode:tv?'tv':'desktop'}))
       localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({
         versions:[version],features:[],pendingVersions:[],deferredVersions:[],
       }))
@@ -85,7 +104,7 @@ async function scenario(w,h,family) {
           }
         }
       }
-    },{version,endpoint,xml:feed(family,articles),family})
+    },{version,endpoint,xml:feed(family,articles),family,tv:design&&w===1920})
     const page=await context.newPage()
     const hit=(loc)=>w===390?loc.tap():loc.press('Enter')
     const heading=family==='news'?'News desk':'Sports reports'
@@ -115,6 +134,37 @@ async function scenario(w,h,family) {
     assert.deepEqual(await heads(),articles.slice(0,15).map((a)=>a.title))
     const more=panel.getByRole('button',{name:'Show more headlines',exact:true})
     const summary=(article)=>panel.getByRole('button',{name:'Read feed summary for '+article.title,exact:true})
+    if(design){
+      const lead=panel.locator('.news-feed-lead')
+      const directory=page.getByRole('region',{name:'Explore news sources',exact:true})
+      await lead.getByRole('heading',{name:articles[0].title,exact:true}).waitFor()
+      assert.equal(await lead.count(),1)
+      await lead.getByText('Authored news feed',{exact:true}).waitFor()
+      await lead.getByText(articles[0].summary,{exact:true}).waitFor()
+      const structure = await page.evaluate(()=>{
+        const desk=document.querySelector('.news-feed-panel'),directory=document.querySelector('.news-route-directory'),lead=document.querySelector('.news-feed-lead'), firstRegular=document.querySelector('.news-feed-list li:not(.news-feed-lead) strong')
+        return {
+          mode:document.documentElement.dataset.mode,deskBeforeDirectory:!!(desk.compareDocumentPosition(directory)&Node.DOCUMENT_POSITION_FOLLOWING),
+          overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
+          oldAdvertising:!!document.querySelector('.news-hero .media-hero-stats'),
+          leadSize:parseFloat(getComputedStyle(lead.querySelector('strong')).fontSize),regularSize:parseFloat(getComputedStyle(firstRegular).fontSize),
+        }
+      })
+      assert.equal(structure.mode,w===1920?'tv':'desktop')
+      assert.ok(structure.deskBeforeDirectory&&!structure.oldAdvertising&&structure.overflow<=1)
+      assert.ok(structure.leadSize>structure.regularSize)
+      await directory.waitFor()
+      if(evidence)await page.screenshot({path:path.join(evidence,'news-desk-'+w+'.png'),animations:'disabled'})
+      const opener=summary(articles[0])
+      await hit(opener)
+      const article=panel.getByRole('article',{name:articles[0].title,exact:true})
+      await article.getByText(articles[0].summary,{exact:true}).waitFor()
+      assert.equal(await article.getByRole('link',{name:'Read full article on publisher site',exact:true}).getAttribute('href'),articles[0].url)
+      await hit(article.getByRole('button',{name:'Back to headlines',exact:true}))
+      await article.waitFor({state:'hidden'})
+      assert.equal(await opener.evaluate(node=>node===document.activeElement),true)
+      console.log(JSON.stringify({design:'D10 News desk before secondary directory',width:w,...designBuild,...structure,authoredLead:true,focusReturn:true}))
+    }
     for(const [targetIndex,visible] of [[15,30],[30,32]]){
       await hit(more)
       const target=summary(articles[targetIndex])
@@ -201,6 +251,6 @@ async function scenario(w,h,family) {
   } finally { await context.close() }
 }
 try {
-  for(const [w,h] of [[1440,900],[390,844]])if(!widthOnly||widthOnly===w)
+  for(const [w,h] of (design?[[1024,768],[1920,1080],[390,844]]:[[1440,900],[390,844]]))if(!widthOnly||widthOnly===w)
     for(const family of ['news','sports'])if(!kindOnly||kindOnly===family)await scenario(w,h,family)
 } finally { await browser.close() }

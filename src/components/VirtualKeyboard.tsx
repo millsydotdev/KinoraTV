@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { Icon } from './Icon'
 import { readClipboardText } from '../lib/clipboard'
 import './VirtualKeyboard.css'
@@ -43,8 +43,29 @@ export function VirtualKeyboard({
   urlMode = true,
 }: VirtualKeyboardProps) {
   const [isShift, setIsShift] = useState(false)
-  const [pasteUnavailable, setPasteUnavailable] = useState(false)
+  const [pasteStatus, setPasteStatus] = useState<string | null>(null)
+  const pasteAttempt = useRef(0)
+  const pastePending = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
+
+  const retirePaste = useCallback(() => {
+    pasteAttempt.current++
+    pastePending.current = false
+    setPasteStatus(null)
+  }, [])
+  // Close/reopen, unmount, or replacing the controlled draft invalidates an
+  // awaiting permission reply. It must not append to a different draft.
+  useLayoutEffect(() => {
+    setPasteStatus(null)
+    return () => { pasteAttempt.current++; pastePending.current = false }
+  }, [open])
+  useLayoutEffect(() => {
+    if (pastePending.current) retirePaste()
+  }, [value, retirePaste])
+  const dismissKeyboard = useCallback(() => {
+    retirePaste()
+    onClose()
+  }, [onClose, retirePaste])
 
   // Escape key listener to close keyboard
   useEffect(() => {
@@ -53,12 +74,12 @@ export function VirtualKeyboard({
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        dismissKeyboard()
       }
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [open, onClose])
+  }, [open, dismissKeyboard])
 
   // Focus first key when opened
   useEffect(() => {
@@ -74,31 +95,45 @@ export function VirtualKeyboard({
 
   const handleCharClick = useCallback(
     (char: string) => {
+      retirePaste()
       onChange(value + (isShift ? char.toUpperCase() : char))
     },
-    [value, onChange, isShift],
+    [value, onChange, isShift, retirePaste],
   )
 
   const handleShortcutClick = useCallback(
     (shortcut: string) => {
+      retirePaste()
       onChange(value + shortcut)
     },
-    [value, onChange],
+    [value, onChange, retirePaste],
   )
 
   const handleBackspace = useCallback(() => {
+    retirePaste()
     onChange(value.slice(0, -1))
-  }, [value, onChange])
+  }, [value, onChange, retirePaste])
 
   const handleClear = useCallback(() => {
+    retirePaste()
     onChange('')
-  }, [onChange])
+  }, [onChange, retirePaste])
 
   const handlePaste = useCallback(async () => {
+    if (!open || pastePending.current) return
+    const attempt = ++pasteAttempt.current
+    pastePending.current = true
+    setPasteStatus('Checking clipboard…')
     const text = await readClipboardText()
-    setPasteUnavailable(text === null)
-    if (text) onChange(value + text)
-  }, [value, onChange])
+    if (attempt !== pasteAttempt.current) return
+    pastePending.current = false
+    if (text === null) setPasteStatus('Clipboard access unavailable')
+    else if (text.length === 0) setPasteStatus('Clipboard is empty')
+    else {
+      onChange(value + text)
+      setPasteStatus('Pasted from clipboard')
+    }
+  }, [open, value, onChange])
 
   if (!open) return null
 
@@ -108,7 +143,7 @@ export function VirtualKeyboard({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={onClose}
+      onClick={dismissKeyboard}
     >
       <div
         className="virtual-kb-card"
@@ -124,7 +159,7 @@ export function VirtualKeyboard({
           <button
             type="button"
             className="virtual-kb-close-btn"
-            onClick={onClose}
+            onClick={dismissKeyboard}
             aria-label="Close keyboard"
             title="Close (Esc)"
           >
@@ -259,13 +294,14 @@ export function VirtualKeyboard({
               type="button"
               className="virtual-kb-action-btn virtual-kb-btn-paste"
               onClick={handlePaste}
+              aria-disabled={pasteStatus === 'Checking clipboard…'}
+              aria-busy={pasteStatus === 'Checking clipboard…'}
               data-nav-item="true"
               title="Paste from clipboard"
             >
               <Icon name="copy" size={15} />
               <span>Paste</span>
             </button>
-            {pasteUnavailable && <span role="status">Clipboard access unavailable</span>}
 
             <button
               type="button"
@@ -280,7 +316,7 @@ export function VirtualKeyboard({
             <button
               type="button"
               className="virtual-kb-action-btn virtual-kb-btn-submit"
-              onClick={onSubmit}
+              onClick={() => { retirePaste(); onSubmit() }}
               data-nav-item="true"
               title="Submit text"
             >
@@ -289,6 +325,7 @@ export function VirtualKeyboard({
             </button>
           </div>
         </div>
+        <div className="virtual-kb-paste-status" role="status">{pasteStatus}</div>
       </div>
     </div>
   )

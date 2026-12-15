@@ -61,6 +61,17 @@ describe('Media Category Screens', () => {
     if (host) host.remove()
   })
 
+  it('keeps the News desk ahead of external discovery without advertising unconnected publishers', async () => {
+    await mount(<NewsScreen />, '/news')
+    const panel = host.querySelector('.news-feed-panel')
+    const directory = host.querySelector('.news-route-directory')
+    expect(panel?.textContent).toContain('News desk')
+    expect(directory?.textContent).toContain('Explore news sources')
+    expect(panel!.compareDocumentPosition(directory!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(host.querySelector('.media-hero-stats')).toBeNull()
+    expect(panel?.querySelector('.news-feed-lead')).toBeNull()
+  })
+
   it('renders Radio screen with directory resources', async () => {
     await mount(<RadioScreen />)
     const text = document.body.textContent ?? ''
@@ -237,7 +248,7 @@ describe('Media Category Screens', () => {
 
   it('does not turn stored source claims into current guarantees in category heroes', async () => {
     await mount(<NewsScreen />)
-    const newsHero = document.querySelector('.media-hero-banner')?.textContent ?? ''
+    const newsHero = document.querySelector('.news-route-directory')?.textContent ?? ''
     expect(newsHero).not.toMatch(/24\/7|non-partisan|verified reporting/i)
     expect(newsHero).toContain('Each source sets its own access and privacy terms')
 

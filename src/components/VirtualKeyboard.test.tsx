@@ -98,6 +98,49 @@ describe('VirtualKeyboard component', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it('retires a pending clipboard read on edits and reopen, reports empty and admits only one retry', async () => {
+    const onChange = vi.fn()
+    const onClose = vi.fn()
+    const held: Array<(value: string) => void> = []
+    const readText = vi.fn(() => new Promise<string>(resolve => { held.push(resolve) }))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } })
+    const render = (value: string, open = true) => act(async () => {
+      root!.render(<VirtualKeyboard open={open} value={value} onChange={onChange} onSubmit={vi.fn()} onClose={onClose} />)
+    })
+    const button = () => container.querySelector<HTMLButtonElement>('.virtual-kb-btn-paste')!
+    const begin = () => act(async () => button().click())
+    const status = () => container.querySelector('[role="status"]')?.textContent
+
+    await render('draft')
+    await begin()
+    await begin()
+    expect(readText).toHaveBeenCalledOnce()
+    expect(button().getAttribute('aria-busy')).toBe('true')
+    expect(status()).toBe('Checking clipboard…')
+    await render('new draft')
+    await act(async () => held[0]!(' should not overwrite'))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(status()).toBe('')
+
+    await begin()
+    await render('new draft', false)
+    await render('replacement draft')
+    await act(async () => held[1]!(' should not reopen'))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(status()).toBe('')
+
+    await begin()
+    await act(async () => held[2]!(''))
+    expect(status()).toBe('Clipboard is empty')
+    expect(onChange).not.toHaveBeenCalled()
+
+    await begin()
+    await act(async () => held[3]!(' approved'))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('replacement draft approved')
+    expect(status()).toBe('Pasted from clipboard')
+    expect(button().getAttribute('aria-busy')).toBe('false')
+  })
+
   it('appends characters on key click', () => {
     const onChange = vi.fn()
     act(() => {

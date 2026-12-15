@@ -297,3 +297,13 @@
     gap: 4px;
   }
 }
+
+.virtual-kb-paste-status {
+  color: var(--text);
+  font-size: var(--font-size-sm, 0.875rem);
+  overflow-wrap: anywhere;
+}
+
+.virtual-kb-paste-status:empty {
+  position: absolute;
+}

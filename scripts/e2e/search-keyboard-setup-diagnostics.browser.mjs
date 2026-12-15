@@ -10,7 +10,7 @@ const outDir=path.resolve(process.env.KINORA_APP_DIST??path.join(root,'dist'))
 const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim()
 const sha=data=>createHash('sha256').update(data).digest('hex')
 const cases=(process.env.KINORA_SEARCH_ACCEPTANCE_CASES??'search,diagnostics').split(',')
-assert.ok(cases.length&&cases.every(x=>['search','diagnostics'].includes(x)))
+assert.ok(cases.length&&cases.every(x=>['search','diagnostics','clipboard'].includes(x)))
 assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'', /^[0-9a-f]{40}$/)
 assert.equal(git('rev-parse','HEAD'),process.env.KINORA_E2E_EXPECTED_SHA)
 const index=await readFile(path.join(outDir,'index.html'))
@@ -89,6 +89,85 @@ try {
     await kb.waitFor({state:'hidden'});await focused(input)
     await page.goBack({waitUntil:'domcontentloaded'});await page.waitForURL(origin+'/help')
     await page.getByRole('heading',{name:'Find a guide',exact:true}).waitFor()
+   }else if(name==='clipboard'){
+    await context.grantPermissions(['clipboard-read','clipboard-write'],{origin})
+    await goto('/search?q=orbit&type=films')
+    const opener=page.getByRole('button',{name:'Open on-screen keyboard',exact:true})
+    const kb=page.getByRole('dialog',{name:'Search Catalogue & Guide',exact:true})
+    const paste=kb.getByRole('button',{name:'Paste',exact:true})
+    const status=kb.getByRole('status')
+    const query=()=>page.evaluate(()=>({q:new URLSearchParams(location.search).get('q'),type:new URLSearchParams(location.search).get('type'),length:history.length}))
+    const check=async(q,length)=>{
+     await page.waitForFunction(({q,length})=>{
+      const u=new URLSearchParams(location.search)
+      return u.get('q')===q&&u.get('type')==='films'&&history.length===length
+       &&document.querySelector('input[aria-label="Search the catalogue and guide"]')?.value===q
+     },{q,length})
+    }
+    const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const initial=await query()
+    assert.equal(initial.q,'orbit')
+    await page.evaluate(()=>navigator.clipboard.writeText(' cinema'))
+    await activate(opener)
+    await activate(paste)
+    await status.filter({hasText:/^Pasted from clipboard$/}).waitFor()
+    await check('orbit cinema',initial.length)
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),' cinema')
+    // Controlled denial and delay use only the clipboard boundary; route, key, and feedback remain production.
+    await page.evaluate(()=>Object.defineProperty(navigator.clipboard,'readText',{
+      configurable:true,value:()=>Promise.reject(new DOMException('Authored clipboard refusal','NotAllowedError')),
+    }))
+    await activate(paste)
+    await status.filter({hasText:/^Clipboard access unavailable$/}).waitFor()
+    await check('orbit cinema',initial.length)
+    const hold=()=>page.evaluate(()=>Object.defineProperty(navigator.clipboard,'readText',{
+      configurable:true,value:()=>new Promise(resolve=>{window.releaseOwnedPaste=resolve}),
+    }))
+    const release=()=>page.evaluate(()=>{ const resolve=window.releaseOwnedPaste;delete window.releaseOwnedPaste;resolve(' stale') })
+    await hold();await activate(paste)
+    await status.filter({hasText:/^Checking clipboard…$/}).waitFor()
+    assert.equal(await paste.getAttribute('aria-busy'),'true')
+    await activate(kb.getByRole('button',{name:'x',exact:true}))
+    await release();await settle()
+    await check('orbit cinemax',initial.length)
+    assert.equal(await status.textContent(),'')
+    await hold();await activate(paste)
+    await status.filter({hasText:/^Checking clipboard…$/}).waitFor()
+    await activate(kb.getByRole('button',{name:'Close keyboard',exact:true}))
+    await kb.waitFor({state:'hidden'})
+    await focused(opener)
+    await activate(opener)
+    await release();await settle()
+    assert.equal(await status.textContent(),'')
+    await check('orbit cinemax',initial.length)
+    await page.evaluate(()=>{ delete navigator.clipboard.readText })
+    await page.evaluate(()=>navigator.clipboard.writeText(''))
+    await activate(paste)
+    await status.filter({hasText:/^Clipboard is empty$/}).waitFor()
+    await check('orbit cinemax',initial.length)
+
+    await page.evaluate(()=>{
+      const key='kinora.prefs.v2'
+      localStorage.setItem(key,JSON.stringify({...JSON.parse(localStorage.getItem(key)??'{}'),demoMode:true}))
+    })
+    await goto('/movies/sintel')
+    const share=page.getByRole('button',{name:'Share Sintel',exact:true})
+    await activate(share)
+    const modal=page.getByRole('dialog',{name:'Share Sintel',exact:true})
+    const copy=modal.getByRole('button',{name:'Copy Link',exact:true})
+    const link=await modal.getByLabel('Kinora share URL',{exact:true}).inputValue()
+    assert.ok(link.endsWith('/movies/sintel'))
+    await page.evaluate(()=>Object.defineProperty(navigator.clipboard,'writeText',{
+      configurable:true,value:()=>Promise.reject(new DOMException('Authored clipboard refusal','NotAllowedError')),
+    }))
+    await activate(copy)
+    await page.getByText('Could not access clipboard',{exact:true}).waitFor()
+    assert.equal(await modal.getByRole('button',{name:'Copied!',exact:true}).count(),0)
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'')
+    await page.evaluate(()=>{delete navigator.clipboard.writeText})
+    await activate(copy)
+    await modal.getByRole('button',{name:'Copied!',exact:true}).waitFor()
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),link)
    }else if(name==='diagnostics'){
     const privateSource='https://diag-source.fixture.invalid/private-epg?token=SOURCE-SECRET-212'
     const privateHistory='PRIVATE-PROGRAMME-212'
