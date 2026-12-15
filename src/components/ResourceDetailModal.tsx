@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { Link } from 'react-router-dom'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
@@ -69,6 +70,15 @@ export function ResourceDetailModal({
   const [opdsOpen, setOpdsOpen] = useState(false)
   const [podcastFeedOpen, setPodcastFeedOpen] = useState(false)
   const [confirmExternalOpen, setConfirmExternalOpen] = useState(false)
+  const externalTrigger = useRef<HTMLButtonElement | null>(null)
+  useLayoutEffect(() => {
+    if (confirmExternalOpen) return
+    const trigger = externalTrigger.current
+    externalTrigger.current = null
+    if (document.activeElement === document.body && trigger?.isConnected && getTopOverlay()?.contains(trigger)) {
+      trigger.focus({ preventScroll: true })
+    }
+  }, [confirmExternalOpen])
 
   // Custom resource config editing
   const [editingConfigFor, setEditingConfigFor] = useState<string | null>(null)
@@ -467,7 +477,11 @@ export function ResourceDetailModal({
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => { if (canOpenExternally) setConfirmExternalOpen(true) }}
+                onClick={(event) => {
+                  if (!canOpenExternally) return
+                  externalTrigger.current = event.currentTarget
+                  setConfirmExternalOpen(true)
+                }}
                 title="Opens in your default system browser"
               >
                 <Icon name="link" size={16} />

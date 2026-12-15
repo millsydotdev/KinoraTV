@@ -75,6 +75,7 @@ import {
   type ResolvedInputProfile,
 } from './lib/inputManager'
 import { initializeRemoteControlBridge } from './lib/remoteServerSync'
+import { getTopOverlay } from './lib/overlayFocus'
 import { GamepadController } from './lib/gamepadNav'
 import { applyThemeTokensToElement } from './lib/theme'
 import { readMaterialEnvironment, resolveMaterial } from './lib/material'
@@ -809,7 +810,9 @@ function Shell() {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K') && !e.shiftKey) {
         e.preventDefault()
         if (cur.paletteOpen) closeCommandPalette()
-        else if (!hasOpenOverlay()) openCommandPalette()
+        // Let the current context popup finish before opening a competing
+        // window-wide palette above the user's command/menu interaction.
+        else if (!hasOpenOverlay() && !getTopOverlay()?.matches('.ds-context-menu[role="menu"]')) openCommandPalette()
         return
       }
 

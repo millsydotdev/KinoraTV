@@ -1,5 +1,6 @@
 import { RadioStationSchedule } from './RadioStationSchedule'
-import { useId, useMemo, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { Link } from 'react-router-dom'
 import { PageHeader } from './PageHeader'
 import { Icon } from './Icon'
@@ -141,6 +142,16 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
   const hasResults = filteredResources.length > 0
   const visibleDetail = linkedDetails ? linkedDetails.resource : selectedResource
   const selectedIsDirect = visibleDetail !== null && isDirectMediaResource(visibleDetail)
+  const detailTrigger = useRef<HTMLButtonElement | null>(null)
+  useLayoutEffect(() => {
+    if (visibleDetail || linkedDetails) return
+    const trigger = detailTrigger.current
+    detailTrigger.current = null
+    if (document.activeElement === document.body && trigger?.isConnected &&
+      !trigger.closest('[hidden], [inert], [aria-hidden="true"]') && !getTopOverlay()) {
+      trigger.focus({ preventScroll: true })
+    }
+  }, [visibleDetail, linkedDetails])
 
   const resetResults = () => {
     setSearchQuery('')
@@ -160,7 +171,10 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
           onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(res.id) ? store.mediaLibrary.removeFromPersonalLibrary(res.id) : store.mediaLibrary.addToPersonalLibrary(res.id)}
           onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
-          onOpenDetails={() => setSelectedResourceId(res.id)}
+          onOpenDetails={(trigger) => {
+            detailTrigger.current = trigger ?? null
+            setSelectedResourceId(res.id)
+          }}
           onPlay={direct ? handlePlay : undefined}
           isPlaying={direct && store.mediaLibrary.currentAudio?.id === res.id && store.mediaLibrary.isAudioPlaying}
         />

@@ -83,18 +83,25 @@ export function ContextMenu({
 
   useLayoutEffect(() => {
     if (!openSubmenuId || !menuRef.current || !submenuRef.current) return
-    const parentBtn = menuRef.current.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(openSubmenuId)}"]`)
-    if (!parentBtn) return
-    const anchor = parentBtn.getBoundingClientRect()
-    const subRect = submenuRef.current.getBoundingClientRect()
-    const fitsRight = anchor.right + subRect.width + 10 <= window.innerWidth
-    const nextX = compactMedia ? position.x : fitsRight ? anchor.right + 4 : Math.max(8, anchor.left - subRect.width - 4)
-    const nextY = Math.min(Math.max(8, compactMedia ? position.y : anchor.top - 6), Math.max(8, window.innerHeight - subRect.height - 8))
-    setSubmenuPos({ x: nextX, y: nextY })
+    const menu = menuRef.current
+    const submenu = submenuRef.current
+    const positionSubmenu = () => {
+      const parentBtn = menu.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(openSubmenuId)}"]`)
+      if (!parentBtn) return
+      const anchor = parentBtn.getBoundingClientRect()
+      const subRect = submenu.getBoundingClientRect()
+      const fitsRight = anchor.right + subRect.width + 10 <= window.innerWidth
+      const nextX = compactMedia ? position.x : fitsRight ? anchor.right + 4 : Math.max(8, anchor.left - subRect.width - 4)
+      const nextY = Math.min(Math.max(8, compactMedia ? position.y : anchor.top - 6), Math.max(8, window.innerHeight - subRect.height - 8))
+      setSubmenuPos(prev => prev.x === nextX && prev.y === nextY ? prev : { x: nextX, y: nextY })
+    }
+    positionSubmenu()
+    window.addEventListener('resize', positionSubmenu)
     if (focusSubmenuOnOpenRef.current) {
       focusSubmenuOnOpenRef.current = false
-      submenuRef.current.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
+      submenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
     }
+    return () => window.removeEventListener('resize', positionSubmenu)
   }, [openSubmenuId, position.x, position.y, compactMedia])
 
   useEffect(() => {
@@ -119,7 +126,8 @@ export function ContextMenu({
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        if (inSubmenu && openSubmenuIdRef.current) {
+        // A pointer-opened child can be topmost without owning keyboard focus.
+        if (activeSubmenu && openSubmenuIdRef.current) {
           closeSubmenu(openSubmenuIdRef.current)
           return
         }

@@ -19,7 +19,7 @@ interface ResourceCardProps {
   onToggleLibrary: () => void
   onToggleFavourite: () => void
   onToggleEnabled?: () => void
-  onOpenDetails: () => void
+  onOpenDetails: (trigger?: HTMLButtonElement) => void
   onPlay?: (resource: MediaResource) => void
   isPlaying?: boolean
   variant?: ResourceCardVariant
@@ -166,7 +166,7 @@ export function ResourceCard({
           className={`res-card res-card-compact ${isPlaying ? 'is-playing' : ''} ${!isEnabled ? 'is-disabled-card' : ''}`}
           onContextMenu={handleContextMenu}
         >
-        <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={onOpenDetails} />
+        <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={(event) => onOpenDetails(event.currentTarget)} />
         <div className="res-compact-media" style={{ '--card-hue': hue } as React.CSSProperties}>
           {(!resolvedSrc || imgFailed || !imgLoaded) && (
             <div className="res-compact-fallback">
@@ -267,7 +267,7 @@ export function ResourceCard({
         className={`res-card res-card-${computedVariant} ${!isEnabled ? 'is-disabled-card' : ''}`}
         onContextMenu={handleContextMenu}
       >
-      <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={onOpenDetails} />
+      <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={(event) => onOpenDetails(event.currentTarget)} />
       {/* Visual Header / Artwork Tile */}
       <div className={`res-card-media res-media-${computedVariant}`} style={{ '--card-hue': hue } as React.CSSProperties}>
         {(!resolvedSrc || imgFailed || !imgLoaded) && (

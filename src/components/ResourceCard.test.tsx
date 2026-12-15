@@ -64,6 +64,7 @@ describe('ResourceCard interaction semantics', () => {
 
     await act(async () => { primary.click() })
     expect(onOpenDetails).toHaveBeenCalledOnce()
+    expect(onOpenDetails).toHaveBeenCalledWith(primary)
 
     await act(async () => { host.querySelector<HTMLButtonElement>('.res-card-fav-btn')!.click() })
     expect(onToggleFavourite).toHaveBeenCalledOnce()
