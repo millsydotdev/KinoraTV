@@ -1,0 +1,468 @@
+[
+  {
+    "scope": "274 cross-route portion only, no hardware or provider claim",
+    "routeLayout": "narrow",
+    "head": "725b56530fb5f02d3665882562f36638f6248029",
+    "productDelta": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "builtIndex": "4dece95c7828ea31887ad0be3e34cd820913b4c59c6eaf14301c9b420c1f41b3",
+    "observations": [
+      {
+        "stage": "actual podcast start",
+        "pathname": "/podcasts",
+        "clock": 0.446279,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-01.png",
+          "sha256": "9589a763b36cb36e0fa41be5466d1e76c252927346e781093163725a14509688"
+        }
+      },
+      {
+        "stage": "Radio route retains the actual podcast",
+        "pathname": "/radio",
+        "clock": 2.236655,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-02.png",
+          "sha256": "f0c331b215a9c9f67316e6234035dccceecfab2d254614b20217e9c3ef6bab50"
+        }
+      },
+      {
+        "stage": "Music route retains the actual podcast",
+        "pathname": "/music",
+        "clock": 3.008956,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-03.png",
+          "sha256": "11a2689e8e66045349aead2c334464e0d079d9ebcf36b85cac1a589688c34ef4"
+        }
+      },
+      {
+        "stage": "Audiobooks route retains the actual podcast",
+        "pathname": "/audiobooks",
+        "clock": 3.623609,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-04.png",
+          "sha256": "e24c8029bf7cc05a0bf9cef2bed3375569660a7165d2e7dcfa547d68debb08c2"
+        }
+      },
+      {
+        "stage": "actual local Reader open",
+        "pathname": "/books",
+        "clock": 4.501213,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-05.png",
+          "sha256": "b78cc68b2bfdb4f42e60a56c1271fce7375646c7aab2a52dba403652974bc1a9"
+        }
+      },
+      {
+        "stage": "same Reader reopened and exact shelf opener regained focus",
+        "pathname": "/books",
+        "clock": 5.376,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-06.png",
+          "sha256": "1486864e7c28bac7b0ba2ed1eb5db73436234892bf1f8d010f8e1113b6261bb6"
+        }
+      },
+      {
+        "stage": "Documentaries route retains decoder",
+        "pathname": "/documentaries",
+        "clock": 6.704,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-07.png",
+          "sha256": "fdf95cd6ea487c39eab0a67a24a262b1cf53ca5595e8dabe2af61f5bf4f9ab4c"
+        }
+      },
+      {
+        "stage": "News route retains decoder",
+        "pathname": "/news",
+        "clock": 8.098398,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-08.png",
+          "sha256": "e966f73aabab0a78a3a8a2d695d7203e42b6ee2ccfa01af529a1af6059941647"
+        }
+      },
+      {
+        "stage": "Sports route retains decoder",
+        "pathname": "/sports",
+        "clock": 9.220422,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-09.png",
+          "sha256": "06e5843aa5019c25da7ca841f4c3cbf01651b94f77491a927155b334c9b050e2"
+        }
+      },
+      {
+        "stage": "Education route retains decoder",
+        "pathname": "/education",
+        "clock": 10.385584,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-10.png",
+          "sha256": "e16a0d11aab91d1cb9a18b3dae2ef6d9c46a6a482bcb912c0762076686ab717b"
+        }
+      },
+      {
+        "stage": "Culture & Arts route retains decoder",
+        "pathname": "/culture",
+        "clock": 11.2,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-11.png",
+          "sha256": "573fbeda630f7436a6c09edac56fb3238033126a56c028e5d23d39107c477bd7"
+        }
+      },
+      {
+        "stage": "Nature & Space route retains decoder",
+        "pathname": "/nature-science",
+        "clock": 11.984184,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-12.png",
+          "sha256": "2e6d116b97848ab1451cf1d6f37205f8a86b680534ecf1a0f4295093bbf47b18"
+        }
+      },
+      {
+        "stage": "Gaming route retains decoder",
+        "pathname": "/gaming",
+        "clock": 13.168,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-13.png",
+          "sha256": "b8dd3151e68a5a0c074ab2cbb9988fb155fbf8879700e61788bb8a05122e03c0"
+        }
+      },
+      {
+        "stage": "Languages route retains decoder",
+        "pathname": "/language",
+        "clock": 14.260443,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-14.png",
+          "sha256": "c5c8bac2f7e20b7d8b71add774f66b7e80e1032e924a50b6527eaf6a6d9b03e3"
+        }
+      },
+      {
+        "stage": "Media Archives route retains decoder",
+        "pathname": "/archives",
+        "clock": 15.399487,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-15.png",
+          "sha256": "7291221322c1150a75e1ba26e654b796ef0268c33e3bd7c877acffe50c5c5211"
+        }
+      },
+      {
+        "stage": "return to original Podcast",
+        "pathname": "/podcasts",
+        "clock": 15.7255,
+        "mode": "desktop",
+        "width": 1024,
+        "scrollWidth": 1024,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "narrow-16.png",
+          "sha256": "b45ba50168bd796d019cb6bc6c86bb46270ea17aad26affcdab42a9fa5b2ab24"
+        }
+      }
+    ]
+  },
+  {
+    "scope": "274 cross-route portion only, no hardware or provider claim",
+    "routeLayout": "tv",
+    "head": "725b56530fb5f02d3665882562f36638f6248029",
+    "productDelta": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "builtIndex": "4dece95c7828ea31887ad0be3e34cd820913b4c59c6eaf14301c9b420c1f41b3",
+    "observations": [
+      {
+        "stage": "actual podcast start",
+        "pathname": "/podcasts",
+        "clock": 0.343236,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-01.png",
+          "sha256": "18f64b21b2aff62ae01575aa9a0056e17578e88570dc9d941ddc9ab7b49d0494"
+        }
+      },
+      {
+        "stage": "Radio route retains the actual podcast",
+        "pathname": "/radio",
+        "clock": 2.811488,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-02.png",
+          "sha256": "b516d15532e874cf48be0a06091e47d72de4a57d3ba2559edd8e2c67b2a3a30f"
+        }
+      },
+      {
+        "stage": "Music route retains the actual podcast",
+        "pathname": "/music",
+        "clock": 4.042608,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-03.png",
+          "sha256": "ca0e24e6c622da4056886d48a3097775af2b9ed358634de92becd678b6cac3cb"
+        }
+      },
+      {
+        "stage": "Audiobooks route retains the actual podcast",
+        "pathname": "/audiobooks",
+        "clock": 5.515177,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-04.png",
+          "sha256": "4d877868158c3418c7b102e2f5bf8023684c728886013a7c39aa9aca34adfee9"
+        }
+      },
+      {
+        "stage": "actual local Reader open",
+        "pathname": "/books",
+        "clock": 6.433508,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-05.png",
+          "sha256": "8b7256d87254909dfa08d3ba19955eced2625b028c6793d3a01f372702343eeb"
+        }
+      },
+      {
+        "stage": "same Reader reopened and exact shelf opener regained focus",
+        "pathname": "/books",
+        "clock": 7.971363,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-06.png",
+          "sha256": "0eff40fb29020b49590934d279af3e6ede9cb824a4cf391c5c0f6ebd3d4a629c"
+        }
+      },
+      {
+        "stage": "Documentaries route retains decoder",
+        "pathname": "/documentaries",
+        "clock": 9.929728,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-07.png",
+          "sha256": "e896dadb7b042c2b35582279575877e3f6bf449350972288d74eaa701aebcce0"
+        }
+      },
+      {
+        "stage": "News route retains decoder",
+        "pathname": "/news",
+        "clock": 10.740488,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-08.png",
+          "sha256": "c5cfb9a531ecc97ee6f9307c36698807d123967bf588dca4901ff65091e2ccd5"
+        }
+      },
+      {
+        "stage": "Sports route retains decoder",
+        "pathname": "/sports",
+        "clock": 12.288,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-09.png",
+          "sha256": "7e20e56c8e48bb52907b2e4cac154b77553fdceb60b964f489a0f90d4cf6cf0d"
+        }
+      },
+      {
+        "stage": "Education route retains decoder",
+        "pathname": "/education",
+        "clock": 13.562446,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-10.png",
+          "sha256": "9dc83df2ddf34a37b88ed71de85e9cd2d6c2ca36d914e7adf58ee1fc47ae8055"
+        }
+      },
+      {
+        "stage": "Culture & Arts route retains decoder",
+        "pathname": "/culture",
+        "clock": 14.518286,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-11.png",
+          "sha256": "73b22efdc29df28e7901c5818e3b8bffd425137e94f7b3a10394a095170c68c9"
+        }
+      },
+      {
+        "stage": "Nature & Space route retains decoder",
+        "pathname": "/nature-science",
+        "clock": 16.040485,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-12.png",
+          "sha256": "9423b9b3385edb1c8ae7a6f2c3cca8c21d97fb5140ccc30a23f9a9d37bb95229"
+        }
+      },
+      {
+        "stage": "Gaming route retains decoder",
+        "pathname": "/gaming",
+        "clock": 16.967779,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-13.png",
+          "sha256": "cefbe50446dc5271fbea8a0dd2e40982712794b21793969e5859b4e93ca66fb6"
+        }
+      },
+      {
+        "stage": "Languages route retains decoder",
+        "pathname": "/language",
+        "clock": 18.002415,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-14.png",
+          "sha256": "410b78d8e8c82cba9b512aadd5b3677a6b6600cbe07d6ae3844990d04db182da"
+        }
+      },
+      {
+        "stage": "Media Archives route retains decoder",
+        "pathname": "/archives",
+        "clock": 19.601575,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-15.png",
+          "sha256": "ad407dad8ef746625942fc313b4ab3ee525579b1f52ec2040332f41c14031c75"
+        }
+      },
+      {
+        "stage": "return to original Podcast",
+        "pathname": "/podcasts",
+        "clock": 20.023837,
+        "mode": "tv",
+        "width": 1920,
+        "scrollWidth": 1920,
+        "decoderCount": 1,
+        "source": "/rotation-authored.wav",
+        "screenshot": {
+          "filename": "tv-16.png",
+          "sha256": "ef9668734a296ebe48745751b8656d1a6f78845275e4433fc37580446cf7f0e0"
+        }
+      }
+    ]
+  }
+]
