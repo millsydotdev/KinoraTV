@@ -809,6 +809,36 @@ async function checkTourTarget({ page, touch, hit, capture }) {
   await parked()
   await capture('tour-target-restored')
 
+  const guideScroll = page.locator('.guide-scroll')
+  const guideOverscan = await guideScroll.evaluate(el => {
+    const row = el.querySelector('.guide-row')
+    const rowSize = Number.parseInt(getComputedStyle(el).getPropertyValue('--row-h'), 10)
+    if (!row || !Number.isFinite(rowSize)) throw new Error('No measurable Guide window')
+    // Leave one pixel of the previous row clipped so it is not the target.
+    const scrollTop = rowSize * 36 + 1
+    el.scrollTop = scrollTop
+    return { scrollTop, rowIndex: 39 }
+  })
+  await marker.locator('xpath=ancestor::*[@role="row"]').and(page.locator('[aria-rowindex="39"]')).waitFor()
+  await page.waitForFunction(() => document.activeElement?.closest('[role="row"]')?.getAttribute('aria-rowindex') === '39')
+  const visible = await marker.evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    const scroll = el.closest('.guide-scroll')
+    const viewport = scroll.getBoundingClientRect()
+    const highest = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return { index: Number(el.closest('[role="row"]').getAttribute('aria-rowindex')), scrollTop: scroll.scrollTop,
+      inView: rect.top >= viewport.top && rect.bottom <= viewport.bottom,
+      hit: Boolean(highest && el.contains(highest)), focused: el === document.activeElement }
+  })
+  assert.equal(await marker.count(), 1)
+  assert.deepEqual(visible, { index: guideOverscan.rowIndex, scrollTop: guideOverscan.scrollTop, inView: true, hit: true, focused: true })
+  assert.equal(await readProgress(), savedMissing)
+  await parked()
+  await capture('tour-target-virtual-window')
+  await guideScroll.evaluate(el => { el.scrollTop = 0 })
+  await restored.waitFor()
+  await page.waitForFunction(() => document.activeElement?.matches('.guide-channel-tune[data-tour="live-channel"]') && document.activeElement?.textContent?.includes('Fixture Replay Station 000'))
+
   if (touch) await hit(restored)
   else await page.keyboard.press('Enter')
   await callout.waitFor({ state: 'detached' })
@@ -836,7 +866,7 @@ async function checkTourTarget({ page, touch, hit, capture }) {
     .filter(([name]) => name.startsWith('kinora.guided_tour.v2.') && name !== key).sort(), progressKey)
   assert.deepEqual(outsideProgressAfter, outsideProgressBefore, 'the journey cannot rewrite sibling-tour or profile checkpoints')
   await capture('tour-playback')
-  return { missing: JSON.parse(savedMissing), missingHint: hint, recoveredSameStep: true, reachable, finished, admissions, decoder: { first, after: decoded } }
+  return { missing: JSON.parse(savedMissing), missingHint: hint, recoveredSameStep: true, reachable, visible, finished, admissions, decoder: { first, after: decoded } }
 }
 
 async function checkGuideResidency({ page, hit, capture, scene }) {

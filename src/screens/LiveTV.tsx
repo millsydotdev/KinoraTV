@@ -683,7 +683,9 @@ export function LiveTV() {
       // or a viewport resize; straddling labels stay pinned via compositor-only translateX.
       const hStep = Math.max(360, Math.round(Math.max(240, curW - colW) * 0.55))
       setScrollState((prev) => {
-        const sameRow = Math.floor(prev.top / rowH) === Math.floor(curTop / rowH)
+        // The virtual tour follows the first whole visible row. A one-pixel
+        // clip changes that row even while the old floor index is unchanged.
+        const sameRow = Math.ceil(prev.top / rowH) === Math.ceil(curTop / rowH)
         const sameHWindow = Math.abs(prev.left - curLeft) < hStep
         if (sameRow && sameHWindow && prev.clientWidth === curW && prev.clientHeight === curH) {
           return prev
@@ -1063,6 +1065,11 @@ export function LiveTV() {
   // A shorter source/category can arrive before the browser clamps scrollTop.
   const firstVisibleRow = measuredHeight > 0
     ? Math.max(0, Math.min(Math.floor(scrollState.top / rowH), totalRowCount - 1)) : 0
+  // Overscan rows are mounted but can be hidden behind the scrollport.
+  // A tour should offer the first whole visible tune control, not one of
+  // those rows or the partially clipped row above it.
+  const tourChannelIndex = isVirtualised && measuredHeight > 0
+    ? Math.max(0, Math.min(Math.ceil(scrollState.top / rowH), totalRowCount - 1)) : 0
   const rowBuffer = 8
 
   let startRowIdx = 0
@@ -2188,6 +2195,7 @@ export function LiveTV() {
             )}
             <div
               className="guide-scroll"
+              data-virtualized={isVirtualised ? 'true' : undefined}
               ref={scroller}
               onScroll={onGridScroll}
               onFocusCapture={() => { gridHasFocusRef.current = true; setGuideFocused(true) }}
@@ -2284,7 +2292,8 @@ export function LiveTV() {
                         <button
                           type="button"
                           className="guide-channel-tune"
-                          data-tour={idx === 0 ? 'live-channel' : undefined}
+                          data-tour={(isVirtualised ? startRowIdx : 0) + idx === tourChannelIndex ? 'live-channel' : undefined}
+                          data-tour-scroll-owner={isVirtualised ? 'guide' : undefined}
                           onClick={() => tune(c)}
                           onKeyDown={(event) => {
                             if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return

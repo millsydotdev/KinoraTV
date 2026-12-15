@@ -644,6 +644,10 @@
 }
 
 /* Guide grid */
+/* Virtual rows already keep their logical positions via top/bottom spacers.
+   Native anchor compensation would apply spacer shifts a second time. */
+.guide-scroll[data-virtualized='true'] { overflow-anchor: none; }
+
 .guide-scroll {
   --guide-header-height: 44px;
   position: relative;

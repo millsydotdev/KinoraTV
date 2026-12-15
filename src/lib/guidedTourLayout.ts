@@ -10,6 +10,9 @@ export const rectOf = (element: HTMLElement): TargetRect => {
 }
 // A target below a drawer's own scrollport can still be inside the viewport.
 export const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) => {
+  // The virtual Guide elects a target from the user's current scroll window.
+  // Do not let a delayed tour remeasurement recenter that scroll owner.
+  if (element.matches('[data-tour="live-channel"][data-tour-scroll-owner="guide"]')) return
   const rect = element.getBoundingClientRect()
   const drawerScrollport = element.closest<HTMLElement>('[role="dialog"][aria-modal="true"] .sidebar-scrollable')
   if (drawerScrollport) {

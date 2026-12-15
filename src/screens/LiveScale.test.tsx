@@ -213,6 +213,7 @@ describe('Live TV with a large playlist', () => {
     const renderedRows = () => [...grid.querySelectorAll('.guide-row')]
     expect(guide.clientHeight).toBe(0)
     expect(grid.getAttribute('aria-rowcount')).toBe('251')
+    expect(guide.getAttribute('data-virtualized')).toBe('true')
     expect(renderedRows().length).toBeGreaterThan(0)
     expect(renderedRows().length).toBeLessThan(100)
     expect(renderedRows()[0]?.textContent).toContain('Channel 0')
@@ -227,6 +228,15 @@ describe('Live TV with a large playlist', () => {
     })
     expect(renderedRows().length).toBeLessThan(100)
     expect(renderedRows().some((row) => row.id.endsWith('ch.249'))).toBe(true)
+    expect(grid.querySelectorAll('[data-tour="live-channel"]')).toHaveLength(1)
+    expect(grid.querySelector('[data-tour="live-channel"]')?.closest('.guide-row')?.id).toMatch(/ch\.240$/)
+
+    await act(async () => {
+      guide.scrollTop = 240 * rowHeight + 1
+      guide.dispatchEvent(new Event('scroll'))
+    })
+    expect(grid.querySelector('[data-tour="live-channel"]')?.closest('.guide-row')?.id).toMatch(/ch\.241$/)
+
 
     await selectCategory('Odd')
     expect(grid.getAttribute('aria-rowcount')).toBe('126')
