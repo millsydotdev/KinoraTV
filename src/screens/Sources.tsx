@@ -155,9 +155,13 @@ export function Sources() {
     setRemoveId(null)
   }
 
-  const totalActive = store.playlists.length + store.guides.length + store.xtreamSources.length + store.sources.length + mediaServers.length
+  const listedConfiguredCount = store.playlists.length + store.guides.length + store.xtreamSources.length
+  const configuredServerCount = mediaServers.length
+  const configuredCount = listedConfiguredCount + configuredServerCount
+  const sampleCount = store.sources.length
+  const hasInlineSourceRows = listedConfiguredCount + sampleCount > 0
   const sourceTabs = [
-    { id: 'active', label: totalActive > 0 ? `Active Sources (${totalActive})` : 'Active Sources' },
+    { id: 'active', label: 'Active Sources' },
     { id: 'my-sources', label: `My Sources (${store.mediaLibrary.mySources.length})` },
     ...(isSourceDiscoveryEnabled ? [{ id: 'discovery', label: 'Discovery' }] : []),
     { id: 'technical', label: 'Technical & EPG' },
@@ -286,6 +290,12 @@ export function Sources() {
           <div className="sources-foot" role="status"><DemoNote>{STORAGE_NOTICES[store.storageNotice]}</DemoNote></div>
         )}
 
+        {tab === 'active' && (configuredCount > 0 || sampleCount > 0) && (
+          <p className="sources-count-bar faint tnum" role="status">
+            Configured sources: {configuredCount}{sampleCount > 0 && <> · Sample sources: {sampleCount}</>}
+          </p>
+        )}
+
         {tab === 'my-sources' ? (
           <SourcesPersonalTab
             linkedResourceId={params.get('select')}
@@ -299,13 +309,21 @@ export function Sources() {
           <SourcesTechnicalTab />
         ) : tab === 'discovery' ? (
           <Discovery />
-        ) : store.sources.length + store.playlists.length + store.guides.length + store.xtreamSources.length === 0 ? (
-          <>
-          <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary" data-tour="source-add"><Icon name="plus" size={18} />Add Source</Link>}>
-            Add an M3U playlist you are allowed to use, such as your own tuner's channel lineup, or an XMLTV guide feed.
-          </StateBlock>
-            <ContextualTip>Start with channels if you want to watch Live TV. A programme guide supplies schedule information, not channels.</ContextualTip>
-          </>
+        ) : !hasInlineSourceRows ? (
+          configuredServerCount > 0 ? (
+            <StateBlock icon="server" title="Media servers are configured">
+              {isMediaServersEnabled
+                ? 'Open Media Servers to manage these connections. Saved settings do not confirm availability.'
+                : 'Media-server tools are turned off. Saved connections have not been removed.'}
+            </StateBlock>
+          ) : (
+            <>
+              <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary" data-tour="source-add"><Icon name="plus" size={18} />Add Source</Link>}>
+                Add an M3U playlist you are allowed to use, such as your own tuner's channel lineup, or an XMLTV guide feed.
+              </StateBlock>
+              <ContextualTip>Start with channels if you want to watch Live TV. A programme guide supplies schedule information, not channels.</ContextualTip>
+            </>
+          )
         ) : (
           <>
             {store.playlists.length > 0 && (
