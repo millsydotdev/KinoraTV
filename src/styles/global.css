@@ -2040,6 +2040,7 @@ progress { accent-color: var(--progress-fill, var(--accent)); }
 /* Dialogs, sheets, toasts (raised surface) */
 dialog.dialog:not([open]), dialog.sheet:not([open]) { display: none !important; }
 dialog.dialog[open] { display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); padding: 0; color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--r-xl); overflow: hidden; animation: dialog-in 200ms var(--ease); }
+dialog.dialog[data-material-surface='dialog'][open] { border-radius: var(--geometry-radius-dialog, var(--r-xl)); }
 dialog.dialog.dialog-wide[open] { width: min(860px, calc(100vw - 32px)); }
 .modal-backdrop { position: fixed; inset: 0; z-index: var(--z-modal, 200); background: rgb(var(--scrim) / 0.68); display: flex; align-items: center; justify-content: center; padding: 16px; animation: dialog-in 180ms var(--ease); }
 dialog.dialog::backdrop, dialog.sheet::backdrop { background: rgb(var(--scrim) / 0.6); }

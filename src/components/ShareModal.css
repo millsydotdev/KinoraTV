@@ -282,3 +282,11 @@
   color: #ffffff !important;
   border-color: #2ea043 !important;
 }
+
+@media (max-width: 600px) {
+  .share-modal-close-btn,
+  .share-pill-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
