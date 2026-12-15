@@ -115,6 +115,20 @@ export interface IntentExecutionResult {
 
 export type AiProviderKind = 'none' | 'local-ollama' | 'openai-compatible' | 'custom-agent'
 
+export function externalAgentEndpointIssue(endpoint: string): string | null {
+  if (!endpoint) return 'Enter an HTTPS endpoint to use this provider.'
+  if (!endpoint.startsWith('https://')) {
+    return 'This app does not send commands to HTTP endpoints, including localhost. Use an approved HTTPS endpoint or keep using built-in commands.'
+  }
+  try {
+    const url = new URL(endpoint)
+    if (url.protocol === 'https:' && url.hostname && !url.username && !url.password && !url.search && !url.hash && !/\s/.test(endpoint)) return null
+  } catch {
+    // A pasted URL still needs to be a valid HTTPS base address.
+  }
+  return 'Enter an HTTPS base URL without credentials, a query or a fragment.'
+}
+
 export interface AiVoiceConfig {
   /** Microphone push-to-talk is strictly opt-in and off by default. Never always-on. */
   microphoneEnabled: boolean
@@ -124,7 +138,7 @@ export interface AiVoiceConfig {
   voiceLanguage: string
   /** Configured external or local AI provider (no single provider is hardcoded). */
   providerKind: AiProviderKind
-  /** User-supplied provider endpoint URL (e.g. http://localhost:11434 or https://api.example.com/v1). */
+  /** User-supplied provider endpoint URL (e.g. https://api.example.com/v1). */
   providerEndpoint: string
   /** Optional model identifier for the configured provider. */
   providerModel: string
@@ -788,7 +802,8 @@ class VoiceAndAgentManager {
     this.lastTranscript = text
     this.lastError = null
     let intent = parseNaturalLanguageIntent(text)
-    if (!intent && this.config.providerKind !== 'none' && this.config.providerEndpoint.startsWith('https://')) {
+    const endpointIssue = this.config.providerKind !== 'none' ? externalAgentEndpointIssue(this.config.providerEndpoint) : null
+    if (!intent && this.config.providerKind !== 'none' && !endpointIssue) {
       intent = await resolveIntentViaProvider(text, this.config)
       if (sequence !== this.commandSequence) {
         return { success: false, message: 'Superseded by a newer command.', intentType: 'search' }
@@ -797,7 +812,9 @@ class VoiceAndAgentManager {
     if (!intent) {
       const fail: IntentExecutionResult = {
         success: false,
-        message: `Could not understand command: "${text}". Try "what is on TV", "open guide", "search for...", or "pause".`,
+        message: endpointIssue
+          ? `External provider not used. ${endpointIssue}`
+          : `Could not understand command: "${text}". Try "what is on TV", "open guide", "search for...", or "pause".`,
         intentType: 'search',
       }
       this.lastResult = fail
@@ -874,7 +891,7 @@ async function resolveIntentViaProvider(
 ): Promise<AgentIntent | null> {
   if (config.providerKind === 'none') return null
   const endpoint = config.providerEndpoint.trim().replace(/\/+$/, '')
-  if (!endpoint.startsWith('https://')) return null
+  if (externalAgentEndpointIssue(config.providerEndpoint)) return null
 
   const targetUrl = endpoint.endsWith('/chat/completions')
     ? endpoint

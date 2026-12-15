@@ -121,7 +121,7 @@ describe('Help and Learning Centre actions', () => {
     })
     expect(document.querySelector('.help-topic-nav')).toBeNull()
     await click('Troubleshooting')
-    expect(document.querySelector('output')?.textContent).toBe('/settings/data')
+    expect(document.querySelector('output')?.textContent).toBe('/settings/data?highlight=set-diagnostic-report')
   })
 
   it.each([

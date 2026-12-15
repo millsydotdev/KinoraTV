@@ -16,7 +16,7 @@ assert.equal(git('rev-parse','HEAD'),process.env.KINORA_E2E_EXPECTED_SHA)
 const index=await readFile(path.join(outDir,'index.html'))
 const tools=path.resolve(root,process.env.KINORA_BROWSER_TOOLS??'../.kinora-browser-tools/node_modules')
 const {chromium}=await import(pathToFileURL(path.join(tools,'playwright-core/index.mjs')))
-const bin=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/index.js')))).default
+const bin=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/esm/index.js')))).default
 const server=await preview({root,configFile:false,build:{outDir},preview:{host:'127.0.0.1',port:0,strictPort:true,open:false}})
 let browser
 try {
@@ -24,7 +24,7 @@ try {
  const origin='http://127.0.0.1:'+address.port
  const rootPage=await fetch(origin+'/');assert.ok(rootPage.ok)
  assert.equal(sha(Buffer.from(await rootPage.arrayBuffer())),sha(index))
- browser=await chromium.launch({headless:true,args:bin?.args,executablePath:process.env.KINORA_CHROMIUM??await bin.executablePath()})
+ browser=await chromium.launch({headless:true,args: bin?.args.filter(arg => arg !== '--single-process'),executablePath:process.env.KINORA_CHROMIUM??await bin.executablePath()})
  for(const [width,height,touch] of [[1440,900,false],[390,844,true]]) for(const name of cases){
   const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:true})
   try{
@@ -90,8 +90,31 @@ try {
     await page.goBack({waitUntil:'domcontentloaded'});await page.waitForURL(origin+'/help')
     await page.getByRole('heading',{name:'Find a guide',exact:true}).waitFor()
    }else if(name==='diagnostics'){
+    const privateSource='https://diag-source.fixture.invalid/private-epg?token=SOURCE-SECRET-212'
+    const privateHistory='PRIVATE-PROGRAMME-212'
+    const privateReferrer='https://diag-referrer.fixture.invalid/PRIVATE-REFERRER-212'
     await goto('/help')
-    await activate(page.getByRole('navigation',{name:'Quick help'}).getByRole('link',{name:'Diagnostics',exact:true}))
+    await page.evaluate(({privateSource,privateHistory,privateReferrer})=>{
+      localStorage.setItem('kinora.browser_playlists.v1',JSON.stringify([{
+        id:'qa-212-private',name:'Authorised QA playlist 212',origin:'url',url:privateSource,label:'https://diag-source.fixture.invalid/…',
+        addedAt:1,status:'failed',op:1,lastAttempt:1,lastSuccess:null,channels:[],entries:[],
+        skipped:0,duplicates:0,warnings:[],error:'The authored playlist check timed out.',
+      }]))
+      localStorage.setItem('kinora.library.v2',JSON.stringify({recentSearches:[privateHistory],history:[{ref:"movie:"+privateHistory,at:1700000000000}]}))
+      localStorage.setItem('kinora.prefs.v2',JSON.stringify({customReferrer:privateReferrer,refreshSchedule:'manual'}))
+    },{privateSource,privateHistory,privateReferrer})
+    await page.reload({waitUntil:'domcontentloaded'})
+    const helpSearch=page.getByRole('searchbox',{name:'Search Help and Learning',exact:true})
+    await helpSearch.fill('connection timed out')
+    await activate(page.getByRole('link',{name:'Recover a source connection',exact:true}))
+    await page.waitForURL(u=>u.pathname==='/sources')
+    await activate(page.getByRole('button',{name:/^Authorised QA playlist 212, .*Open details$/}))
+    const source=page.getByRole('dialog',{name:'Authorised QA playlist 212',exact:true})
+    await source.getByRole('alert').getByText('The authored playlist check timed out.',{exact:true}).waitFor()
+    await source.getByRole('button',{name:'Refresh now',exact:true}).waitFor()
+    await goto('/help')
+    await helpSearch.fill('diagnostic report')
+    await activate(page.getByRole('link',{name:'Troubleshooting',exact:true}))
     await page.waitForURL(u=>u.pathname==='/settings/data' && u.searchParams.get('highlight')==='set-diagnostic-report')
     const row=page.locator('#set-diagnostic-report'),review=row.getByRole('button',{name:'Review report',exact:true})
     const modal=page.getByRole('dialog',{name:'Review diagnostic report',exact:true})
@@ -103,7 +126,11 @@ try {
     await modal.waitFor({state:'hidden'});assert.equal(downloads,0)
     await activate(review);await modal.waitFor()
     const shown=await contents.textContent()
+    for (const privateValue of [privateSource, privateHistory, privateReferrer, 'SOURCE-SECRET-212', 'Authorised QA playlist 212', 'diag-source.fixture.invalid', 'diag-referrer.fixture.invalid']) {
+      assert.ok(!shown.includes(privateValue),'private data is absent from the exact report preview')
+    }
     const report=JSON.parse(shown)
+    assert.equal(report.sourceCounts.playlists,1,'the authored private source was actually loaded')
     assert.deepEqual(Object.keys(report).sort(),['app','display','generatedAt','sourceCounts'])
     assert.deepEqual(Object.keys(report.app).sort(),['buildProfile','commitHash','name','targetArch','targetOs','version'])
     assert.deepEqual(Object.keys(report.sourceCounts).sort(),['channels','guides','manualMappings','playlists'])

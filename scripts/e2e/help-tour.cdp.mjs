@@ -360,7 +360,7 @@ try {
   await type('diagnostics')
   const diagnosticsSearch = await helpState()
   assert.equal(diagnosticsSearch.articleCount, 1, 'the diagnostics search finds the troubleshooting guide')
-  await evaluate('(() => { const link = [...document.querySelectorAll(".help-article a")].find((item) => item.textContent?.includes("Open Troubleshooting")); link.click(); return true })()')
+  await evaluate('(() => { const link = document.querySelector("#help-entry-troubleshooting"); link.click(); return true })()')
   await waitFor(() => evaluate('location.pathname === "/settings/data"'), 'troubleshooting route')
   await evaluate(`(() => {
     window.__kinoraDiagnosticReport = null

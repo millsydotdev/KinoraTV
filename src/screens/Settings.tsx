@@ -16,7 +16,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Segmented, Switch } from '../components/ui'
 import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, retryFailedArtwork, type ArtworkCacheStats, APP_VERSION, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources, openLocalMediaFolder } from '../lib/native'
 import { useClientSync } from '../lib/clientSync'
-import { useVoiceAndAgentControl } from '../lib/voiceAndAgent'
+import { externalAgentEndpointIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
@@ -3431,6 +3431,7 @@ function DataSection() {
   const [serverTargetFingerprint, setServerTargetFingerprint] = useState(clientSync.tlsFingerprint || '')
   const voiceControl = useVoiceAndAgentControl()
   const [testAgentCommand, setTestAgentCommand] = useState('')
+  const agentEndpointIssue = externalAgentEndpointIssue(voiceControl.config.providerEndpoint)
 
   useEffect(() => {
     let active = true
@@ -4011,7 +4012,10 @@ function DataSection() {
               {voiceControl.config.providerKind !== 'none' && (
                 <input
                   type="url"
-                  placeholder="Endpoint URL (e.g. http://127.0.0.1:11434)"
+                  aria-label="External AI endpoint"
+                  aria-describedby="external-ai-endpoint-help"
+                  aria-invalid={Boolean(voiceControl.config.providerEndpoint && agentEndpointIssue)}
+                  placeholder="https://agent.example/v1"
                   value={voiceControl.config.providerEndpoint}
                   onChange={(e) => voiceControl.updateConfig({ providerEndpoint: e.target.value })}
                   className="input-text"
@@ -4019,6 +4023,13 @@ function DataSection() {
                 />
               )}
             </div>
+            {voiceControl.config.providerKind !== 'none' && (
+              <p id="external-ai-endpoint-help" className="faint" role="status" style={{ margin: 0 }}>
+                {agentEndpointIssue ?? (voiceControl.config.providerKind === 'local-ollama'
+                  ? 'Use the HTTPS address of your Ollama-compatible /v1 endpoint. A valid address alone does not confirm a connection.'
+                  : 'Kinora tries this endpoint only when the built-in engine cannot match a command. A valid address alone does not confirm a connection.')}
+              </p>
+            )}
             {voiceControl.lastResult && (
               <div style={{ fontSize: '0.75rem', color: voiceControl.lastResult.success ? 'var(--text-2)' : 'var(--red, #e55)' }}>
                 Last result: {voiceControl.lastResult.message}

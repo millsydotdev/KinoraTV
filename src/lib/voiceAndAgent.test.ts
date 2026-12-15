@@ -7,6 +7,7 @@ import {
   parseNaturalLanguageIntent,
   executeAgentIntent,
   validateProviderIntent,
+  externalAgentEndpointIssue,
   voiceAndAgentManager,
 } from './voiceAndAgent'
 import { registerCommandHandler } from './commands'
@@ -237,6 +238,28 @@ describe('voiceAndAgentManager lifecycle and provider security', () => {
     const res = await voiceAndAgentManager.processNaturalCommand('make me a cup of tea')
     expect(res.success).toBe(false)
     expect(res.message).toContain('Could not understand command')
+  })
+
+  it('shares endpoint rejection with settings without blocking the built-in commands', async () => {
+    const original = voiceAndAgentManager.getConfig()
+    const unregister = registerCommandHandler('navigate', () => {})
+    const send = vi.fn()
+    vi.stubGlobal('fetch', send)
+    try {
+      for (const endpoint of ['', 'http://127.0.0.1:11434', 'https://', 'https://user:secret@agent.example/v1', 'https://agent.example/v1?token=private']) {
+        expect(externalAgentEndpointIssue(endpoint)).toBeTruthy()
+        voiceAndAgentManager.updateConfig({ providerKind: 'local-ollama', providerEndpoint: endpoint })
+        const result = await voiceAndAgentManager.processNaturalCommand('make me a cup of tea')
+        expect(result).toMatchObject({ success: false, message: expect.stringContaining('External provider not used') })
+      }
+      expect(externalAgentEndpointIssue('https://ollama.example/v1')).toBeNull()
+      expect(await voiceAndAgentManager.processNaturalCommand('open guide')).toMatchObject({ success: true, intentType: 'navigate' })
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      unregister()
+      vi.unstubAllGlobals()
+      voiceAndAgentManager.updateConfig(original)
+    }
   })
 
   it('strictly validates structured provider intents', () => {
