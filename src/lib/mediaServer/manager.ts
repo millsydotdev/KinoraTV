@@ -46,6 +46,13 @@ export function classifyMediaServerLibraries(libraries: readonly MediaServerLibr
   }
 }
 
+function sameCatalogueSource(a: MediaServerConfig, b: MediaServerConfig) {
+  return a.id === b.id && a.serverType === b.serverType && a.url === b.url &&
+    a.userId === b.userId && a.clientIdentifier === b.clientIdentifier
+}
+
+class CatalogueSourceChanged extends Error {}
+
 export class MediaServerManager {
   private static instance: MediaServerManager
   private credentialTokens = new Map<string, string>()
@@ -194,8 +201,7 @@ export class MediaServerManager {
     const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     const libs = await adapter.getLibraries()
 
-    const current = this.loadServers().find((saved) => saved.id === serverId)
-    if (current) await this.saveServer({ ...current, libraries: libs })
+    if (!this.writeCatalogueMetadata(server, { libraries: libs })) throw new CatalogueSourceChanged()
     return libs
   }
 
@@ -209,9 +215,20 @@ export class MediaServerManager {
 
     const knownScope = server.libraries && classifyMediaServerLibraries(server.libraries)
     // Allow retrying library discovery after the user adds their first video library.
-    const scope = !knownScope || knownScope.skipReason === 'no-libraries' || knownScope.skipReason === 'unsupported'
-      ? classifyMediaServerLibraries(await this.discoverLibraries(serverId))
-      : knownScope
+    const retired = (): MediaServerSyncResult => ({
+      status: 'skipped', reason: 'source-changed', unsupportedLibraryCount: 0, disabledVideoLibraryCount: 0,
+    })
+    const ownsCatalogue = () => this.loadServers().some((saved) => sameCatalogueSource(saved, server))
+    let scope
+    try {
+      scope = !knownScope || knownScope.skipReason === 'no-libraries' || knownScope.skipReason === 'unsupported'
+        ? classifyMediaServerLibraries(await this.discoverLibraries(serverId))
+        : knownScope
+    } catch (error) {
+      if (error instanceof CatalogueSourceChanged || !ownsCatalogue()) return retired()
+      throw error
+    }
+    if (!ownsCatalogue()) return retired()
     const { eligibleLibraries, skipReason, unsupportedLibraryCount, disabledVideoLibraryCount } = scope
     const counts = { unsupportedLibraryCount, disabledVideoLibraryCount }
     if (skipReason) {
@@ -224,6 +241,7 @@ export class MediaServerManager {
     const allItems: MediaServerItem[] = []
     const failedLibraryIds = new Set<string>()
     for (const lib of eligibleLibraries) {
+      if (!ownsCatalogue()) return retired()
       try {
         const items = await adapter.getItems(lib.id, server.id)
         allItems.push(...items)
@@ -232,6 +250,8 @@ export class MediaServerManager {
       }
     }
 
+    // Removal or replacing the connection retires outstanding item results, even on a successful response.
+    if (!ownsCatalogue()) return retired()
     if (failedLibraryIds.size === eligibleLibraries.length) {
       throw new Error('Could not sync any media libraries. Cached items were kept.')
     }
@@ -242,10 +262,7 @@ export class MediaServerManager {
     if (failedLibraryIds.size > 0) {
       throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.`)
     }
-    const current = this.loadServers().find((saved) => saved.id === serverId)
-    if (current) {
-      await this.saveServer({ ...current, lastConnected: new Date().toISOString() })
-    }
+    if (!this.writeCatalogueMetadata(server, { lastConnected: new Date().toISOString() })) return retired()
 
     return { status: 'synced', items: syncedItems, syncedLibraryCount: eligibleLibraries.length, ...counts }
   }
@@ -259,13 +276,30 @@ export class MediaServerManager {
       const raw = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
       if (!raw) return []
       const map: Record<string, MediaServerItem[]> = JSON.parse(raw)
-      if (serverId) {
-        return (map[serverId] || []).map((item) => this.restoreItemCredentials(item))
-      }
-      return Object.values(map).flat().map((item) => this.restoreItemCredentials(item))
+      const active = this.loadServers()
+      return active.filter((server) => serverId === undefined || server.id === serverId)
+        .flatMap((server) => (map[server.id] || []).filter((item) => item.serverId === server.id))
+        .map((item) => this.restoreItemCredentials(item))
     } catch {
       return []
     }
+  }
+
+  /** Sync changes catalogue metadata only; don't reopen the credentials save path after a request. */
+  private writeCatalogueMetadata(
+    owner: MediaServerConfig,
+    patch: Pick<Partial<MediaServerConfig>, 'libraries' | 'lastConnected'>,
+  ): boolean {
+    const servers = this.loadServers()
+    const idx = servers.findIndex((saved) => sameCatalogueSource(saved, owner))
+    if (idx < 0) return false
+    servers[idx] = { ...servers[idx]!, ...patch }
+    try {
+      localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
+    } catch {
+      throw new Error('Could not save updated media server catalogue details. Try again.')
+    }
+    return true
   }
 
   private cacheServerItems(serverId: string, items: MediaServerItem[]): void {

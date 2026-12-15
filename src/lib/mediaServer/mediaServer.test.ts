@@ -609,6 +609,43 @@ describe('MediaServerManager', () => {
     expect(mediaServerManager.loadServers()[0]?.lastConnected).toBe(lastConnected)
   })
 
+  it.each(['discovery', 'items', 'replaced'] as const)('does not publish a retired server catalogue during %s', async (phase) => {
+    const owner = { ...testConfig, authToken: '', url: 'https://retired.fixture.invalid' }
+    const movies = { id: 'owned-library', name: 'Films', kind: 'movies' as const }
+    const sibling = { ...owner, id: 'retained-server', libraries: [movies] }
+    await mediaServerManager.saveServer(phase === 'discovery' ? owner : { ...owner, libraries: [movies] })
+    await mediaServerManager.saveServer(sibling)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify({
+      [sibling.id]: [{ id: 'kept-title', serverId: sibling.id, kind: 'movie', title: 'Kept title' }],
+    }))
+    let release!: (value: Response) => void
+    let started!: () => void
+    const reachedTransport = new Promise<void>((resolve) => { started = resolve })
+    const late = { Id: 'late-title', Name: 'Late title', Type: 'Movie', MediaSources: [{}] }
+    const itemResponse = { ok: true, json: async () => ({ Items: [late] }) } as Response
+    const transport = vi.fn().mockResolvedValue(itemResponse).mockImplementationOnce(() => {
+      started()
+      return new Promise<Response>((resolve) => { release = resolve })
+    })
+    vi.stubGlobal('fetch', transport)
+    try {
+      const pending = mediaServerManager.syncServer(owner.id)
+      await reachedTransport
+      if (phase === 'replaced') await mediaServerManager.saveServer({ ...owner, url: 'https://replacement.fixture.invalid', libraries: [movies] })
+      else await mediaServerManager.removeServer(owner.id)
+      release(phase === 'discovery' ? {
+        ok: true, json: async () => ({ Items: [{ Id: movies.id, Name: movies.name, CollectionType: 'movies' }] }),
+      } as Response : itemResponse)
+      await expect(pending).resolves.toMatchObject({ status: 'skipped', reason: 'source-changed' })
+      expect(transport).toHaveBeenCalledTimes(1)
+      expect(mediaServerManager.getCachedItems(owner.id)).toEqual([])
+      expect(mediaServerManager.getCachedItems().map(({ id }) => id)).toEqual(['kept-title'])
+      expect(JSON.parse(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY) ?? '{}')[owner.id]).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('preserves configuration edits made while library discovery and sync are in flight', async () => {
     await mediaServerManager.saveServer(testConfig)
     let resolveLibraries!: (response: Response) => void

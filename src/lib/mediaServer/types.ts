@@ -39,7 +39,7 @@ export interface MediaServerLibrary {
   enabled?: boolean
 }
 
-export type MediaServerSyncSkipReason = 'no-libraries' | 'unsupported' | 'disabled'
+export type MediaServerSyncSkipReason = 'no-libraries' | 'unsupported' | 'disabled' | 'source-changed'
 
 export type MediaServerSyncResult = {
   unsupportedLibraryCount: number

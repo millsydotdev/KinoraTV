@@ -28,6 +28,7 @@ function skippedSyncMessage(reason: MediaServerSyncSkipReason): string {
     case 'no-libraries': return 'No libraries were found on this server.'
     case 'unsupported': return 'No movie or series libraries found. Kinora does not import music or other library types from media servers yet.'
     case 'disabled': return 'All movie and series libraries are disabled.'
+    case 'source-changed': return 'This server was removed or changed. Its current connection was not updated.'
   }
 }
 
