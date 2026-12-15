@@ -601,9 +601,10 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             {props.chapters.length > 0 && (
               <>
                 <div className="pch-group-label">Chapters ({props.chapters.length})</div>
+                {!props.canSeek && <p className="pch-note" role="status">Chapter times are available, but this stream does not currently support seeking.</p>}
                 <div className="pch-cat-list">
                   {props.chapters.map((ch) => (
-                    <button key={ch.id} type="button" className="pch-cat-btn" onClick={() => props.onSeekTo(ch.startSec)}>
+                    <button key={ch.id} type="button" className="pch-cat-btn" disabled={!props.canSeek} onClick={() => props.onSeekTo(ch.startSec)}>
                       <span>{ch.title}</span>
                       <span className="tnum">{timecode(ch.startSec)}</span>
                     </button>

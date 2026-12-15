@@ -226,7 +226,9 @@
   transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
 }
 
-.pch-cat-btn:hover {
+.pch-cat-btn:disabled { cursor: default; color: var(--text-2); }
+
+.pch-cat-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.2);
 }
