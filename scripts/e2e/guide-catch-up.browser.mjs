@@ -20,13 +20,14 @@ const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const timeCases = {
+  'artwork-232': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
   'listings-031': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
   'time-midnight': { clock: '2026-12-12T23:10:00Z', startRoute: '/live', expectedDay: 1 },
   'time-inspected': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1', expectedDay: 0 },
   'time-spring': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
-const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => scene !== 'listings-031') :
+const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232'].includes(scene)) :
   ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
     (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
@@ -133,10 +134,10 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   const target = day(-1)
   const playlist = 'pl-replay-owned'
   const guide = 'gd-replay-owned'
-  const stations = Array.from({ length: (scene === 'guide-residency' || scene === 'listings-031') ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
-    group: 'Replay QA', logo: null, language: null, country: null,
+    group: 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
     streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
     catchup: 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
@@ -198,9 +199,10 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   }))
   localStorage.setItem('kinora.prefs.v2', JSON.stringify({
     demoMode: false, viewMode: 'desktop', layoutMode: 'standard', refreshSchedule: 'manual',
+    ...(scene === 'artwork-232' ? { guideArt: true } : {}),
     ...(continuity ? { reduceTransparency: false, contextualGuidance: false, soundFeedback: false } : {}),
   }))
-  if(continuity) localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
+  if(continuity || scene === 'artwork-232') localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
     versions:[version],features:[],pendingVersions:[],deferredVersions:[],
   }))
   localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
@@ -247,7 +249,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
-          if (scene === 'listings-031') {
+          if (scene === 'listings-031' || scene === 'artwork-232') {
             entry.phase = 'ready'
             const date = new Date(args.from).toISOString().slice(0,10)
             return args.queries.map(query => ({
@@ -258,6 +260,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
                 start: args.from + hour*3600000,
                 stop: args.from + (hour+2)*3600000,
                 title: 'Owned listing '+date+' '+id+' '+hour,
+                ...(scene === 'artwork-232' && id === 'rc-0' && hour === 11 ? { icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIKl4KRAwQCgAoWgXpgxIHoAAAAABJRU5ErkJggg==' } : {}),
               }))),
             }))
           }
@@ -359,6 +362,78 @@ const waitPastReceipt = (page, phase, ids) => page.waitForFunction(({ phase, ids
 }, { phase, ids })
 const exactPast = (trace, phase, id) => trace.requests.some((result) =>
   result.from === trace.target && result.phase === phase && result.ids.length === 1 && result.ids[0] === id)
+
+async function checkGuideArtwork({page,touch,capture}) {
+ const press=l=>touch?l.tap():l.press('Enter')
+ const origin=new URL(page.url()).origin
+ const guide=()=>page.goto(origin+'/live?guideDay=-1')
+ const library=()=>page.goto(origin+'/library?tab=artwork')
+ const station='pl-replay-owned~replay-0'
+ const targetName='Fixture Replay Station 000'
+ const logo=page.locator('.guide-channel-tune').filter({hasText:targetName}).locator('.channel-mark img')
+ const listing=page.getByRole('gridcell',{name:/Owned listing .* rc-0 11/}).first()
+ const panel=page.locator('dialog[open][data-input-scope="live-guide-programme"]')
+ const panelArt=panel.locator('.panel-art img')
+ const decode=l=>l.evaluate(async img=>{await img.decode();return {src:img.currentSrc,w:img.naturalWidth,h:img.naturalHeight}})
+ const draw=(w,h,colour)=>page.evaluate(({w,h,colour})=>{const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.fillStyle=colour;g.fillRect(0,0,w,h);return c.toDataURL('image/png')},{w,h,colour})
+ const read=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('kinora.custom_artwork.v1')??'{}'))
+ const name='Authored #232 programme artwork'
+ const identity=await listing.getAttribute('data-pid')
+ assert(identity?.startsWith(station+'@'),String(identity))
+ const baselineLogo=await decode(logo)
+ await press(listing)
+ await panel.waitFor()
+ const baselineProgram=await decode(panelArt)
+ assert.notEqual(baselineLogo.src,baselineProgram.src)
+ const logoCustom=await draw(120,120,'#c64466')
+ const progCustom=await draw(160,90,'#4aaf53')
+ async function assign(type,src,filename){
+  await press(page.getByRole('button',{name:/^Upload & Assign Artwork/}))
+  const dialog=page.getByRole('dialog').filter({hasText:/Assign Artwork/})
+  const wait=page.waitForEvent('filechooser')
+  await press(dialog.getByRole('button',{name:'Select image file or drag and drop'}))
+  await (await wait).setFiles({name:filename,mimeType:'image/png',buffer:Buffer.from(src.split(',')[1],'base64')})
+  await dialog.getByText(filename,{exact:true}).waitFor()
+  await press(dialog.getByRole('button',{name:new RegExp('^'+type)}))
+  if(type==='Channel Logo'){
+   await dialog.getByRole('combobox',{name:'Choose a TV channel'}).selectOption(station)
+  }else{
+   await dialog.getByLabel('Target content ID',{exact:true}).fill(identity)
+   await dialog.getByLabel('Display title',{exact:true}).fill(name)
+  }
+  await press(dialog.getByRole('button',{name:'Save & Assign Artwork',exact:true}))
+  await dialog.waitFor({state:'hidden'})
+ }
+ await library()
+ await assign('Channel Logo',logoCustom,'owned-232-channel.png')
+ await assign('EPG Programme Artwork',progCustom,'owned-232-programme.png')
+ const saved=await read()
+ assert.deepEqual(Object.keys(saved).sort(),[identity,station].sort())
+ assert.equal(saved[station].artworkType,'channel-logo');assert.equal(saved[station].dataUrl,logoCustom)
+ assert.equal(saved[identity].artworkType,'epg-programme-artwork');assert.equal(saved[identity].dataUrl,progCustom)
+ async function assertGuide(wantedLogo,wantedProgramme,label){
+  await guide()
+  assert.equal((await decode(logo)).src,wantedLogo)
+  assert.equal(await listing.getAttribute('data-pid'),identity)
+  await press(listing); await panel.waitFor()
+  assert.equal((await decode(panelArt)).src,wantedProgramme)
+  await capture(label)
+ }
+ async function restore(id){
+  await library()
+  const cards=page.locator('.artwork-card').filter({has:page.locator('code').getByText(id,{exact:true})})
+  await press(cards.getByRole('button',{name:'Restore Auto',exact:true}))
+  await cards.waitFor({state:'detached'})
+ }
+ await assertGuide(logoCustom,progCustom,'both-artworks-applied')
+ await restore(station)
+ assert.deepEqual(await read(),{[identity]:saved[identity]})
+ await assertGuide(baselineLogo.src,progCustom,'logo-restored')
+ await restore(identity)
+ assert.deepEqual(await read(),{})
+ await assertGuide(baselineLogo.src,baselineProgram.src,'both-artworks-restored')
+ return {station,identity,independentRestore:true,manualProgrammeTarget:true}
+}
 
 async function check031Listings({page,touch,capture}) {
  const press=locator=>touch?locator.tap():locator.press('Enter')
@@ -1106,7 +1181,7 @@ try {
         if (scene !== 'tour-target') {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
-        const check = scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'listings-031' ? check031Listings :
+        const check = scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : scene === 'guide-residency' ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })
