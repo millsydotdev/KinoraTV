@@ -17,6 +17,8 @@ import {
   fetchOpdsCatalogue,
   buildOpdsSearchUrl,
   classifyEbookFormat,
+  opdsAcquisitionNotice,
+  opdsRequestNotice,
   type OpdsCatalogConfig,
   type OpdsEntry,
   type OpdsFeedResult,
@@ -97,7 +99,9 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       setFeedLoadError(
         message.includes('Authenticated OPDS catalogues are not supported')
           ? 'Authenticated OPDS catalogues are not supported in this build. Use a public catalogue.'
-          : message.startsWith('Failed to parse OPDS catalogue:')
+          : message.startsWith('Access to this catalogue') || message.startsWith('The request for this catalogue timed out')
+            ? message
+            : message.startsWith('Failed to parse OPDS catalogue:')
             ? 'Kinora could not read this catalogue response. Check that the address points to an OPDS feed.'
             : message.startsWith('Could not reach OPDS catalogue:')
               ? 'Kinora could not reach this catalogue. Check the address or connection.'
@@ -187,14 +191,15 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
         return
       }
 
+      let requestNotice: string | null = null
       if ((isHtml || isPlain) && onOpenBook) {
         try {
           const { book, file } = await readOpdsTextEdition(editionSource, entry, href, isHtml ? 'html' : isMarkdown ? 'md' : 'txt')
           onOpenBook(book, file, editionSource.label)
           onClose()
           return
-        } catch {
-          // Keep the catalogue open and offer a retry below.
+        } catch (error) {
+          requestNotice = opdsRequestNotice(error, 'this edition')
         }
       }
 
@@ -206,7 +211,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
 
       if (isPlain || isHtml) {
         setAcquisitionError({
-          message: `Could not open the ${isHtml ? 'HTML' : 'text'} edition of ${entry.title} in Kinora Reader.`,
+          message: requestNotice ?? `Could not open the ${isHtml ? 'HTML' : 'text'} edition of ${entry.title} in Kinora Reader.`,
           retry: retryDownload.run,
         })
         return
@@ -297,6 +302,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
               <Icon name="search" size={14} />
               <input
                 className="opds-search-input"
+                aria-label="Search catalogue publications"
                 placeholder="Search catalog publications..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -383,10 +389,11 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
                   <div className="opds-book-actions">
                     {entry.acquisitionLinks.map((link, lIdx) => {
                       const format = classifyEbookFormat(link.type, link.href)
-                      if (format === 'other') {
+                      const notice = opdsAcquisitionNotice(link)
+                      if (notice) {
                         return (
                           <span key={lIdx} className="opds-acq-unsupported" role="note">
-                            {link.title ? `${link.title}: ` : ''}Kinora Reader does not support this format yet.
+                            {notice}{format === 'other' && link.title ? ` (${link.title})` : ''}
                           </span>
                         )
                       }

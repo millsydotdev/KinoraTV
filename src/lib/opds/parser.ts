@@ -33,6 +33,28 @@ export function classifyEbookFormat(mimeType?: string, href?: string): EbookForm
   return 'other'
 }
 
+// Only links advertised as direct full files can use Kinora's Reader/download workflow.
+export function opdsAcquisitionNotice(link: OpdsLink): string | null {
+  const rel = link.rel.split(/\s+/)
+  const acquisition = 'http://opds-spec.org/acquisition'
+  if (rel.includes(`${acquisition}/sample`) || rel.includes(`${acquisition}/preview`)) {
+    return 'Only a sample is offered by the catalogue.'
+  }
+  if (rel.includes(`${acquisition}/borrow`)) {
+    return 'Borrowing is not supported in Kinora. Use the catalogue provider.'
+  }
+  if (rel.includes(`${acquisition}/buy`) || rel.includes(`${acquisition}/subscribe`)) {
+    return 'This edition requires access from the catalogue provider.'
+  }
+  if (!rel.some((item) => [acquisition, `${acquisition}/open-access`, 'enclosure'].includes(item))) {
+    return 'This edition is not offered as a direct acquisition.'
+  }
+  if (classifyEbookFormat(link.type, link.href) === 'other') {
+    return 'Kinora Reader does not support this format yet.'
+  }
+  return null
+}
+
 function resolveUrl(href: string, base: string): string {
   try {
     return new URL(href, base).href
@@ -63,6 +85,9 @@ function parseOpds1Atom(xmlText: string, feedUrl: string): OpdsFeedResult {
   }
 
   const feed = doc.documentElement
+  if (feed?.localName !== 'feed' || (feed.namespaceURI && feed.namespaceURI !== 'http://www.w3.org/2005/Atom')) {
+    throw new Error('Expected an Atom OPDS feed.')
+  }
   const title = feed.querySelector('title')?.textContent?.trim() || 'OPDS Catalogue'
   const subtitle = feed.querySelector('subtitle')?.textContent?.trim() || undefined
   const feedId = feed.querySelector('id')?.textContent?.trim() || feedUrl
@@ -202,6 +227,10 @@ function parseOpds1Atom(xmlText: string, feedUrl: string): OpdsFeedResult {
 
 function parseOpds2Json(jsonText: string, feedUrl: string): OpdsFeedResult {
   const data = JSON.parse(jsonText)
+  if (!data || typeof data !== 'object' ||
+      !['publications', 'navigation'].some((key) => Array.isArray(data[key]))) {
+    throw new Error('Expected an OPDS 2 publications or navigation feed.')
+  }
   const meta = data.metadata || {}
   const title = meta.title || 'OPDS 2.0 Catalogue'
   const subtitle = meta.description || undefined

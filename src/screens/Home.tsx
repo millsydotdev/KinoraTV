@@ -1299,6 +1299,7 @@ export function Home() {
             slides={feed.featuredSlides}
             previewChannel={previewChannel}
           />
+          <div data-tour="home-cinematic-guide" />
           {(store.setupInterruptedOperations.length > 0 || (!store.setupDone && (store.setupStatus === 'paused' || store.setupStatus === 'in_progress'))) && (
             <SetupChecklist variant="home" onSelect={() => navigate('/setup')} />
           )}

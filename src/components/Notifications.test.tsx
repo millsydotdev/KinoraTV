@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotificationProvider, useNotifications } from './Notifications'
 import { ToastProvider, useToast } from './Toast'
+import { UIStateProvider } from '../state/uiState'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -56,6 +57,45 @@ describe('unified toast and notification provider', () => {
     expect(host.querySelector('.toast')?.textContent).toContain('Saved settings')
     expect(host.querySelector('.ds-toast')).toBeNull()
     expect(JSON.parse(localStorage.getItem('kinora.notifications.v1') || '[]').some((n: { message: string }) => n.message === 'Saved settings')).toBe(true)
+  })
+
+  it('reserves measured right-panel geometry, but not when the same center becomes a bottom sheet', async () => {
+    await act(async () => root.render(
+      <UIStateProvider>
+        <NotificationProvider>
+          <ToastProvider><Harness /></ToastProvider>
+        </NotificationProvider>
+      </UIStateProvider>,
+    ))
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    const reservation = () => document.documentElement.style.getPropertyValue('--ui-right-drawer-width')
+    await act(async () => { opener.focus(); opener.click() })
+    const drawer = host.querySelector<HTMLElement>('.ds-notif-drawer')!
+    const backdrop = drawer.parentElement!
+    let width = 404
+    Object.defineProperty(drawer, 'offsetWidth', { configurable: true, get: () => width })
+    await act(async () => {
+      backdrop.style.alignItems = 'flex-start'
+      backdrop.style.paddingRight = '24px'
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(reservation()).toBe('428px')
+    await act(async () => {
+      width = 392
+      backdrop.style.paddingRight = '16px'
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(reservation()).toBe('408px')
+    await act(async () => {
+      backdrop.style.alignItems = 'flex-end'
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(reservation()).toBe('0px')
+    expect(host.querySelector('.ds-notif-drawer')).toBe(drawer)
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(host.querySelector('.ds-notif-drawer')).toBeNull()
+    expect(reservation()).toBe('0px')
+    expect(document.activeElement).toBe(opener)
   })
 
   it('runs an action once and removes it from persisted notification history', async () => {

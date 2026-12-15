@@ -1,5 +1,5 @@
 import { getTopOverlay } from '../lib/overlayFocus'
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { OpticalNotificationLayer } from './OpticalNotificationLayer'
 import { Icon, type IconName } from './Icon'
 import { APP_VERSION } from '../lib/native'
@@ -88,13 +88,6 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const [toasts, setToasts] = useState<AppNotification[]>([])
   const [isCenterOpen, setIsCenterOpen] = useState(false)
-  const uiState = useOptionalUIState()
-  const setDrawerOpen = uiState?.setDrawerOpen
-  useEffect(() => {
-    if (!setDrawerOpen) return
-    setDrawerOpen('notification-center', isCenterOpen, 'right', 420)
-    return () => setDrawerOpen('notification-center', false)
-  }, [setDrawerOpen, isCenterOpen])
   const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number }>())
   const consumedActions = useRef(new Set<string>())
   const notificationsRef = useRef<AppNotification[]>(notifications)
@@ -438,6 +431,31 @@ function NotificationCenterDrawer({
   const drawerRef = useRef<HTMLElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
+  const setDrawerOpen = useOptionalUIState()?.setDrawerOpen
+
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current
+    const backdrop = drawer?.parentElement
+    if (!open || !setDrawerOpen || !drawer || !backdrop) return
+    const publishReservation = () => {
+      const placement = window.getComputedStyle(backdrop)
+      // A bottom sheet is a modal over the canvas, not a right-hand strip.
+      // Use layout width so the entrance transform cannot move the player.
+      const inset = placement.alignItems === 'flex-end' ? 0
+        : drawer.offsetWidth + (Number.parseFloat(placement.paddingRight) || 0)
+      setDrawerOpen('notification-center', inset > 0, 'right', inset)
+    }
+    publishReservation()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(publishReservation)
+    observer?.observe(drawer)
+    observer?.observe(backdrop)
+    window.addEventListener('resize', publishReservation)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', publishReservation)
+      setDrawerOpen('notification-center', false)
+    }
+  }, [open, setDrawerOpen])
 
   useEffect(() => {
     if (!open) return
@@ -466,7 +484,7 @@ function NotificationCenterDrawer({
     window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('keydown', onKey)
-      previousFocus.current?.focus()
+      if (previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true })
     }
   }, [open, onClose])
 

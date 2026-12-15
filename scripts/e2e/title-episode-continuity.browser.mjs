@@ -270,6 +270,75 @@ async function run(w,h,demo){
    await heading(names.series).waitFor()
    const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
    await dock.waitFor()
+   if(process.env.KINORA_225_NOTIFICATION_EDGE==='1'){
+    // Use the existing authored video, real dock and actual shell actions.
+    const opener=page.getByRole('button',{name:/^Notifications and reminders,/i}).filter({visible:true})
+    const notice=page.getByRole('dialog',{name:'Notification Center',exact:true})
+    const close=notice.getByRole('button',{name:'Close notification center',exact:true})
+    const measure=()=>page.evaluate(()=>{
+     const toBox=node=>{
+      if(!node)return null
+      const r=node.getBoundingClientRect()
+      return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right}
+     }
+     const n=document.querySelector('.ds-notif-drawer')
+     const v=document.querySelector('.pip-dock-container video')
+     const main=document.getElementById('main')
+     return {width:innerWidth,pageWidth:document.documentElement.scrollWidth,scroll:main.scrollTop,href:location.pathname+location.search,
+      inset:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-right-drawer-width'))||0,
+      placement:n?getComputedStyle(n.parentElement).alignItems:null,notice:toBox(n),main:toBox(main),
+      dock:toBox(document.querySelector('.pip-dock-container')),sameVideo:v===window.s071Video,time:v?.currentTime,paused:v?.paused}
+    })
+    const stableCanvas=(before,after)=>{
+     assert.equal(before.href,after.href)
+     assert.equal(before.scroll,after.scroll)
+     assert.equal(after.pageWidth,after.width)
+     for(const axis of ['x','width','y','height'])assert.ok(Math.abs(before.main[axis]-after.main[axis])<1,axis+' shifted')
+    }
+    if(rotateDock)await page.waitForFunction(()=>innerWidth===390)
+    await opener.waitFor()
+    await opener.scrollIntoViewIfNeeded()
+    const before=await measure()
+    assert.ok(before.sameVideo&&!before.paused&&before.inset===0)
+    await act(opener)
+    await notice.waitFor()
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Close notification center')
+    const settled=async(bottom)=>{
+     const check=await page.waitForFunction(({bottom,prior})=>{
+      const state=document.querySelector('.ds-notif-drawer')
+      const v=document.querySelector('.pip-dock-container video')
+      const dock=document.querySelector('.pip-dock-container')
+      const reservation=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-right-drawer-width'))||0
+      if(!state||!dock||v!==window.s071Video||v.paused||v.currentTime<=prior+.1)return false
+      if(bottom)return reservation===0
+      const actual=Math.ceil(state.offsetWidth+parseFloat(getComputedStyle(state.parentElement).paddingRight))
+      return reservation===actual&&dock.getBoundingClientRect().right<=state.getBoundingClientRect().left+1
+     },{bottom,prior:before.time})
+     assert.ok(await check.jsonValue())
+     return measure()
+    }
+    const opened=await settled(rotateDock)
+    assert.equal(opened.placement,rotateDock?'flex-end':'flex-start')
+    stableCanvas(before,opened)
+    assert.ok(opened.dock.x>=0&&opened.dock.right<=opened.width)
+    if(rotateDock)for(const axis of ['x','width','y','height'])assert.ok(Math.abs(opened.dock[axis]-before.dock[axis])<1,axis+' moved under bottom sheet')
+    await screenshot('S01-notification-context-open')
+    if(touch)await close.tap()
+    else await page.keyboard.press('Escape')
+    await notice.waitFor({state:'hidden'})
+    await page.waitForFunction(prior=>{
+     const v=document.querySelector('.pip-dock-container video')
+     const reservation=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-right-drawer-width'))||0
+     return reservation===0&&v===window.s071Video&&!v.paused&&v.currentTime>prior+.1
+    },opened.time)
+    assert.equal(await opener.evaluate(el=>el===document.activeElement),true)
+    const restored=await measure()
+    stableCanvas(before,restored)
+    for(const axis of ['x','width','y','height'])assert.ok(Math.abs(restored.dock[axis]-before.dock[axis])<1,axis+' not restored')
+    await screenshot('S01-notification-context-restored')
+    assert.deepEqual(errors,[])
+    return {w:opened.width,h:rotateDock?844:h,scope:'S01 contextual notification reservation with playing local video',before,opened,restored,focusRestored:true}
+   }
    const drawer=page.getByRole('dialog',{name:'Navigation menu',exact:true})
    const nav=rotateDock?drawer:page.locator('aside.sidebar')
    const diagnostic=async(name,target)=>{

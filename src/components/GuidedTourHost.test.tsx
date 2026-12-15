@@ -22,6 +22,7 @@ function TourPages() {
   })
   return <>
     {path === '/' && <>
+      <div data-tour="home-cinematic-guide" />
       <nav data-tour="home-quick-jump">Home links</nav>
       <input data-tour="global-search" aria-label="Search Kinora" />
       <button type="button" data-tour="nav-toggle" onClick={() => setMenuOpen((open) => !open)}>Menu</button>
@@ -189,6 +190,8 @@ describe('guided tour', () => {
     await mountAt('/help')
     await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run' } })))
     await settle()
+    expect(document.querySelector('[data-tour="home-cinematic-guide"] .guided-tour-callout')?.getAttribute('data-placement')).toBe('cinematic')
+    expect(document.querySelector('[data-tour-spotlight]')).toBeNull()
     expect(document.body.textContent).toContain('Step 1 of 7')
     expect(document.querySelector('[data-tour="home-quick-jump"]')).not.toBeNull()
 

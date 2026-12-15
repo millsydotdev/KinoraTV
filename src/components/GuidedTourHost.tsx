@@ -60,23 +60,29 @@ export function GuidedTourHost() {
     : savedTour
   const currentStep = tour?.steps[tourStep]
   const targetFlyout = target?.closest<HTMLElement>('.sidebar-flyout') ?? null
-  // This Setup checklist has instructions and actions down the full page.
-  // Its local slot gives guidance real layout space without blocking them.
-  const usesDevicesSlot = currentStep?.id === 'setup-devices' && pathname === '/setup'
-  const [devicesSlot, setDevicesSlot] = useState<HTMLElement | null>(null)
-  const inlineDevices = usesDevicesSlot ? devicesSlot : null
+  // A route can reserve actual space when overlaying the surface would
+  // obstruct its content. Keep each presentation tied to its own route.
+  const inlinePresentation = pathname === '/setup' && currentStep?.id === 'setup-devices' ? 'inline'
+    : pathname === '/' && currentStep?.presentation === 'cinematic' ? 'cinematic' : null
+  const [stageSlot, setStageSlot] = useState<{ mode: 'inline' | 'cinematic'; node: HTMLElement } | null>(null)
+  const inlineSlot = stageSlot && stageSlot.mode === inlinePresentation ? stageSlot.node : null
 
   useLayoutEffect(() => {
-    if (!usesDevicesSlot) {
-      setDevicesSlot(null)
+    if (!inlinePresentation) {
+      setStageSlot(null)
       return
     }
-    const locate = () => setDevicesSlot(document.querySelector<HTMLElement>('[data-tour="setup-devices-guide"]'))
+    const marker = inlinePresentation === 'cinematic' ? 'home-cinematic-guide' : 'setup-devices-guide'
+    const locate = () => {
+      const node = document.querySelector<HTMLElement>(`[data-tour="${marker}"]`)
+      setStageSlot(previous => previous && node === previous.node && inlinePresentation === previous.mode
+        ? previous : node ? { mode: inlinePresentation, node } : null)
+    }
     locate()
     const observer = new MutationObserver(locate)
     observer.observe(document.body, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [usesDevicesSlot])
+  }, [inlinePresentation])
 
   const opensBook = tourId === 'books-basics' && currentStep?.id === 'open-local-book' && pathname === '/books'
   const [readerPortal, setReaderPortal] = useState<HTMLElement | null>(null)
@@ -167,9 +173,15 @@ export function GuidedTourHost() {
     setTargetRect(null)
     setTargetResolved(false)
     if (!currentStep || pathname !== currentStep.route) return
-    if (currentStep.presentation === 'overview') {
+    if (currentStep.presentation === 'overview' || currentStep.presentation === 'cinematic') {
       const frame = requestAnimationFrame(() => {
-        if (!getTopOverlay()) calloutRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
+        if (getTopOverlay()) return
+        const heading = calloutRef.current?.querySelector<HTMLElement>('h2')
+        if (!heading || heading.closest('[inert]')) return
+        heading.focus({ preventScroll: true })
+        if (currentStep.presentation === 'cinematic' && inlineSlot) {
+          heading.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
       })
       return () => cancelAnimationFrame(frame)
     }
@@ -259,7 +271,7 @@ export function GuidedTourHost() {
       window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', scroll, true)
     }
-  }, [currentStep, pathname, readerSurface, store.prefs.layoutMode, store.prefs.reduceMotion, store.prefs.viewMode])
+  }, [currentStep, pathname, inlineSlot, readerSurface, store.prefs.layoutMode, store.prefs.reduceMotion, store.prefs.viewMode])
 
   useEffect(() => {
     if ((!target && currentStep?.presentation !== 'overview') || typeof ResizeObserver === 'undefined') return
@@ -348,7 +360,7 @@ export function GuidedTourHost() {
   }, [tourId, pathname])
 
   useLayoutEffect(() => {
-    if (!tourId || !calloutRef.current || inlineDevices) return
+    if (!tourId || !calloutRef.current || inlineSlot) return
     const place = (next: TourPosition) => setPosition((previous) =>
       previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset &&
       previous.placement === next.placement && previous.sideWidth === next.sideWidth &&
@@ -381,7 +393,7 @@ export function GuidedTourHost() {
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
       : packed ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv }))
-  }, [currentStep?.presentation, inlineDevices, readerSurface, targetRect, target, targetFlyout, tourId, tourStep, viewport, calloutSize, audioDockRect, store.prefs.viewMode, store.prefs.layoutMode])
+  }, [currentStep?.presentation, inlineSlot, readerSurface, targetRect, target, targetFlyout, tourId, tourStep, viewport, calloutSize, audioDockRect, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return
@@ -521,10 +533,10 @@ export function GuidedTourHost() {
       aria-label="Guided tour"
       aria-labelledby="guided-tour-title"
       data-interaction={currentStep.interaction}
-      data-placement={inlineDevices ? 'inline' : position.placement}
+      data-placement={inlineSlot ? inlinePresentation : position.placement}
       data-target-context={target?.matches('[data-tour^="nav-group-"]') && !targetFlyout ? 'sidebar-group' : undefined}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
-      style={inlineDevices ? undefined : { left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
+      style={inlineSlot ? undefined : { left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
     >
       <div className="guided-tour-callout-body">
         <div className="guided-tour-topline">
@@ -534,7 +546,7 @@ export function GuidedTourHost() {
         <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
           <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
         </div>
-        <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
+        <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' || currentStep.presentation === 'cinematic' ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
         <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
         {target && !readerSurface && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
         {!readerSurface && target && currentStep.demonstration === 'restore-review' && <RestoreTourDemonstration key={currentStep.id} />}
@@ -572,9 +584,9 @@ export function GuidedTourHost() {
 
   return createPortal(
     <>
-      {targetRect && !inlineDevices && <GuidedTourSpotlight target={targetRect} viewport={viewport} reduceMotion={store.prefs.reduceMotion} />}
+      {targetRect && !inlineSlot && <GuidedTourSpotlight target={targetRect} viewport={viewport} reduceMotion={store.prefs.reduceMotion} />}
       {callout}
     </>,
-    readerSurface ?? inlineDevices ?? document.body,
+    readerSurface ?? inlineSlot ?? document.body,
   )
 }

@@ -56,6 +56,7 @@ function buildOpdsPage1Xml(): string {
     <feed xmlns="http://www.w3.org/2005/Atom">
       <id>urn:kinora:opds:page-1</id>
       <title>Kinora Fixture OPDS</title>
+      <link rel="search" href="https://opds.example.test/search.xml?q={searchTerms}" type="application/atom+xml"/>
       <link rel="next" href="https://opds.example.test/page-2.xml" type="application/atom+xml"/>
       ${entries}
     </feed>`
@@ -72,6 +73,21 @@ function buildOpdsPage2Xml(): string {
         <title>Broken Manuscript</title>
         <author><name>Unavailable Author</name></author>
         <link rel="http://opds-spec.org/acquisition" href="https://opds.example.test/books/broken.txt" type="text/plain" title="Plain Text"/>
+      </entry>
+      <entry>
+        <id>urn:kinora:loan</id>
+        <title>Loan Only</title>
+        <link rel="http://opds-spec.org/acquisition/borrow" href="https://opds.example.test/books/loan.epub" type="application/epub+zip" title="Borrow"/>
+      </entry>
+      <entry>
+        <id>urn:kinora:sample</id>
+        <title>Sample Only</title>
+        <link rel="http://opds-spec.org/acquisition/sample" href="https://opds.example.test/books/sample.txt" type="text/plain" title="Open complete book"/>
+      </entry>
+      <entry>
+        <id>urn:kinora:unsupported</id>
+        <title>Unsupported Format Only</title>
+        <link rel="http://opds-spec.org/acquisition/open-access" href="https://opds.example.test/books/file.zip" type="application/zip"/>
       </entry>
       <entry>
         <id>urn:kinora:voyage-log</id>
@@ -110,7 +126,7 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     fetchFeedXml.mockReset().mockImplementation(async (url: string) => {
       if (url.includes('broken.txt')) throw new Error('HTTP 503 Unavailable')
       if (url.includes('voyage.txt')) return MULTI_CHAPTER_BOOK
-      if (url.includes('page-2.xml')) return buildOpdsPage2Xml()
+      if (url.includes('page-2.xml') || url === 'https://opds.example.test/search.xml?q=Voyage%20%26%20Log') return buildOpdsPage2Xml()
       return buildOpdsPage1Xml()
     })
     loadCachedArtwork.mockReset().mockResolvedValue(null)
@@ -155,6 +171,55 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
       )
     })
   }
+
+  it('does not offer a Reader or download action for loan, sample or unsupported-only results', async () => {
+    await mount()
+    const click = async (button: HTMLButtonElement | undefined) => {
+      expect(button).toBeDefined()
+      await act(async () => { button!.click() })
+    }
+    const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.includes(label))
+    await click(button('Browse OPDS Catalogues'))
+    await vi.waitFor(() => expect(host.textContent).toContain('Fixture Volume 28'))
+    await click(button('Next Page'))
+    await vi.waitFor(() => expect(host.textContent).toContain('Loan Only'))
+    const card = (title: string) => [...host.querySelectorAll('.opds-book-card')].find((item) => item.querySelector('h4')?.textContent?.trim() === title)!
+    for (const [title, explanation] of [
+      ['Loan Only', 'Borrowing is not supported'],
+      ['Sample Only', 'Only a sample is offered'],
+      ['Unsupported Format Only', 'does not support this format'],
+     ] as const) {
+      expect(card(title).querySelector('button')).toBeNull()
+      expect(card(title).textContent).toContain(explanation)
+    }
+    expect(card('Northern Voyage Log').querySelector('button')).not.toBeNull()
+    expect(fetchFeedXml.mock.calls.map(([address]) => address)).not.toContain('https://opds.example.test/books/sample.txt')
+    expect(startDownload).not.toHaveBeenCalled()
+  })
+
+  it('submits catalogue search with exact escaped terms and does not fetch a listed edition automatically', async () => {
+    await mount()
+    await act(async () => {
+      const browse = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Browse OPDS Catalogues'))
+      browse?.click()
+    })
+    const input = host.querySelector<HTMLInputElement>('.opds-search-input')
+    expect(input).not.toBeNull()
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      setter?.call(input, 'Voyage & Log')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+      input!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      input!.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await vi.waitFor(() => expect(host.textContent).toContain('Northern Voyage Log'))
+    expect(fetchFeedXml.mock.calls.map(([address]) => address)).toEqual([
+      'https://opds.example.test/page-1.xml',
+      'https://opds.example.test/search.xml?q=Voyage%20%26%20Log',
+    ])
+  })
 
   it('paginates >24 OPDS entries, handles failed acquisition with retry, opens in Reader, persists chapter + bookmark across restart, and rejects malformed custom URLs', async () => {
     await mount()

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {mkdirSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
 export async function recover126DeferredDeviceReview(p,{origin,touch,shot}){
  const u=new URL(origin);assert(u.hostname==='127.0.0.1'&&u.protocol==='http:'&&u.origin===origin);
  await p.goto(origin+'/setup');
@@ -44,7 +46,12 @@ export async function recover126DeferredDeviceReview(p,{origin,touch,shot}){
 }
 
 // Use the real Devices checklist and Settings controls, not synthetic callout injection.
-async function verifyDeviceGuidePlacement(page,{origin,touch}){
+async function verifyDeviceGuidePlacement(page,{origin,touch,workspace=false}){
+ if(workspace){
+  const served=await fetch(origin+'/setup');
+  assert.equal(served.status,200);
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()),readFileSync('dist/index.html'));
+ }
  await page.goto(origin+'/setup');
  const checklist=page.locator('.setup-checklist--header');
  const devices=page.locator('.setup-devices-step');
@@ -58,9 +65,17 @@ async function verifyDeviceGuidePlacement(page,{origin,touch}){
   prefs:localStorage.getItem('kinora.prefs.v2'),
   library:localStorage.getItem('kinora.library.v2'),
  }));
- await nextAction.waitFor();
- const before=await read(), beforeSizes=await sizes();
- await hit(checklist.getByRole('button',{name:/^Devices and controls:/}));
+ if(workspace)await page.getByRole('heading',{name:'Spatial Configuration Studio',exact:true}).waitFor();
+ else await nextAction.waitFor();
+ const before=await read();
+ let beforeSizes;
+ if(workspace){
+  await hit(page.locator('.setup-checklist--studio').getByRole('button',{name:/^Devices and controls:/}));
+  await nextAction.waitFor();
+ }else{
+  beforeSizes=await sizes();
+  await hit(checklist.getByRole('button',{name:/^Devices and controls:/}));
+ }
  const panel=devices.locator('[data-tour="setup-devices-guide"] .guided-tour-callout');
  await panel.waitFor();
  assert.equal(await panel.getAttribute('data-placement'),'inline');
@@ -77,7 +92,8 @@ async function verifyDeviceGuidePlacement(page,{origin,touch}){
  });
  assert.equal(geometry.position,'static');
  assert.ok(geometry.width>0 && geometry.overlaps===0 && geometry.documentWidth===geometry.pageWidth);
- assert.deepEqual(await sizes(),beforeSizes,'Guidance cannot shrink underlying controls');
+ const guidedSizes=await sizes();
+ if(!workspace)assert.deepEqual(guidedSizes,beforeSizes,'Guidance cannot shrink underlying controls');
  for(const control of controls){
   await control.scrollIntoViewIfNeeded();
   assert.ok(await control.evaluate(el=>{
@@ -90,7 +106,38 @@ async function verifyDeviceGuidePlacement(page,{origin,touch}){
  else await page.keyboard.press('Escape');
  await panel.waitFor({state:'hidden'});
  assert.deepEqual(await read(),before);
- return {geometry,beforeSizes,linksReachable:true,explicitPause:true};
+ if(workspace){
+  beforeSizes=await sizes();
+  assert.deepEqual(guidedSizes,beforeSizes,'The workspace guide does not shrink device actions');
+  const saved=()=>page.evaluate(()=>({
+   setup:JSON.parse(localStorage.getItem('kinora.onboarding.v2')??'null'),
+   tour:JSON.parse(localStorage.getItem('kinora.guided_tour.v2.default.setup-step-devices')??'null'),
+  }));
+  const paused=await saved();
+  assert.equal(paused.setup.step,'devices');
+  assert.equal(paused.tour.status,'paused');
+  assert.equal(paused.tour.stepId,'setup-devices');
+  assert.ok(!paused.setup.completedSteps.includes('devices'));
+  await hit(page.getByRole('button',{name:'Save and leave',exact:true}));
+  await page.waitForURL(url=>url.pathname==='/');
+  const resume=page.locator('.setup-checklist--home').getByRole('button',{name:/^Devices and controls:/});
+  await hit(resume);
+  await page.waitForURL(url=>url.pathname==='/setup');
+  await panel.waitFor();
+  const continued=await saved();
+  assert.equal(continued.setup.step,paused.setup.step);
+  assert.deepEqual(continued.setup.completedSteps,paused.setup.completedSteps);
+  assert.equal(continued.tour.stepId,paused.tour.stepId);
+  assert.equal(continued.tour.status,'in_progress');
+  assert.equal(await panel.getAttribute('data-placement'),'inline');
+  assert.deepEqual(await read(),before);
+  if(process.env.KINORA_CAPTURE_DIR){
+   mkdirSync(process.env.KINORA_CAPTURE_DIR,{recursive:true});
+   await panel.scrollIntoViewIfNeeded();
+   await page.screenshot({path:join(process.env.KINORA_CAPTURE_DIR,`175-workspace-${touch?'390':'1440'}.png`),animations:'disabled'});
+  }
+ }
+ return {geometry,beforeSizes,linksReachable:true,explicitPause:true,workspace,exactResume:workspace};
 }
 
 import {createRequire} from 'node:module';
@@ -100,14 +147,15 @@ const {chromium}=req('playwright-core');
 const mode=process.argv[2];
 assert.ok(mode==='1440'||mode==='390');
 const touch=mode==='390';
+const workspace=process.env.KINORA_175_WORKSPACE==='1';
 const origin=new URL(process.env.KINORA_E2E_ORIGIN??'http://127.0.0.1:4187').origin;
 const b=await chromium.launch({args:bin.args,executablePath:await bin.executablePath(),headless:true});
 try{
 const page=await b.newPage({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch,isMobile:touch,reducedMotion:'reduce',serviceWorkers:'block'});
 page.setDefaultTimeout(8000);
 await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-await page.addInitScript(()=>{const key='kinora.onboarding.v2';if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({version:2,status:'in_progress',path:'advanced',step:'devices',interests:[],completedAt:null,completedSteps:['appearance'],unresolvedRequirements:['household'],pendingOperations:[],startedAt:1,updatedAt:1,legacyConfigured:false}));});
-const action=process.env.KINORA_179_DEVICE_GUIDE==='1'?verifyDeviceGuidePlacement:recover126DeferredDeviceReview;
-console.log(JSON.stringify(await action(page,{origin,touch})));
+await page.addInitScript(workspace=>{const key='kinora.onboarding.v2';if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({version:2,status:'in_progress',path:'advanced',step:workspace?'advanced':'devices',interests:[],completedAt:null,completedSteps:['appearance'],unresolvedRequirements:['household'],pendingOperations:[],startedAt:1,updatedAt:1,legacyConfigured:false}));},workspace);
+const action=workspace||process.env.KINORA_179_DEVICE_GUIDE==='1'?verifyDeviceGuidePlacement:recover126DeferredDeviceReview;
+console.log(JSON.stringify(await action(page,{origin,touch,workspace})));
 } finally{await b.close();}
 

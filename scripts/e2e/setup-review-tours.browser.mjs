@@ -118,7 +118,18 @@ const launch=async()=>chromium.launch({headless:true,args:binary?.args,executabl
      await p.setViewportSize({width,height});
     }
    }else{
-    await p.locator('[data-tour-spotlight]').waitFor({state:'attached'});
+    await p.waitForFunction(()=>document.querySelector('[data-tour="home-cinematic-guide"] .guided-tour-callout')?.getAttribute('data-placement')==='cinematic');
+    const stage=await panel.evaluate(el=>{
+      const featured=document.querySelector('.home-hero-cinematic'), quick=document.querySelector('.home-quick-jump');
+      const bounds=el.getBoundingClientRect(), hero=featured.getBoundingClientRect(), links=quick?.getBoundingClientRect();
+      return {position:getComputedStyle(el).position,heroCleared:bounds.top>=hero.bottom,
+        linksCleared:!links||bounds.bottom<=links.top, pageFits:document.documentElement.scrollWidth===innerWidth,
+        shade:Boolean(document.querySelector('[data-tour-spotlight]')),
+        nextAction:[...el.querySelectorAll('button')].some(button=>!button.disabled&&button.textContent.trim()==='Next')};
+    });
+    assert.deepEqual(stage,{position:'static',heroCleared:true,linksCleared:true,pageFits:true,shade:false,nextAction:true});
+    const evidence=process.env.KINORA_E2E_EVIDENCE_DIR;
+    if(evidence){mkdirSync(evidence,{recursive:true});await p.screenshot({path:path.join(evidence,'175-cinematic-home-'+width+'.png'),animations:'disabled'});}
    }
    const bar=panel.getByRole('progressbar',{name:'Tour progress',exact:true});
    assert.equal(await bar.getAttribute('aria-valuenow'),'1');
@@ -146,6 +157,8 @@ const launch=async()=>chromium.launch({headless:true,args:binary?.args,executabl
    }else{
     await hit(panel.getByRole('button',{name:'Next',exact:true}));
     await panel.getByRole('heading',{name:'Search Kinora',exact:true}).waitFor();
+    assert.equal(await p.locator('[data-tour="home-cinematic-guide"] .guided-tour-callout').count(),0);
+    await p.locator('[data-tour-spotlight]').waitFor({state:'attached'});
     await hit(panel.getByRole('button',{name:'Next',exact:true}));
     await panel.getByRole('heading',{name:'Open Films',exact:true}).waitFor();
    }

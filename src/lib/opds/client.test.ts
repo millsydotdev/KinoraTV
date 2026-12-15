@@ -32,6 +32,23 @@ describe('OPDS feed client', () => {
     expect(result.title).toBe('Books')
   })
 
+  it.each([
+    ['permission', { code: 'http-status', message: 'fixture answered with HTTP 403 instead of a feed document.' }, 'requires permission'],
+    ['timeout', { code: 'timeout', message: 'Timed out while retrieving the feed document.' }, 'timed out'],
+  ])('reports a guarded native %s separately from a connection failure', async (_case, error, description) => {
+    vi.mocked(inNativeShell).mockReturnValue(true)
+    vi.mocked(fetchFeedXml).mockRejectedValue(error)
+    await expect(fetchOpdsCatalogue('https://books.example.test/opds')).rejects.toThrow(description)
+  })
+
+  it.each(['<html><head><title>Welcome</title></head></html>', '{"message":"Maintenance"}'])(
+    'does not classify a different well-formed document as an empty OPDS feed', async (document) => {
+      vi.mocked(inNativeShell).mockReturnValue(true)
+      vi.mocked(fetchFeedXml).mockResolvedValue(document)
+      await expect(fetchOpdsCatalogue('https://books.example.test/opds')).rejects.toThrow('Failed to parse OPDS catalogue')
+    },
+  )
+
   it('refuses authenticated feeds until the native service supports credentials', async () => {
     vi.mocked(inNativeShell).mockReturnValue(true)
     const browserFetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network disabled in test'))

@@ -9,7 +9,7 @@ import { BookReaderModal } from '../components/BookReaderModal'
 import { OpdsCatalogModal } from '../components/OpdsCatalogModal'
 import { useToast } from '../components/Toast'
 import { useProfiles } from '../state/profiles'
-import { fetchOpdsCatalogue, type OpdsEntry, type OpdsCatalogConfig } from '../lib/opds'
+import { fetchOpdsCatalogue, opdsAcquisitionNotice, type OpdsEntry, type OpdsCatalogConfig } from '../lib/opds'
 import { readOpdsTextEdition, type OpdsEditionSource } from '../lib/opds/textEdition'
 import { getOpdsCatalogs, markOpdsCatalogValidated, removeOpdsCatalog, saveOpdsCatalog } from '../state/opdsCatalogs'
 import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
@@ -721,8 +721,9 @@ export function BooksScreen() {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px', maxHeight: '280px', overflowY: 'auto' }}>
                   {opdsBooks.slice(0, opdsVisibleCount).map((book) => {
-                    const epubOrPdf = book.acquisitionLinks.find((l) => (l.type ?? '').includes('epub') || (l.type ?? '').includes('pdf')) ?? book.acquisitionLinks[0]
-                    const formatLabel = book.supportedFormats[0]?.toUpperCase() || epubOrPdf?.title || 'Download'
+                    const directLinks = book.acquisitionLinks.filter((link) => !opdsAcquisitionNotice(link))
+                    const epubOrPdf = directLinks.find((l) => (l.type ?? '').includes('epub') || (l.type ?? '').includes('pdf')) ?? directLinks[0]
+                    const formatLabel = epubOrPdf?.title || 'Download'
                     const acquireBook = async () => {
                       if (!epubOrPdf) return
                       const retry = { label: 'Retry', run: () => { void acquireBook() } }
@@ -771,6 +772,9 @@ export function BooksScreen() {
                       <div key={book.id} style={{ padding: '10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <strong style={{ fontSize: '0.875rem' }}>{book.title}</strong>
                         <span style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>{book.authors.join(', ') || 'Unknown Author'}</span>
+                        {!epubOrPdf && book.acquisitionLinks[0] && (
+                          <span role="note">{opdsAcquisitionNotice(book.acquisitionLinks[0])}</span>
+                        )}
                         {epubOrPdf && (
                           <button
                             type="button"

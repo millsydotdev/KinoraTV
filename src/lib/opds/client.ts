@@ -12,6 +12,16 @@ import type { OpdsFeedResult } from './types'
 
 const OPDS_ACCEPT = 'application/atom+xml, application/opds+json, application/xml, text/xml, */*'
 
+export function opdsRequestNotice(error: unknown, subject = 'this catalogue'): string | null {
+  if (!error || typeof error !== 'object') return null
+  const { code, message } = error as { code?: string; message?: string }
+  if (code === 'http-status' && typeof message === 'string' && /\bHTTP (?:401|403)\b/.test(message)) {
+    return `Access to ${subject} requires permission. Kinora does not support signed-in OPDS catalogues.`
+  }
+  if (code === 'timeout') return `The request for ${subject} timed out. Try again.`
+  return null
+}
+
 export async function fetchOpdsCatalogue(url: string, authToken?: string): Promise<OpdsFeedResult> {
   const trimmed = url.trim()
   if (!trimmed) {
@@ -28,6 +38,8 @@ export async function fetchOpdsCatalogue(url: string, authToken?: string): Promi
     }
     text = nativeText
   } catch (e) {
+    const notice = opdsRequestNotice(e)
+    if (notice) throw new Error(notice)
     throw new Error(`Could not reach OPDS catalogue: ${e instanceof Error ? e.message : 'Network error'}`)
   }
 

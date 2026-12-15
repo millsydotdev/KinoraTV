@@ -21,7 +21,7 @@ export interface GuidedTour {
     description: string
     route: string
     targets: string[]
-    presentation?: 'overview'
+    presentation?: 'overview' | 'cinematic'
     demonstration?: 'restore-review'
     nextRoute?: string
     fallbackDescription?: string
@@ -146,7 +146,7 @@ export function getGuidedTour(tourId: string, interests: OnboardingInterest[] = 
   return {
     ...tour,
     steps: [
-      { id: 'home', interaction: 'information', title: 'Home', description: 'Home brings together the areas and activity available to this profile. Use the sidebar or TV navigation ribbon to move around; compact screens start with the menu.', route: '/', targets: ['[data-tour="home-quick-jump"]', '[data-tour="nav-home"]', '[data-tour="nav-toggle"]', '[data-tour="home-featured"]'] },
+      { id: 'home', interaction: 'information', presentation: 'cinematic', title: 'Home', description: 'Start with Featured, then browse your rails or use navigation to find more. This introduction does not open or play anything.', route: '/', targets: [] },
       { id: 'search', interaction: 'explore', title: 'Search Kinora', description: 'Search the available catalogue and channels from here. You can leave the field empty and use Next to continue.', route: '/', targets: ['[data-tour="global-search"]'] },
       ...selectedAreas,
       { id: 'help', interaction: 'information', title: 'Help and learning', description: 'Help contains searchable guidance and lets you restart this tour or open a feature walkthrough later.', route: '/help', targets: ['[data-tour="nav-help"]', '[data-tour="nav-toggle"]'] },

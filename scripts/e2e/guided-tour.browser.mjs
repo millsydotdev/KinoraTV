@@ -54,7 +54,9 @@ async function waitForStep(page, number, title) {
   await progress.waitFor()
   await page.waitForFunction((step) => document.querySelector('[aria-label="Tour progress"]')?.getAttribute('aria-valuenow') === String(step), number)
   await page.getByRole('heading', { name: title, exact: true }).waitFor()
-  await page.locator('[data-tour-spotlight]').waitFor()
+  if(title==='Home'){
+    await page.locator('[data-tour="home-cinematic-guide"] .guided-tour-callout[data-placement="cinematic"]').waitFor()
+  }else await page.locator('[data-tour-spotlight]').waitFor()
 }
 
 async function screenshot(page, name) {

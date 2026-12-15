@@ -19,18 +19,10 @@ const { fetchOpdsCatalogue, fetchFeedXml, loadCachedArtwork, startDownload, toas
   markOpdsCatalogValidated: vi.fn(),
 }))
 
-vi.mock('../lib/opds', () => ({
+// Keep format, link and error policy real; only the catalogue transport is stubbed.
+vi.mock(import('../lib/opds'), async (importOriginal) => ({
+  ...await importOriginal(),
   fetchOpdsCatalogue,
-  buildOpdsSearchUrl: (url: string, terms: string) => `${url}?q=${encodeURIComponent(terms)}`,
-  classifyEbookFormat: (type = '', href = '') => {
-    const mime = type.toLowerCase()
-    const path = href.split('?')[0]?.toLowerCase() ?? ''
-    if (mime.includes('epub') || path.endsWith('.epub')) return 'epub'
-    if (mime.includes('pdf') || path.endsWith('.pdf')) return 'pdf'
-    if (mime.includes('html') || /\.(html?|xhtml)$/.test(path)) return 'html'
-    if (mime.includes('text/plain') || mime.includes('text/markdown') || /\.(txt|md)$/.test(path)) return 'txt'
-    return 'other'
-  },
 }))
 vi.mock('../state/opdsCatalogs', () => ({
   getOpdsCatalogs: () => catalogs,
@@ -90,10 +82,10 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
   it('shows feeds larger than 24, follows the next page, and supports download and verified text open', async () => {
     const firstPage = feed('page-1', [
-      entry('download', [{ rel: 'acquisition', href: 'https://books.example.test/book.pdf', type: 'application/pdf', title: 'PDF edition' }]),
+      entry('download', [{ rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.pdf', type: 'application/pdf', title: 'PDF edition' }]),
       ...Array.from({ length: 29 }, (_, index) => entry(`first-${index}`)),
     ], 'https://books.example.test/page-2')
-    const textBook = entry('text', [{ rel: 'acquisition', href: 'https://books.example.test/book.txt', type: 'text/plain', title: 'Text edition' }])
+    const textBook = entry('text', [{ rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.txt', type: 'text/plain', title: 'Text edition' }])
     fetchOpdsCatalogue.mockImplementation(async (url: string) => url.endsWith('page-2')
       ? feed('page-2', [textBook])
       : firstPage)
@@ -273,7 +265,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
   it('shows one pending acquisition and prevents duplicate download starts', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('pending-download', [entry('pending', [
-      { rel: 'acquisition', href: 'https://books.example.test/pending.epub', type: 'application/epub+zip', title: 'EPUB edition' },
+      { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/pending.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
     let resolveDownload!: (value: { id: string; status: string; url: string }) => void
     startDownload.mockReturnValue(new Promise((resolve) => { resolveDownload = resolve }))
@@ -322,7 +314,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
   it('explains unsupported acquisition formats without treating them as EPUB downloads', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('unsupported', [entry('kindle', [
-      { rel: 'acquisition', href: 'https://books.example.test/book.mobi', type: 'application/x-mobipocket-ebook', title: 'Kindle edition' },
+      { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.mobi', type: 'application/x-mobipocket-ebook', title: 'Kindle edition' },
     ])]))
 
     await act(async () => {
@@ -354,7 +346,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
   it('does not download an unreadable text edition as EPUB and offers retry', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('text-retry', [entry('text', [
-      { rel: 'acquisition', href: 'https://books.example.test/book.txt', type: 'text/plain', title: 'Text edition' },
+      { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.txt', type: 'text/plain', title: 'Text edition' },
     ])]))
     fetchFeedXml.mockRejectedValueOnce(new Error('Fixture fetch failed')).mockResolvedValueOnce('The recovered text.')
     const onOpenBook = vi.fn()
@@ -378,7 +370,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
   it('keeps an unreadable XHTML acquisition in the catalogue and retries it without opening an external page', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('html-retry', [entry('xhtml', [
-      { rel: 'acquisition', href: 'https://books.example.test/book.xhtml', type: 'application/xhtml+xml', title: 'XHTML edition' },
+      { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.xhtml', type: 'application/xhtml+xml', title: 'XHTML edition' },
     ])]))
     fetchFeedXml.mockResolvedValueOnce('<script>not book text</script>').mockResolvedValueOnce('<p>Readable catalogue prose.</p>')
     const onOpenBook = vi.fn()
@@ -405,7 +397,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
   it('offers retry when the native OPDS download is not queued', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
-      { rel: 'acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
+      { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
     startDownload.mockResolvedValueOnce(null).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
 
@@ -427,7 +419,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
 
   it('offers retry when the native OPDS download command throws', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
-      { rel: 'acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
+      { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
     startDownload.mockRejectedValueOnce(new Error('Native queue unavailable')).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
 
