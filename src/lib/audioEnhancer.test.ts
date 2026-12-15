@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AudioEnhancer, DEFAULT_AUDIO_SETTINGS } from './audioEnhancer'
+import { AudioEnhancer, changeEqBand, DEFAULT_AUDIO_SETTINGS, getEqBands, type EqPreset } from './audioEnhancer'
 
 describe('AudioEnhancer', () => {
   let mockGain: any
   let mockFilter: any
+  let graphFilters: BiquadFilterNode[]
   let mockCompressor: any
   let mockSource: any
   let mockDelay: any
@@ -24,6 +25,7 @@ describe('AudioEnhancer', () => {
       connect: vi.fn(),
       disconnect: vi.fn(),
     }
+    graphFilters = []
     mockFilter = {
       type: 'peaking',
       frequency: { value: 2500 },
@@ -53,7 +55,14 @@ describe('AudioEnhancer', () => {
       destination = {}
       createGain = vi.fn(() => mockGain)
       createDelay = vi.fn(() => mockDelay)
-      createBiquadFilter = vi.fn(() => mockFilter)
+      createBiquadFilter = vi.fn(() => {
+        const filter = {
+          ...mockFilter, frequency: { value: 0 }, Q: { value: 0 }, gain: { value: 0 },
+          connect: vi.fn(), disconnect: vi.fn(),
+        } as unknown as BiquadFilterNode
+        graphFilters.push(filter)
+        return filter
+      })
       createDynamicsCompressor = vi.fn(() => mockCompressor)
       createMediaElementSource = vi.fn(() => mockSource)
       resume = resumeAudioCtxSpy
@@ -79,6 +88,38 @@ describe('AudioEnhancer', () => {
 
     // Verify audio node connections start from source into delay
     expect(mockSource.connect).toHaveBeenCalledWith(mockDelay)
+  })
+
+  it('keeps all five requested EQ gains aligned with the applied filter at the real frequency', () => {
+    const enhancer = new AudioEnhancer()
+    expect(enhancer.attach(document.createElement('video'))).toBe(true)
+    const filters = graphFilters.slice(0, 5)
+    expect(filters.map((filter) => filter.frequency.value)).toEqual([60, 250, 1000, 4000, 12000])
+    const gains = () => filters.map((filter) => filter.gain.value)
+    const presets: [EqPreset, number[]][] = [
+      ['flat', [0, 0, 0, 0, 0]],
+      ['vocal', [-2, 0, 3, 4, 1]],
+      ['bass_boost', [6, 3, 0, 0, -1]],
+      ['treble', [-2, 0, 1, 4, 6]],
+    ]
+    for (const [preset, expected] of presets) {
+      const requested = getEqBands({ preset })
+      expect(Object.values(requested)).toEqual(expected)
+      enhancer.apply({ ...DEFAULT_AUDIO_SETTINGS, ...requested })
+      expect(gains()).toEqual(expected)
+      enhancer.apply({ ...DEFAULT_AUDIO_SETTINGS, eqPreset: preset })
+      expect(gains()).toEqual(expected)
+    }
+
+    const custom = changeEqBand({ preset: 'vocal' }, 'eqLowMid', 2)
+    expect(custom.preset).toBe('custom')
+    enhancer.apply({ ...DEFAULT_AUDIO_SETTINGS, ...getEqBands(custom) })
+    expect(gains()).toEqual([-2, 2, 3, 4, 1])
+    const oneBand = changeEqBand({ preset: 'flat' }, 'eqTreble', 30)
+    expect(getEqBands(oneBand).eqTreble).toBe(12)
+    expect(changeEqBand(oneBand, 'eqTreble', 0).preset).toBe('flat')
+    enhancer.apply(DEFAULT_AUDIO_SETTINGS)
+    expect(gains()).toEqual([0, 0, 0, 0, 0])
   })
 
   it('applies dialogue boost by adjusting the peaking filter gain', () => {

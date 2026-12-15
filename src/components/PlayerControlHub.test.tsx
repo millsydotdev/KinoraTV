@@ -203,12 +203,20 @@ describe('PlayerControlHub context and capability groups', () => {
     expect(host.textContent).not.toContain('A-B Repeat Loop')
   })
 
-  it('renders the interactive 5-band vertical EQ and live SVG response curve in Audio submenu', async () => {
+  it('labels the visible EQ as illustrative and never highlights Flat for custom gains', async () => {
     await act(async () => {
-      root.render(<PlayerControlHub {...baseProps('audio')} />)
+      root.render(<PlayerControlHub {...baseProps('audio')} eqPreset="custom" />)
     })
     expect(host.querySelector('.pch-eq-svg polyline')).not.toBeNull()
     expect(host.querySelectorAll('.pch-eq-faders input[type="range"]').length).toBe(5)
+    expect(host.textContent).toContain('Requested band gains (illustrative, not measured)')
+    expect(host.textContent).toContain('Equaliser: Custom')
+    expect(host.textContent).not.toContain('Live Response Curve')
+    const presets = [...host.querySelectorAll<HTMLButtonElement>('.pch-eq-console button')]
+    expect(presets.map((button) => button.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false'])
+    const flat = { eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 }
+    await act(async () => root.render(<PlayerControlHub {...baseProps('audio')} eqBands={flat} />))
+    expect(host.querySelector('.pch-eq-console button[aria-pressed="true"]')?.textContent).toBe('Flat')
   })
 
   it('does not claim an audio output device is active when the endpoint is unknown', async () => {

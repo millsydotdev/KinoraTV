@@ -2,21 +2,13 @@ import { useEffect, useRef } from 'react'
 import type { ControlHubCategoryId } from '../lib/playerOverlayController'
 import type { HubStreamStatus } from './BroadcastHub'
 import type { AspectRatioMode, PictureCalibrationSettings, AbLoopPoints } from '../lib/videoGeometry'
-import type { EqPreset } from '../lib/audioEnhancer'
+import { EQ_BAND_KEYS, EQ_BANDS, EQ_PRESET_LABELS, EQ_PRESETS, type EqBand, type EqBands, type EqPreset, type EqSelection } from '../lib/audioEnhancer'
 import type { SubtitleStyleSettings } from '../lib/subtitles'
 import type { ChapterInfo } from '../lib/chapters'
 import type { StreamVariant } from '../data/types'
 import { timecode } from '../lib/time'
 import { Icon, type IconName } from './Icon'
 import './PlayerControlHub.css'
-
-export interface EqBandsState {
-  eqBass: number
-  eqLowMid: number
-  eqMid: number
-  eqPresence: number
-  eqTreble: number
-}
 
 export interface PlayerControlHubProps {
   activeCategory: ControlHubCategoryId | null
@@ -39,10 +31,10 @@ export interface PlayerControlHubProps {
   audioTracks: { id: number; label: string }[]
   activeAudioTrackId: number
   onSelectAudioTrack: (id: number) => void
-  eqPreset: EqPreset
+  eqPreset: EqSelection['preset']
   onSelectEqPreset: (preset: EqPreset) => void
-  eqBands: EqBandsState
-  onChangeEqBand: (band: keyof EqBandsState, val: number) => void
+  eqBands: EqBands
+  onChangeEqBand: (band: EqBand, val: number) => void
   dialogueBoost: boolean
   onToggleDialogueBoost: () => void
   nightMode: boolean
@@ -118,14 +110,6 @@ interface CategoryDef {
   meta: string
 }
 
-const EQ_BAND_META: { key: keyof EqBandsState; hz: string }[] = [
-  { key: 'eqBass', hz: '60Hz' },
-  { key: 'eqLowMid', hz: '250Hz' },
-  { key: 'eqMid', hz: '1kHz' },
-  { key: 'eqPresence', hz: '4kHz' },
-  { key: 'eqTreble', hz: '12kHz' },
-]
-
 const SUB_COLORS = ['#ffffff', '#fde047', '#67e8f9', '#86efac']
 
 export function PlayerControlHub(props: PlayerControlHubProps) {
@@ -176,7 +160,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
   const categories = ([
     { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', shortLabel: 'Picture', meta: props.hasRealStream ? `${props.qualityLabel} · ${props.aspectRatio}` : 'No stream' },
-    { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: !props.hasRealStream ? 'No stream' : props.isAudioEnhancerEnabled ? `EQ ${props.eqPreset}` : 'DSP Disabled' },
+    { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: !props.hasRealStream ? 'No stream' : props.isAudioEnhancerEnabled ? `EQ ${EQ_PRESET_LABELS[props.eqPreset]}` : 'DSP Disabled' },
     { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', shortLabel: 'Subtitles', meta: `${props.subStyles.fontSizePercent}%` },
     { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: props.hasRealStream ? `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` : 'No stream' },
     { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', shortLabel: 'Live TV', meta: liveStatusText },
@@ -190,7 +174,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
   const currentMeta = categories.find((c) => c.id === activeCategory)
 
-  const eqValues = EQ_BAND_META.map((b) => props.eqBands[b.key])
+  const eqValues = EQ_BAND_KEYS.map((key) => props.eqBands[key])
   const eqCoords = eqValues.map((v, i) => ({ x: 34 + i * 72, y: 38 - v * 2.2 }))
   const eqSvgPoints = eqCoords.map((p) => `${p.x},${p.y}`).join(' ')
   const eqAreaPoints = `34,74 ${eqSvgPoints} 322,74`
@@ -366,7 +350,8 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
             {props.isAudioEnhancerEnabled ? (
               <>
-                <div className="pch-group-label">5-Band Graphic Equaliser (Live Response Curve)</div>
+                <div className="pch-group-label">5-Band Graphic Equaliser: {EQ_PRESET_LABELS[props.eqPreset]}</div>
+                <p className="pch-note">Requested band gains (illustrative, not measured)</p>
                 <div className="pch-card-box pch-eq-console">
                   <svg className="pch-eq-svg" data-testid="pch-eq-curve" viewBox="0 0 344 76" aria-hidden="true">
                     <defs>
@@ -384,14 +369,15 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                     <polygon fill="url(#pchEqFill)" points={eqAreaPoints} />
                     <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" points={eqSvgPoints} />
                     {eqCoords.map((pt, i) => (
-                      <circle key={EQ_BAND_META[i]!.hz} cx={pt.x} cy={pt.y} r="4" fill="var(--accent)" stroke="#ffffff" strokeWidth="1.5" />
+                      <circle key={EQ_BAND_KEYS[i]} cx={pt.x} cy={pt.y} r="4" fill="var(--accent)" stroke="#ffffff" strokeWidth="1.5" />
                     ))}
                   </svg>
                   <div className="pch-eq-faders">
-                    {EQ_BAND_META.map((band) => {
-                      const val = props.eqBands[band.key]
+                    {EQ_BAND_KEYS.map((key) => {
+                      const band = EQ_BANDS[key]
+                      const val = props.eqBands[key]
                       return (
-                        <label key={band.key} className="pch-eq-col">
+                        <label key={key} className="pch-eq-col">
                           <span className="tnum">{val > 0 ? `+${val}` : val}</span>
                           <input
                             type="range"
@@ -399,23 +385,24 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                             max={12}
                             step={1}
                             value={val}
-                            aria-label={`${band.hz} band gain`}
-                            onChange={(e) => props.onChangeEqBand(band.key, Number(e.target.value))}
+                            aria-label={`${band.label} band gain`}
+                            onChange={(e) => props.onChangeEqBand(key, Number(e.target.value))}
                           />
-                          <span className="tnum">{band.hz}</span>
+                          <span className="tnum">{band.label}</span>
                         </label>
                       )
                     })}
                   </div>
                   <div className="pch-grid-4">
-                    {(['flat', 'vocal', 'bass_boost', 'treble'] as EqPreset[]).map((p) => (
+                    {EQ_PRESETS.map((p) => (
                       <button
                         key={p}
                         type="button"
                         className={`pch-pill-btn ${props.eqPreset === p ? 'is-active' : ''}`}
+                        aria-pressed={props.eqPreset === p}
                         onClick={() => props.onSelectEqPreset(p)}
                       >
-                        {p === 'bass_boost' ? 'Bass' : p.charAt(0).toUpperCase() + p.slice(1)}
+                        {p === 'bass_boost' ? 'Bass' : EQ_PRESET_LABELS[p]}
                       </button>
                     ))}
                   </div>

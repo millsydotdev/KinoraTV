@@ -6,6 +6,49 @@
 
 export type EqPreset = 'flat' | 'vocal' | 'bass_boost' | 'treble'
 
+export const EQ_BANDS = {
+  eqBass: { name: 'Bass', hz: 60, label: '60Hz' },
+  eqLowMid: { name: 'Low-Mid', hz: 250, label: '250Hz' },
+  eqMid: { name: 'Mid', hz: 1000, label: '1kHz' },
+  eqPresence: { name: 'Presence', hz: 4000, label: '4kHz' },
+  eqTreble: { name: 'Treble', hz: 12000, label: '12kHz' },
+} as const
+
+export type EqBand = keyof typeof EQ_BANDS
+export type EqBands = Readonly<Record<EqBand, number>>
+export const EQ_BAND_KEYS = Object.keys(EQ_BANDS) as EqBand[]
+
+export const EQ_PRESETS = ['flat', 'vocal', 'bass_boost', 'treble'] as const
+export const EQ_PRESET_LABELS: Record<EqPreset | 'custom', string> = {
+  flat: 'Flat', vocal: 'Vocal', bass_boost: 'Bass Boost', treble: 'Treble', custom: 'Custom',
+}
+
+const EQ_PRESET_GAINS: Readonly<Record<EqPreset, EqBands>> = {
+  flat: { eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 },
+  vocal: { eqBass: -2, eqLowMid: 0, eqMid: 3, eqPresence: 4, eqTreble: 1 },
+  bass_boost: { eqBass: 6, eqLowMid: 3, eqMid: 0, eqPresence: 0, eqTreble: -1 },
+  treble: { eqBass: -2, eqLowMid: 0, eqMid: 1, eqPresence: 4, eqTreble: 6 },
+}
+
+export type EqSelection = { preset: EqPreset } | { preset: 'custom'; bands: EqBands }
+
+export function getEqBands(selection: EqSelection): EqBands {
+  return selection.preset === 'custom' ? selection.bands : EQ_PRESET_GAINS[selection.preset]
+}
+
+function clampEqGain(value: number): number {
+  return Math.max(-12, Math.min(12, value))
+}
+
+export function changeEqBand(selection: EqSelection, band: EqBand, value: number): EqSelection {
+  if (!Number.isFinite(value)) return selection
+  const current = getEqBands(selection)
+  const gain = clampEqGain(value)
+  if (current[band] === gain) return selection
+  const bands = { ...current, [band]: gain }
+  return EQ_BAND_KEYS.every((key) => bands[key] === 0) ? { preset: 'flat' } : { preset: 'custom', bands }
+}
+
 export interface AudioEnhancerSettings {
   dialogueBoost: boolean
   nightMode: boolean
@@ -27,11 +70,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioEnhancerSettings = {
   audioDelayMs: 0,
   autoLoudness: false,
   eqPreset: 'flat',
-  eqBass: 0,
-  eqLowMid: 0,
-  eqMid: 0,
-  eqPresence: 0,
-  eqTreble: 0,
+  ...EQ_PRESET_GAINS.flat,
 }
 
 export function isAudioEnhancerActive(settings: AudioEnhancerSettings): boolean {
@@ -93,30 +132,30 @@ export class AudioEnhancer {
       // 5-band Graphic Equalizer
       this.filterBass = this.ctx.createBiquadFilter()
       this.filterBass.type = 'lowshelf'
-      this.filterBass.frequency.value = 60
+      this.filterBass.frequency.value = EQ_BANDS.eqBass.hz
       this.filterBass.gain.value = 0
 
       this.filterLowMid = this.ctx.createBiquadFilter()
       this.filterLowMid.type = 'peaking'
-      this.filterLowMid.frequency.value = 250
+      this.filterLowMid.frequency.value = EQ_BANDS.eqLowMid.hz
       this.filterLowMid.Q.value = 1.0
       this.filterLowMid.gain.value = 0
 
       this.filterMid = this.ctx.createBiquadFilter()
       this.filterMid.type = 'peaking'
-      this.filterMid.frequency.value = 1000
+      this.filterMid.frequency.value = EQ_BANDS.eqMid.hz
       this.filterMid.Q.value = 1.0
       this.filterMid.gain.value = 0
 
       this.filterPresence = this.ctx.createBiquadFilter()
       this.filterPresence.type = 'peaking'
-      this.filterPresence.frequency.value = 4000
+      this.filterPresence.frequency.value = EQ_BANDS.eqPresence.hz
       this.filterPresence.Q.value = 1.0
       this.filterPresence.gain.value = 0
 
       this.filterTreble = this.ctx.createBiquadFilter()
       this.filterTreble.type = 'highshelf'
-      this.filterTreble.frequency.value = 12000
+      this.filterTreble.frequency.value = EQ_BANDS.eqTreble.hz
       this.filterTreble.gain.value = 0
 
       // Dialogue peaking filter (boost speech frequencies around 2.5 kHz)
@@ -175,38 +214,14 @@ export class AudioEnhancer {
       this.delayNode.delayTime.value = clampedDelay
     }
 
-    // 5-band EQ settings
-    let bass = settings.eqBass ?? 0
-    let lowMid = settings.eqLowMid ?? 0
-    let mid = settings.eqMid ?? 0
-    let presence = settings.eqPresence ?? 0
-    let treble = settings.eqTreble ?? 0
-
-    if (settings.eqPreset === 'vocal') {
-      bass = -2.0
-      lowMid = 0.0
-      mid = +3.0
-      presence = +4.0
-      treble = +1.0
-    } else if (settings.eqPreset === 'bass_boost') {
-      bass = +6.0
-      lowMid = +3.0
-      mid = 0.0
-      presence = 0.0
-      treble = -1.0
-    } else if (settings.eqPreset === 'treble') {
-      bass = -2.0
-      lowMid = 0.0
-      mid = +1.0
-      presence = +4.0
-      treble = +6.0
-    }
-
-    if (this.filterBass) this.filterBass.gain.value = Math.max(-12, Math.min(12, bass))
-    if (this.filterLowMid) this.filterLowMid.gain.value = Math.max(-12, Math.min(12, lowMid))
-    if (this.filterMid) this.filterMid.gain.value = Math.max(-12, Math.min(12, mid))
-    if (this.filterPresence) this.filterPresence.gain.value = Math.max(-12, Math.min(12, presence))
-    if (this.filterTreble) this.filterTreble.gain.value = Math.max(-12, Math.min(12, treble))
+    // Named presets and the Player faders share the same values. Explicit band gains
+    // also support existing callers that omit the preset or use the neutral preset.
+    const preset = settings.eqPreset && settings.eqPreset !== 'flat' ? EQ_PRESET_GAINS[settings.eqPreset] : null
+    if (this.filterBass) this.filterBass.gain.value = clampEqGain(preset?.eqBass ?? settings.eqBass ?? 0)
+    if (this.filterLowMid) this.filterLowMid.gain.value = clampEqGain(preset?.eqLowMid ?? settings.eqLowMid ?? 0)
+    if (this.filterMid) this.filterMid.gain.value = clampEqGain(preset?.eqMid ?? settings.eqMid ?? 0)
+    if (this.filterPresence) this.filterPresence.gain.value = clampEqGain(preset?.eqPresence ?? settings.eqPresence ?? 0)
+    if (this.filterTreble) this.filterTreble.gain.value = clampEqGain(preset?.eqTreble ?? settings.eqTreble ?? 0)
 
     // Dialogue clarity boost
     if (this.dialogueFilter) {

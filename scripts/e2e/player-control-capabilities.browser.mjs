@@ -16,6 +16,8 @@ const paths = [
   'src/data/refs.ts',
   'src/lib/mediaServer/jellyfin.ts',
   'src/lib/playback.ts',
+  'src/lib/audioEnhancer.ts',
+  'src/state/playbackContext.tsx',
   'scripts/e2e/fixtures/author-playback-track-attempt.sh',
 ]
 const anchors = Object.fromEntries(paths.map(file=>[file,git(['rev-parse',head+':'+file])]))
@@ -53,10 +55,14 @@ const base='/__kinora065'
 const routeId='ms:'+server+':'+id
 const watch='/watch/movie:'+routeId
 const detail='/movies/'+encodeURIComponent(routeId)
-const available = [[1440,900,'normal'],[390,844,'denied'],[1440,900,'chapter-held'],[390,844,'chapter-held']]
+const available = [[1440,900,'normal'],[390,844,'denied'],[1440,900,'chapter-held'],[390,844,'chapter-held'],[1440,900,'eq'],[390,844,'eq']]
+const eqExpectation = process.env.KINORA_078_EXPECT ?? 'candidate'
+const fftMode = process.env.KINORA_078_FFT ?? 'off'
+assert.ok(['candidate','old-v394'].includes(eqExpectation))
+assert.ok(['off','observe','required'].includes(fftMode))
 const proofScenes = available.filter(([w,,s])=>{
   if(process.env.KINORA_065_WIDTH&&w!==Number(process.env.KINORA_065_WIDTH))return false
-  return process.env.KINORA_065_SCENE ? s===process.env.KINORA_065_SCENE : (s!=='chapter-held'||w===1440)
+  return process.env.KINORA_065_SCENE ? s===process.env.KINORA_065_SCENE : (s!=='eq'&&(s!=='chapter-held'||w===1440))
 })
 const holdExpectation = process.env.KINORA_065_CHAPTER_EXPECT ?? 'currently-unavailable'
 assert.ok(['observe','currently-unavailable','enabled-no-op'].includes(holdExpectation))
@@ -76,6 +82,83 @@ try{
   const save=name=>p.screenshot({path:path.join(out,w+'-'+scenario+'-'+name+'.png'),animations:'disabled'})
   const hit=l=>touch?l.tap():l.click()
   p.on('pageerror',e=>faults.push(e.message))
+  if(scenario==='eq')await ctx.addInitScript(() => {
+   // Real objects and methods, recording observations only. Never set a gain,
+   // replace media/decoder, mute audio, or change the rendered route.
+   const sources = [], outgoing = new Map(), observers = new WeakMap()
+   const sourceMethod = AudioContext.prototype.createMediaElementSource
+   const nativeConnect = AudioNode.prototype.connect
+   AudioContext.prototype.createMediaElementSource = function (...args) {
+    const source = Reflect.apply(sourceMethod,this,args)
+    sources.push({source,media:args[0]})
+    return source
+   }
+   AudioNode.prototype.connect = function (...args) {
+    const result = Reflect.apply(nativeConnect,this,args)
+    if (args[0] instanceof AudioNode) {
+     if (!outgoing.has(this)) outgoing.set(this,new Set())
+     outgoing.get(this).add(args[0])
+    }
+    return result
+   }
+   window.b06ReadEq = (fft=false) => {
+    const video = window.c19decoder?.video
+    const owners = sources.filter(e=>e.media === video)
+    if (!video || owners.length !== 1) return {owners:owners.length, total:sources.length, status:'waiting'}
+    const nodeChain=[], seen=new Set(), entry=owners[0].source
+    const ctx=entry.context, destination=ctx.destination
+    let node=entry
+    while(node && !seen.has(node)) {
+     seen.add(node)
+     nodeChain.push(node)
+     if(node===destination)break
+     const next=[...(outgoing.get(node)??[])]
+     if(next.length!==1)return {owners:owners.length,total:sources.length,status:'unexpected-path',fanOut:next.length}
+     node=next[0]
+    }
+    const allFilters=nodeChain.filter(n=>n instanceof BiquadFilterNode)
+    const filterNodes=allFilters.filter(n=>[60,250,1000,4000,12000].includes(n.frequency.value)).sort((a,b)=>a.frequency.value-b.frequency.value)
+    const terminal=nodeChain.at(-2)
+    const base={
+     owners:owners.length,total:sources.length,
+     status:node===destination&&terminal instanceof GainNode&&filterNodes.length===5&&allFilters.length===6?'connected':'wrong-chain',
+     context:ctx.state,sampleRate:ctx.sampleRate,
+     frequencies:filterNodes.map(n=>n.frequency.value),gains:filterNodes.map(n=>n.gain.value),
+     types:filterNodes.map(n=>n.type),terminalGain:terminal instanceof GainNode?terminal.gain.value:null,
+     videoTime:video.currentTime, audioNotMuted:!video.muted&&video.volume>0,
+    }
+    if(!fft||base.status!=='connected')return base
+    // Extra read-only tap for the test, no outgoing observer connection. It is
+    // deliberately not added to outgoing, which still proves the product path.
+    try {
+     let analyser=observers.get(terminal)
+     if(!analyser) {
+      analyser=ctx.createAnalyser()
+      analyser.fftSize=16384
+      analyser.smoothingTimeConstant=0
+      Reflect.apply(nativeConnect,terminal,[analyser])
+      observers.set(terminal,analyser)
+     }
+     const signal=new Float32Array(analyser.frequencyBinCount)
+     analyser.getFloatFrequencyData(signal)
+     const bandFrequencies=Float32Array.from(base.frequencies)
+     const sum=new Float32Array(bandFrequencies.length)
+     for(const filter of allFilters) {
+      const magnitude=new Float32Array(bandFrequencies.length), phase=new Float32Array(bandFrequencies.length)
+      filter.getFrequencyResponse(bandFrequencies,magnitude,phase)
+      magnitude.forEach((v,i)=>{sum[i]+=20*Math.log10(v)})
+     }
+     return {...base,
+      theoreticalDb:[...sum],
+      toneDb:base.frequencies.map(hz=>{
+       const bin=Math.round(hz/ctx.sampleRate*analyser.fftSize)
+       const value=Math.max(...signal.slice(bin-2,bin+3))
+       return Number.isFinite(value)?value:null
+      }),
+     }
+    }catch(error){return {...base,observerError:String(error)}}
+   }
+  })
   const state=()=>p.evaluate(()=> {
     const x=window.c19decoder, v=x.video
     return { t:v.currentTime,paused:v.paused,rate:v.playbackRate,volume:v.volume,muted:v.muted,frames:v.getVideoPlaybackQuality().totalVideoFrames,same:v.isConnected&&v.currentSrc===x.src,events:x.events.slice(),fullscreen:document.fullscreenElement===document.documentElement,pip:document.pictureInPictureElement===v,enabled:{fullscreen:document.fullscreenEnabled,pip:document.pictureInPictureEnabled,hasPip:typeof v.requestPictureInPicture==='function'} }
@@ -172,6 +255,157 @@ try{
     for(const name of ['seeking','seeked','ratechange','play','pause','emptied','enterpictureinpicture','leavepictureinpicture']) video.addEventListener(name,()=>x.events.push(name))
    })
    const initial=await measure('advance-owned-source')
+   if(scenario==='eq'){
+    const hz=[60,250,1000,4000,12000]
+    const labels=['60Hz','250Hz','1kHz','4kHz','12kHz']
+    const want={Vocal:[-2,0,3,4,1],Bass:[6,3,0,0,-1],Treble:[-2,0,1,4,6],Flat:[0,0,0,0,0]}
+    const oldVisible={Vocal:[-2,1,4,5,1],Bass:[6,3,0,0,1],Treble:[0,0,1,4,6],Flat:want.Flat}
+    const old=eqExpectation==='old-v394'
+    const comparisons=[]
+    let audio=await category('audio')
+    const scan=()=>p.evaluate(()=>{
+     const inputs=[...document.querySelectorAll('[data-testid="pch-sub-audio"] .pch-eq-faders input[type=range]')]
+     const buttons=[...document.querySelectorAll('[data-testid="pch-sub-audio"] .pch-eq-console button')]
+     const text=document.querySelector('[data-testid="pch-sub-audio"]')?.textContent??''
+     return {
+      values:inputs.map(e=>Number(e.value)),labels:inputs.map(e=>e.getAttribute('aria-label')),
+      claimedCurve:text.includes('Live Response Curve'),
+      illustrative:text.includes('Requested band gains (illustrative, not measured)'),
+      custom:text.includes('Equaliser: Custom'),
+      active:buttons.filter(e=>e.classList.contains('is-active')).map(e=>e.textContent.trim()),
+      pressed:buttons.filter(e=>e.getAttribute('aria-pressed')==='true').map(e=>e.textContent.trim()),
+     }
+    })
+    const waitForGains=expected=>p.waitForFunction(expected=>{
+     const reading=window.b06ReadEq()
+     return reading.status==='connected'&&expected.every((v,i)=>reading.gains[i]===v)
+    },expected)
+    const graph=async (name,expected,captureFft=false)=>{
+     await waitForGains(expected)
+     if(captureFft&&fftMode!=='off'){
+      await p.evaluate(()=>window.b06ReadEq(true))
+      const stamp=(await state()).t
+      await p.waitForFunction(t=>window.c19decoder.video.currentTime>=t+.38,stamp)
+     }
+     const reading=await p.evaluate(wantFft=>window.b06ReadEq(wantFft),captureFft&&fftMode!=='off')
+     assert.deepEqual(reading.frequencies,hz,name)
+     assert.deepEqual(reading.types,['lowshelf','peaking','peaking','peaking','highshelf'],name)
+     assert.deepEqual(reading.gains,expected,name)
+     assert.equal(reading.owners,1,name)
+     assert.equal(reading.total,1,name)
+     assert.equal(reading.context,'running',name)
+     assert.equal(reading.terminalGain,1,name)
+     assert.ok(reading.audioNotMuted,name)
+     await measure(name)
+     return reading
+    }
+    for(const name of ['Vocal','Bass','Treble','Flat']){
+     await hit(audio.getByRole('button',{name,exact:true}))
+     const reading=await graph('hub-'+name,want[name],true)
+     const ui=await scan()
+     assert.deepEqual(ui.values,old?oldVisible[name]:want[name],name)
+     assert.deepEqual(ui.labels,labels.map(label=>label+' band gain'),name)
+     assert.equal(ui.claimedCurve,old,name)
+     assert.equal(ui.illustrative,!old,name)
+     assert.deepEqual(ui.active,[name],name)
+     assert.deepEqual(ui.pressed,old?[]:[name],name)
+     comparisons.push({name,ui,reading})
+    }
+    await hit(audio.getByRole('button',{name:'Vocal',exact:true}))
+    await waitForGains(want.Vocal)
+    const prior=(await scan()).values
+    const manual=audio.getByRole('slider',{name:'250Hz band gain',exact:true})
+    // A trusted keyboard adjustment, also on the phone with keyboard input.
+    await manual.press('ArrowUp')
+    const after=await scan()
+    assert.equal(Math.abs(after.values[1]-prior[1]),1,'A real one-step range action is required')
+    const custom=old?[...oldVisible.Vocal]:[...want.Vocal]
+    custom[1]=after.values[1]
+    const customGraph=await graph('manual-250Hz',custom)
+    assert.deepEqual(after.values,custom)
+    assert.equal(after.custom,!old)
+    assert.deepEqual(after.active,old?['Flat']:[])
+    assert.deepEqual(after.pressed,[])
+    comparisons.push({name:'manual',ui:after,reading:customGraph})
+    await save('manual-graph-and-mode')
+
+    await closeHub()
+    const openOptions=async()=>{
+     await reveal()
+     const trigger=dock.getByRole('button',{name:'Playback options',exact:true})
+     await hit(trigger)
+     return dock.getByRole('group',{name:'Playback options',exact:true})
+    }
+    let options=await openOptions()
+    const quick=options.getByRole('button',{name:old?'Equalizer: Flat':'Equalizer: Custom',exact:true})
+    await quick.waitFor()
+    await save('quick-mode')
+    await hit(quick)
+    await graph('quick-menu-next',old?want.Vocal:want.Flat)
+    if(!old){
+     audio=await category('audio')
+     const sharedFlat=await scan()
+     assert.deepEqual(sharedFlat.values,want.Flat)
+     assert.deepEqual(sharedFlat.pressed,['Flat'])
+     await closeHub()
+     options=await openOptions()
+     await hit(options.getByRole('button',{name:'Equalizer: Flat',exact:true}))
+     await graph('quick-menu-flat-to-vocal',want.Vocal)
+    }
+    audio=await category('audio')
+    const quickVocal=await scan()
+    assert.deepEqual(quickVocal.values,old?custom:want.Vocal)
+    assert.deepEqual(quickVocal.active,['Vocal'])
+    await save('quick-to-hub-same-owner')
+    await closeHub()
+    options=await openOptions()
+    await hit(options.getByRole('button',{name:'Stream Info & Diagnostics (D)',exact:true}))
+    const calibration=p.getByRole('region',{name:'Playback Diagnostics and Technical Info',exact:true})
+    const reset=calibration.getByRole('button',{name:'Reset Flat',exact:true})
+    await reset.waitFor()
+    const inlineLabels=(await calibration.locator('input[type=range][aria-label$=" gain"]').evaluateAll(nodes=>nodes.map(e=>e.getAttribute('aria-label'))))
+    assert.deepEqual(inlineLabels,old
+     ?['Bass (80Hz) gain','Low-Mid (250Hz) gain','Mid (1kHz) gain','Presence (3.5kHz) gain','Treble (10kHz) gain']
+     :['Bass (60Hz) gain','Low-Mid (250Hz) gain','Mid (1kHz) gain','Presence (4kHz) gain','Treble (12kHz) gain'])
+    await hit(reset)
+    await graph('diagnostics-reset-same-context',want.Flat)
+    await save('inline-reset-flat')
+    // Normal drawer dismissal; no direct application state or focus writes.
+    await hit(calibration.getByRole('button',{name:'Close diagnostics',exact:true}))
+    await calibration.waitFor({state:'hidden'})
+    audio=await category('audio')
+    const resetUI=await scan()
+    assert.deepEqual(resetUI.values,want.Flat)
+    assert.deepEqual(resetUI.active,['Flat'])
+    const devices=await category('devices')
+    await devices.getByText('Operating-system audio',{exact:true}).waitFor()
+    await devices.getByText('Route unknown',{exact:true}).waitFor()
+    await devices.getByText(/Kinora cannot read the active endpoint/i).waitFor()
+    await save('device-route-unknown')
+
+    const fftReceipt={mode:fftMode,claim:'none'}
+    if(fftMode!=='off'){
+     const good = item=>item?.reading?.toneDb?.length===5&&item.reading.toneDb.every(value=>Number.isFinite(value)&&value>-95)
+     const base=comparisons.find(item=>item.name==='Flat')
+     const active=comparisons.find(item=>item.name==='Vocal')
+     if(good(base)&&good(active)){
+      const measured=active.reading.toneDb.map((value,i)=>value-base.reading.toneDb[i])
+      const model=active.reading.theoreticalDb.map((value,i)=>value-base.reading.theoreticalDb[i])
+      const largest=model.indexOf(Math.max(...model))
+      const supported=model[largest]>2.5&&measured[largest]>1.5&&Math.abs(measured[largest]-model[largest])<2.5
+      Object.assign(fftReceipt,{claim:supported?'Connected browser graph nonzero signal and strongest Vocal uplift (pre-OS)':'Nonzero connected browser graph, response delta inconclusive',measuredVocalVsFlatDb:measured,webAudioTransferModelDb:model,checkedHz:hz[largest],supported})
+     }
+     if(fftMode==='required')assert.equal(fftReceipt.supported,true,JSON.stringify(fftReceipt))
+    }
+    const last=await measure('same-advancing-video-at-exit')
+    assert.ok(last.frames>initial.frames+5&&!last.paused&&!last.events.includes('emptied'))
+    assert.equal(requests.filter(x=>x.leaf==='Items/'+id+'/PlaybackInfo').length,1)
+    assert.equal(requests.filter(x=>x.leaf==='A-master.m3u8').length,1)
+    assert.deepEqual(unexpected,[])
+    assert.deepEqual(faults,[])
+    receipts.records.push({width:w,scenario,eqExpectation,initial,comparisons,quickVocal,inlineLabels,resetUI,fftReceipt,phases,requests})
+    continue
+   }
    if(chapterHeld){
     // The same drawer remains active while real media takes ownership; no reopen hides lost context.
     const chapter=hub.getByTestId('pch-sub-playback').getByRole('button',{name:/^Berth Arrival/})
@@ -318,7 +552,7 @@ try{
   }finally{releaseManifest();await browser.close()}
  }
 }finally{
- await writeFile(path.join(out,'065-c19-actual-controls.json'),JSON.stringify(receipts,null,2)+'\n')
+ await writeFile(path.join(out,proofScenes.some(([, ,scene])=>scene==='eq')?'078-b06-eq-actual-controls.json':'065-c19-actual-controls.json'),JSON.stringify(receipts,null,2)+'\n')
 }
 assert.deepEqual(receipts.failures,[])
 console.log(JSON.stringify(receipts))

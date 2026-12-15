@@ -38,7 +38,7 @@ import { loadBingeSettings } from '../lib/bingeMode'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import { getPreviousChannelId, recordChannelTune } from '../lib/channelRecall'
-import { type EqPreset } from '../lib/audioEnhancer'
+import { changeEqBand, EQ_BAND_KEYS, EQ_BANDS, EQ_PRESET_LABELS, EQ_PRESETS, getEqBands, type EqSelection } from '../lib/audioEnhancer'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
   parseSubtitleText,
@@ -400,8 +400,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const [nightMode, setNightMode] = useState(false)
   const [volumeBoost, setVolumeBoost] = useState(1.0)
   const [autoLoudness, setAutoLoudness] = useState(false)
-  const [eqPreset, setEqPreset] = useState<EqPreset>('flat')
-  const [eqBands, setEqBands] = useState({ eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 })
+  const [eqSelection, setEqSelection] = useState<EqSelection>({ preset: 'flat' })
+  const eqPreset = eqSelection.preset
+  const eqBands = getEqBands(eqSelection)
 
   // Subtitle synchronization, styling and external loader
   const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(readStoredSubtitleStyles)
@@ -1134,14 +1135,14 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             volumeBoost: volumeBoost * fadeMultiplier,
             audioDelayMs,
             autoLoudness,
-            eqPreset,
+            ...eqBands,
           })
         }
         return prev - 1
       })
     }, 1000)
     return () => clearInterval(interval)
-  }, [sleepTimerRemaining, playback, playbackCtx.setAudioEnhancerSettings, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
+  }, [sleepTimerRemaining, playback, playbackCtx.setAudioEnhancerSettings, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqBands])
 
   const inactivityOwner = item?.ref
   const inactivityPlaybackActive = Boolean(inactivityOwner && hasRealStream && playback.ready && playback.state.status === 'playing')
@@ -1197,10 +1198,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       volumeBoost,
       audioDelayMs,
       autoLoudness,
-      eqPreset,
       ...eqBands,
     })
-  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset, eqBands])
+  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqBands])
 
   const setPlayerFullscreen = async (enabled: boolean) => {
     try {
@@ -3245,14 +3245,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       <MenuOption
                         selected={eqPreset !== 'flat'}
                         onSelect={() => {
-                          const order: EqPreset[] = ['flat', 'vocal', 'bass_boost', 'treble']
-                          const nextEq = order[(order.indexOf(eqPreset) + 1) % order.length]!
-                          setEqPreset(nextEq)
-                          toast(`Equalizer: ${nextEq === 'flat' ? 'Flat' : nextEq === 'vocal' ? 'Vocal Clarity' : nextEq === 'bass_boost' ? 'Bass Boost' : 'Treble Boost'}`)
+                          const nextEq = eqPreset === 'custom' ? 'flat' : EQ_PRESETS[(EQ_PRESETS.indexOf(eqPreset) + 1) % EQ_PRESETS.length]!
+                          setEqSelection({ preset: nextEq })
+                          toast(`Equalizer: ${EQ_PRESET_LABELS[nextEq]}`)
                           close()
                         }}
                       >
-                        Equalizer: {eqPreset === 'flat' ? 'Flat' : eqPreset === 'vocal' ? 'Vocal' : eqPreset === 'bass_boost' ? 'Bass Boost' : 'Treble'}
+                        Equalizer: {EQ_PRESET_LABELS[eqPreset]}
                       </MenuOption>
                       <MenuOption
                         selected={volumeBoost > 1.0}
@@ -3615,18 +3614,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 }
               }}
               eqPreset={eqPreset}
-              onSelectEqPreset={(preset) => {
-                setEqPreset(preset)
-                if (preset === 'flat') setEqBands({ eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 })
-                else if (preset === 'vocal') setEqBands({ eqBass: -2, eqLowMid: 1, eqMid: 4, eqPresence: 5, eqTreble: 1 })
-                else if (preset === 'bass_boost') setEqBands({ eqBass: 6, eqLowMid: 3, eqMid: 0, eqPresence: 0, eqTreble: 1 })
-                else if (preset === 'treble') setEqBands({ eqBass: 0, eqLowMid: 0, eqMid: 1, eqPresence: 4, eqTreble: 6 })
-              }}
+              onSelectEqPreset={(preset) => setEqSelection({ preset })}
               eqBands={eqBands}
-              onChangeEqBand={(band, val) => {
-                setEqPreset('flat')
-                setEqBands((prev) => ({ ...prev, [band]: val }))
-              }}
+              onChangeEqBand={(band, val) => setEqSelection((prev) => changeEqBand(prev, band, val))}
               dialogueBoost={dialogueBoost}
               onToggleDialogueBoost={() => setDialogueBoost((v) => !v)}
               nightMode={nightMode}
@@ -4000,38 +3990,35 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                           type="button"
                           className="btn btn-ghost btn-small"
                           style={{ padding: '2px 6px', fontSize: '0.72rem' }}
-                          onClick={() => { setEqBands({ eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 }); setEqPreset('flat') }}
+                          onClick={() => setEqSelection({ preset: 'flat' })}
                         >
                           Reset Flat
                         </button>
                       </div>
-                      {([
-                        ['eqBass', 'Bass (80Hz)'],
-                        ['eqLowMid', 'Low-Mid (250Hz)'],
-                        ['eqMid', 'Mid (1kHz)'],
-                        ['eqPresence', 'Presence (3.5kHz)'],
-                        ['eqTreble', 'Treble (10kHz)'],
-                      ] as const).map(([key, label]) => (
-                        <label key={key} style={{ display: 'grid', gridTemplateColumns: '110px 1fr 44px', gap: 8, alignItems: 'center' }}>
-                          <span className="faint" style={{ fontSize: '0.75rem' }}>{label}</span>
-                          <input
-                            type="range"
-                            min={-12}
-                            max={12}
-                            step={1}
-                            value={eqBands[key]}
-                            onChange={(e) => {
-                              const val = Number(e.target.value)
-                              setEqPreset('flat')
-                              setEqBands((prev) => ({ ...prev, [key]: val }))
-                            }}
-                            aria-label={`${label} gain`}
-                          />
-                          <span className="tnum" style={{ fontSize: '0.75rem', textAlign: 'right' }}>
-                            {eqBands[key] > 0 ? `+${eqBands[key]}` : eqBands[key]} dB
-                          </span>
-                        </label>
-                      ))}
+                      {EQ_BAND_KEYS.map((key) => {
+                        const band = EQ_BANDS[key]
+                        const label = `${band.name} (${band.label})`
+                        return (
+                          <label key={key} style={{ display: 'grid', gridTemplateColumns: '110px 1fr 44px', gap: 8, alignItems: 'center' }}>
+                            <span className="faint" style={{ fontSize: '0.75rem' }}>{label}</span>
+                            <input
+                              type="range"
+                              min={-12}
+                              max={12}
+                              step={1}
+                              value={eqBands[key]}
+                              onChange={(e) => {
+                                const val = Number(e.target.value)
+                                setEqSelection((prev) => changeEqBand(prev, key, val))
+                              }}
+                              aria-label={`${label} gain`}
+                            />
+                            <span className="tnum" style={{ fontSize: '0.75rem', textAlign: 'right' }}>
+                              {eqBands[key] > 0 ? `+${eqBands[key]}` : eqBands[key]} dB
+                            </span>
+                          </label>
+                        )
+                      })}
                     </div>
                   )}
 
