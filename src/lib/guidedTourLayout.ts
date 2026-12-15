@@ -58,6 +58,35 @@ export function placeTourOverview({ viewLeft, viewTop, viewRight, viewBottom, sa
     : { left: viewRight - width, top: viewTop, arrowOffset: 0, safeWidth: width, maxHeight, placement: 'dock' }
 }
 
+type TourBounds = {
+  viewLeft: number
+  viewTop: number
+  viewRight: number
+  viewBottom: number
+}
+
+export function playbackSafeTourBottom(bounds: TourBounds, playback: TargetRect | null): number {
+  if (!playback || playback.right <= bounds.viewLeft || playback.left >= bounds.viewRight ||
+      playback.bottom <= bounds.viewTop || playback.top >= bounds.viewBottom) return bounds.viewBottom
+  return Math.max(bounds.viewTop + 1, playback.top - 12)
+}
+
+/** When tall stacked targets leave no side or vertical lane, retain a short
+ * scrollable top dock. Its inactive arrow cannot misrepresent the real anchor. */
+export function placePackedTourDock(bounds: TourBounds & { width: number; sideWidth: number }, protectedRect: TargetRect): TourPosition | undefined {
+  const lateral = Math.max(protectedRect.left - bounds.viewLeft - 16, bounds.viewRight - protectedRect.right - 16)
+  const vertical = Math.max(protectedRect.top - bounds.viewTop - 14, bounds.viewBottom - protectedRect.bottom - 14)
+  if (lateral >= Math.min(256, bounds.sideWidth) || vertical >= 144) return undefined
+  return {
+    left: bounds.viewLeft,
+    top: bounds.viewTop,
+    safeWidth: bounds.width,
+    maxHeight: Math.min(112, bounds.viewBottom - bounds.viewTop),
+    arrowOffset: 0,
+    placement: 'dock',
+  }
+}
+
 export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }: {
   targetRect: TargetRect | null
   protectedRect?: TargetRect

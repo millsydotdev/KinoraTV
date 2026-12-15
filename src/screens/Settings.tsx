@@ -1040,7 +1040,7 @@ function AppearanceSection({
             <p>Try a coordinated look before applying it. Your accessibility preferences stay as they are.</p>
           </div>
         </div>
-        <div className="appearance-product-presets">
+        <div className="appearance-product-presets" data-tour-protect="appearance-presets">
           {THEME_PRESETS.filter((item) => item.profile).map((item) => {
             const active = productPresetActive(item.profile!)
             const spatial = item.profile === 'spatial'

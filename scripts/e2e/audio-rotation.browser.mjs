@@ -17,29 +17,32 @@ const base = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').o
 assert.equal(new URL(base).hostname, '127.0.0.1', 'Use an isolated local preview')
 const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version
 const routeLayout = process.env.KINORA_274_LAYOUT
+const guidanceLayout = process.env.KINORA_179_GUIDANCE
+assert.ok(!guidanceLayout || ['landscape', 'short-desktop'].includes(guidanceLayout), 'Use landscape or short-desktop')
+assert.ok(!(guidanceLayout && routeLayout), 'Run each playback acceptance arm independently')
 assert.ok(!routeLayout || ['narrow', 'tv'].includes(routeLayout), 'Use narrow or tv')
 const exact = {}
-if(routeLayout){
+if(routeLayout || guidanceLayout){
  const sha = bytes => createHash('sha256').update(bytes).digest('hex')
  exact.head = execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
  assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
  assert.equal(exact.head,process.env.KINORA_E2E_EXPECTED_SHA)
  exact.productDelta = sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
- assert.equal(exact.productDelta,process.env.KINORA_274_PRODUCT_DELTA??sha(''),'Use the exact approved product tree')
- exact.builtIndex = sha(readFileSync(process.env.KINORA_274_DIST_INDEX??'dist/index.html'))
+ assert.equal(exact.productDelta,(guidanceLayout ? process.env.KINORA_179_PRODUCT_DELTA : process.env.KINORA_274_PRODUCT_DELTA)??sha(''),'Use the exact approved product tree')
+ exact.builtIndex = sha(readFileSync((guidanceLayout ? process.env.KINORA_179_DIST_INDEX : process.env.KINORA_274_DIST_INDEX)??'dist/index.html'))
  const served = await fetch(base+'/',{redirect:'error'})
  assert.ok(served.ok)
  assert.equal(sha(Buffer.from(await served.arrayBuffer())),exact.builtIndex,'The local preview must serve the exact recorded compiled index')
 }
-const viewport = routeLayout === 'tv' ? {width:1920,height:1080} : routeLayout === 'narrow' ? {width:1024,height:768} : {width:390,height:844}
-const wav=Buffer.alloc(44+16000*(routeLayout ? 180 : 40))
+const viewport = guidanceLayout ? {width:1024,height:768} : routeLayout === 'tv' ? {width:1920,height:1080} : routeLayout === 'narrow' ? {width:1024,height:768} : {width:390,height:844}
+const wav=Buffer.alloc(44+16000*(routeLayout || guidanceLayout ? 180 : 40))
 wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16)
 wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28)
 wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40)
 for(let i=44;i<wav.length;i+=2) wav.writeInt16LE(Math.round(800*Math.sin((i-44)*0.12)),i)
 const browser=await pw.launch({args:ch?.args.filter(arg=>arg!=='--single-process'),executablePath:process.env.KINORA_CHROMIUM ?? await ch.executablePath(),headless:true})
 async function withCase(test){
- const context=await browser.newContext({viewport,hasTouch:!routeLayout,serviceWorkers:'block',reducedMotion:'reduce'})
+ const context=await browser.newContext({viewport,hasTouch:guidanceLayout ? guidanceLayout==='landscape' : !routeLayout,serviceWorkers:'block',reducedMotion:'reduce'})
  try{
  const page=await context.newPage(); page.setDefaultTimeout(10000)
  await page.route('**/*', async r=>{
@@ -185,8 +188,180 @@ async function checkCrossRoute(page) {
  console.log(JSON.stringify({scope:'274 cross-route portion only, no hardware or provider claim',routeLayout,...exact,observations}))
 }
 
+async function checkGuidanceAroundPlayback(page) {
+ const touch=guidanceLayout==='landscape'
+ const short=touch?{width:568,height:320}:{width:960,height:440}
+ const errors=[]
+ page.on('pageerror',error=>errors.push(error.message))
+ const hit=element=>touch?element.tap():element.click()
+ const audio=page.locator('aside.audio-player-bar audio')
+ const panel=page.locator('.guided-tour-callout[data-material-surface="tourGuidance"]')
+ const classic=page.locator('[data-tour="appearance-product-preset"].is-classic')
+ const next=panel.getByRole('button',{name:'Next',exact:true})
+ const reading=()=>page.evaluate(()=>{
+   const owner=window.kinora179Audio
+   const panel=document.querySelector('.guided-tour-callout')
+   const dock=document.querySelector('aside.audio-player-bar')
+   const target=document.querySelector('[data-tour="appearance-product-preset"].is-classic')
+   const chosen=document.querySelector('[data-tour="appearance-product-preset"].is-spatial')
+   const transport=dock?.querySelector('button[aria-label="Pause audio"]')
+   const viewport=window.visualViewport
+   const visual={left:viewport?.offsetLeft??0,top:viewport?.offsetTop??0,width:viewport?.width??innerWidth,height:viewport?.height??innerHeight}
+   const box=node=>{
+     const r=node?.getBoundingClientRect()
+     return r?{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}:null
+   }
+   const area=(a,b)=>a&&b?Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)):0
+   const hit=node=>{
+     const r=box(node)
+     if(!r)return null
+     const left=Math.max(r.left,visual.left),right=Math.min(r.right,visual.left+visual.width)
+     const top=Math.max(r.top,visual.top),bottom=Math.min(r.bottom,visual.top+visual.height)
+     if(right-left<8||bottom-top<8)return null
+     // Probe the centre of the currently visible area instead of trusting DOM visibility.
+     const point={x:(left+right)/2,y:(top+bottom)/2}
+     return node.contains(document.elementFromPoint(point.x,point.y))?point:null
+   }
+   const p=box(panel),d=box(dock)
+   return {viewport:visual, panel:p,dock:d, target:box(target), anchor:box(chosen),dockOverlap:area(p,d),
+     targetOverlap:area(p,box(target)),anchorOverlap:area(p,box(chosen)),targetPoint:hit(target),transportPoint:hit(transport),
+     step:panel?.querySelector('h2')?.textContent,placement:panel?.dataset.placement,
+     playing:!!owner&&!owner.paused,clock:owner?.currentTime,pauses:window.kinora179Pauses}
+ })
+ const continuity=async()=>{
+   const before=await page.evaluate(()=>window.kinora179Audio.currentTime)
+   await page.waitForFunction(before=>{
+     const el=document.querySelector('aside.audio-player-bar audio')
+     return el===window.kinora179Audio && !el.paused && el.readyState>=2 &&
+       el.currentTime>before && new URL(el.currentSrc).pathname==='/rotation-authored.wav'
+   },before)
+ }
+ await page.goto(base+'/podcasts')
+ await hit(page.getByRole('button',{name:'Play Proof Audio Episode',exact:true}))
+ await page.waitForFunction(()=>{
+   const el=document.querySelector('aside.audio-player-bar audio')
+   return el&&!el.paused&&el.readyState>=2&&el.currentTime>0.25
+ })
+ await audio.evaluate(el=>{
+   window.kinora179Audio=el
+   window.kinora179Pauses=0
+   el.addEventListener('pause',()=>window.kinora179Pauses++)
+ })
+ const navEvents=[]
+ page.on('framenavigated',frame=>{ if(frame===page.mainFrame()) navEvents.push(frame.url()) })
+ const navGeometry=async()=>page.evaluate(()=>{
+   const links=[...document.querySelectorAll('aside.sidebar a[href="/help"]')]
+   return {url:location.href,idx:history.state?.idx??null,events:window.kinora179NavEvents??[],
+     drawerOpen:document.querySelector('aside.sidebar')?.classList.contains('is-open')??false,
+     currentPage:document.querySelector('#main h1')?.textContent??null,lastSession:localStorage.getItem('kinora.last_session.v1'),
+     activeFocus:document.activeElement?.getAttribute('aria-label')??null,
+     sameDecoder:window.kinora179Audio===document.querySelector('aside.audio-player-bar audio'),
+     paused:window.kinora179Audio?.paused??null,clock:window.kinora179Audio?.currentTime??null,
+     links:links.map(link=>{
+       const r=link.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+       return {href:link.getAttribute('href'),inert:!!link.closest('[inert]'),rect:[r.left,r.top,r.width,r.height],
+         hit:link.contains(hit),hitOwner:hit?.closest('[aria-label]')?.getAttribute('aria-label')??hit?.tagName??null}
+     })}
+ })
+ await page.evaluate(()=>{
+   window.kinora179NavEvents=[]
+   const record=(type,label,details)=>window.kinora179NavEvents.push({type,label,path:location.pathname+location.search,...details})
+   for(const type of ['pointerdown','keydown','click']) document.addEventListener(type,event=>{
+     const el=event.target.closest?.('aside.sidebar a[href="/help"], .page-header .menu-btn')
+     if(!el)return
+     record(type,el.getAttribute('aria-label'),{trusted:event.isTrusted,key:event.key??null})
+     if(type==='click') queueMicrotask(()=>record('click-settled',el.getAttribute('aria-label'),{prevented:event.defaultPrevented}))
+   },true)
+ })
+ let beforeNavigation=null
+ try {
+   if(touch){
+     // Start the mobile arm through the actual handheld drawer, not a link in a responsive desktop rail.
+     await page.setViewportSize({width:390,height:844})
+     await continuity()
+     const opener=page.locator('header.page-header').getByRole('button',{name:'Open menu',exact:true})
+     await opener.tap()
+     const drawer=page.getByRole('dialog',{name:'Navigation menu',exact:true})
+     await drawer.waitFor()
+     const help=drawer.getByRole('link',{name:'Help & Learning',exact:true})
+     await help.scrollIntoViewIfNeeded()
+     assert.equal(await help.getAttribute('href'),'/help')
+     beforeNavigation=await navGeometry()
+     await help.tap()
+   }else{
+     const help=page.locator('aside.sidebar').getByRole('link',{name:'Help & Learning',exact:true})
+     await help.scrollIntoViewIfNeeded()
+     assert.equal(await help.getAttribute('href'),'/help')
+     await help.focus()
+     assert.equal(await help.evaluate(node=>document.activeElement===node),true)
+     beforeNavigation=await navGeometry()
+     await page.keyboard.press('Enter')
+   }
+   await page.waitForURL(url=>url.origin===base&&url.pathname==='/help')
+   await page.getByRole('heading',{name:'Find a guide',exact:true}).waitFor()
+   await continuity()
+ }catch(error){
+   console.error(JSON.stringify({scope:'179 real Help transition',guidanceLayout,beforeNavigation,navEvents,after:await navGeometry()}))
+   throw error
+ }
+ console.log(JSON.stringify({scope:'179 real Help transition',guidanceLayout,beforeNavigation,navEvents,after:await navGeometry()}))
+ await hit(page.getByRole('button',{name:'Guided tour: Appearance and accessibility',exact:true}))
+ await page.waitForURL(url=>url.origin===base&&url.pathname==='/settings/appearance')
+ await panel.getByRole('heading',{name:'Choose a coordinated look',exact:true}).waitFor()
+ await panel.locator('.guided-tour-cue').waitFor()
+ await continuity()
+ const originalStyle=await page.evaluate(()=>document.documentElement.dataset.materialStyle)
+ await page.setViewportSize(short)
+ await classic.scrollIntoViewIfNeeded()
+ await page.waitForFunction(({width,height})=>{
+   const spot=document.querySelector('[data-tour-spotlight]')
+   return spot?.viewBox.baseVal.width===width&&spot.viewBox.baseVal.height===height
+ },short)
+ await continuity()
+ const measured=await reading()
+ const issue=measured.dockOverlap>1||!measured.targetPoint||!measured.transportPoint ||
+   measured.panel.top<measured.viewport.top-1||measured.panel.bottom>measured.viewport.top+measured.viewport.height+1
+ const dir=process.env.KINORA_E2E_EVIDENCE_DIR
+ if(dir){
+   mkdirSync(dir,{recursive:true})
+   const file=path.join(dir,'179-'+guidanceLayout+'.png')
+   measured.screenshot={file,sha256:createHash('sha256').update(await page.screenshot({path:file,animations:'disabled'})).digest('hex')}
+ }
+ console.log(JSON.stringify({scope:'179 shortened viewport with an active decoded audio bar',guidanceLayout,...exact,measured,issue}))
+ if(process.env.KINORA_179_GUIDANCE_BASELINE==='1'){
+   assert.ok(issue,'baseline must reproduce a measured player collision or a genuinely occluded control')
+   return
+ }
+ assert.ok(!issue,'callout must fit above the playback controls and leave the actual Appearance target clickable')
+ assert.match(originalStyle,/optical|spatial|hybrid/)
+ if(touch) await page.touchscreen.tap(measured.targetPoint.x,measured.targetPoint.y)
+ else await page.mouse.click(measured.targetPoint.x,measured.targetPoint.y)
+ await page.waitForFunction(()=>document.documentElement.dataset.materialStyle==='solid')
+ await continuity()
+ assert.ok(await next.isVisible(),'the same tour remains present after the preview')
+ await next.scrollIntoViewIfNeeded()
+ const actionPoint=await next.evaluate(button=>{
+   const r=button.getBoundingClientRect()
+   const owner=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+   return {x:r.left+r.width/2,y:r.top+r.height/2,hit:button.contains(owner)}
+ })
+ assert.ok(actionPoint.hit,'the short callout scrolls its real Next action into a hittable location')
+ const withAction=await reading()
+ assert.equal(withAction.dockOverlap,0,'scrolling guide actions must not move the callout over playback')
+ await page.setViewportSize(viewport)
+ await hit(page.getByRole('button',{name:'Discard preview',exact:true}))
+ await page.waitForFunction(style=>document.documentElement.dataset.materialStyle===style,originalStyle)
+ await hit(panel.getByRole('button',{name:'Pause tour',exact:true}))
+ await panel.waitFor({state:'hidden'})
+ await continuity()
+ assert.deepEqual(errors,[])
+ assert.equal(await page.evaluate(()=>window.kinora179Pauses),0,'the decoder did not pause and resume unnoticed')
+ console.log(JSON.stringify({scope:'179 actual preview click, discard, tour pause and decoder continuity',guidanceLayout,sameDecoder:true,decoderDidNotPause:true}))
+}
+
 try{
  await withCase(async (page)=>{
+   if(guidanceLayout){await checkGuidanceAroundPlayback(page);return}
    if(routeLayout){await checkCrossRoute(page);return}
    await page.goto(base+'/podcasts')
    await page.getByRole('button',{name:'Queue Second Audio Episode',exact:true}).tap()

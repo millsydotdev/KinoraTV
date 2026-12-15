@@ -6,7 +6,7 @@ import { useStore } from '../state/store'
 import type { OnboardingInterest } from '../lib/onboarding'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
-import { placeTourCallout, placeTourOverview, rectOf, resolveTourTarget, revealTourTarget, sameRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
+import { placePackedTourDock, placeTourCallout, placeTourOverview, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
 import { GuidedTourSpotlight } from './GuidedTourSpotlight'
 import './GuidedTourHost.css'
 
@@ -43,6 +43,7 @@ export function GuidedTourHost() {
   const sessionGeneration = useRef(0)
   const [target, setTarget] = useState<HTMLElement | null>(null)
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
+  const [audioDockRect, setAudioDockRect] = useState<TargetRect | null>(null)
   const [targetResolved, setTargetResolved] = useState(false)
   const [viewport, setViewport] = useState(() => ({ width: typeof window === 'undefined' ? 1440 : window.innerWidth, height: typeof window === 'undefined' ? 900 : window.innerHeight }))
   const [calloutSize, setCalloutSize] = useState({ width: 360, height: 220 })
@@ -312,6 +313,40 @@ export function GuidedTourHost() {
   }, [currentStep, target, ownerProfileId, replayOf, tourContext, tourId, tourStep])
 
   useLayoutEffect(() => {
+    if (!tourId) return
+    let audioDock: HTMLElement | null = null
+    let frame = 0
+    const measure = () => {
+      const current = document.querySelector<HTMLElement>('aside.audio-player-bar')
+      if (current !== audioDock) {
+        if (audioDock) resize?.unobserve(audioDock)
+        audioDock = current
+        if (current) resize?.observe(current)
+      }
+      const rect = current && current.getClientRects().length && !current.closest('[inert], [aria-hidden="true"]')
+        ? rectOf(current) : null
+      setAudioDockRect(previous => (previous === rect || (rect !== null && sameRect(previous, rect))) ? previous : rect)
+    }
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
+    }
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    const mutations = new MutationObserver(schedule)
+    mutations.observe(document.body, { childList: true, subtree: true })
+    window.addEventListener('resize', schedule)
+    window.visualViewport?.addEventListener('resize', schedule)
+    measure()
+    return () => {
+      cancelAnimationFrame(frame)
+      resize?.disconnect()
+      mutations.disconnect()
+      window.removeEventListener('resize', schedule)
+      window.visualViewport?.removeEventListener('resize', schedule)
+    }
+  }, [tourId, pathname])
+
+  useLayoutEffect(() => {
     if (!tourId || !calloutRef.current || inlineDevices) return
     const place = (next: TourPosition) => setPosition((previous) =>
       previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset &&
@@ -326,7 +361,8 @@ export function GuidedTourHost() {
     const viewLeft = (visual?.offsetLeft ?? 0) + edge + inset('left')
     const viewTop = (visual?.offsetTop ?? 0) + edge + inset('top')
     const viewRight = (visual?.offsetLeft ?? 0) + (visual?.width ?? window.innerWidth) - edge - inset('right')
-    const viewBottom = (visual?.offsetTop ?? 0) + (visual?.height ?? window.innerHeight) - edge - inset('bottom')
+    const viewportBottom = (visual?.offsetTop ?? 0) + (visual?.height ?? window.innerHeight) - edge - inset('bottom')
+    const viewBottom = playbackSafeTourBottom({ viewLeft, viewTop, viewRight, viewBottom: viewportBottom }, audioDockRect)
     const safeWidth = Math.max(1, viewRight - viewLeft)
     const safeHeight = Math.max(1, viewBottom - viewTop)
     const width = window.innerWidth <= 600 ? safeWidth : Math.min(tv ? 520 : 380, safeWidth)
@@ -337,10 +373,14 @@ export function GuidedTourHost() {
     const bounds = { viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, height }
     const compactOverview = !tv && ((visual?.width ?? window.innerWidth) <= 600 ||
       ((visual?.height ?? window.innerHeight) <= 560 && window.matchMedia('(pointer: coarse)').matches))
+    const activePlayback = viewBottom !== viewportBottom
+    const presetGroup = activePlayback ? target?.closest<HTMLElement>('[data-tour-protect="appearance-presets"]') : null
+    const protectedRect = targetFlyout ? rectOf(targetFlyout) : presetGroup ? rectOf(presetGroup) : undefined
+    const packed = presetGroup && protectedRect ? placePackedTourDock({ ...bounds, sideWidth }, protectedRect) : undefined
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
-      : placeTourCallout({ ...bounds, targetRect, protectedRect: targetFlyout ? rectOf(targetFlyout) : undefined, sideWidth, tv }))
-  }, [currentStep?.presentation, inlineDevices, readerSurface, targetRect, target, targetFlyout, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
+      : packed ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv }))
+  }, [currentStep?.presentation, inlineDevices, readerSurface, targetRect, target, targetFlyout, tourId, tourStep, viewport, calloutSize, audioDockRect, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return
