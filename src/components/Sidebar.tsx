@@ -1,6 +1,6 @@
-import { useState, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
 import { mediaServerManager } from '../lib/mediaServer'
@@ -442,7 +442,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const location = useLocation()
-  const { pathname, search } = location
+  const { pathname, search, hash } = location
+  const navigate = useNavigate()
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(loadSavedSectionState)
   const [flyout, setFlyout] = useState<SidebarFlyout | null>(null)
@@ -470,7 +471,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const railRef = useRef<HTMLElement>(null)
   const flyoutRef = useRef<HTMLElement>(null)
   const flyoutTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const returnFocusRef = useRef<{ element: HTMLElement | null; pathname: string } | null>(null)
+  const returnFocusRef = useRef<{ element: HTMLElement | null; href: string } | null>(null)
   const wasMobileOpen = useRef(false)
   const desktopCollapsed = prefs.sidebarCollapsed ?? initialCollapsed
   const collapsed = (desktopCollapsed || isCompactViewport) && !open && !compactOverlay
@@ -570,23 +571,38 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   }, [isMobileViewport, open])
 
   const mobileDrawerHistoryPushed = useRef(false)
+  const currentHref = pathname + search + hash
+  const selectMobileDestination = (event: ReactMouseEvent<HTMLAnchorElement>, to: string, currentView = false) => {
+    if (!open || !isMobileViewport || event.defaultPrevented || event.button !== 0 ||
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (to === currentHref || currentView) {
+      event.preventDefault()
+      onClose()
+    } else if (mobileDrawerHistoryPushed.current && window.history.state?.kinoraMobileDrawer === true) {
+      // Convert the temporary drawer entry into the destination instead of leaving an extra Back stop.
+      event.preventDefault()
+      navigate(to, { replace: true })
+    }
+  }
 
   useEffect(() => {
     const mobileOpen = open && isMobileViewport
     if (mobileOpen && !wasMobileOpen.current) {
       returnFocusRef.current = {
         element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-        pathname,
+        href: currentHref,
       }
       try {
         const currentState = window.history.state && typeof window.history.state === 'object' ? window.history.state : {}
-        window.history.pushState({ ...currentState, kinoraMobileDrawer: true }, '')
+        // BrowserRouter reads idx when its next navigation replaces this temporary entry.
+        const nextState = Number.isInteger(currentState.idx) ? { ...currentState, idx: currentState.idx + 1 } : currentState
+        window.history.pushState({ ...nextState, kinoraMobileDrawer: true }, '')
         mobileDrawerHistoryPushed.current = true
       } catch {}
       asideRef.current?.querySelector<HTMLElement>('.sidebar-mobile-close')?.focus()
     } else if (!mobileOpen && wasMobileOpen.current) {
       const returnFocus = returnFocusRef.current
-      const stayedOnRoute = returnFocus?.pathname === pathname
+      const stayedOnRoute = returnFocus?.href === currentHref
       if (mobileDrawerHistoryPushed.current) {
         mobileDrawerHistoryPushed.current = false
         try {
@@ -600,13 +616,12 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           }
         } catch {}
       }
-      if (!stayedOnRoute) document.getElementById('main')?.focus()
-      else if (returnFocus?.element?.isConnected) returnFocus.element.focus()
-      else document.getElementById('main')?.focus()
+      if (stayedOnRoute && returnFocus?.element?.isConnected) returnFocus.element.focus({ preventScroll: true })
+      else document.getElementById('main')?.focus({ preventScroll: true })
       returnFocusRef.current = null
     }
     wasMobileOpen.current = mobileOpen
-  }, [open, isMobileViewport, pathname])
+  }, [open, isMobileViewport, currentHref])
 
   useEffect(() => {
     if (!open || !isMobileViewport) return
@@ -644,7 +659,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     } catch {}
   }
 
-  useEffect(() => onClose(), [pathname, search, onClose])
+  useEffect(() => onClose(), [currentHref, onClose])
 
   useEffect(() => {
     setFlyout(null)
@@ -917,7 +932,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         )}
         {/* Dedicated Rounded Header Area */}
         <div className="sidebar-top">
-          <Link to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home" onClick={isMobileViewport && pathname === '/' ? onClose : undefined}>
+          <Link to="/" className="sidebar-brand" aria-label="Kinora home" title="Kinora Home" onClick={(event) => selectMobileDestination(event, '/')}>
             <Logo />
           </Link>
           <Tooltip content="Expand navigation" shortcut="Ctrl/⌘+B" position="right" suppress={!glyphHints || Boolean(flyout)}>
@@ -984,7 +999,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             data-material-surface="sidebarSelection"
                             aria-label={section.label}
                             title={glyphHints ? undefined : hint}
-                            onClick={isMobileViewport && pathname === (section.to ?? '/') ? onClose : undefined}
+                            onClick={(event) => selectMobileDestination(event, section.to ?? '/')}
                           >
                             <span className="sidebar-icon-box">
                               <Icon name={section.icon} size={20} className="sidebar-icon" />
@@ -1068,7 +1083,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                                 className={`sidebar-child-link side-link ${childActive ? 'is-active' : ''}`}
                                 aria-current={childActive ? 'page' : undefined}
                                 data-tour={child.to === '/live' ? 'nav-live' : child.to === '/movies' ? 'nav-films' : child.to === '/music' ? 'nav-music' : child.to === '/radio' ? 'nav-radio' : child.to === '/podcasts' ? 'nav-podcasts' : child.to === '/books' ? 'nav-books' : child.to === '/audiobooks' ? 'nav-audiobooks' : undefined}
-                                onClick={isMobileViewport && childActive ? onClose : undefined}
+                                onClick={(event) => selectMobileDestination(event, child.to, child.to.includes('?') && childActive)}
                               >
                                 <Icon name={child.icon} size={16} className="sidebar-child-icon" />
                                 <span className="sidebar-child-label">{child.label}</span>
@@ -1100,7 +1115,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 data-tour="nav-settings"
                 aria-label="Settings"
                 title={glyphHints ? undefined : 'Settings'}
-                onClick={isMobileViewport && pathname === '/settings' ? onClose : undefined}
+                onClick={(event) => selectMobileDestination(event, '/settings')}
               >
                 <span className="sidebar-icon-box">
                   <Icon name="settings" size={20} className="sidebar-icon" />
