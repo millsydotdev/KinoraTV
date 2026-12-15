@@ -1,0 +1,84 @@
+export type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number }
+export type TourPosition = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
+
+export const rectOf = (element: HTMLElement): TargetRect => {
+  // Keep the whole Source type picker clear while keyboard focus follows its checked radio.
+  const spotlight = element.closest<HTMLElement>('[data-tour="source-type"] .type-picker') ?? element
+  const rect = spotlight.getBoundingClientRect()
+  const radius = Math.min(rect.width / 2, rect.height / 2, Number.parseFloat(window.getComputedStyle(spotlight).borderTopLeftRadius) || 0)
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height, radius }
+}
+// A target below a drawer's own scrollport can still be inside the viewport.
+export const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) => {
+  const rect = element.getBoundingClientRect()
+  const drawerScrollport = element.closest<HTMLElement>('[role="dialog"][aria-modal="true"] .sidebar-scrollable')
+  if (drawerScrollport) {
+    const bounds = drawerScrollport.getBoundingClientRect()
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+      // Keep the page behind the modal fixed while locating nested destinations.
+      drawerScrollport.scrollTop += rect.top + rect.height / 2 - (bounds.top + bounds.height / 2)
+    }
+    return
+  }
+  if (rect.top < 0 || rect.bottom > window.innerHeight) {
+    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' })
+  }
+}
+
+export const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(left && left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom && left.width === right.width && left.height === right.height && left.radius === right.radius)
+
+export function resolveTourTarget(selectors: readonly string[]): HTMLElement | null {
+  return selectors
+    .map((selector) => {
+      try { return document.querySelector<HTMLElement>(selector) } catch { return null }
+    })
+    .find((candidate) => {
+      if (!candidate || candidate.getClientRects().length === 0) return false
+      if (candidate.closest('[inert], [aria-hidden="true"]')) return false
+      if (candidate.closest('details:not([open]) > :not(summary)')) return false
+      const rect = candidate.getBoundingClientRect()
+      const style = window.getComputedStyle(candidate)
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
+    }) ?? null
+}
+
+export function placeTourCallout({ targetRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }: {
+  targetRect: TargetRect | null
+  viewLeft: number
+  viewTop: number
+  viewRight: number
+  viewBottom: number
+  safeWidth: number
+  safeHeight: number
+  width: number
+  sideWidth: number
+  height: number
+  tv: boolean
+}): TourPosition {
+  const visibleHeight = Math.min(height, safeHeight)
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
+  if (!targetRect || targetRect.bottom <= viewTop || targetRect.top >= viewBottom || targetRect.right <= viewLeft || targetRect.left >= viewRight) {
+    return { left: viewLeft + (safeWidth - width) / 2, top: viewTop + (safeHeight - visibleHeight) / 2,
+      safeWidth: width, maxHeight: safeHeight, arrowOffset: 0, placement: 'center' }
+  }
+  const rightSpace = viewRight - targetRect.right - 16
+  const leftSpace = targetRect.left - viewLeft - 16
+  const belowSpace = viewBottom - targetRect.bottom - 14
+  const aboveSpace = targetRect.top - viewTop - 14
+  const verticalTop = clamp(targetRect.top + (targetRect.height - visibleHeight) / 2, viewTop, viewBottom - visibleHeight)
+  const minimumSideWidth = Math.max(aboveSpace, belowSpace) < height ? Math.min(tv ? 380 : 256, sideWidth) : sideWidth
+  const sideArrow = clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, visibleHeight - 18)
+  if (targetRect.left < viewLeft + safeWidth * 0.42 && rightSpace >= minimumSideWidth) {
+    return { left: targetRect.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: safeHeight, placement: 'right' }
+  } else if (targetRect.right > viewLeft + safeWidth * 0.58 && leftSpace >= minimumSideWidth) {
+    const available = Math.min(sideWidth, leftSpace)
+    return { left: targetRect.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: safeHeight, placement: 'left' }
+  } else {
+    const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
+    const maxHeight = Math.min(safeHeight, Math.max(64, below ? belowSpace : aboveSpace))
+    const top = below ? targetRect.bottom + 14 : targetRect.top - Math.min(height, maxHeight) - 14
+    const left = clamp(targetRect.left + (targetRect.width - width) / 2, viewLeft, viewRight - width)
+    return { left, top: clamp(top, viewTop, viewBottom - Math.min(height, maxHeight)),
+      safeWidth: width, arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, width - 18), maxHeight, placement: below ? 'below' : 'above' }
+  }
+}

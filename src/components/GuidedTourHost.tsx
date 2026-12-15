@@ -6,36 +6,9 @@ import { useStore } from '../state/store'
 import type { OnboardingInterest } from '../lib/onboarding'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
+import { placeTourCallout, rectOf, resolveTourTarget, revealTourTarget, sameRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
+import { GuidedTourSpotlight } from './GuidedTourSpotlight'
 import './GuidedTourHost.css'
-
-type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number }
-type Position = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
-
-const rectOf = (element: HTMLElement): TargetRect => {
-  // Keep the whole Source type picker clear while keyboard focus follows its checked radio.
-  const spotlight = element.closest<HTMLElement>('[data-tour="source-type"] .type-picker') ?? element
-  const rect = spotlight.getBoundingClientRect()
-  const radius = Math.min(rect.width / 2, rect.height / 2, Number.parseFloat(window.getComputedStyle(spotlight).borderTopLeftRadius) || 0)
-  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height, radius }
-}
-// A target below a drawer's own scrollport can still be inside the viewport.
-const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) => {
-  const rect = element.getBoundingClientRect()
-  const drawerScrollport = element.closest<HTMLElement>('[role="dialog"][aria-modal="true"] .sidebar-scrollable')
-  if (drawerScrollport) {
-    const bounds = drawerScrollport.getBoundingClientRect()
-    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
-      // Keep the page behind the modal fixed while locating nested destinations.
-      drawerScrollport.scrollTop += rect.top + rect.height / 2 - (bounds.top + bounds.height / 2)
-    }
-    return
-  }
-  if (rect.top < 0 || rect.bottom > window.innerHeight) {
-    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' })
-  }
-}
-
-const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(left && left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom && left.width === right.width && left.height === right.height && left.radius === right.radius)
 
 const LAB_PREVIEW_ID = 'material-lab-spotlight-preview'
 const LAB_PREVIEW_ROUTE = '/dev/material-lab'
@@ -73,7 +46,7 @@ export function GuidedTourHost() {
   const [targetResolved, setTargetResolved] = useState(false)
   const [viewport, setViewport] = useState(() => ({ width: typeof window === 'undefined' ? 1440 : window.innerWidth, height: typeof window === 'undefined' ? 900 : window.innerHeight }))
   const [calloutSize, setCalloutSize] = useState({ width: 360, height: 220 })
-  const [position, setPosition] = useState<Position>({ left: 12, top: 12, arrowOffset: 0, placement: 'center' })
+  const [position, setPosition] = useState<TourPosition>({ left: 12, top: 12, arrowOffset: 0, placement: 'center' })
   const calloutRef = useRef<HTMLElement>(null)
   const targetRef = useRef<HTMLElement | null>(null)
   const refreshTargetRef = useRef<(() => void) | null>(null)
@@ -162,18 +135,7 @@ export function GuidedTourHost() {
     const reduceMotion = () => store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches
     let focusFrame = 0
     const findTarget = () => {
-      const element = currentStep.targets
-        .map((selector) => {
-          try { return document.querySelector<HTMLElement>(selector) } catch { return null }
-        })
-        .find((candidate) => {
-          if (!candidate || candidate.getClientRects().length === 0) return false
-          if (candidate.closest('[inert], [aria-hidden="true"]')) return false
-          if (candidate.closest('details:not([open]) > :not(summary)')) return false
-          const rect = candidate.getBoundingClientRect()
-          const style = window.getComputedStyle(candidate)
-          return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
-        }) ?? null
+      const element = resolveTourTarget(currentStep.targets)
 
       if (!element) {
         targetRef.current = null
@@ -281,7 +243,7 @@ export function GuidedTourHost() {
 
   useLayoutEffect(() => {
     if (!tourId || !calloutRef.current) return
-    const place = (next: Position) => setPosition((previous) =>
+    const place = (next: TourPosition) => setPosition((previous) =>
       previous.left === next.left && previous.top === next.top && previous.arrowOffset === next.arrowOffset &&
       previous.placement === next.placement && previous.sideWidth === next.sideWidth &&
       previous.maxHeight === next.maxHeight && previous.safeWidth === next.safeWidth
@@ -302,33 +264,7 @@ export function GuidedTourHost() {
     const calloutRect = calloutRef.current.getBoundingClientRect()
     const body = calloutRef.current.firstElementChild
     const height = body ? calloutRect.height - body.clientHeight + body.scrollHeight : calloutRect.height || 220
-    const visibleHeight = Math.min(height, safeHeight)
-    const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
-    if (!targetRect || targetRect.bottom <= viewTop || targetRect.top >= viewBottom || targetRect.right <= viewLeft || targetRect.left >= viewRight) {
-      place({ left: viewLeft + (safeWidth - width) / 2, top: viewTop + (safeHeight - visibleHeight) / 2,
-        safeWidth: width, maxHeight: safeHeight, arrowOffset: 0, placement: 'center' })
-      return
-    }
-    const rightSpace = viewRight - targetRect.right - 16
-    const leftSpace = targetRect.left - viewLeft - 16
-    const belowSpace = viewBottom - targetRect.bottom - 14
-    const aboveSpace = targetRect.top - viewTop - 14
-    const verticalTop = clamp(targetRect.top + (targetRect.height - visibleHeight) / 2, viewTop, viewBottom - visibleHeight)
-    const minimumSideWidth = Math.max(aboveSpace, belowSpace) < height ? Math.min(tv ? 380 : 256, sideWidth) : sideWidth
-    const sideArrow = clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, visibleHeight - 18)
-    if (targetRect.left < viewLeft + safeWidth * 0.42 && rightSpace >= minimumSideWidth) {
-      place({ left: targetRect.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: safeHeight, placement: 'right' })
-    } else if (targetRect.right > viewLeft + safeWidth * 0.58 && leftSpace >= minimumSideWidth) {
-      const available = Math.min(sideWidth, leftSpace)
-      place({ left: targetRect.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: safeHeight, placement: 'left' })
-    } else {
-      const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
-      const maxHeight = Math.min(safeHeight, Math.max(64, below ? belowSpace : aboveSpace))
-      const top = below ? targetRect.bottom + 14 : targetRect.top - Math.min(height, maxHeight) - 14
-      const left = clamp(targetRect.left + (targetRect.width - width) / 2, viewLeft, viewRight - width)
-      place({ left, top: clamp(top, viewTop, viewBottom - Math.min(height, maxHeight)),
-        safeWidth: width, arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, width - 18), maxHeight, placement: below ? 'below' : 'above' })
-    }
+    place(placeTourCallout({ targetRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }))
   }, [targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
@@ -493,15 +429,7 @@ export function GuidedTourHost() {
 
   return createPortal(
     <>
-      {targetRect && <svg className={`guided-tour-spotlight${store.prefs.reduceMotion ? ' is-still' : ''}`} viewBox={`0 0 ${viewport.width} ${viewport.height}`} preserveAspectRatio="none" aria-hidden="true" data-tour-spotlight>
-        <defs><mask id="guided-tour-cutout" maskUnits="userSpaceOnUse" x="0" y="0" width={viewport.width} height={viewport.height}>
-          <rect width={viewport.width} height={viewport.height} fill="white" />
-          <rect x={Math.max(0, targetRect.left - 10)} y={Math.max(0, targetRect.top - 10)} width={targetRect.width + 20} height={targetRect.height + 20} rx={targetRect.radius + 10} fill="black" />
-        </mask></defs>
-        <rect className="guided-tour-shade" width={viewport.width} height={viewport.height} mask="url(#guided-tour-cutout)" />
-        <rect className="guided-tour-focus-wash" x={Math.max(0, targetRect.left - 10)} y={Math.max(0, targetRect.top - 10)} width={targetRect.width + 20} height={targetRect.height + 20} rx={targetRect.radius + 10} />
-        <rect className={`guided-tour-ring${store.prefs.reduceMotion ? ' is-still' : ''}`} x={Math.max(0, targetRect.left - 10)} y={Math.max(0, targetRect.top - 10)} width={targetRect.width + 20} height={targetRect.height + 20} rx={targetRect.radius + 10} />
-      </svg>}
+      {targetRect && <GuidedTourSpotlight target={targetRect} viewport={viewport} reduceMotion={store.prefs.reduceMotion} />}
       {callout}
     </>,
     document.body,

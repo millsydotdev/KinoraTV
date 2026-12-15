@@ -7,14 +7,18 @@ import { pathToFileURL } from 'node:url'
 const version = JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version
 const browserModules = path.resolve(process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const { chromium } = await import(pathToFileURL(path.join(browserModules,'playwright-core/index.mjs')))
-const binary = process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(browserModules,'@sparticuz/chromium/build/index.js')))).default
+const binary = process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(browserModules,'@sparticuz/chromium/build/esm/index.js')))).default
 const base = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
 assert.equal(new URL(base).hostname,'127.0.0.1')
-const browser = await chromium.launch({headless:true,args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath()})
-try {
- if(process.env.KINORA_TOUR_PROFILE==='1') for(const touch of [false,true]) await replayTourProfileAuthority(browser,base,version,touch)
+const launch=async()=>chromium.launch({headless:true,args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath()})
+if(process.env.KINORA_TOUR_PROFILE==='1') for(const touch of [false,true]) {
+ const browser=await launch()
+ try{await replayTourProfileAuthority(browser,base,version,touch)}
+ finally{await browser.close()}
+}
  if(process.env.KINORA_TOUR_GEOMETRY==='1' || process.env.KINORA_TOUR_PROFILE!=='1') for(const [width,height,forcedColors] of [[1440,900,'none'],[390,844,'none'],[390,844,'active']]) {
   const touch=width===390
+  const browser=await launch()
   const c=await browser.newContext({viewport:{width,height},hasTouch:touch,forcedColors,reducedMotion:'reduce',serviceWorkers:'block'})
   try{
    const p=await c.newPage()
@@ -96,9 +100,8 @@ try {
    }   await click(panel.getByRole('button',{name:'Pause tour',exact:true}))
    await panel.waitFor({state:'hidden'})
    console.log('PASS shared active guidance material, preference preview/restore or forced colors',width,forcedColors)
-  }finally{await c.close()}
+  }finally{await browser.close()}
  }
-}finally{await browser.close()}
 
 async function replayTourProfileAuthority(browser, base, version, touch) {
  const context=await browser.newContext({viewport:touch?{width:390,height:844}:{width:1440,height:900},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
