@@ -1401,12 +1401,12 @@ export function Search() {
                     type="button"
                     className="btn btn-ghost btn-small"
                     onClick={() => {
-                      const prev = [...library.recentSearches]
-                      store.clearRecentSearches()
+                      const undo = store.clearRecentSearches()
+                      if (!undo) return
                       toast('Cleared recent search history', {
                         label: 'Undo',
                         run: () => {
-                          prev.forEach((s) => store.addRecentSearch(s))
+                          if (!undo()) toast('This change can no longer be undone')
                         },
                       })
                     }}

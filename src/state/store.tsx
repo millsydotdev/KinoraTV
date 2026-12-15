@@ -1030,6 +1030,9 @@ function useStoreValue(
   const demoActive = prefs.demoMode && playlists.length === 0 && xtreamSources.length === 0
   const library = demoActive ? demoLib : realLib
   const setLibrary = demoActive ? setDemoLib : setRealLib
+  const recentSearchUndoRef = useRef<object | null>(null)
+  // Undo is offered in the global toast layer, but it belongs to this library and profile.
+  useLayoutEffect(() => () => { recentSearchUndoRef.current = null }, [profileId, demoActive])
   const collectionWriteSnapshot = useRef<{ profileId: string; key: string; base: Library; persisted: Library } | null>(null)
   const collectionStorageKey = demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
   const collectionWriteBase = () => {
@@ -2155,7 +2158,30 @@ function useStoreValue(
     addRecentSearch: (q: string) =>
       setLibrary((l) => ({ ...l, recentSearches: [q, ...l.recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 8) })),
     removeRecentSearch: (q: string) => setLibrary((l) => ({ ...l, recentSearches: l.recentSearches.filter((s) => s !== q) })),
-    clearRecentSearches: () => setLibrary((l) => ({ ...l, recentSearches: [] })),
+    clearRecentSearches: () => {
+      if (library.recentSearches.length === 0) return null
+      const previous = [...library.recentSearches]
+      const operation = {}
+      recentSearchUndoRef.current = operation
+      setLibrary((current) => ({ ...current, recentSearches: [] }))
+
+      return () => {
+        if (recentSearchUndoRef.current !== operation) return false
+        recentSearchUndoRef.current = null
+        setLibrary((current) => {
+          if (current.recentSearches.length === 0) return { ...current, recentSearches: previous }
+          const newerSearches = new Set(current.recentSearches.map((search) => search.toLowerCase()))
+          return {
+            ...current,
+            recentSearches: [
+              ...current.recentSearches,
+              ...previous.filter((search) => !newerSearches.has(search.toLowerCase())),
+            ].slice(0, 8),
+          }
+        })
+        return true
+      }
+    },
     importLibrary: (lib: Library) => {
       try {
         localStorage.setItem(demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`, JSON.stringify(lib))

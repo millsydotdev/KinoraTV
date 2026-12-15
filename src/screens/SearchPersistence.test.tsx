@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { ProfileProvider, useProfiles } from '../state/profiles'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, emptyLibrary, useStore } from '../state/store'
 import { Search } from './Search'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -15,11 +15,103 @@ function ProfileControls() {
   return <button type="button" onClick={() => switchProfileWithPin('child')}>Switch profile</button>
 }
 
+function RecentSearchControls() {
+  const store = useStore()
+  return <button type="button" onClick={() => {
+    store.addRecentSearch('HARBOUR')
+    store.addRecentSearch('New fixture ridge')
+    store.addRecentSearch('New owned search')
+  }}>Commit new searches</button>
+}
+
+function recentQueries(host: HTMLElement) {
+  return [...host.querySelectorAll('section[aria-labelledby="recent-h"] .recent button[data-result]')]
+    .map((button) => button.textContent?.trim())
+}
+
+function recentAction(host: HTMLElement, title: string) {
+  const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent?.trim() === title)
+  if (!button) throw new Error(`Missing Search action: ${title}`)
+  return button
+}
+
+function readOwnedRecents(profileId = 'default'): string[] {
+  const key = profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
+  return JSON.parse(localStorage.getItem(key)!).recentSearches
+}
+
 describe('saved search persistence feedback', () => {
   afterEach(() => {
     localStorage.clear()
     vi.restoreAllMocks()
     document.body.replaceChildren()
+  })
+
+  it('restores the exact recent-search order and does not displace newer searches with Undo', async () => {
+    const original = ['harbour', 'Old field tape', 'football', 'Octagon', 'kingsmoor', 'Train signal', 'Harbour', 'Sundown']
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ ...emptyLibrary, recentSearches: original }))
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const click = async (label: string) => await act(async () => recentAction(host, label).click())
+    try {
+      await act(async () => {
+        root.render(<MemoryRouter initialEntries={['/search']}>
+          <StoreProvider><ToastProvider><RecentSearchControls /><Search /></ToastProvider></StoreProvider>
+        </MemoryRouter>)
+      })
+      expect(recentQueries(host)).toEqual(original)
+      await click('Clear all')
+      expect(recentQueries(host)).toEqual([])
+      expect(readOwnedRecents()).toEqual([])
+      await click('Undo')
+      expect(recentQueries(host)).toEqual(original)
+      expect(readOwnedRecents()).toEqual(original)
+
+      await click('Clear all')
+      await click('Commit new searches')
+      expect(recentQueries(host)).toEqual(['New owned search', 'New fixture ridge', 'HARBOUR'])
+      await click('Undo')
+      const merged = ['New owned search', 'New fixture ridge', 'HARBOUR', ...original.filter((query) => query.toLowerCase() !== 'harbour')].slice(0, 8)
+      expect(recentQueries(host)).toEqual(merged)
+      expect(readOwnedRecents()).toEqual(merged)
+      expect(host.querySelector('.toasts button')).toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('does not let a prior profile’s Undo write either profile after switching', async () => {
+    const owner = ['Owner history first', 'Owner history second']
+    const guest = ['Guest history only']
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Migration owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'child', name: 'Migration guest', avatarColor: '#10b981', avatarIcon: 'heart', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ ...emptyLibrary, recentSearches: owner }))
+    localStorage.setItem('kinora.library.v2.child', JSON.stringify({ ...emptyLibrary, recentSearches: guest }))
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const click = async (label: string) => await act(async () => recentAction(host, label).click())
+    try {
+      await act(async () => {
+        root.render(<MemoryRouter initialEntries={['/search']}>
+          <ProfileProvider><StoreProvider><ToastProvider><ProfileControls /><Search /></ToastProvider></StoreProvider></ProfileProvider>
+        </MemoryRouter>)
+      })
+      await click('Clear all')
+      expect(readOwnedRecents()).toEqual([])
+      await click('Switch profile')
+      expect(recentQueries(host)).toEqual(guest)
+      await click('Undo')
+      expect(recentQueries(host)).toEqual(guest)
+      expect(readOwnedRecents()).toEqual([])
+      expect(readOwnedRecents('child')).toEqual(guest)
+      expect(host.textContent).toContain('This change can no longer be undone')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
   })
 
   it('does not mark a search as saved when local storage rejects the write', async () => {
