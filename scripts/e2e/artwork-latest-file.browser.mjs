@@ -4,13 +4,16 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { access } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { preview } from 'vite'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
-const bundle = process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(tools, '@sparticuz/chromium/build/index.js')))).default
+const require = createRequire(path.join(tools, 'kinora-artwork-browser.cjs'))
+const packed = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromium')
+const bundle = packed?.default ?? packed
 const version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version
 const key = 'kinora.custom_artwork.v1'
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -21,8 +24,8 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
-  browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await bundle.executablePath(), args: bundle?.args, headless: true })
   for (const width of [1440, 390]) {
+    browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await bundle.executablePath(), args: bundle?.args, headless: true })
     const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 }, hasTouch: width === 390, reducedMotion: 'reduce', serviceWorkers: 'block' })
     try {
       await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
@@ -70,7 +73,7 @@ try {
       const act = button => width === 390 ? button.tap() : button.press('Enter')
       async function pick(name, width, height, color) {
         const chooserPromise = page.waitForEvent('filechooser')
-        await act(dialog.getByRole('button', { name: 'Change Image' }))
+        await act(dialog.getByRole('button', { name: /^(Change Image|Select image file or drag and drop)$/ }))
         const chooser = await chooserPromise
         const data = await page.evaluate(({ width, height, color }) => {
           const canvas = document.createElement('canvas')
@@ -97,7 +100,24 @@ try {
       await page.evaluate(() => window.__artworkFileRace.release())
       await page.waitForFunction(() => window.__artworkFileRace.decodedOlder === 160)
       assert.equal(await name.textContent(), 'newer-B.png', 'late older decode must not replace the latest picked image')
-      assert.ok(await save.isEnabled())
+      const before = await page.evaluate(({key,id}) => JSON.parse(localStorage.getItem(key))[id], {key,id:movie.contentId})
+      const rejected = page.waitForEvent('filechooser')
+      await act(dialog.getByRole('button', {name:'Change Image'}))
+      await (await rejected).setFiles({name:'oversize.png',mimeType:'image/png',buffer:Buffer.alloc(5*1024*1024+1024)})
+      await dialog.getByText(/Maximum allowed size is 5.0 MB/).waitFor()
+      const after = await page.evaluate(({key,id}) => JSON.parse(localStorage.getItem(key))[id], {key,id:movie.contentId})
+      assert.deepEqual(after,before)
+      const red = process.env.KINORA_232_EXPECT_OLD === '1'
+      if (red) {
+        assert.ok(await save.isEnabled())
+        assert.equal(await previewImage.getAttribute('src'), newer)
+      } else {
+        assert.ok(await save.isDisabled())
+        assert.equal(await previewImage.count(),0)
+        assert.equal(await pick('newer-B.png', 80, 120, '#204abf'),newer)
+        await name.filter({hasText:'newer-B.png'}).waitFor()
+        assert.ok(await save.isEnabled())
+      }
       await act(save)
       await dialog.waitFor({ state: 'detached' })
       await page.reload()
@@ -119,8 +139,8 @@ try {
       await act(card.getByRole('button', { name: 'Replace', exact: true }))
       await dialog.getByText('newer-B.png', { exact: true }).waitFor()
       assert.equal(await previewImage.getAttribute('src'), newer)
-      console.log(JSON.stringify({ width, input: width === 390 ? 'touch' : 'keyboard', fixture: 'real PNG FileReader A load callback deferred', saved: saved.fileName, dimensions, decodedOlder: 160, reopened: true }))
-    } finally { await context.close() }
+      console.log(JSON.stringify({ width, input: width === 390 ? 'touch' : 'keyboard', fixture: 'real PNG FileReader A load callback deferred', saved: saved.fileName, dimensions, decodedOlder: 160, reopened: true, rejectedOversize:true, staleSaveOnOld:red }))
+    } finally { await context.close(); await browser.close(); browser = undefined }
   }
 } finally {
   try { await browser?.close() } finally { await server.close() }

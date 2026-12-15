@@ -540,6 +540,8 @@ function ArtworkUploadModal({
       }
     } catch (err) {
       if (generation === imageSelectionGeneration.current) {
+        // A refused selection must not leave the previous preview savable.
+        setFileData(null)
         setErrorMsg((err as Error).message || 'Invalid image file.')
       }
     } finally {
