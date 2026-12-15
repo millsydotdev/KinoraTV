@@ -307,8 +307,8 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
 }
 
 /** Poster card: clean 2:3 artwork with optional caption underneath. */
-export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, line, flag, badges, year, imdbId, itemRef, navigationId, hideCaption = false }: {
-  to: string; title: string; art?: string; posterUrl?: string; artworkKey?: string; focus?: number; line?: string; flag?: ReactNode; badges?: TechnicalFormat[]; year?: number | null; imdbId?: string | null; itemRef?: string; navigationId?: string; hideCaption?: boolean
+export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, line, flag, badges, year, imdbId, itemRef, navigationId, localMedia, hideCaption = false }: {
+  to: string; title: string; art?: string; posterUrl?: string; artworkKey?: string; focus?: number; line?: string; flag?: ReactNode; badges?: TechnicalFormat[]; year?: number | null; imdbId?: string | null; itemRef?: string; navigationId?: string; localMedia?: { id: string; artworkPath: string | null }; hideCaption?: boolean
 }) {
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const isSeries = to.startsWith('/series') || (itemRef && itemRef.startsWith('series:'))
@@ -319,6 +319,8 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
     title,
     type: artType,
     providerArt: posterUrl || art,
+    localMediaId: localMedia?.id,
+    localArt: localMedia?.artworkPath,
     imdbId,
     year,
   })

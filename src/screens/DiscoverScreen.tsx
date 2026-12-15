@@ -12,6 +12,9 @@ import { PARENT_GENRES } from '../data/genreTaxonomy'
 import { GENRE_BROWSE_FORMATS, parseGenreBrowseFormat, withGenreBrowseFormat, type GenreBrowseFormat } from '../lib/genreBrowseFormat'
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
+import { localMovieRef, localSeriesRef } from '../data/refs'
+import { useLocalMedia } from '../state/localMedia'
+import { useStore } from '../state/store'
 import { PageHeader } from '../components/PageHeader'
 import { GenreCard, GenreHeroBanner } from '../components/GenreCard'
 import { ContentRail } from '../components/ContentRail'
@@ -33,6 +36,8 @@ const MEDIA_FILTERS: Record<GenreBrowseFormat, { label: string; icon: IconName }
 
 export function DiscoverScreen() {
   const [params, setParams] = useSearchParams()
+  const { demoTitles, isKidsMode } = useStore()
+  const { catalogue: localCatalogue } = useLocalMedia()
   const { isGenreVisible, getEffectiveGenreName } = useGenreCustomizations()
   const { countsByGenre, getEntriesForGenre, allEntries } = useGenreCatalogue()
   const activeMediaType = parseGenreBrowseFormat(params.get('type'))
@@ -74,11 +79,36 @@ export function DiscoverScreen() {
   const availableGenres = visibleParents.filter((genre) => (visibleCounts.get(genre.id) ?? 0) > 0)
   const heroGenre = availableGenres.find((genre) => genre.featured) ?? availableGenres[0]
 
-  // Only preview individual titles with their own actual destination, not provider directories.
-  const previewTitles = useMemo(() => allEntries.filter((entry) =>
-    (entry.mediaType === 'movies' || entry.mediaType === 'series') &&
-    (activeMediaType === 'all' || activeMediaType === entry.mediaType),
-  ).slice(0, 10), [activeMediaType, allEntries])
+  const previewTitles = useMemo(() => {
+    // Local files provide title ownership, not genre tags. They belong in the title
+    // rail without changing the genre index or leaking adult data into samples.
+    const canShowLocal = !demoTitles && !isKidsMode
+    const availableTitles = allEntries.filter((entry) =>
+      (entry.mediaType === 'movies' || entry.mediaType === 'series') &&
+      (activeMediaType === 'all' || activeMediaType === entry.mediaType),
+    ).slice(0, 10)
+    const localLimit = 10 - Math.min(2, availableTitles.length)
+    const movieLimit = activeMediaType === 'all'
+      ? Math.max(Math.ceil(localLimit / 2), localLimit - localCatalogue.series.length) : localLimit
+    const localMovies = canShowLocal && (activeMediaType === 'all' || activeMediaType === 'movies')
+      ? localCatalogue.movies.slice(0, movieLimit).map((item) => ({
+          ref: localMovieRef(item.id), title: item.title, to: '/movies/' + encodeURIComponent(localMovieRef(item.id)),
+          line: [item.year, 'Local film'].filter(Boolean).join(' · '), posterUrl: null, artworkKey: null,
+          localMedia: { id: item.id, artworkPath: item.artPath },
+        })) : []
+    const localSeries = canShowLocal && (activeMediaType === 'all' || activeMediaType === 'series')
+      ? localCatalogue.series.slice(0, localLimit - localMovies.length).map((item) => ({
+          ref: localSeriesRef(item.id), title: item.title, to: '/series/' + encodeURIComponent(localSeriesRef(item.id)),
+          line: [item.year, 'Local series'].filter(Boolean).join(' · '), posterUrl: null, artworkKey: null,
+          localMedia: { id: item.id, artworkPath: item.artPath },
+        })) : []
+    const local = [...localMovies, ...localSeries]
+    const other = availableTitles.slice(0, 10 - local.length).map((entry) => ({
+      ref: entry.ref, title: entry.title, to: genreEntryHref(entry), posterUrl: entry.posterUrl, artworkKey: entry.artworkKey,
+      localMedia: undefined, line: [entry.year, entry.genres[0]].filter(Boolean).join(' · '),
+    }))
+    return [...local, ...other]
+  }, [activeMediaType, allEntries, demoTitles, isKidsMode, localCatalogue.movies, localCatalogue.series])
 
   return (
     <div className="streaming-page discover-screen">
@@ -130,7 +160,7 @@ export function DiscoverScreen() {
           {visibleParents.length === 0 && <EmptyState title="No matching genres" description="Try a different name or clear the genre filter." />}
           {visibleParents.length > 0 && availableGenres.length === 0 && (
             <div className="discover-availability-note">
-              <p>No matching media {activeMediaType === 'all' ? 'in your catalogue' : 'in this format'} yet. You can still explore the genres below.</p>
+              <p>No genre-tagged media {activeMediaType === 'all' ? 'in your catalogue' : 'in this format'} yet. You can still explore the genres below.</p>
               {activeMediaType === 'books' && <Link to="/books" className="btn btn-secondary btn-small">Open Bookshelf</Link>}
             </div>
           )}
@@ -159,11 +189,13 @@ export function DiscoverScreen() {
               {previewTitles.map((item) => (
                 <PosterCard
                   key={item.ref}
-                  to={genreEntryHref(item)}
+                  to={item.to}
                   title={item.title}
                   art={item.posterUrl || undefined}
                   artworkKey={item.artworkKey ?? undefined}
-                  line={[item.year, item.genres[0]].filter(Boolean).join(' · ')}
+                  itemRef={item.ref}
+                  localMedia={item.localMedia}
+                  line={item.line}
                 />
               ))}
             </ContentRail>
