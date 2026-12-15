@@ -512,6 +512,41 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(host.textContent).toContain('Resurfacing')
   })
 
+  it('scopes related series to the active source and category', async () => {
+    const current = sampleCatalogue.series[0]
+    const source = {
+      addedAt: 1, lastSuccess: 1, movies: 0, series: 2, liveChannels: 0,
+      connected: true, server: null, enabled: true,
+    }
+
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201']}>
+        <ToastProvider>
+          <StoreProvider
+            initialXtreamSources={[
+              { ...source, id: 'src-1', name: 'Original' },
+              { ...source, id: 'src-2', name: 'Other provider' },
+            ]}
+            initialXtreamCatalogue={{ ...sampleCatalogue, series: [
+              ...sampleCatalogue.series,
+              { ...current, id: '301', sourceId: 'src-2', name: 'Foreign Drama' },
+              { ...current, id: '203', name: 'Local Drama' },
+            ] }}
+          >
+            <Routes><Route path="/series/:id" element={<SeriesDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+
+    const related = host.querySelector('.detail-more')
+    expect(related?.textContent).toContain('More In This Category')
+    expect(related?.textContent).toContain('Local Drama')
+    expect(Array.from(related?.querySelectorAll('a.card-poster') ?? [], (link) => (
+      link.getAttribute('href')
+    ))).toEqual(['/series/xt:src-1:203'])
+  })
+
   it('shows provider series cast, genre, and episode release date in the matching detail', async () => {
     await act(async () => root.render(
       <MemoryRouter initialEntries={['/series/xt:src-1:201/episode/1']}>

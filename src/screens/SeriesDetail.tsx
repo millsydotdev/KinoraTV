@@ -590,8 +590,10 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const [collecting, setCollecting] = useState(false)
 
   const relatedSeries = useMemo(() => {
-    return store.xtreamCatalogue.series.filter((item) => item.id !== show.id && item.categoryId === show.categoryId).slice(0, 7)
-  }, [store.xtreamCatalogue.series, show.id, show.categoryId])
+    return store.xtreamCatalogue.series.filter((item) => (
+      item.sourceId === show.sourceId && item.id !== show.id && item.categoryId === show.categoryId
+    )).slice(0, 7)
+  }, [store.xtreamCatalogue.series, show.sourceId, show.id, show.categoryId])
 
   const sourceNames = useMemo(() => {
     const map: Record<string, string> = {}
