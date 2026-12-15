@@ -18,12 +18,36 @@ export function InactivityPromptOverlay({
 }: InactivityPromptOverlayProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const primaryBtnRef = useRef<HTMLButtonElement | null>(null)
+  const stopBtnRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     if (!open) return
+    const dialog = dialogRef.current
+    const keep = primaryBtnRef.current
+    const stop = stopBtnRef.current
+    if (!dialog || !keep || !stop) return
 
-    // Focus the default action only when the prompt opens.
-    primaryBtnRef.current?.focus()
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (getTopOverlay() === dialog) keep.focus({ preventScroll: true })
+    const handleTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || getTopOverlay() !== dialog) return
+      e.preventDefault()
+      e.stopPropagation()
+      const active = document.activeElement
+      const next = active === keep ? stop : active === stop ? keep : e.shiftKey ? stop : keep
+      next.focus({ preventScroll: true })
+    }
+
+    // Let the top prompt own Tab before a lower overlay can handle it.
+    window.addEventListener('keydown', handleTab, true)
+    return () => {
+      window.removeEventListener('keydown', handleTab, true)
+      const focus = document.activeElement
+      if (previous?.isConnected && previous !== document.body && (focus === document.body || dialog.contains(focus))) {
+        const top = getTopOverlay()
+        if (!top || top === dialog || top.contains(previous)) previous.focus({ preventScroll: true })
+      }
+    }
   }, [open])
 
   useEffect(() => {
@@ -79,6 +103,7 @@ export function InactivityPromptOverlay({
             I'm Still Watching
           </button>
           <button
+            ref={stopBtnRef}
             type="button"
             className="inactivity-btn-secondary"
             onClick={onStopPlayback}

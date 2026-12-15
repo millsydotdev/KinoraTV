@@ -131,3 +131,47 @@ describe('InactivityPromptOverlay', () => {
     expect(onStop).toHaveBeenCalledTimes(1)
   })
 })
+
+it('owns Tab in both directions and restores focus without moving it on countdown updates', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const confirm = vi.fn()
+  const stopPlayback = vi.fn()
+  const render = (open: boolean, countdownSecs = 60) => act(async () => {
+    root.render(<>
+      <button type="button">Previous control</button>
+      <InactivityPromptOverlay open={open} countdownSecs={countdownSecs}
+        onConfirmStillWatching={confirm} onStopPlayback={stopPlayback} />
+    </>)
+  })
+  const tab = (shiftKey: boolean) => {
+    const key = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+    document.activeElement!.dispatchEvent(key)
+    expect(key.defaultPrevented).toBe(true)
+  }
+  try {
+    await render(false)
+    const previous = host.querySelector<HTMLButtonElement>('button')!
+    previous.focus()
+    await render(true)
+    const keep = host.querySelector('.inactivity-btn-primary')
+    const stop = host.querySelector('.inactivity-btn-secondary')
+    expect(document.activeElement).toBe(keep)
+    tab(false)
+    expect(document.activeElement).toBe(stop)
+    tab(false)
+    expect(document.activeElement).toBe(keep)
+    tab(true)
+    expect(document.activeElement).toBe(stop)
+    await render(true, 59)
+    expect(document.activeElement).toBe(stop)
+    await render(false)
+    expect(document.activeElement).toBe(previous)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(stopPlayback).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
