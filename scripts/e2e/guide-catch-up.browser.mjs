@@ -20,6 +20,7 @@ const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const guideBadgeScene = 'guide-catchup-badges-063'
+const guideRouteTuneScene = 'guide-route-tune-107'
 const timeCases = {
   'record-admission-089': { clock: '2026-12-12T12:00:00Z', startRoute: '/live' },
   'artwork-232': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
@@ -30,8 +31,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+  [guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -66,8 +67,20 @@ if(scenes.includes('track-attempt') || scenes.includes('settings-continuity')){
 }
 const videoRoute = '/__guide_qa/owned-replay.webm'
 const mediaRequests = []
+const tuneBRoute = '/__guide_qa/owned-alternate.webm'
+let tuneBMovie
+if (scenes.includes(guideRouteTuneScene)) {
+  const clip = path.join(output, 'owned-alternate.webm')
+  execFileSync('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=480x270:rate=24',
+    '-t', '14', '-pix_fmt', 'yuv420p', '-c:v', 'libvpx-vp9', '-deadline', 'realtime',
+    '-cpu-used', '6', '-b:v', '0', '-crf', '37', clip,
+  ], { stdio: 'inherit', timeout: 90_000 })
+  tuneBMovie = await fs.readFile(clip)
+  report.alternateFixtureMediaSha256 = sha(tuneBMovie)
+}
 let movie
-if (scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063')) {
+if (scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.includes(guideRouteTuneScene)) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -99,14 +112,14 @@ const server = createServer(async (request, response) => {
       response.writeHead(200,{'content-type':contentType,'content-length':bytes.length,'cache-control':'no-store'}).end(request.method==='HEAD'?undefined:bytes)
       return
     }
-    const isReplay = pathname === videoRoute && movie
+    const isReplay = pathname === videoRoute ? movie : pathname === tuneBRoute ? tuneBMovie : undefined
     const file = path.resolve(dist, '.' + decodeURIComponent(pathname))
     if (file !== dist && !file.startsWith(dist + path.sep)) {
       response.writeHead(404).end()
       return
     }
     const ext = isReplay ? '.webm' : path.extname(file)
-    const bytes = isReplay ? movie : ext ? await fs.readFile(file) : index
+    const bytes = isReplay ? isReplay : ext ? await fs.readFile(file) : index
     if (isReplay) mediaRequests.push(request.method)
     response.writeHead(200, {
       'content-type': types[ext || '.html'] ?? 'application/octet-stream',
@@ -125,7 +138,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, scene, fixtureClock }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock }) {
   const boot = fixtureClock
   const day = (offset) => {
     const date = new Date(boot)
@@ -141,10 +154,11 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
   const badges = scene === 'guide-catchup-badges-063'
-  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges) ? 3 : 122 }, (_, i) => ({
+  const routeTune = scene === 'guide-route-tune-107'
+  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
-    group: 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
+    group: routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
     streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
     catchup: badges && i === 2 ? 'none' : 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
@@ -224,10 +238,11 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
     }))
   }
   const mediaHandle = 'kstream://localhost/cccccccccccccccccccccccccccccccc'
+  const tuneBHandle = 'kstream://localhost/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
   const fetchImpl = window.fetch
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : input instanceof Request || input instanceof URL ? (input.url ?? input.href) : ''
-    return fetchImpl.call(window, url === mediaHandle ? location.origin + videoRoute : input, init)
+    return fetchImpl.call(window, url === mediaHandle ? location.origin + videoRoute : routeTune && url === tuneBHandle ? location.origin + tuneBRoute : input, init)
   }
   window.isTauri = true
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
@@ -347,6 +362,12 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
             if(kind!=='allow') throw {code:'network',message:'Owned admission temporarily unavailable'}
             const opaque=(phase==='A'?'a':'b').repeat(32)
             return {url:'http://kstream.localhost/'+opaque,session:index,format:'hls'}
+          }
+          if (routeTune) {
+            const owner = args.url === 'https://fixture.invalid/rc-0.webm' ? 'A' : args.url === 'https://fixture.invalid/rc-1.webm' ? 'B' : null
+            admissions.push({ command, owner, url: args.url, route: location.search })
+            if (!owner || admissions.length > 6) throw { code: 'network', message: 'Unexpected category tune' }
+            return { url: owner === 'A' ? mediaHandle : tuneBHandle, session: 33 + admissions.length, format: 'direct' }
           }
           if (scene === 'tour-target' || delayedGuide) {
             admissions.push({ command, url: args.url })
@@ -653,6 +674,48 @@ async function checkGuide({ page, hit, capture }) {
   assert.deepEqual(trace.admissions, [])
   await capture('checked-empty')
   return { trace }
+}
+
+async function checkGuideRouteTune({ page, hit, capture }) {
+  const station = (i) => page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 00' + i })
+  const watch = (width, after = null) => page.waitForFunction(({ width, after }) => {
+    const v = document.querySelector('video.pip-video-element')
+    if (!v || v.paused || v.videoWidth !== width || v.readyState < 2 || v.currentTime < 0.45) return
+    const frames = v.getVideoPlaybackQuality().totalVideoFrames
+    if (!frames || (after && (frames <= after.frames || v.currentTime <= after.time + 0.3))) return
+    return { width, time: v.currentTime, frames }
+  }, { width, after }).then(h => h.jsonValue())
+  const assertOwners = async owners => assert.deepEqual((await receipt(page)).admissions.map(x => x.owner), owners)
+  await hit(station(0))
+  await watch(640)
+  await assertOwners(['A'])
+  const trigger = page.getByRole('button', { name: 'Open Category Drawer', exact: true })
+  await trigger.focus()
+  await hit(trigger)
+  const drawer = page.getByRole('dialog', { name: 'Channel Categories and Bouquets' })
+  const filter = drawer.getByRole('textbox', { name: 'Search categories and bouquets' })
+  await filter.waitFor()
+  await filter.fill('Alternate QA')
+  const alternate = drawer.getByRole('button', { name: /^Alternate QA/ })
+  await alternate.waitFor()
+  const firstA = await watch(640)
+  await watch(640, firstA)
+  await assertOwners(['A'])
+  await capture('category-drawer-preserves-previous-decoder')
+  await hit(alternate)
+  await drawer.waitFor({ state: 'hidden' })
+  const base = 'pl-replay-owned~replay-'
+  await page.waitForURL(u => u.searchParams.get('group') === 'Alternate QA' && u.searchParams.get('channel') === base + '0')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open Category Drawer')
+  await station(1).waitFor()
+  await hit(station(1))
+  await page.waitForURL(u => u.searchParams.get('group') === 'Alternate QA' && u.searchParams.get('channel') === base + '1')
+  const firstB = await watch(480)
+  const finalB = await watch(480, firstB)
+  await assertOwners(['A','B'])
+  assert.equal(await station(1).getAttribute('aria-current'), 'true')
+  await capture('alternate-category-decoder-and-route-agree')
+  return { firstA, firstB, finalB, admissions: (await receipt(page)).admissions }
 }
 
 async function checkGuideCatchupBadges({ page, hit, capture }) {
@@ -1411,7 +1474,7 @@ try {
         })
         const fixtureClock = Date.parse(timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z')
         await page.clock.setFixedTime(new Date(fixtureClock))
-        await context.addInitScript(seedGuide, { version, videoRoute, scene, fixtureClock })
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         await page.goto(origin + (scene === 'tour-target' ? '/help' : timeCases[scene]?.startRoute ?? '/live'))
@@ -1421,7 +1484,7 @@ try {
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
+        const run = await (scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

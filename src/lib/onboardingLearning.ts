@@ -22,6 +22,7 @@ export interface GuidedTour {
     route: string
     targets: string[]
     presentation?: 'overview'
+    demonstration?: 'restore-review'
     nextRoute?: string
     fallbackDescription?: string
   }>
@@ -83,7 +84,7 @@ export const GUIDED_TOURS: GuidedTour[] = [
   ] },
   { id: 'restore-guidance', title: 'Restore guidance', steps: [
     { id: 'prepare-restore', interaction: 'information', title: 'Choose a backup format', description: 'A JSON backup contains preferences and saved library data. A password-protected vault uses a .kinorabackup file. The tour does not select a file or restore anything.', route: '/settings/data', targets: ['#set-restore-from-backup'], fallbackDescription: 'Open Your data in Settings to find Restore from backup. The tour will not choose a file.' },
-    { id: 'review-restore', interaction: 'information', title: 'Review before restoring', description: 'If you choose Restore Encrypted yourself, inspect the backup and choose the data you want before applying it. Cancel if you only want to look around. Finish tour does not restore anything.', route: '/settings/data', targets: ['#set-restore-encrypted-vault'], fallbackDescription: 'Open Your data in Settings to find Restore Encrypted Vault. The tour will not open the vault or restore anything.' },
+    { id: 'review-restore', interaction: 'information', demonstration: 'restore-review', title: 'Review before restoring', description: 'If you choose Restore Encrypted yourself, inspect the backup and choose the data you want before applying it. Cancel if you only want to look around. Finish tour does not restore anything.', route: '/settings/data', targets: ['#set-restore-encrypted-vault'], fallbackDescription: 'Open Your data in Settings to find Restore Encrypted Vault. The tour will not open the vault or restore anything.' },
   ] },
   { id: 'first-run-quick', title: 'Quick orientation', steps: [
     { id: 'quick-home', interaction: 'information', presentation: 'overview', title: 'Find your way around Home', description: 'Use the sidebar or menu to find your media. This quick orientation does not open or play anything.', route: '/', targets: [] },

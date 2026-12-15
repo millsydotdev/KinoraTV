@@ -143,6 +143,23 @@ let currentProfileId = 'default'
     expect(currentLib.mySources.length).toBe(initialCount)
   })
 
+  it('edits the latest profile when saving, disabling or removing a station', async () => {
+    const station = DISCOVERED_RESOURCES.find((entry) => entry.category === 'radio' && entry.playbackUrl)!
+    await act(async () => currentLib.addToPersonalLibrary(station.id))
+    const owner = localStorage.getItem('kinora.personalMediaLibrary.v1')
+    currentProfileId = 'new-radio-profile'
+    await act(async () => root.render(<TestHookComponent />))
+    await act(async () => currentLib.addToPersonalLibrary(station.id))
+    expect(currentLib.isInPersonalLibrary(station.id)).toBe(true)
+    await act(async () => currentLib.toggleSourceEnabled(station.id))
+    expect(currentLib.isSourceEnabled(station.id)).toBe(false)
+    await act(async () => currentLib.toggleResourcePlayback(station))
+    expect(currentLib.currentAudio).toBeNull()
+    await act(async () => currentLib.removeFromPersonalLibrary(station.id))
+    expect(currentLib.isInPersonalLibrary(station.id)).toBe(false)
+    expect(localStorage.getItem('kinora.personalMediaLibrary.v1')).toBe(owner)
+  })
+
   it('toggles favourite status', async () => {
     const target = currentLib.allResources[1]!
     expect(currentLib.isResourceFavourite(target.id)).toBe(false)

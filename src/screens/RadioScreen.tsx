@@ -38,6 +38,18 @@ export function RadioScreen() {
   }, [hasStationLink])
   const toast = useToast()
   const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, recentlyPlayedStations, playAudio } = mediaLibrary
+  const playableRecents = recentlyPlayedStations.flatMap((recent) => {
+    // A one-off custom stream exists only in this profile's current session.
+    if (recent.provider === 'Custom Radio Stream' && recent.id.startsWith('custom-radio-')) return [recent]
+    const source = filterKidSafeResources(mediaLibrary.allResources, store.isKidsMode)
+      .find((item) => item.id === recent.id)
+    if (!source || !canLinkRadioStation(source, mediaLibrary.isSourceEnabled) ||
+        source.playbackUrl !== recent.streamUrl) return []
+    return [{
+      ...recent, name: source.name, provider: source.provider,
+      artworkUrl: source.artworkUrl, accentHue: source.accentHue,
+    }]
+  }).slice(0, 6)
   const isRadioSelected = Boolean(currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
   const stationStatus = radioPlaybackConfirmed ? 'Now playing' : isAudioPlaying ? 'Tuning into' : 'Not playing'
   const tuneFormId = useId()
@@ -152,10 +164,10 @@ export function RadioScreen() {
         </section>
       )}
 
-      {recentlyPlayedStations.length > 0 && (
+      {playableRecents.length > 0 && (
         <section className="radio-recents" aria-label="Recently played radio stations">
           <span className="radio-recents-label">Recently played</span>
-          {recentlyPlayedStations.slice(0, 6).map((station) => (
+          {playableRecents.map((station) => (
             <button key={station.id} type="button" className="chip" onClick={() => playAudio(station)} title={`Play ${station.name}`}>
               <Icon name="radio" size={13} />
               <span>{station.name}</span>

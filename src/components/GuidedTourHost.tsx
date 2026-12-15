@@ -8,6 +8,7 @@ import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
 import { placePackedTourDock, placeTourCallout, placeTourOverview, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
 import { GuidedTourSpotlight } from './GuidedTourSpotlight'
+import { RestoreTourDemonstration } from './RestoreTourDemonstration'
 import './GuidedTourHost.css'
 
 const LAB_PREVIEW_ID = 'material-lab-spotlight-preview'
@@ -536,6 +537,7 @@ export function GuidedTourHost() {
         <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
         <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
         {target && !readerSurface && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
+        {!readerSurface && target && currentStep.demonstration === 'restore-review' && <RestoreTourDemonstration key={currentStep.id} />}
         {!readerSurface && <div className="guided-tour-actions">
           <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
           <button type="button" className="btn btn-primary" onClick={() => {

@@ -27,6 +27,18 @@ body:has(.sidebar-flyout:focus-within) .guided-tour-callout[data-target-context=
 .guided-tour-callout h2 { margin: 0 0 7px; font-size: 1.2rem; text-wrap: balance; }
 .guided-tour-description, .guided-tour-cue { margin: 0; color: var(--text-2); font-size: .92rem; line-height: 1.5; }
 .guided-tour-cue { margin-top: 10px; color: var(--text); font-size: .82rem; }
+.guided-tour-demonstration {
+  margin-block-start: 12px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--line);
+}
+.guided-tour-demonstration button, .guided-tour-demonstration label { min-height: 44px; }
+.guided-tour-demonstration button { white-space: normal; text-align: start; }
+.guided-tour-demonstration p { margin-block-start: 8px; }
+.guided-tour-demonstration fieldset { min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
+.guided-tour-demonstration legend { color: var(--text-2); font-size: .84rem; }
+.guided-tour-demonstration label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.guided-tour-demonstration input { accent-color: var(--accent); }
 .guided-tour-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; }
 .guided-tour-actions button { min-height: 44px; padding-inline: 14px; }
 .guided-tour-secondary-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 8px; margin-top: 4px; }

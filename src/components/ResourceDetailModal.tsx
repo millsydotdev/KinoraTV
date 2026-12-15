@@ -1,3 +1,4 @@
+import { canLinkRadioStation } from '../lib/radioStationLinks'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { Link } from 'react-router-dom'
@@ -96,6 +97,7 @@ export function ResourceDetailModal({
   const newsFeed = isNewsPublisherFeedRecord(resource)
   const publisherFeed = sportsFeed || newsFeed
   const isPlayable = !publisherFeed && !lessonVideo && hasDirectResourcePlayback(resource)
+  const mayPlay = resource.category !== 'radio' || canLinkRadioStation(resource, () => isEnabled)
   const canBrowseEpisodes = !publisherFeed && (resource.category === 'podcasts' || resource.resourceType === 'rss')
   const canOpenExternally = !publisherFeed && !isPlayable && Boolean(resource.url)
   const isReadingReference = (resource.category === 'books' || resource.category === 'education') &&
@@ -436,7 +438,7 @@ export function ResourceDetailModal({
             {lessonVideo && <Link to="/education" className="btn btn-primary" onClick={onClose}>Open Education</Link>}
             {sportsFeed && <Link to="/sports" className="btn btn-primary" onClick={onClose}>Open Sports reports</Link>}
             {newsFeed && inLibrary && <Link to="/news" className="btn btn-primary" onClick={onClose}>Open News desk</Link>}
-            {isPlayable && onPlay && (
+            {isPlayable && mayPlay && onPlay && (
               <button
                 type="button"
                 className="btn btn-primary"

@@ -87,6 +87,29 @@ try {
    await hit(panel.getByRole('button',{name:'Next',exact:true}));
    await step('review-restore','Review before restoring',2,'#set-restore-encrypted-vault');
    await p.screenshot({path:path.join(evidence,'encrypted-restore-guidance.png'),animations:'disabled'});
+   if(process.env.KINORA_175_RESTORE_DEMO==='1'){
+    const start=()=>panel.getByRole('button',{name:'Practice reviewing a backup',exact:true});
+    const close=()=>panel.getByRole('button',{name:'Close practice review',exact:true});
+    const look=panel.getByRole('checkbox',{name:'Appearance preferences',exact:true});
+    const saved=panel.getByRole('checkbox',{name:'Saved library',exact:true});
+    const checkpoint=await read('restore-guidance');
+    await hit(start());assert.equal(await close().getAttribute('aria-expanded'),'true');
+    if(touch)await panel.getByText('Appearance preferences',{exact:true}).tap();
+    else await look.press('Space');
+    assert.equal(await look.isChecked(),true);
+    if(touch)await panel.getByText('Saved library',{exact:true}).tap();
+    else await saved.press('Space');
+    await panel.getByRole('status').filter({hasText:'Practice selection: Appearance preferences and Saved library.'}).waitFor();
+    assert.equal(await read('restore-guidance'),checkpoint);
+    assert.deepEqual(await protectedBytes(),before);
+    assert.equal(await p.locator(':modal').count(),0)
+    await p.screenshot({path:path.join(evidence,'restore-practice-demo.png'),animations:'disabled'});
+    await hit(close());await hit(start());
+    assert.equal(await look.isChecked(),false);
+    assert.equal(await saved.isChecked(),false);
+    await hit(close());assert.equal(await start().getAttribute('aria-expanded'),'false');
+   }
+
    await hit(panel.getByRole('button',{name:'Pause tour',exact:true}));
    await panel.waitFor({state:'hidden'});
    assert.equal(JSON.parse(await read('restore-guidance')).status,'paused');
@@ -99,7 +122,7 @@ try {
    assert.equal(JSON.parse(await read('restore-guidance')).status,'completed');
    assert.deepEqual(await protectedBytes(),before);
    assert.deepEqual(choosers,[]);assert.deepEqual(downloads,[]);assert.deepEqual(unusual,[]);assert.deepEqual(errors,[]);
-   const receipt={sha,width,touch,manual:true,unchanged:true,noFileOrRestore:true,collapsedRecovery:true};
+   const receipt={sha,width,touch,manual:true,unchanged:true,noFileOrRestore:true,collapsedRecovery:true,practiceExecuted:process.env.KINORA_175_RESTORE_DEMO==='1'};
    writeFileSync(path.join(evidence,'receipt.json'),JSON.stringify(receipt));
    console.log(JSON.stringify(receipt));
   }finally{await c.close()}

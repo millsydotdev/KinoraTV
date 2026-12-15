@@ -373,7 +373,8 @@ export function LiveTV() {
     })
   }
   const prevChannelRef = useRef<Channel | null>(null)
-  const lastAutoTunedRef = useRef<string | null>(null)
+  const handledTuneRouteRef = useRef<string | null>(null)
+  const manualTuneTargetRef = useRef<string | null>(null)
   const restoredChannelRef = useRef<string | null>(null)
   const restoredProgrammeRef = useRef<string | null>(null)
   const dismissedProgrammeRef = useRef<string | null>(null)
@@ -885,11 +886,16 @@ export function LiveTV() {
   // Auto-tune ?channel=<id> deep links (e.g. clicking a ChannelCard) into PersistentPlayerDock once.
   useEffect(() => {
     if (!playing) {
-      lastAutoTunedRef.current = null
+      handledTuneRouteRef.current = null
       return
     }
-    if (lastAutoTunedRef.current === playing.id) return
-    lastAutoTunedRef.current = playing.id
+    if (handledTuneRouteRef.current === playing.id) return
+    handledTuneRouteRef.current = playing.id
+    if (manualTuneTargetRef.current === playing.id) {
+      manualTuneTargetRef.current = null
+      return
+    }
+    manualTuneTargetRef.current = null
     if (activeStream?.ref === channelRef(playing.id) && pipMode !== 'hidden') return
     startDockedChannel(playing, false)
   }, [playing, activeStream?.ref, pipMode, startDockedChannel])
@@ -901,7 +907,9 @@ export function LiveTV() {
     if (playing && playing.id !== c.id) {
       prevChannelRef.current = playing
     }
-    lastAutoTunedRef.current = c.id
+    // The decoder updates immediately; BrowserRouter can still be rendering the outgoing URL.
+    // Only the route effect may mark a route as observed.
+    manualTuneTargetRef.current = playing?.id === c.id ? null : c.id
     const next = new URLSearchParams(params)
     next.set('channel', c.id)
     setParams(next, { replace: true })

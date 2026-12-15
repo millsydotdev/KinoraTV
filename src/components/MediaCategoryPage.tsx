@@ -1,3 +1,4 @@
+import { canLinkRadioStation } from '../lib/radioStationLinks'
 import { RadioStationSchedule } from './RadioStationSchedule'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -116,7 +117,10 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
   const isFiltering = hasNarrowedResults || viewFilter !== 'all'
   const resultGroups = useMemo(() => splitResources(filteredResources), [filteredResources])
 
+  const mayPlay = (res: MediaResource) => res.category !== 'radio' || canLinkRadioStation(res, store.mediaLibrary.isSourceEnabled)
+
   const handlePlay = (res: MediaResource) => {
+    if (!mayPlay(res)) return
     if (res.playbackUrl || res.playbackType === 'audio') {
       const streamUrl = res.playbackUrl ?? res.url
       const current = store.mediaLibrary.currentAudio
@@ -171,6 +175,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           resource={res}
           variant={computedCardVariant}
           inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
+          isEnabled={res.category !== 'radio' || store.mediaLibrary.isSourceEnabled(res.id)}
           isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
           onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(res.id) ? store.mediaLibrary.removeFromPersonalLibrary(res.id) : store.mediaLibrary.addToPersonalLibrary(res.id)}
           onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
@@ -178,7 +183,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
             detailTrigger.current = trigger ?? null
             setSelectedResourceId(res.id)
           }}
-          onPlay={direct ? handlePlay : undefined}
+          onPlay={direct && mayPlay(res) ? handlePlay : undefined}
           isPlaying={direct && store.mediaLibrary.currentAudio?.id === res.id && store.mediaLibrary.isAudioPlaying}
         />
       ))}
@@ -400,6 +405,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           resource={visibleDetail}
           radioSchedule={visibleDetail.category === 'radio' ? <RadioStationSchedule resourceId={visibleDetail.id} /> : undefined}
           inLibrary={store.mediaLibrary.isInPersonalLibrary(visibleDetail.id)}
+          isEnabled={visibleDetail.category !== 'radio' || store.mediaLibrary.isSourceEnabled(visibleDetail.id)}
           isFavourite={store.mediaLibrary.isResourceFavourite(visibleDetail.id)}
           userNotes={store.mediaLibrary.getResourceNotes(visibleDetail.id)}
           onClose={() => {
@@ -410,7 +416,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(visibleDetail.id)}
           onSaveNotes={(notes) => store.mediaLibrary.updateResourceNotes(visibleDetail.id, notes)}
           onVerifyNow={(id) => store.mediaLibrary.verifyResourceNow(id)}
-          onPlay={selectedIsDirect ? handlePlay : undefined}
+          onPlay={selectedIsDirect && mayPlay(visibleDetail) ? handlePlay : undefined}
           isPlaying={selectedIsDirect && store.mediaLibrary.currentAudio?.id === visibleDetail.id && store.mediaLibrary.isAudioPlaying}
         />
       )}

@@ -40,6 +40,12 @@ describe('saved/discovered source playback controls', () => {
     ['Saved Sources', SourcesPersonalTab],
     ['Discovery', SourcesMasterDiscovery],
   ] as const)('pauses and resumes a stream in %s', async (_name, Screen) => {
+    // This screen fixture limits the visible catalogue; its playback owner
+    // still reads the real profile store, as it does for a saved station.
+    localStorage.setItem('kinora.personalMediaLibrary.v1', JSON.stringify({
+      version: 1, customResources: { [station.id]: station }, lastUpdated: 1,
+      items: { [station.id]: { resourceId: station.id, enabled: true, addedAt: 1, isFavourite: false } },
+    }))
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
     try {

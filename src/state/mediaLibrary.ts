@@ -1,3 +1,4 @@
+import { canLinkRadioStation } from '../lib/radioStationLinks'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isTauri, testSourceConnection } from '../lib/native'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
@@ -364,6 +365,13 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   const toggleResourcePlayback = useCallback((resource: MediaResource) => {
     if (isSportsPublisherFeedRecord(resource)) return
+    if (resource.category === 'radio') {
+      const owner = committedLibrary.current
+      if (owner.profileId !== profileId) return
+      const current = DISCOVERED_RESOURCES.find((entry) => entry.id === resource.id) ??
+        owner.value.customResources[resource.id] ?? owner.value.items[resource.id]?.customResource
+      if (!current || resource.playbackUrl !== current.playbackUrl || !canLinkRadioStation(current, (id) => owner.value.items[id]?.enabled !== false)) return
+    }
     const streamUrl = resource.playbackUrl
     if (!streamUrl) return
     if (activeAudio?.id === resource.id && activeAudio.streamUrl === streamUrl) {
@@ -384,7 +392,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       accentHue: resource.accentHue,
       mediaType,
     })
-  }, [activeAudio, playAudio, toggleAudioPlay])
+  }, [activeAudio, playAudio, profileId, toggleAudioPlay])
 
   const isResourcePlaying = useCallback((resource: MediaResource) =>
     isAudioPlaying && activeAudio?.id === resource.id && activeAudio.streamUrl === resource.playbackUrl,
@@ -491,7 +499,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
         lastUpdated: Date.now(),
       }
     })
-  }, [])
+  }, [setLibraryState])
 
   const removeFromPersonalLibrary = useCallback((resourceId: string) => {
     setLibraryState((prev) => {
@@ -507,7 +515,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
         lastUpdated: Date.now(),
       }
     })
-  }, [])
+  }, [setLibraryState])
 
   const toggleResourceFavourite = useCallback((resourceId: string) => {
     setLibraryState((prev) => {
@@ -640,7 +648,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
         lastUpdated: Date.now(),
       }
     })
-  }, [])
+  }, [setLibraryState])
 
   const isSourceEnabled = useCallback((resourceId: string): boolean => {
     const item = libraryState.items[resourceId]

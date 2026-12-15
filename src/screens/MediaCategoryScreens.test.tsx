@@ -72,6 +72,39 @@ describe('Media Category Screens', () => {
     expect(panel?.querySelector('.news-feed-lead')).toBeNull()
   })
 
+  it('resolves playable Radio recents and card controls against the current configured source', async () => {
+    const address = (id: string) => 'https://author.example.test/' + id + '.wav'
+    const fixtures = [
+      { id: 'live-radio', name: 'Actual station', previous: address('live-radio'), enabled: true },
+      { id: 'closed-radio', name: 'Disabled station', previous: address('closed-radio'), enabled: false },
+      { id: 'edited-radio', name: 'Replaced station', previous: address('old'), enabled: true },
+    ]
+    const sources = fixtures.map(({ id, name }) => ({
+      id, name, category: 'radio', resourceType: 'stream', subcategory: 'music-radio-stations', description: 'Owned catalogue fixture',
+      provider: 'Authored', url: address(id), playbackUrl: address(id), playbackType: 'audio', supportedByKinora: true,
+      verificationStatus: 'discovered', dateDiscovered: '2026-12-01', lastVerified: 'Not checked', tags: [],
+    }))
+    localStorage.setItem('kinora.personalMediaLibrary.v1', JSON.stringify({
+      version: 1, items: Object.fromEntries(fixtures.map(({ id, enabled }) => [id, { resourceId: id, addedAt: 1, enabled, isFavourite:false }])),
+      customResources: Object.fromEntries(sources.map((source) => [source.id, source])), lastUpdated:1,
+    }))
+    localStorage.setItem('kinora.recently_played_stations.v1', JSON.stringify([
+      ...fixtures.map(({ id, name, previous }) => ({ id, name, streamUrl: previous, provider: 'Old credit', mediaType: 'radio' })),
+      { id:'removed-radio', name:'Removed station', streamUrl:address('removed'), provider:'Old credit', mediaType:'radio' },
+    ]))
+    try {
+      await mount(<RadioScreen />)
+      const recent = host.querySelector('[aria-label="Recently played radio stations"]')
+      expect(Array.from(recent!.querySelectorAll('button'), (button) => button.textContent?.trim())).toEqual(['Actual station'])
+      const disabled = host.querySelector('[aria-label="Open details for Disabled station"]')?.closest('article')
+      expect(disabled?.textContent).toContain('Disabled')
+      expect(disabled?.querySelector('button[aria-label="Play stream"]')).toBeNull()
+    } finally {
+      localStorage.removeItem('kinora.personalMediaLibrary.v1')
+      localStorage.removeItem('kinora.recently_played_stations.v1')
+    }
+  })
+
   it('renders Radio screen with directory resources', async () => {
     await mount(<RadioScreen />)
     const text = document.body.textContent ?? ''
