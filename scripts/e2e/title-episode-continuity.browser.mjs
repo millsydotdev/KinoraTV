@@ -23,7 +23,7 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty'].includes(surface))
+assert(['both','curated','local','home','home-empty','collection-manual'].includes(surface))
 const home=surface.startsWith('home')
 const clips=(surface==='curated'?[]:['ALPHA','BETA']).map(key=>{
  const location=process.env['KINORA_079_CLIP_'+key]
@@ -44,7 +44,7 @@ const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIU
 const cases=Number(process.env.KINORA_271_WIDTH??0)
 assert([0,1440,390].includes(cases))
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -66,6 +66,15 @@ function seed({version,demo,ids,names,durations,emptyCatalogue}){
    {seasonNumber:2,episodes:[makeEp(ids.first,names.first,2,1,durations[0],'640×360'),makeEp(ids.later,names.later,2,4,durations[1],'640×360')]},
    {seasonNumber:5,episodes:[]},
   ]}],
+ }
+ if(manualCollection&&!localStorage.getItem('kinora.library.v2'))put('kinora.library.v2',{
+  collections:[{id:'d07-owned',name:'Owned field recordings',description:'Preserve this collection',createdAt:1765000000,items:[
+    'local-episode:'+ids.later,'local-episode:d07-missing-episode','local-movie:d07-missing-movie',
+  ]},{id:'d07-empty',name:'An empty field collection',createdAt:1765000000,items:[]}],
+ })
+ if(manualCollection&&sessionStorage.getItem('fixture-d07-index')===null)sessionStorage.setItem('fixture-d07-index','held')
+ if(manualCollection&&sessionStorage.getItem('fixture-d07-index')==='held'){
+  window.kinoraD07Wait=new Promise(resolve=>window.kinoraD07Release=resolve)
  }
  window.isTauri=true
  window.kinora271={reads:0,streams:[],unexpected:[]}
@@ -92,7 +101,9 @@ function seed({version,demo,ids,names,durations,emptyCatalogue}){
     case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
     case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[]}
     case 'get_local_libraries':return[library]
-    case 'get_local_media_catalogue':window.kinora271.reads++;return emptyCatalogue?{movies:[],series:[],music:[],totalMediaBytes:0}:catalogue
+    case 'get_local_media_catalogue':window.kinora271.reads++;
+     if(manualCollection)await window.kinoraD07Wait
+     return emptyCatalogue||manualCollection&&sessionStorage.getItem('fixture-d07-index')==='absent'?{movies:[],series:[],music:[],totalMediaBytes:0}:catalogue
     case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return[]
     case 'open_stream':case 'open_local_media_stream':
      window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected local fixture admission'}
@@ -104,7 +115,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue}){
 async function run(w,h,demo){
  const browser=await launch()
  try{
- const context=await browser.newContext({viewport:{width:w,height:h},hasTouch:w===390,reducedMotion:'reduce',serviceWorkers:'block'})
+ const context=await browser.newContext({viewport:{width:w,height:h},hasTouch:w===390,acceptDownloads:surface==='collection-manual',reducedMotion:'reduce',serviceWorkers:'block'})
  const errors=[], served=[]
  try{
   await context.route('**/*',async r=>{
@@ -124,7 +135,7 @@ async function run(w,h,demo){
    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty'})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual'})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>w===390?loc.tap():loc.press('Enter')
@@ -149,6 +160,58 @@ async function run(w,h,demo){
     return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
    },{ref,target})
    return frame.jsonValue()
+  }
+  if(surface==='collection-manual'){
+   const red=process.env.KINORA_272_BASELINE==='1'
+   const route='/library?tab=collections&c=d07-owned'
+   const title=heading('Owned field recordings')
+   const getRows=()=>page.locator('.collection-head + * a[href]').evaluateAll(nodes=>nodes.map(x=>x.getAttribute('href')))
+   const owned=page.locator('a[href="/series/'+encodeURIComponent('local-series:'+ids.series)+'/episode/'+ids.later+'"]')
+   const saved=()=>page.evaluate(()=>localStorage.getItem('kinora.library.v2'))
+   const controls=()=>page.locator('.collection-head').getByRole('button',{name:'Export collection',exact:true})
+   await page.goto(base+route);await title.waitFor()
+   const original=await saved()
+   if(red){
+    await page.locator('.collection-head').getByText(/^3 titles/).waitFor()
+    assert((await getRows()).some(href=>href.includes('d07-missing-movie')))
+    assert.equal(await controls().isEnabled(),true)
+    return {w,red:true,reason:'missing local IDs presented as current titles while index still pending'}
+   }
+   await page.getByRole('status').getByText('Checking 3 saved local titles…',{exact:true}).waitFor()
+   assert.equal(await owned.count(),0)
+   assert.equal(await controls().isDisabled(),true)
+   await screenshot('manual-cold')
+   await page.evaluate(()=>{sessionStorage.setItem('fixture-d07-index','ready');window.kinoraD07Release()})
+   await owned.waitFor()
+   await page.locator('.collection-head').getByText(/^1 title available · 2 unavailable/).waitFor()
+   const download=page.waitForEvent('download')
+   await act(controls())
+   const file=await download
+   const content=JSON.parse(readFileSync(await file.path(),'utf8'))
+   assert.deepEqual(content.items,[{title:names.later,kind:'episode'}])
+   assert.equal(content.unavailableItemCount,2)
+   await screenshot('manual-exact-collection')
+   await act(owned)
+   await page.waitForURL(u=>decodeURIComponent(u.pathname)==='/series/local-series:'+ids.series+'/episode/'+ids.later)
+   await heading(names.later).last().waitFor()
+   await page.goBack();await title.waitFor()
+   await page.evaluate(()=>sessionStorage.setItem('fixture-d07-index','absent'))
+   await page.reload();await heading('Saved titles are unavailable').waitFor()
+   assert.equal(await owned.count(),0)
+   const localFolders=page.getByRole('link',{name:'Manage local folders',exact:true})
+   assert.equal(await localFolders.getAttribute('href'),'/library?tab=local')
+   await act(localFolders)
+   await tab('Local Media').and(page.getByRole('tab',{selected:true})).waitFor()
+   await page.goBack();await heading('Saved titles are unavailable').waitFor()
+   assert.equal(await saved(),original)
+   await page.evaluate(()=>sessionStorage.setItem('fixture-d07-index','ready'))
+   await page.reload();await owned.waitFor()
+   await page.goto(base+'/library?tab=collections&c=d07-empty')
+   await heading('This collection is empty').waitFor()
+   assert.equal(await page.evaluate(()=>window.kinora271.unexpected.length),0)
+   assert.equal(await saved(),original)
+   assert.deepEqual(errors,[])
+   return {w,status:'cold/mixed/absent/restored/empty',item:content.items[0],unavailable:content.unavailableItemCount,storagePreserved:true,noAdmission:true}
   }
   if(home){
    const empty=surface==='home-empty'

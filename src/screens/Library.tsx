@@ -790,6 +790,50 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   )
 }
 
+function resolveManualCollectionItems(
+  refs: string[],
+  catalogue: ReturnType<typeof useLocalMedia>['catalogue'],
+  loading: boolean,
+  resolveCandidates: (eligibleRefs: string[]) => Resolved[],
+) {
+  const isLocal = (ref: string) => /^local-(?:movie|series|episode):/.test(ref)
+  const localRefs = refs.filter(isLocal)
+  const wanted = new Set(localRefs)
+  const indexed = new Map<string, Pick<Resolved, 'title' | 'meta' | 'art' | 'href'>>()
+  const add = (ref: string, title: string, meta: string, art: string | null | undefined, href: string) => {
+    if (wanted.has(ref)) indexed.set(ref, { title, meta, art: art ?? '', href })
+  }
+  if (!loading && wanted.size > 0) {
+    for (const film of catalogue.movies) {
+      const ref = localMovieRef(film.id)
+      add(ref, film.title, [film.resolution, 'Local Media'].filter(Boolean).join(' · '), film.artPath, '/movies/' + encodeURIComponent(ref))
+    }
+    for (const series of catalogue.series) {
+      const ref = localSeriesRef(series.id)
+      const href = '/series/' + encodeURIComponent(ref)
+      add(ref, series.title, 'Local Media', series.artPath, href)
+      for (const season of series.seasons) {
+        for (const episode of season.episodes) {
+          add(localEpisodeRef(episode.id), episode.title || 'Episode ' + episode.episodeNumber,
+            series.title + ' · S' + episode.seasonNumber + ' E' + episode.episodeNumber,
+            episode.artPath ?? series.artPath, href + '/episode/' + encodeURIComponent(episode.id))
+        }
+      }
+    }
+  }
+  const items = resolveCandidates(refs.filter((ref) => !isLocal(ref) || indexed.has(ref))).map((item) => {
+    const current = indexed.get(item.ref)
+    return current ? { ...item, ...current } : item
+  })
+  const resolved = new Set(items.map((item) => item.ref))
+  const checkingLocal = loading ? localRefs.length : 0
+  const unavailableLocal = loading ? 0 : localRefs.filter((ref) => !resolved.has(ref)).length
+  return {
+    items, checkingLocal, unavailableLocal,
+    unavailableSources: refs.filter((ref) => !isLocal(ref) && !resolved.has(ref)).length,
+  }
+}
+
 function CollectionCards({ collections, onOpen, listRef }: { collections: Collection[]; onOpen: (id: string) => void; listRef?: Ref<HTMLUListElement> }) {
   return (
     <ul ref={listRef} className="collection-cards">
@@ -812,7 +856,7 @@ function Collections() {
   const now = useNow()
   const store = useStore()
   const { isKidsMode, activeProfile } = useProfiles()
-  const { catalogue: localCatalogue } = useLocalMedia()
+  const { catalogue: localCatalogue, loading: localCatalogueLoading } = useLocalMedia()
   const isSmartCollectionsEnabled = useFeatureFlag('smartCollections')
   const toast = useToast()
   const [params, setParams] = useSearchParams()
@@ -974,8 +1018,17 @@ function Collections() {
     const targetItems = isKidsMode
       ? open.items.filter((r) => isRefKidSafe(r, isKidsMode, store.findChannel, findCatalogTitle))
       : open.items
-    const items = resolveAll(targetItems, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries)
-    const unavailable = targetItems.length - items.length
+    const { items, checkingLocal, unavailableLocal, unavailableSources } = resolveManualCollectionItems(
+      targetItems, localCatalogue, localCatalogueLoading,
+      (refs) => resolveAll(refs, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries),
+    )
+    const unavailable = unavailableLocal + unavailableSources
+    const reconnect = (
+      <div className="title-actions">
+        {unavailableSources > 0 && <Link to="/sources" className="btn btn-ghost">Manage sources</Link>}
+        {unavailableLocal > 0 && <Link to="/library?tab=local" className="btn btn-ghost">Manage local folders</Link>}
+      </div>
+    )
     return (
       <>
         <div className="collection-head">
@@ -985,12 +1038,15 @@ function Collections() {
             {items.length} {items.length === 1 ? 'title' : 'titles'}{unavailable > 0 ? ` available · ${unavailable} unavailable` : ''}
             {' · '}created {relative(open.createdAt, now)}
           </p>
+          {checkingLocal > 0 && <p role="status">Checking {checkingLocal} saved local {checkingLocal === 1 ? 'title' : 'titles'}…</p>}
+          {items.length > 0 && unavailableLocal > 0 && <Link to="/library?tab=local" className="btn btn-ghost btn-small">Manage local folders</Link>}
           <div className="title-actions">
             <button type="button" className="btn btn-ghost btn-small" onClick={() => startDialog('rename')}><Icon name="edit" size={16} />Rename</button>
             <button
               type="button"
               className="btn btn-ghost btn-small"
               aria-describedby="collection-export-help"
+              disabled={checkingLocal > 0}
               onClick={() => {
                 const { filename, body } = buildCollectionExport(open.name, items, targetItems.length)
                 const url = URL.createObjectURL(new Blob([body], { type: 'application/json;charset=utf-8' }))
@@ -1012,10 +1068,10 @@ function Collections() {
         </div>
         {items.length === 0 ? (
           unavailable > 0 ? (
-            <StateBlock icon="folder" title="Saved titles are unavailable" action={<Link to="/sources" className="btn btn-ghost">Manage sources</Link>}>
-              {unavailable} saved {unavailable === 1 ? 'title is' : 'titles are'} unavailable. They are still in this collection. Check that their sources are connected.
+            <StateBlock icon="folder" title="Saved titles are unavailable" action={reconnect}>
+              {unavailable} saved {unavailable === 1 ? 'title is' : 'titles are'} unavailable. They are still in this collection. {unavailableLocal > 0 ? 'Check the relevant local folders or sources.' : 'Check that their sources are connected.'}
             </StateBlock>
-          ) : (
+          ) : checkingLocal > 0 ? null : (
             <StateBlock icon="folder" title="This collection is empty" action={<Link to="/movies" className="btn btn-ghost">Browse films</Link>}>
               Open any film or series and use the folder button to add it here.
             </StateBlock>
