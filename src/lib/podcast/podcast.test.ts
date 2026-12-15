@@ -233,6 +233,32 @@ describe('Podcast Subscription and Progress Store', () => {
     expect(finishedProg?.isFinished).toBe(true)
   })
 
+  it('reports refused episode status storage and preserves both profiles until a real retry', () => {
+    const episodeId = 'owned-status-change'
+    const ownerKey = podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, 'profile-a')
+    const guestKey = podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, 'profile-b')
+    saveEpisodePlaybackProgress(episodeId, 34_000, false, 'profile-a')
+    saveEpisodePlaybackProgress(episodeId, 82_000, false, 'profile-b')
+    const before = localStorage.getItem(ownerKey)
+    const guest = localStorage.getItem(guestKey)
+    const setItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === ownerKey) throw new Error('Owned storage refusal')
+      setItem(key, value)
+    })
+    try {
+      expect(saveEpisodePlaybackProgress(episodeId, 0, true, 'profile-a')).toBe(false)
+      expect(localStorage.getItem(ownerKey)).toBe(before)
+      expect(localStorage.getItem(guestKey)).toBe(guest)
+      expect(getEpisodePlaybackProgress(episodeId, 'profile-a')?.isFinished).toBe(false)
+    } finally {
+      write.mockRestore()
+    }
+    expect(saveEpisodePlaybackProgress(episodeId, 0, true, 'profile-a')).toBe(true)
+    expect(getEpisodePlaybackProgress(episodeId, 'profile-a')?.isFinished).toBe(true)
+    expect(localStorage.getItem(guestKey)).toBe(guest)
+  })
+
   it('preserves legacy feed and progress IDs when a refreshed feed has new identity metadata', () => {
     savePodcastSubscription(testFeed, [testEpisode])
     saveEpisodePlaybackProgress(testEpisode.id, 12000)

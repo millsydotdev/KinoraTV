@@ -340,8 +340,12 @@ export function PodcastsScreen() {
                       className="btn btn-ghost btn-small"
                       aria-label={`Mark ${ep.title} as played`}
                       onClick={() => {
-                        saveEpisodePlaybackProgress(ep.id, 0, true, profileId)
+                        if (!saveEpisodePlaybackProgress(ep.id, 0, true, profileId)) {
+                          toast('Could not mark this episode as played. Try again.')
+                          return
+                        }
                         setInboxVersion((v) => v + 1)
+                        toast(`Marked "${ep.title}" as played`)
                       }}
                     >
                       <Icon name="check" size={12} />

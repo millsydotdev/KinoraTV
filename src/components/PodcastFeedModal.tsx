@@ -155,7 +155,10 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   const handleToggleEpisodeFinished = (ep: PodcastEpisode) => {
     const prev = getEpisodePlaybackProgress(ep.id, profileId)
     const nextFinished = !prev?.isFinished
-    saveEpisodePlaybackProgress(ep.id, nextFinished ? 0 : (prev?.positionMs ?? 0), nextFinished, profileId)
+    if (!saveEpisodePlaybackProgress(ep.id, nextFinished ? 0 : (prev?.positionMs ?? 0), nextFinished, profileId)) {
+      toast('Could not save the played status. Try again.')
+      return
+    }
     setProgressRev((n) => n + 1)
     toast(nextFinished ? `Marked "${ep.title}" as played` : `Marked "${ep.title}" as unplayed`)
   }

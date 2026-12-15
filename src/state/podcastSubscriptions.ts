@@ -318,9 +318,9 @@ function clearPodcastEpisodesCache(podcastId: string, profileId: string): void {
   }
 }
 
-export function saveEpisodePlaybackProgress(episodeId: string, positionMs: number, isFinished = false, profileId = 'default'): void {
+export function saveEpisodePlaybackProgress(episodeId: string, positionMs: number, isFinished = false, profileId = 'default'): boolean {
   try {
-    if (!Number.isFinite(positionMs) || positionMs < 0) return
+    if (!Number.isFinite(positionMs) || positionMs < 0) return false
     const map = loadEpisodeProgress(profileId)
     map[episodeId] = {
       positionMs,
@@ -328,8 +328,9 @@ export function saveEpisodePlaybackProgress(episodeId: string, positionMs: numbe
       updatedAt: new Date().toISOString(),
     }
     localStorage.setItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId), JSON.stringify(map))
+    return true
   } catch {
-    // Storage safety
+    return false
   }
 }
 
