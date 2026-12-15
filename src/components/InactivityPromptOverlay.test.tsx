@@ -58,7 +58,7 @@ describe('InactivityPromptOverlay', () => {
     expect(container.textContent).toContain("I'm Still Watching")
   })
 
-  it('triggers onConfirmStillWatching when clicking primary button or pressing Enter', () => {
+  it('triggers onConfirmStillWatching when clicking primary button or pressing Escape', () => {
     const onConfirm = vi.fn()
     act(() => {
       root!.render(
@@ -79,9 +79,35 @@ describe('InactivityPromptOverlay', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
 
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
     })
     expect(onConfirm).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps Stop focused across countdown renders and leaves its activation keys to the button', () => {
+    const confirm = vi.fn()
+    const stop = vi.fn()
+    const render = (seconds: number) => act(() => root!.render(
+      <InactivityPromptOverlay open countdownSecs={seconds}
+        onConfirmStillWatching={() => confirm()} onStopPlayback={() => stop()} />,
+    ))
+    render(30)
+    const keep = container.querySelector<HTMLButtonElement>('.inactivity-btn-primary')!
+    const button = container.querySelector<HTMLButtonElement>('.inactivity-btn-secondary')!
+    expect(document.activeElement).toBe(keep)
+    button.focus()
+    render(29)
+    expect(container.textContent).toContain('29s')
+    expect(document.activeElement).toBe(button)
+    for (const key of ['Enter', ' ']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      act(() => { button.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(false)
+    }
+    // Happy DOM does not supply trusted default keyboard clicks.
+    act(() => { button.click() })
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
   })
 
   it('triggers onStopPlayback when clicking secondary button', () => {

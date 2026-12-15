@@ -22,6 +22,8 @@ await mkdir(output, { recursive: true })
 const width = Number(process.env.KINORA_079_WIDTH ?? 0)
 const red = process.env.KINORA_079_OLD === '1'
 const hubMode = process.env.KINORA_147_HUB === '1'
+const inactivityMode = process.env.KINORA_158_ACTIVATION
+if (inactivityMode) assert.ok(['Enter', 'Space', 'keep', 'timeout'].includes(inactivityMode))
 const focusMode = process.env.KINORA_155_FOCUS === '1'
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 assert.ok(clips.every((c) => c.length > 30000))
@@ -33,7 +35,7 @@ const report = {
   sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
   indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
 }
-const scenes = hubMode || focusMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const scenes = hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
 const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
 assert.ok(scenes.length && sizes.length)
 const seriesId = 'ls_caption_owned'
@@ -138,6 +140,7 @@ try {
   for (const [w, h] of sizes) for (const scene of scenes) {
     const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, forcedColors: hubMode && process.env.KINORA_147_FORCED === '1' ? 'active' : 'none', reducedMotion: hubMode ? 'no-preference' : 'reduce', serviceWorkers: 'block' })
     const page = await context.newPage()
+    if (inactivityMode) await page.clock.install()
     page.setDefaultTimeout(11000)
     const hit = async (control) => w < 600 ? control.tap() : control.click()
     const capture = async (name) => page.screenshot({ path: path.join(output, w + '-' + scene + '-' + name + '.png'), animations: 'disabled' })
@@ -260,6 +263,43 @@ try {
         const after=await sample({identity:true,last:b.time})
         assert.ok(after.frames>b.frames)
         report.records.push({scope:'147-live-hub',forced,w,h,material,frames:[a.frames,b.frames,after.frames]})
+        continue
+      }
+      if (inactivityMode) {
+        const mode = inactivityMode
+        const prompt=page.getByRole('dialog',{name:'Are you still watching?',exact:true})
+        const stop=prompt.getByRole('button',{name:'Stop playback',exact:true})
+        const keep=prompt.getByRole('button',{name:'Confirm still watching and continue playback',exact:true})
+        await page.clock.fastForward(3*60*60*1000+500)
+        await prompt.waitFor()
+        assert.ok(await keep.evaluate(e=>e===document.activeElement))
+        await page.keyboard.press('Tab')
+        // Incidental input must not auto-confirm a prompt.
+        assert.ok(await stop.evaluate(e=>e===document.activeElement))
+        const counter=prompt.locator('.inactivity-countdown-badge')
+        const before=parseInt(await counter.innerText(),10)
+        await page.clock.runFor(1000)
+        assert.equal(parseInt(await counter.innerText(),10),before-1)
+        assert.ok(await stop.evaluate(e=>e===document.activeElement))
+        if(mode==='keep'){
+          await page.keyboard.press('Shift+Tab')
+          assert.ok(await keep.evaluate(e=>e===document.activeElement))
+          await page.keyboard.press('Enter')
+        } else if (mode === 'timeout') {
+          // Advance one application countdown tick at a time without 60 seconds
+          // of unrelated animation callbacks or reaching the authored clip's EOF.
+          for (let second = 0; second < before; second++) await page.clock.fastForward(1000)
+          await page.getByText('Playback paused due to inactivity',{exact:true}).waitFor()
+        } else await page.keyboard.press(mode)
+        await prompt.waitFor({state:'hidden'})
+        if(mode==='keep'){
+          const still=await sample({identity:true,last:a.time})
+          assert.ok(still.frames>a.frames)
+        }else await page.waitForFunction(()=>{
+          const v=window.kinora079Video
+          return v?.isConnected&&v.currentSrc===window.kinora079InitialSource&&v.paused&&!v.ended
+        })
+        report.records.push({scope:'inactivity-prompt',mode,initialDecode:a.frames})
         continue
       }
       let b, final

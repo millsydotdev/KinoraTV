@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -1141,21 +1141,24 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     return () => clearInterval(interval)
   }, [sleepTimerRemaining, playback, playbackCtx.setAudioEnhancerSettings, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqPreset])
 
-  // Inactivity guard for TV and leanback sessions: 3 hours threshold, 60s countdown prompt
+  const inactivityOwner = item?.ref
+  const inactivityPlaybackActive = Boolean(inactivityOwner && hasRealStream && playback.ready && playback.state.status === 'playing')
+  const pauseAfterInactivity = useEffectEvent(() => {
+    if (!inactivityPlaybackActive) return
+    playback.togglePlay()
+    toast('Playback paused due to inactivity')
+  })
+
+  // Tie the timer to a playing media owner, not to each decoder position update.
   useEffect(() => {
+    if (!inactivityPlaybackActive) {
+      setInactivityPromptOpen(false)
+      return
+    }
     const guard = new InactivityGuard({
       inactivityThresholdMs: 3 * 60 * 60 * 1000,
       promptGracePeriodMs: 60 * 1000,
-      onPrompt: () => {
-        setInactivityPromptOpen(true)
-      },
-      onTimeout: () => {
-        setInactivityPromptOpen(false)
-        if (playback.ready && playback.state.status === 'playing') {
-          playback.togglePlay()
-        }
-        toast('Playback paused due to inactivity')
-      },
+      onTimeout: pauseAfterInactivity,
     })
     inactivityGuardRef.current = guard
 
@@ -1182,7 +1185,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       unsubscribe()
       inactivityGuardRef.current = null
     }
-  }, [hasRealStream, playback, toast])
+  }, [inactivityOwner, inactivityPlaybackActive])
 
   // Delegate Web Audio processing to PlaybackProvider (lazily attached and kept alive across PiP)
   useEffect(() => {

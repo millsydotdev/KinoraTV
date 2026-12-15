@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Icon } from './Icon'
+import { getTopOverlay } from '../lib/overlayFocus'
 import './InactivityPromptOverlay.css'
 
 export interface InactivityPromptOverlayProps {
@@ -15,19 +16,24 @@ export function InactivityPromptOverlay({
   onConfirmStillWatching,
   onStopPlayback,
 }: InactivityPromptOverlayProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
   const primaryBtnRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     if (!open) return
 
-    // Auto-focus the primary confirmation button for TV remote navigation
+    // Focus the default action only when the prompt opens.
     primaryBtnRef.current?.focus()
+  }, [open])
 
+  useEffect(() => {
+    if (!open) return
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
-        e.preventDefault()
-        onConfirmStillWatching()
-      }
+      // Enter and Space activate whichever native button has focus.
+      const dialog = dialogRef.current
+      if (e.key !== 'Escape' || e.defaultPrevented || !dialog || getTopOverlay() !== dialog) return
+      e.preventDefault()
+      onConfirmStillWatching()
     }
 
     window.addEventListener('keydown', handleKeyDown)
@@ -42,6 +48,7 @@ export function InactivityPromptOverlay({
 
   return (
     <div
+      ref={dialogRef}
       className="inactivity-overlay-backdrop"
       role="dialog"
       aria-modal="true"

@@ -55,10 +55,7 @@ export class InactivityGuard {
   }
 
   public recordActivity() {
-    if (this.state === 'prompting') {
-      this.confirmStillWatching()
-      return
-    }
+    // Generic input can move focus in the prompt, but only an explicit action resolves it.
     if (this.state === 'watching') {
       this.resetInactivityTimer()
     }

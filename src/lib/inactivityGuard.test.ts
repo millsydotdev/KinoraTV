@@ -84,6 +84,21 @@ describe('InactivityGuard', () => {
     expect(guard.getState().state).toBe('prompting')
   })
 
+  it('keeps the prompt open on generic activity and preserves the countdown', () => {
+    const onTimeout = vi.fn()
+    const guard = new InactivityGuard({ inactivityThresholdMs: 2000, promptGracePeriodMs: 3000, onTimeout })
+    guard.start()
+    vi.advanceTimersByTime(2000)
+    expect(guard.getState().state).toBe('prompting')
+    guard.recordActivity()
+    vi.advanceTimersByTime(1000)
+    guard.recordActivity()
+    expect(guard.getState()).toEqual({ state: 'prompting', countdownSecs: 2 })
+    vi.advanceTimersByTime(2000)
+    expect(onTimeout).toHaveBeenCalledTimes(1)
+    expect(guard.getState().state).toBe('timed_out')
+  })
+
   it('confirms still watching during prompt and resets to watching', () => {
     const onPrompt = vi.fn()
     const onTimeout = vi.fn()
