@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -98,6 +98,37 @@ describe('EpisodeDetailModal focus lifecycle', () => {
 
     await act(async () => root.render(renderModal(false)))
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('keeps focused episode navigation inside the dialog at both season boundaries', async () => {
+    function Season() {
+      const [id, select] = useState('one')
+      return <EpisodeDetailModal open onClose={() => {}} seriesId="series-1" seriesTitle="Example Series"
+        seasonNumber={1} episodesInSeason={[
+          { id: 'one', number: 1, title: 'First' },
+          { id: 'two', number: 2, title: 'Middle' },
+          { id: 'three', number: 3, title: 'Finale' },
+        ]} currentEpisodeId={id} onSelectEpisode={select} />
+    }
+    const nav = (side: 'prev' | 'next') =>
+      mount.querySelector<HTMLButtonElement>(`button.episode-nav-link.is-${side}`)!
+    await act(async () => root.render(<MemoryRouter><Season /></MemoryRouter>))
+    const next = nav('next')
+    next.focus()
+    await act(async () => next.click())
+    expect(mount.querySelector('h1')?.textContent).toBe('Middle')
+    expect(document.activeElement).toBe(nav('next'))
+    await act(async () => next.click())
+    expect(mount.querySelector('h1')?.textContent).toBe('Finale')
+    expect(next.isConnected).toBe(false)
+    expect(document.activeElement).toBe(nav('prev'))
+    await act(async () => nav('prev').click())
+    const prev = nav('prev')
+    expect(document.activeElement).toBe(prev)
+    await act(async () => prev.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+    expect(mount.querySelector('h1')?.textContent).toBe('First')
+    expect(prev.isConnected).toBe(false)
+    expect(document.activeElement).toBe(nav('next'))
   })
 
   it('keeps playback actions available for a connected episode source', async () => {

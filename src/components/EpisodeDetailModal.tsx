@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Art, ProgressBar, type RenderedArtwork } from './ui'
@@ -10,6 +10,7 @@ import { TechnicalBadge } from './TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { artworkEngine } from '../data/artworkEngine'
 import { getCustomArtwork } from '../state/customArtwork'
+import { getTopOverlay } from '../lib/overlayFocus'
 import './EpisodeDetailModal.css'
 
 export interface EpisodeModalItem {
@@ -64,6 +65,29 @@ export function EpisodeDetailModal({
   const toast = useToast()
   const modalRef = useRef<HTMLDivElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const navFocus = useRef<{ button: HTMLElement; episodeId: string } | null>(null)
+  const selectAdjacentEpisode = useCallback((episodeId: string) => {
+    const current = document.activeElement
+    navFocus.current = current instanceof HTMLElement
+      && modalRef.current?.contains(current)
+      && current.matches('button.episode-nav-link')
+      ? { button: current, episodeId }
+      : null
+    onSelectEpisode(episodeId)
+  }, [onSelectEpisode])
+  useLayoutEffect(() => {
+    if (!open) {
+      navFocus.current = null
+      return
+    }
+    const requested = navFocus.current
+    navFocus.current = null
+    const dialog = modalRef.current
+    if (requested?.episodeId !== currentEpisodeId || requested.button.isConnected
+      || document.activeElement !== document.body || !dialog || getTopOverlay() !== dialog) return
+    const fallback = dialog.querySelector<HTMLButtonElement>('button.episode-nav-link') ?? closeButtonRef.current
+    fallback?.focus({ preventScroll: true })
+  }, [open, currentEpisodeId])
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -110,15 +134,15 @@ export function EpisodeDetailModal({
         onClose()
       } else if (e.key === 'ArrowLeft' && prevEpisode) {
         e.preventDefault()
-        onSelectEpisode(prevEpisode.id)
+        selectAdjacentEpisode(prevEpisode.id)
       } else if (e.key === 'ArrowRight' && nextEpisode) {
         e.preventDefault()
-        onSelectEpisode(nextEpisode.id)
+        selectAdjacentEpisode(nextEpisode.id)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, onClose, prevEpisode, nextEpisode, onSelectEpisode])
+  }, [open, onClose, prevEpisode, nextEpisode, selectAdjacentEpisode])
 
   if (!open || !episode) return null
 
@@ -311,7 +335,7 @@ export function EpisodeDetailModal({
                 <button
                   type="button"
                   className="episode-nav-link is-prev"
-                  onClick={() => onSelectEpisode(prevEpisode.id)}
+                  onClick={() => selectAdjacentEpisode(prevEpisode.id)}
                 >
                   <span className="nav-arrow"><Icon name="left" size={18} /></span>
                   <div className="nav-info">
@@ -329,7 +353,7 @@ export function EpisodeDetailModal({
                 <button
                   type="button"
                   className="episode-nav-link is-next"
-                  onClick={() => onSelectEpisode(nextEpisode.id)}
+                  onClick={() => selectAdjacentEpisode(nextEpisode.id)}
                 >
                   <div className="nav-info">
                     <span className="nav-label">Next Episode</span>

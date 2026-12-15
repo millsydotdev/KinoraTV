@@ -22,6 +22,7 @@ await mkdir(output, { recursive: true })
 const width = Number(process.env.KINORA_079_WIDTH ?? 0)
 const red = process.env.KINORA_079_OLD === '1'
 const hubMode = process.env.KINORA_147_HUB === '1'
+const focusMode = process.env.KINORA_155_FOCUS === '1'
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 assert.ok(clips.every((c) => c.length > 30000))
 assert.notEqual(sha(clips[0]), sha(clips[1]), 'Use visually distinct authored clips')
@@ -32,7 +33,7 @@ const report = {
   sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
   indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
 }
-const scenes = hubMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const scenes = hubMode || focusMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
 const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
 assert.ok(scenes.length && sizes.length)
 const seriesId = 'ls_caption_owned'
@@ -46,7 +47,7 @@ const vtt = sidecarMarkers.map((text) => 'WEBVTT\n\n00:00:00.500 --> 00:00:38.00
 const srt = pickerMarkers.map((text) => '1\n00:00:00,500 --> 00:00:38,000\n' + text + '\n\n')
 report.captionFixtureSha256 = { vtt: vtt.map(sha), srt: srt.map(sha) }
 
-function seed({ seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize }) {
+function seed({ seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize, focusMode }) {
   const date = 1765000000
   const lib = { lastScannedAt: date, autoScan: false, scanIntervalHours: 24 }
   const libraries = [{ ...lib, id: 'lib-owned-series', name: 'Owned Series Folder', mediaType: 'tv', folders: ['/fixture-owned/series'] }]
@@ -66,7 +67,7 @@ function seed({ seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize })
     music: [], totalMediaBytes: 2 * clipSize,
   }
   localStorage.setItem('kinora.version.v1', '0.6.2')
-  localStorage.setItem('kinora.prefs.v2', JSON.stringify({ demoMode: false, subtitles: false, viewMode: 'desktop', layoutMode: 'standard', refreshSchedule: 'manual', soundFeedback: false }))
+  localStorage.setItem('kinora.prefs.v2', JSON.stringify({ demoMode: focusMode, subtitles: false, viewMode: 'desktop', layoutMode: 'standard', refreshSchedule: 'manual', soundFeedback: false }))
   localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
     version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['films', 'series'],
     completedSteps: [], pendingOperations: [], unresolvedRequirements: [],
@@ -167,7 +168,7 @@ try {
       })
       if (i === 0 && fixture[2] === 'vtt' && isHoldA) deliveredA.release()
     })
-    await context.addInitScript(seed, { seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize: clips[0].length })
+    await context.addInitScript(seed, { seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize: clips[0].length, focusMode })
     const captionSelect = async (name) => {
       const caption = page.locator('.control-family-advanced').getByRole('button', { name: 'Subtitles', exact: true })
       await hit(caption)
@@ -200,8 +201,35 @@ try {
       return { time: video.currentTime, frames: video.getVideoPlaybackQuality().totalVideoFrames, sameVideo: window.kinora079Video === video, tracks }
     }, options)).jsonValue()
     try {
-      await page.goto(origin + '/series/' + encodeURIComponent('local-series:' + seriesId), { waitUntil: 'domcontentloaded' })
-      await page.getByRole('heading', { name: seriesTitle, exact: true }).waitFor()
+      await page.goto(origin + (focusMode ? '/series/ninth-ward' : '/series/' + encodeURIComponent('local-series:' + seriesId)), { waitUntil: 'domcontentloaded' })
+      await page.getByRole('heading', { name: focusMode ? 'The Ninth Ward' : seriesTitle, exact: true }).waitFor()
+      if (focusMode) {
+        const open = async (episodeId) => {
+          await page.goto(origin + '/series/ninth-ward/episode/' + episodeId, { waitUntil: 'domcontentloaded' })
+        }
+        const dialog = page.getByRole('dialog')
+        const nav = (side) => dialog.locator('button.episode-nav-link.is-' + side)
+        const verify = async (from, to, title) => {
+          await nav(from).focus()
+          await page.keyboard.press('Enter')
+          await dialog.getByRole('heading', { name: title, exact: true }).waitFor()
+          assert.equal(await nav(from).count(), 0, 'Boundary must remove the initiating button')
+          const lost = await page.evaluate(() => document.activeElement === document.body)
+          assert.equal(lost, red)
+          if (!red) {
+            assert.equal(await nav(to).evaluate((el) => el === document.activeElement), true)
+            await page.keyboard.press('Tab')
+            assert.equal(await dialog.evaluate((el) => el.contains(document.activeElement)), true)
+          }
+          return lost
+        }
+        await open('s1e5')
+        const finaleLost = await verify('next', 'prev', 'Terminus')
+        await open('s1e2')
+        const firstLost = await verify('prev', 'next', 'Under the Line')
+        report.records.push({ scope: '155-episode-boundary-focus', w, h, finaleLost, firstLost })
+        continue
+      }
       await hit(page.locator('.detail-actions').getByRole('link', { name: 'Play S1 E1', exact: true }))
       await page.waitForURL((url) => decodeURIComponent(url.pathname) === '/watch/local-episode:' + episodeIds[0])
       const a = await sample()
