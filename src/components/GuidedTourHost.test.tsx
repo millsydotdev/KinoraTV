@@ -105,6 +105,25 @@ describe('guided tour', () => {
     expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"status":"dismissed"')
   })
 
+  it('presents the quick overview as guidance without a control, and keeps detailed tours anchored', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/')
+    const start = (tourId: string) => act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId } })))
+    await start('first-run-quick')
+    await settle()
+    const panel = document.querySelector('.guided-tour-callout')
+    expect(panel?.getAttribute('data-placement')).toBe('dock')
+    expect(panel?.hasAttribute('data-target-missing')).toBe(false)
+    expect(document.querySelector('[data-tour-spotlight]')).toBeNull()
+    await click('Next')
+    expect(document.querySelector('output')?.textContent).toBe('/help')
+    expect(panel?.querySelector('h2')?.textContent).toBe('Find Help and learning')
+    await click('Finish tour')
+    await start('getting-started')
+    await settle()
+    expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+  })
+
   it('pauses with Escape and resumes at the recorded route and target', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
     await mountAt('/help')

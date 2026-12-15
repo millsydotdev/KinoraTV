@@ -1,5 +1,5 @@
 export type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number }
-export type TourPosition = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' }
+export type TourPosition = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' | 'dock' | 'sheet' }
 
 export const rectOf = (element: HTMLElement): TargetRect => {
   // Keep the whole Source type picker clear while keyboard focus follows its checked radio.
@@ -40,6 +40,19 @@ export function resolveTourTarget(selectors: readonly string[]): HTMLElement | n
       const style = window.getComputedStyle(candidate)
       return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
     }) ?? null
+}
+
+// Passive orientation never points at (or activates) a control. Keep the
+// navigation edge free on desktop/TV; phones use a lower, safe-area sheet.
+export function placeTourOverview({ viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, height, sheet }: {
+  viewLeft: number; viewTop: number; viewRight: number; viewBottom: number
+  safeWidth: number; safeHeight: number; width: number; height: number; sheet: boolean
+}): TourPosition {
+  const maxHeight = Math.max(1, Math.floor(safeHeight * (sheet ? 0.65 : 0.75)))
+  const visibleHeight = Math.min(height, maxHeight)
+  return sheet
+    ? { left: viewLeft, top: viewBottom - visibleHeight, arrowOffset: 0, safeWidth, maxHeight, placement: 'sheet' }
+    : { left: viewRight - width, top: viewTop, arrowOffset: 0, safeWidth: width, maxHeight, placement: 'dock' }
 }
 
 export function placeTourCallout({ targetRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }: {

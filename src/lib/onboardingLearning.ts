@@ -21,6 +21,7 @@ export interface GuidedTour {
     description: string
     route: string
     targets: string[]
+    presentation?: 'overview'
     nextRoute?: string
     fallbackDescription?: string
   }>
@@ -80,9 +81,13 @@ export const GUIDED_TOURS: GuidedTour[] = [
     { id: 'open-local-book', interaction: 'explore', title: 'Open a local book', description: 'Choose a supported local book to open it in the reader. Next continues the tour without opening a file picker or importing a book.', route: '/books', targets: ['[data-tour="book-open"]'] },
     { id: 'find-saved-book', interaction: 'explore', title: 'Find a saved book', description: 'Filter My Bookshelf by title, author or series. Select a saved edition yourself to return to it; finishing this tour does not open a book.', route: '/books', targets: ['[data-tour="book-shelf-search"]'], fallbackDescription: 'My Bookshelf appears after this profile saves a book. You can finish the tour without adding one.' },
   ] },
+  { id: 'restore-guidance', title: 'Restore guidance', steps: [
+    { id: 'prepare-restore', interaction: 'information', title: 'Choose a backup format', description: 'A JSON backup contains preferences and saved library data. A password-protected vault uses a .kinorabackup file. The tour does not select a file or restore anything.', route: '/settings/data', targets: ['#set-restore-from-backup'], fallbackDescription: 'Open Your data in Settings to find Restore from backup. The tour will not choose a file.' },
+    { id: 'review-restore', interaction: 'information', title: 'Review before restoring', description: 'If you choose Restore Encrypted yourself, inspect the backup and choose the data you want before applying it. Cancel if you only want to look around. Finish tour does not restore anything.', route: '/settings/data', targets: ['#set-restore-encrypted-vault'], fallbackDescription: 'Open Your data in Settings to find Restore Encrypted Vault. The tour will not open the vault or restore anything.' },
+  ] },
   { id: 'first-run-quick', title: 'Quick orientation', steps: [
-    { id: 'quick-home', interaction: 'information', title: 'Find your way around Home', description: 'Use the sidebar or menu to find your media. This quick orientation does not open or play anything.', route: '/', targets: ['[data-tour="home-quick-jump"]', '[data-tour="nav-home"]', '[data-tour="nav-toggle"]'] },
-    { id: 'quick-help', interaction: 'information', title: 'Find Help and learning', description: 'Use Help and learning to replay this orientation or take the detailed tour later.', route: '/help', targets: ['[data-tour="nav-help"]', '[data-tour="nav-toggle"]'] },
+    { id: 'quick-home', interaction: 'information', presentation: 'overview', title: 'Find your way around Home', description: 'Use the sidebar or menu to find your media. This quick orientation does not open or play anything.', route: '/', targets: [] },
+    { id: 'quick-help', interaction: 'information', presentation: 'overview', title: 'Find Help and learning', description: 'Use Help and learning to replay this orientation or take the detailed tour later.', route: '/help', targets: [] },
   ] },
   { id: 'first-run', title: 'Your Kinora tour', steps: [] },
   ...setupChecklistGuides.map((guide) => ({
@@ -210,6 +215,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   { id: 'privacy', title: 'Privacy and credentials', section: 'Data and privacy', summary: 'Optional services connect only when selected. Provider credentials use the encrypted native vault where supported.', keywords: 'security trakt metadata credentials token', route: '/settings/privacy' },
   { id: 'troubleshooting', title: 'Troubleshooting', section: 'Data and privacy', summary: 'Review source errors, offline status and storage notices, then export a scrubbed diagnostic report without credentials.', keywords: 'error offline recovery diagnostics report', route: '/settings/data' },
   { id: 'whats-new', title: 'What’s New and version history', section: 'Discover', summary: 'Review bundled release notes offline and see which features are new to this profile.', keywords: 'release notes updates versions', action: 'whats-new' },
+  { id: 'restore-guidance-tour', title: 'Guided tour: Restore guidance', section: 'Data and privacy', summary: 'Find the backup controls and learn what to review before importing. The tour does not open files or make changes.', keywords: 'walkthrough restore inspection data review setup recovery', action: 'tour', tourId: 'restore-guidance' },
   { id: 'first-run-quick-tour', title: 'Guided tour: Quick orientation', section: 'Discover', summary: 'Learn where Home and Help are in two steps, without opening content.', keywords: 'quick orientation brief first run help home', action: 'tour', tourId: 'first-run-quick' },
   { id: 'first-run-tour', title: 'Guided tour: Your Kinora', section: 'Discover', summary: 'See Home and Search, then visit the media areas you selected during setup.', keywords: 'walkthrough home search navigation guided tour', action: 'tour', tourId: 'first-run' },
   { id: 'tours', title: 'Guided tour: getting started', section: 'Discover', summary: 'Follow highlighted controls through Sources, the real add-source flow, and Appearance.', keywords: 'walkthrough learn guided tour', action: 'tour', tourId: 'getting-started' },

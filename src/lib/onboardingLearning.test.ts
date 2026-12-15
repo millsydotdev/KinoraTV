@@ -5,6 +5,22 @@ import { clearGuidedTourProgress, getGuidedTour, GUIDED_TOURS, HELP_ARTICLES, lo
 describe('Help and Learning Centre content', () => {
   beforeEach(() => localStorage.clear())
 
+  it('offers deliberate restore guidance without borrowing first-run progress', () => {
+    const article = searchHelpArticles('restore guidance').find(({ id }) => id === 'restore-guidance-tour')
+    expect(article).toMatchObject({ action: 'tour', tourId: 'restore-guidance' })
+    const tour = getGuidedTour('restore-guidance', ['films'])!
+    expect(tour.steps.map(({ id, interaction, route, targets, nextRoute }) => [id, interaction, route, targets, nextRoute])).toEqual([
+      ['prepare-restore', 'information', '/settings/data', ['#set-restore-from-backup'], undefined],
+      ['review-restore', 'information', '/settings/data', ['#set-restore-encrypted-vault'], undefined],
+    ])
+    const earlier = { step: 0, stepId: 'quick-home', status: 'paused' } as const
+    saveGuidedTourProgress('owner', 'first-run-quick', earlier)
+    saveGuidedTourProgress('owner', tour.id, { step: 1, stepId: 'review-restore', status: 'paused' })
+    expect(loadGuidedTourProgress('owner', 'first-run-quick', undefined, ['quick-home', 'quick-help'])).toEqual(earlier)
+    expect(loadGuidedTourProgress('owner', tour.id, undefined, ['prepare-restore', 'review-restore'])?.stepId).toBe('review-restore')
+    expect(loadGuidedTourProgress('guest', tour.id)).toBeNull()
+  })
+
   it('keeps guided tour progress resumable and isolated by profile', () => {
     const stepIds = ['open-sources', 'add-source', 'choose-source-type', 'choose-look']
     saveGuidedTourProgress('profile_a', 'getting-started', { step: 2, stepId: stepIds[2], status: 'paused' })
@@ -59,7 +75,7 @@ describe('Help and Learning Centre content', () => {
   it('declares navigation and deliberate-action boundaries for the complete tour registry', () => {
     const interests = ['tv', 'films', 'music', 'radio', 'podcasts', 'books', 'audiobooks'] as const
     const subsets = Array.from({ length: 2 ** interests.length }, (_, mask) => interests.filter((_, index) => (mask & (1 << index)) !== 0))
-    const routes = new Set(['/', '/sources', '/sources/add', '/settings/appearance', '/live', '/library', '/books', '/setup', '/movies', '/music', '/radio', '/podcasts', '/audiobooks', '/help'])
+    const routes = new Set(['/', '/sources', '/sources/add', '/settings/appearance', '/settings/data', '/live', '/library', '/books', '/setup', '/movies', '/music', '/radio', '/podcasts', '/audiobooks', '/help'])
     for (const selection of subsets) {
       for (const { id } of GUIDED_TOURS) {
         const tour = getGuidedTour(id, selection)!

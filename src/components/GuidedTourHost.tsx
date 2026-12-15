@@ -6,7 +6,7 @@ import { useStore } from '../state/store'
 import type { OnboardingInterest } from '../lib/onboarding'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
-import { placeTourCallout, rectOf, resolveTourTarget, revealTourTarget, sameRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
+import { placeTourCallout, placeTourOverview, rectOf, resolveTourTarget, revealTourTarget, sameRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
 import { GuidedTourSpotlight } from './GuidedTourSpotlight'
 import './GuidedTourHost.css'
 
@@ -131,6 +131,12 @@ export function GuidedTourHost() {
     setTargetRect(null)
     setTargetResolved(false)
     if (!currentStep || pathname !== currentStep.route) return
+    if (currentStep.presentation === 'overview') {
+      const frame = requestAnimationFrame(() => {
+        if (!getTopOverlay()) calloutRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
+      })
+      return () => cancelAnimationFrame(frame)
+    }
 
     const reduceMotion = () => store.prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches
     let focusFrame = 0
@@ -209,20 +215,38 @@ export function GuidedTourHost() {
   }, [currentStep, pathname, store.prefs.reduceMotion])
 
   useEffect(() => {
-    if (!target || typeof ResizeObserver === 'undefined') return
+    if ((!target && currentStep?.presentation !== 'overview') || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
-      const rect = rectOf(target)
-      setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
-      setViewport({ width: window.innerWidth, height: window.innerHeight })
+      if (target) {
+        const rect = rectOf(target)
+        setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
+      }
+      setViewport((previous) => previous.width === window.innerWidth && previous.height === window.innerHeight
+        ? previous : { width: window.innerWidth, height: window.innerHeight })
       if (calloutRef.current) {
         const callout = calloutRef.current.getBoundingClientRect()
-        setCalloutSize({ width: callout.width, height: callout.height })
+        setCalloutSize((previous) => previous.width === callout.width && previous.height === callout.height
+          ? previous : { width: callout.width, height: callout.height })
       }
     })
-    observer.observe(target)
+    if (target) observer.observe(target)
     if (calloutRef.current) observer.observe(calloutRef.current)
     return () => observer.disconnect()
-  }, [target, tourStep])
+  }, [target, tourStep, currentStep?.presentation])
+
+  useEffect(() => {
+    if (currentStep?.presentation !== 'overview') return
+    const visual = window.visualViewport
+    const update = () => setViewport({ width: window.innerWidth, height: window.innerHeight })
+    window.addEventListener('resize', update)
+    visual?.addEventListener('resize', update)
+    visual?.addEventListener('scroll', update)
+    return () => {
+      window.removeEventListener('resize', update)
+      visual?.removeEventListener('resize', update)
+      visual?.removeEventListener('scroll', update)
+    }
+  }, [currentStep?.presentation])
 
   useEffect(() => {
     if (!target || !currentStep) return
@@ -264,8 +288,13 @@ export function GuidedTourHost() {
     const calloutRect = calloutRef.current.getBoundingClientRect()
     const body = calloutRef.current.firstElementChild
     const height = body ? calloutRect.height - body.clientHeight + body.scrollHeight : calloutRect.height || 220
-    place(placeTourCallout({ targetRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }))
-  }, [targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
+    const bounds = { viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, height }
+    const compactOverview = !tv && ((visual?.width ?? window.innerWidth) <= 600 ||
+      ((visual?.height ?? window.innerHeight) <= 560 && window.matchMedia('(pointer: coarse)').matches))
+    place(currentStep?.presentation === 'overview'
+      ? placeTourOverview({ ...bounds, sheet: compactOverview })
+      : placeTourCallout({ ...bounds, targetRect, sideWidth, tv }))
+  }, [currentStep?.presentation, targetRect, target, tourId, tourStep, viewport, calloutSize, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return
@@ -403,7 +432,7 @@ export function GuidedTourHost() {
         <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
           <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
         </div>
-        <h2 id="guided-tour-title">{currentStep.title}</h2>
+        <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' ? -1 : undefined}>{currentStep.title}</h2>
         <p className="guided-tour-description" aria-live="polite">{targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description}</p>
         {target && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
         <div className="guided-tour-actions">

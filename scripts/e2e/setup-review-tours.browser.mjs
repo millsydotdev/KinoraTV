@@ -90,6 +90,36 @@ const launch=async()=>chromium.launch({headless:true,args:binary?.args,executabl
    await p.waitForURL(u=>u.pathname==='/');
    const first=quick?'Find your way around Home':'Home';
    await panel.getByRole('heading',{name:first,exact:true}).waitFor();
+   if(quick){
+    const placement=touch?'sheet':'dock';
+    await p.waitForFunction(expected=>document.querySelector('.guided-tour-callout')?.dataset.placement===expected,placement);
+    const overviewGeometry=()=>panel.evaluate(el=>{
+      const bounds=el.getBoundingClientRect(), v=window.visualViewport, heading=el.querySelector('h2');
+      return {rightGap:(v?.width??innerWidth)+(v?.offsetLeft??0)-bounds.right,
+        topGap:bounds.top-(v?.offsetTop??0),bottomGap:(v?.height??innerHeight)+(v?.offsetTop??0)-bounds.bottom,
+        leftGap:bounds.left-(v?.offsetLeft??0),arrow:getComputedStyle(el,'::before').content,
+        escaped:el.dataset.targetMissing,spotlight:Boolean(document.querySelector('[data-tour-spotlight]')),
+        scroll:el.scrollWidth>el.clientWidth,heading:heading?.textContent};
+    });
+    const geometry=await overviewGeometry();
+    assert.ok(Math.abs(geometry.rightGap-12)<2 && geometry.topGap>=11 && geometry.bottomGap>=11 && geometry.leftGap>=11);
+    assert.ok(touch?geometry.bottomGap<19:geometry.topGap<14);
+    assert.equal(geometry.arrow,'none'); assert.equal(geometry.escaped,undefined); assert.equal(geometry.spotlight,false); assert.equal(geometry.scroll,false);
+    const evidence=process.env.KINORA_E2E_EVIDENCE_DIR;
+    if(evidence){mkdirSync(evidence,{recursive:true});await p.screenshot({path:path.join(evidence,'175-overview-'+placement+'.png'),animations:'disabled'});}
+    if(touch){
+     const saved=await read(selected);
+     await p.setViewportSize({width:667,height:375});
+     await p.waitForFunction(()=>{const el=document.querySelector('.guided-tour-callout');return el?.dataset.placement==='sheet' && Math.abs(innerWidth-el.getBoundingClientRect().right-12)<2;});
+     const rotated=await overviewGeometry();
+     assert.ok(rotated.bottomGap>=11 && rotated.bottomGap<19 && rotated.topGap>=11);
+     assert.equal(rotated.scroll,false); assert.equal(await read(selected),saved);
+     if(evidence)await p.screenshot({path:path.join(evidence,'175-overview-landscape.png'),animations:'disabled'});
+     await p.setViewportSize({width,height});
+    }
+   }else{
+    await p.locator('[data-tour-spotlight]').waitFor({state:'attached'});
+   }
    const bar=panel.getByRole('progressbar',{name:'Tour progress',exact:true});
    assert.equal(await bar.getAttribute('aria-valuenow'),'1');
    assert.equal(await bar.getAttribute('aria-valuemax'),quick?'2':'7');
