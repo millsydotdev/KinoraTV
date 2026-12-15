@@ -22,6 +22,8 @@ await mkdir(output, { recursive: true })
 const width = Number(process.env.KINORA_079_WIDTH ?? 0)
 const red = process.env.KINORA_079_OLD === '1'
 const hubMode = process.env.KINORA_147_HUB === '1'
+const revealMode = hubMode && process.env.KINORA_147_REVEAL === '1'
+const reducedReveal = revealMode && process.env.KINORA_147_TRANSITION_REDUCED === '1'
 const inactivityMode = process.env.KINORA_158_ACTIVATION
 if (inactivityMode) assert.ok(['Enter', 'Space', 'keep', 'timeout'].includes(inactivityMode))
 const focusMode = process.env.KINORA_155_FOCUS === '1'
@@ -138,7 +140,7 @@ let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(), args: binary?.args, headless: true })
   for (const [w, h] of sizes) for (const scene of scenes) {
-    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, forcedColors: hubMode && process.env.KINORA_147_FORCED === '1' ? 'active' : 'none', reducedMotion: hubMode ? 'no-preference' : 'reduce', serviceWorkers: 'block' })
+    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, forcedColors: hubMode && process.env.KINORA_147_FORCED === '1' ? 'active' : 'none', reducedMotion: hubMode && !reducedReveal ? 'no-preference' : 'reduce', serviceWorkers: 'block' })
     const page = await context.newPage()
     if (inactivityMode) await page.clock.install()
     page.setDefaultTimeout(11000)
@@ -244,10 +246,73 @@ try {
         assert.equal(await page.evaluate(()=>matchMedia('(forced-colors: active)').matches),forced)
         await page.mouse.move(w/2, h-25)
         const trigger=page.getByTestId('player-control-hub-btn')
+        if(revealMode){
+          assert.equal(await trigger.getAttribute('aria-expanded'),'false')
+          assert.equal(await trigger.getAttribute('data-tip'),'Control Centre (O)')
+        }
+        if(revealMode)assert.equal(await page.evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches),reducedReveal)
+        if(revealMode)await page.evaluate(()=>{
+          const frames=[], events=[];
+          window.kinora147Transition={frames,events,done:false};
+          const selector='.player-drawer';
+          const onAnim=e=>{
+            if(e.target.matches(selector)) events.push([e.type,e.animationName,e.elapsedTime]);
+          };
+          for(const type of ['animationstart','animationend','animationcancel'])document.addEventListener(type,onAnim,true);
+          const start=performance.now();
+          let mounted;
+          function sample(t){
+            const drawer=document.querySelector(selector);
+            const hub=drawer?.querySelector('[data-testid="player-control-hub"]');
+            const close=hub?.querySelector('[aria-label="Close Playback Control Hub"]');
+            if(drawer&&close){
+              mounted??=t;
+              const b=drawer.getBoundingClientRect(),c=close.getBoundingClientRect();
+              const element=document.elementFromPoint(c.x+c.width/2,c.y+c.height/2);
+              const style=getComputedStyle(drawer);
+              frames.push({ms:t-mounted,x:b.x,transform:style.transform,name:style.animationName,
+                duration:style.animationDuration, closeHit:!!element&&close.contains(element),
+                sameVideo:window.kinora079Video?.isConnected===true,
+                time:window.kinora079Video?.currentTime,
+                focused:hub.contains(document.activeElement)});
+            }
+            if(t-start<4000&&(mounted===undefined||t-mounted<450))requestAnimationFrame(sample);
+            else{
+              for(const type of ['animationstart','animationend','animationcancel'])document.removeEventListener(type,onAnim,true);
+              window.kinora147Transition.done=true;
+            }
+          }
+          requestAnimationFrame(sample);
+        });
         await trigger.click()
         const hub=page.getByTestId('player-control-hub')
         await hub.waitFor()
+        if(revealMode){
+          assert.equal(await trigger.getAttribute('aria-expanded'),'true')
+          assert.equal(await trigger.getAttribute('data-tip'),null)
+          assert.equal(await trigger.evaluate(el=>getComputedStyle(el,'::after').content),'none')
+        }
         const close=hub.getByRole('button',{name:'Close Playback Control Hub',exact:true})
+        let reveal
+        if(revealMode){
+        await page.waitForFunction(()=>window.kinora147Transition.done)
+        const transition=await page.evaluate(()=>window.kinora147Transition)
+        assert.ok(transition.frames.length>=2)
+        const first=transition.frames[0],settled=transition.frames.at(-1)
+        assert.ok(transition.frames.every(f=>f.sameVideo))
+        assert.ok(settled.closeHit&&settled.focused)
+        assert.ok(settled.time>first.time)
+        if(reducedReveal){
+          assert.equal(first.name,'none')
+          assert.ok(first.closeHit)
+          assert.ok(!transition.events.some(e=>e[1]==='drawerSlide'))
+        }else{
+          assert.ok(transition.events.some(e=>e[0]==='animationstart'&&e[1]==='drawerSlide'))
+          assert.ok(transition.events.some(e=>e[0]==='animationend'&&e[1]==='drawerSlide'))
+          assert.ok(transition.frames.some(f=>f.x>settled.x+3))
+        }
+        reveal={firstUsable:transition.frames.find(f=>f.closeHit),settled,transition,reduced:reducedReveal}
+        }
         const b=await sample({identity:true,last:a.time})
         const material=await hub.evaluate(e=>{
           const drawer=e.closest('.player-drawer')
@@ -260,9 +325,13 @@ try {
         await capture('147-playing-hub-'+(forced?'forced':'normal'))
         await close.click()
         await hub.waitFor({state:'hidden'})
+        if(revealMode){
+          assert.equal(await trigger.getAttribute('aria-expanded'),'false')
+          assert.equal(await trigger.getAttribute('data-tip'),'Control Centre (O)')
+        }
         const after=await sample({identity:true,last:b.time})
         assert.ok(after.frames>b.frames)
-        report.records.push({scope:'147-live-hub',forced,w,h,material,frames:[a.frames,b.frames,after.frames]})
+        report.records.push({scope:'147-live-hub',forced,w,h,material,frames:[a.frames,b.frames,after.frames],...(reveal?{reveal}:{})})
         continue
       }
       if (inactivityMode) {

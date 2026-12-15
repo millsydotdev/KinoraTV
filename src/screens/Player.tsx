@@ -3497,7 +3497,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               className={`dock-pill-btn dock-controls-pill ${activeDrawer === 'controls' ? 'is-active' : ''}`}
               onClick={() => setActiveDrawer((d) => (d === 'controls' ? 'none' : 'controls'))}
               aria-label="Playback Control Hub"
-              data-tip="Control Centre (O)"
+              aria-expanded={activeDrawer === 'controls'}
+              data-tip={activeDrawer === 'controls' ? undefined : 'Control Centre (O)'}
               data-testid="player-control-hub-btn"
             >
               <Icon name="adjustments" size={16} />
