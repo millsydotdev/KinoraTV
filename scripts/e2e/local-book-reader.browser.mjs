@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Opt-in local Chromium E2E for the local-book import -> read -> bookshelf resume journey.
 // Uses the workspace's preinstalled browser tools; does not add app dependencies or contact external services.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
@@ -10,7 +12,9 @@ const root = process.cwd()
 const browserModules = path.resolve(process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const port = Number(process.env.KINORA_E2E_PORT ?? 4177)
 const baseUrl = `http://127.0.0.1:${port}`
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+const mode=process.env.KINORA_146_MODE
+if(mode)assert(['normal','forced','reduced','app-reduced'].includes(mode))
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', ...(mode?['preview']:[]), '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   cwd: root,
   stdio: 'ignore',
 })
@@ -20,7 +24,7 @@ try {
   const { chromium: playwright } = await import(pathToFileURL(path.join(browserModules, 'playwright-core/index.mjs')))
   const chromium = process.env.KINORA_CHROMIUM
     ? null
-    : (await import(pathToFileURL(path.join(browserModules, '@sparticuz/chromium/build/index.js')))).default
+    : (await import(pathToFileURL(path.join(browserModules, '@sparticuz/chromium/build/esm/index.js')))).default
 
   let ready = false
   for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -32,13 +36,24 @@ try {
     await delay(250)
   }
   if (!ready) throw new Error('Vite did not become ready at /books')
+  if(mode)assert.deepEqual(Buffer.from(await (await fetch(baseUrl+'/books')).arrayBuffer()),readFileSync(path.join(root,'dist/index.html')))
 
   browser = await playwright.launch({
     args: chromium?.args,
     executablePath: process.env.KINORA_CHROMIUM ?? await chromium.executablePath(),
     headless: true,
   })
-  const page = await browser.newPage()
+  const context=await browser.newContext({viewport:{width:1440,height:900},
+   forcedColors:mode==='forced'?'active':'none',serviceWorkers:'block'})
+  await context.route('**/*',r=>r.request().url().startsWith(baseUrl+'/')?r.continue():r.abort())
+  if(mode==='app-reduced')await context.addInitScript(()=>{
+   const k='kinora.prefs.v2';localStorage.setItem(k,JSON.stringify({...JSON.parse(localStorage.getItem(k)??'{}'),reduceTransparency:true}))
+  })
+  const page=await context.newPage()
+  if(mode==='reduced'){
+   const cdp=await context.newCDPSession(page);
+   await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]})
+  }
   page.setDefaultTimeout(8000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -73,7 +88,44 @@ try {
 
   await reader.getByRole('button', { name: 'Close reader' }).click()
   await page.getByRole('button', { name: 'browser e2e fixture (TXT)' }).click()
-  await page.getByRole('dialog', { name: 'Reading: browser e2e fixture' }).getByRole('heading', { name: 'Chapter 2' }).waitFor()
+  const text=reader.getByText('The second chapter confirms that reader navigation works in the real browser.',{exact:true})
+  await text.waitFor()
+  await page.waitForFunction(()=>{
+    const d=document.querySelector('dialog.book-reader-overlay[open]')
+    return d && Number(getComputedStyle(d).opacity)>=0.999
+  })
+  if(mode){
+   const result=await text.evaluate(node=>{
+     const dialog=node.closest('dialog.book-reader-overlay');
+     const read=e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,backdrop:s.backdropFilter||s.webkitBackdropFilter,opacity:s.opacity}}
+     const frame=dialog.querySelector('.book-reader-content-wrap'), body=dialog.querySelector('.book-reader-surface');
+     const bounds=frame.getBoundingClientRect(),range=document.createRange();
+     range.selectNodeContents(node)
+     return {forced:matchMedia('(forced-colors: active)').matches,systemReduced:matchMedia('(prefers-reduced-transparency: reduce)').matches,
+       appReduced:document.documentElement.dataset.transparency==='reduced',outer:read(dialog),inner:read(body),content:read(frame),text:read(node),
+       glyphs:[...range.getClientRects()].map(r=>({width:r.width,height:r.height,inside:r.left>=bounds.left-1&&r.right<=bounds.right+1})),
+       opened:dialog.matches('dialog:modal')};
+   })
+   assert.equal(result.forced,mode==='forced')
+   if(mode==='reduced')assert.equal(result.systemReduced,true,'actual media-query emulation required')
+   if(mode==='app-reduced')assert.equal(result.appReduced,true)
+   assert.ok(result.opened && result.glyphs.length && result.glyphs.every(r=>r.inside&&r.width>0&&r.height>0))
+   assert.equal(result.inner.backdrop,'none')
+   assert.equal(result.content.backdrop,'none')
+   const luminance=color=>{
+     const values=String(color).match(/[\d.]+/g).map(Number)
+     assert.equal(values.length,3,'Precision text and reading surface must be solid RGB')
+     const rgb=values.map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)
+     return rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722
+   }
+   const levels=[luminance(result.inner.background),luminance(result.text.color)].sort((a,b)=>a-b)
+   result.contrast=(levels[1]+0.05)/(levels[0]+0.05)
+   assert.ok(result.contrast>=4.5,'Normal body text contrast must be at least 4.5:1')
+   if(mode==='normal')assert.match(result.outer.backdrop,/^blur\([1-9]/,'Preserve ordinary backdrop; do not blur reading content')
+   else if(process.env.KINORA_146_BASELINE!=='1')assert.equal(result.outer.backdrop,'none')
+   console.log(JSON.stringify({scope:'146-reader-precision',mode,result}))
+   if(process.env.KINORA_146_CAPTURE)await page.screenshot({path:process.env.KINORA_146_CAPTURE,animations:'disabled'})
+  }
   if (errors.length) throw new Error(`Browser console exceptions: ${errors.join('; ')}`)
 
   process.stdout.write('PASS: local text book imported, read, persisted, and reopened in Chromium.\n')

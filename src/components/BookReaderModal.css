@@ -404,3 +404,11 @@
   max-block-size: 64dvh;
   object-fit: contain;
 }
+
+/* The system palette supplies the Reader's separation without a backdrop filter. */
+@media (forced-colors: active) {
+  .book-reader-overlay {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
