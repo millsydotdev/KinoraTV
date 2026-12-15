@@ -3,7 +3,7 @@ import { channels as demoChannels } from '../data/channels'
 import { resolve } from '../data/refs'
 import { IngestError, type PlaylistChannel, type PlaylistReport } from '../lib/native'
 import {
-  DESKTOP_ONLY, UNCATEGORISED, activeChannels, addressLabel, channelGroups, checkPlaylistUrl, createSource, defaultName, fileLabel,
+  DESKTOP_ONLY, UNCATEGORISED, activeChannels, addressLabel, channelGroups, checkPlaylistUrl, createPlaylistImportOwners, createSource, defaultName, fileLabel,
   filterChannels, readForPreview, removeSource, restoreSource, runImport, splitCategories, statusText, statusTone, toChannels, toSaved, unavailableReason, userMessage,
   type PlaylistSource,
 } from './playlists'
@@ -184,6 +184,56 @@ describe('the active catalogue', () => {
 })
 
 describe('overlapping operations', () => {
+  it('retires the exact remounted playlist operation and only adopts an independently owned retry', async () => {
+    const h = holder([urlSource('pl-a', report([entry({ name: 'Before' })]))])
+    const owners = createPlaylistImportOwners()
+    const taskEvents: string[] = []
+    const begin = (op: number, requested: Promise<PlaylistReport>) => {
+      const owner = owners.claim('pl-a', op, () => {
+        taskEvents.push(`started ${op}`)
+        return () => taskEvents.push(`cancelled ${op}`)
+      })
+      if (!owner) return null
+      const resolved = runImport(h.update, 'pl-a', op, () => requested, () => 200, () => owners.isCurrent('pl-a', owner))
+        .finally(() => owners.finish('pl-a', owner))
+      return { owner, resolved }
+    }
+    const stale = deferred<PlaylistReport>()
+    const old = begin(1, stale.promise)!
+    expect(begin(2, stale.promise)).toBeNull()
+    expect(owners.cancel('pl-a', 2)).toBeNull()
+    expect(h.get()[0]?.status).toBe('importing')
+    expect(owners.cancel('pl-a', 1)).toBe(1)
+    h.update(list => list.map(item => ({ ...item, op: 3, status: 'parsed', error: 'Refresh cancelled' })))
+    expect(taskEvents).toEqual(['started 1', 'cancelled 1'])
+    expect(h.get()[0]?.channels.map(c => c.name)).toEqual(['Before'])
+
+    const next = deferred<PlaylistReport>()
+    const retry = begin(4, next.promise)!
+    stale.resolve(report([entry({ name: 'Discarded' })]))
+    expect(await old.resolved).toMatchObject({ ok: false, superseded: true })
+    expect(owners.isCurrent('pl-a', retry.owner)).toBe(true)
+    expect(h.get()[0]?.channels.map(c => c.name)).toEqual(['Before'])
+    expect(h.get()[0]?.status).toBe('importing')
+    next.resolve(report([entry({ name: 'Accepted retry' })]))
+    expect(await retry.resolved).toEqual({ ok: true })
+    expect(h.get()[0]?.channels.map(c => c.name)).toEqual(['Accepted retry'])
+    expect(taskEvents).toEqual(['started 1', 'cancelled 1', 'started 4'])
+  })
+
+  it('does not report a rejected result for an already retired native playlist operation', async () => {
+    const h = holder([urlSource('pl-a', report([entry({ name: 'Kept' })]))])
+    const owners = createPlaylistImportOwners()
+    const pending = deferred<PlaylistReport>()
+    const claim = owners.claim('pl-a', 1)!
+    const running = runImport(h.update, 'pl-a', 1, () => pending.promise, Date.now, () => owners.isCurrent('pl-a', claim))
+    owners.cancelAll()
+    h.update(list => list.map(item => ({ ...item, op: 2, status: 'parsed', error: 'Refresh cancelled' })))
+    pending.reject(new IngestError('network', 'The test request arrived late'))
+    expect(await running).toMatchObject({ ok: false, superseded: true })
+    expect(h.get()[0]).toMatchObject({ status: 'parsed', error: 'Refresh cancelled' })
+  })
+
   it('drops the result of an older operation that finishes after a newer one', async () => {
     const h = holder([urlSource('pl-a', report([entry()]))])
     const slow = deferred<PlaylistReport>()

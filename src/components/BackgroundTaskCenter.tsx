@@ -53,24 +53,24 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
 
   const updateTask = useCallback((id: string, updates: { stage?: string; progress?: number }) => {
     setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, ...updates } : t)),
+      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, ...updates } : t)),
     )
   }, [])
 
   const completeTask = useCallback((id: string, result?: string) => {
     setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: 'completed', completedAt: Date.now(), result } : t)),
+      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'completed', completedAt: Date.now(), result } : t)),
     )
   }, [])
 
   const failTask = useCallback((id: string, error: string) => {
     setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: 'failed', completedAt: Date.now(), error } : t)),
+      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'failed', completedAt: Date.now(), error } : t)),
     )
   }, [])
 
   const cancelTask = useCallback((id: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'cancelled', completedAt: Date.now(), error: 'Cancelled' } : t)))
+    setTasks((prev) => prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'cancelled', completedAt: Date.now(), error: 'Cancelled' } : t)))
   }, [])
 
   const clearCompleted = useCallback(() => {

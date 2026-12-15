@@ -124,3 +124,35 @@ it('keeps actual task outcomes in every feedback mode without exposing another p
     vi.unstubAllGlobals()
   }
 })
+
+
+it('does not relabel an already cancelled task when its retired native reply settles', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  let api: ReturnType<typeof useBackgroundTasks>
+  let id = ''
+  function Fixture() {
+    api = useBackgroundTasks()
+    return <BackgroundTaskTrigger />
+  }
+  try {
+    await act(async () => root.render(<BackgroundTaskProvider><Fixture /></BackgroundTaskProvider>))
+    await act(async () => { id = api.startTask('Owned playlist', 'Reading…') })
+    await act(async () => { api.cancelTask(id) })
+    const cancelled = api!.tasks[0]
+    expect(cancelled?.status).toBe('cancelled')
+    await act(async () => {
+      api.updateTask(id, { stage: 'Late native result' })
+      api.completeTask(id, 'A retired report')
+      api.failTask(id, 'A retired failure')
+    })
+    expect(api!.tasks[0]).toBe(cancelled)
+    expect(api!.activeTasks).toHaveLength(0)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

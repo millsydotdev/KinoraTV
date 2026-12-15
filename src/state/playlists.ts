@@ -260,6 +260,46 @@ export const fail = (list: PlaylistSource[], id: string, op: number, message: st
 
 export const removeSource = (list: PlaylistSource[], id: string) => list.filter((s) => s.id !== id)
 
+export const playlistImportSuperseded = { ok: false, superseded: true, error: 'Playlist refresh was cancelled or replaced.' } as const
+export type PlaylistImportOutcome = { ok: true } | { ok: false; error: string; superseded?: true }
+export type PlaylistImportObserver = () => (() => void)
+type PlaylistImportOwner = { op: number; onRetire?: () => void }
+
+/** Tracks a source operation independently of wherever its details are currently mounted. */
+export function createPlaylistImportOwners() {
+  const active = new Map<string, PlaylistImportOwner>()
+  const cancel = (id: string, expectedOp?: number) => {
+    const owner = active.get(id)
+    if (!owner || (expectedOp !== undefined && owner.op !== expectedOp)) return null
+    active.delete(id)
+    owner.onRetire?.()
+    return owner.op
+  }
+
+  return {
+    claim(id: string, op: number, observe?: PlaylistImportObserver) {
+      if (active.has(id)) return null
+      const owner: PlaylistImportOwner = { op }
+      active.set(id, owner)
+      try {
+        owner.onRetire = observe?.()
+      } catch (error) {
+        active.delete(id)
+        throw error
+      }
+      return owner
+    },
+    isCurrent: (id: string, owner: PlaylistImportOwner) => active.get(id) === owner,
+    finish: (id: string, owner: PlaylistImportOwner) => {
+      if (active.get(id) === owner) active.delete(id)
+    },
+    cancel,
+    cancelAll: () => {
+      for (const id of [...active.keys()]) cancel(id)
+    },
+  }
+}
+
 /**
  * Fetches or reads a playlist and applies the result, unless a newer operation on the same source
  * started meanwhile or the source was removed. `op` must be unique and increasing per call.
@@ -270,16 +310,20 @@ export async function runImport(
   op: number,
   load: () => Promise<PlaylistReport | null>,
   now: () => number = Date.now,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  isCurrent: () => boolean = () => true,
+): Promise<PlaylistImportOutcome> {
+  if (!isCurrent()) return playlistImportSuperseded
   update((l) => begin(l, id, op, now()))
   let report: PlaylistReport | null
   try {
     report = await load()
   } catch (e) {
+    if (!isCurrent()) return playlistImportSuperseded
     const error = userMessage(e)
     update((l) => fail(l, id, op, error))
     return { ok: false, error }
   }
+  if (!isCurrent()) return playlistImportSuperseded
   if (report) {
     update((l) => succeed(l, id, op, report, now()))
     return { ok: true }

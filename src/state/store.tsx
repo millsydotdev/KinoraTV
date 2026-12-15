@@ -28,7 +28,7 @@ import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '.
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
 import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
 import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
-import { activeChannels, createSource, fileLabel, removeSource, restoreSource, runImport, toSaved, type PlaylistSource } from './playlists'
+import { activeChannels, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, removeSource, restoreSource, runImport, toSaved, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary } from './mediaLibrary'
@@ -685,6 +685,23 @@ function useStoreValue(
     if (!inNativeShell() && playlists.length > 0) preserveLegacyConfiguration(true)
   }, [playlists.length, preserveLegacyConfiguration])
   const lastOp = useRef(0)
+  const playlistImportOwners = useRef(createPlaylistImportOwners())
+  const runOwnedPlaylistImport = useCallback(async (
+    id: string,
+    load: (isCurrent: () => boolean) => Promise<PlaylistReport | null>,
+    observe?: PlaylistImportObserver,
+  ): Promise<PlaylistImportOutcome> => {
+    const op = ++lastOp.current
+    const owner = playlistImportOwners.current.claim(id, op, observe)
+    if (!owner) return playlistImportSuperseded
+    const isCurrent = () => playlistImportOwners.current.isCurrent(id, owner)
+    try {
+      const result = await runImport(setPlaylists, id, op, () => load(isCurrent), Date.now, isCurrent)
+      return isCurrent() ? result : playlistImportSuperseded
+    } finally {
+      playlistImportOwners.current.finish(id, owner)
+    }
+  }, [])
   // Defer metadata enrichment until after initial paint so first load stays snappy.
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -907,7 +924,7 @@ function useStoreValue(
           if (!live) return
           await Promise.all(
             urlSources.slice(i, i + 3).map((s) =>
-              runImport(setPlaylists, s.id, ++lastOp.current, () => fetchPlaylist(s.url!)),
+              runOwnedPlaylistImport(s.id, () => fetchPlaylist(s.url!)),
             ),
           )
         }
@@ -917,7 +934,7 @@ function useStoreValue(
         if (live) setRestored(true)
       })
     return () => { live = false }
-  }, [preserveLegacyConfiguration, runOwnedGuideImport])
+  }, [preserveLegacyConfiguration, runOwnedGuideImport, runOwnedPlaylistImport])
 
   // Save whenever what is saved changes (status changes alone do not). Never while read-only.
   useEffect(() => {
@@ -1684,7 +1701,6 @@ function useStoreValue(
     }
   }, [allChannelsById, clientEpgByChannel, clientSync.status, current, days, epg.failed, epg.incomplete, epg.observed, guideScope, isKidsMode, matches, queries, requestGuideDay, requestGuideWindow, requested, restoringGuideIds, unloadedMatches])
   const playlistActions = useMemo(() => {
-    const run = (id: string, load: () => Promise<PlaylistReport | null>) => runImport(setPlaylists, id, ++lastOp.current, load)
     return {
       addPlaylist: (input: { name: string; origin: PlaylistSource['origin']; url: string | null; label: string }, report: PlaylistReport) => {
         const id = `pl-${Date.now().toString(36)}-${(++lastOp.current).toString(36)}`
@@ -1692,30 +1708,35 @@ function useStoreValue(
         setGuides((l) => includePlaylistsInGuides(l, [id]))
         return id
       },
-      refreshPlaylist: (source: PlaylistSource) => {
-        if (!source.url) return Promise.resolve({ ok: false, error: 'This playlist has no address to refresh.' } as const)
+      refreshPlaylist: (source: PlaylistSource, observe?: PlaylistImportObserver): Promise<PlaylistImportOutcome> => {
+        if (!source.url) return Promise.resolve({ ok: false, error: 'This playlist has no address to refresh.' })
         const savedStalker = loadSavedStalkerPortals().find((p) => p.portalUrl === source.url)
         if (source.label === 'Stalker Portal' || savedStalker) {
           if (!savedStalker) return Promise.resolve({ ok: false, error: 'This playlist must be reconnected before it can refresh.' } as const)
-          return run(source.id, async () => {
+          return runOwnedPlaylistImport(source.id, async (isCurrent) => {
             const prof = await connectStalker(savedStalker.portalUrl, savedStalker.mac)
-            if (!prof) return null
+            if (!prof || !isCurrent()) return null
             const cat = await loadStalkerCatalogue()
-            if (!cat) return null
+            if (!cat || !isCurrent()) return null
             saveStalkerVodItems(savedStalker.portalUrl, source.name, cat)
             return stalkerToPlaylistReport(cat)
-          })
+          }, observe)
         }
-        return run(source.id, () => fetchPlaylist(source.url ?? ''))
+        return runOwnedPlaylistImport(source.id, () => fetchPlaylist(source.url ?? ''), observe)
       },
-      cancelRefreshPlaylist: (id: string) => {
+      cancelRefreshPlaylist: (id: string, op: number) => {
+        const retiredOp = playlistImportOwners.current.cancel(id, op)
+        if (retiredOp === null) return false
         const nextOp = ++lastOp.current
-        setPlaylists((l) => l.map((s) => s.id === id ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: nextOp, error: 'Refresh cancelled' } : s))
+        setPlaylists((l) => l.map((s) => s.id === id && s.op === retiredOp
+          ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: nextOp, error: 'Refresh cancelled' }
+          : s))
+        return true
       },
-      reimportPlaylist: (id: string, file: File) => {
+      reimportPlaylist: (id: string, file: File) => runOwnedPlaylistImport(id, () => {
         setPlaylists((l) => l.map((s) => (s.id === id ? { ...s, label: fileLabel(file.name) } : s)))
-        return run(id, () => readPlaylistFile(file))
-      },
+        return readPlaylistFile(file)
+      }),
       removePlaylist: (id: string): Promise<SourceRemovalResult> => {
         if (!playlists.some((source) => source.id === id) || pendingSourceRemoval.current) return Promise.resolve('failed')
         if (!inNativeShell()) {
@@ -1725,11 +1746,12 @@ function useStoreValue(
         return queueSourceRemoval({ kind: 'playlist', id, actorId: profileId })
       },
     }
-  }, [playlists, profileId, queueSourceRemoval])
+  }, [playlists, profileId, queueSourceRemoval, runOwnedPlaylistImport])
 
   // The acknowledgement (or explicitly session-only browser removal) applies
   // to the latest live lists, including unrelated edits made during the save.
   applyPlaylistRemoval.current = (id, actorId) => {
+    playlistImportOwners.current.cancel(id)
     if (actorId) {
       const target = playlists.find((source) => source.id === id)
       if (target?.url && target.label === 'Stalker Portal') removeStalkerVodForPortal(target.url)
@@ -1923,6 +1945,7 @@ function useStoreValue(
     }
     refreshGeneration.current++
     const cancelledOp = ++lastOp.current
+    playlistImportOwners.current.cancelAll()
     for (const [id, owner] of guideImportOwners.current) {
       if (owner.running) guideImportOwners.current.set(id, { op: cancelledOp, running: false })
     }
@@ -1946,7 +1969,7 @@ function useStoreValue(
         if (p.origin === 'url' && p.url) {
           try {
             const result = await playlistActions.refreshPlaylist(p)
-            if (!result.ok) anyErrors = true
+            if (!result.ok && !result.superseded) anyErrors = true
           } catch {
             anyErrors = true
           }

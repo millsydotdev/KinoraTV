@@ -548,7 +548,6 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const fileInput = useRef<HTMLInputElement>(null)
   const refreshButton = useRef<HTMLButtonElement>(null)
   const connTokenRef = useRef(0)
-  const refreshTask = useRef<string | null>(null)
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<ConnectionTestResult | null>(null)
   const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
@@ -560,18 +559,22 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const availability = !busy && !isFile && s.status === 'saved' ? unavailableReason(s) : null
 
   const handleRefreshPlaylist = async () => {
-    if (refreshTask.current) return
-    const taskId = startTask(`Refreshing ${s.name}`, 'Downloading playlist…')
-    refreshTask.current = taskId
+    let taskId: string | undefined
     try {
-      const result = await store.refreshPlaylist(s)
-      if (refreshTask.current !== taskId) return
-      if (result.ok) completeTask(taskId)
+      const result = await store.refreshPlaylist(s, () => {
+        const id = startTask(`Refreshing ${s.name}`, 'Downloading playlist…')
+        taskId = id
+        // Store owns the operation while this view can unmount or change profile.
+        return () => cancelTask(id)
+      })
+      if (!taskId) {
+        if (!result.ok && !result.superseded) toast(result.error)
+      } else if (result.ok) completeTask(taskId)
+      else if (result.superseded) cancelTask(taskId)
       else failTask(taskId, result.error)
     } catch {
-      if (refreshTask.current === taskId) failTask(taskId, 'Playlist refresh failed.')
-    } finally {
-      if (refreshTask.current === taskId) refreshTask.current = null
+      if (taskId) failTask(taskId, 'Playlist refresh failed.')
+      else toast('Playlist refresh failed.')
     }
   }
 
@@ -680,11 +683,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={() => {
-                    if (refreshTask.current) {
-                      cancelTask(refreshTask.current)
-                      refreshTask.current = null
-                    }
-                    store.cancelRefreshPlaylist(s.id)
+                    if (!store.cancelRefreshPlaylist(s.id, s.op)) return
                     refreshButton.current?.focus()
                     toast(`Cancelled refresh for ${s.name}`)
                   }}
