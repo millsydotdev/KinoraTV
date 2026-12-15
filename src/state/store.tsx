@@ -19,6 +19,7 @@ import {
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { scheduledSourceBindings } from './scheduledSources'
 import { createGuideRequestTracker, withoutGuideDays } from './guideRequests'
+import { DEFAULT_TASK_FEEDBACK_DETAIL, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } from '../lib/taskFeedback'
 import { createGuideScope, readGuideScopeReceipts, type GuideWindowReadiness } from './guideScope'
 import { createGuideReadQueue } from './guideReadQueue'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideImportOutcome, type GuideMatch, type GuideSource, type Mapping } from './guides'
@@ -148,6 +149,8 @@ export interface Prefs {
   recordingAlerts: boolean
   /** Whether background source refresh completions trigger notifications. */
   refreshAlerts: boolean
+  /** How much of an actual background task receipt is visible to this profile. */
+  taskFeedbackDetail: TaskFeedbackDetail
 }
 
 type SetupDraft = {
@@ -188,6 +191,7 @@ export const defaultPrefs: Prefs = {
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
   reminderAlerts: true, recordingAlerts: true, refreshAlerts: false, soundFeedback: true,
+  taskFeedbackDetail: DEFAULT_TASK_FEEDBACK_DETAIL,
 }
 
 export const emptyLibrary: Library = {
@@ -317,6 +321,7 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     soundFeedback: p.soundFeedback !== false,
     recordingAlerts: p.recordingAlerts !== false,
     refreshAlerts: p.refreshAlerts === true,
+    taskFeedbackDetail: pick('taskFeedbackDetail', TASK_FEEDBACK_LEVELS),
     timeFormat: pick('timeFormat', ['12h', '24h']),
     guideZoom: pick('guideZoom', [1, 2, 3, 4]),
     guideColumnWidth: pick('guideColumnWidth', ['narrow', 'standard', 'wide']),

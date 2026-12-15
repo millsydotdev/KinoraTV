@@ -33,12 +33,14 @@ import {
   type UpdaterState,
 } from '../../lib/updaterState'
 import { useStore } from '../../state/store'
+import { TASK_FEEDBACK_LABELS, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } from '../../lib/taskFeedback'
 import { useOptionalUpdater } from '../../state/updater'
 import { Group, Row } from './SettingsPrimitives'
 
 export function NotificationsSection() {
   const store = useStore()
-  const { prefs, setPref } = store
+  const { prefs, setPref, activeProfile, importPrefs } = store
+  const [detailErrorProfile, setDetailErrorProfile] = useState<string | null>(null)
   const remindersCount = store.library.reminders?.length ?? 0
   const [permission, setPermission] = useState<string>(() => {
     return typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
@@ -85,6 +87,31 @@ export function NotificationsSection() {
             checked={prefs.refreshAlerts}
             onChange={(v) => setPref('refreshAlerts', v)}
           />
+        </Row>
+        <Row id="set-task-feedback-detail" title="Background task detail" htmlFor="task-feedback-detail"
+          hint="Choose what the Background Tasks menu shows. All levels keep the actual outcome visible.">
+          <div>
+            <select
+              id="task-feedback-detail"
+              className="select"
+              aria-describedby="task-feedback-detail-hint"
+              value={prefs.taskFeedbackDetail}
+              onChange={(event) => {
+                const detail = event.target.value as TaskFeedbackDetail
+                if (!TASK_FEEDBACK_LEVELS.includes(detail)) return
+                const saved = detail === prefs.taskFeedbackDetail || importPrefs({ taskFeedbackDetail: detail })
+                setDetailErrorProfile(saved ? null : activeProfile.id)
+              }}
+            >
+              {TASK_FEEDBACK_LEVELS.map((detail) => <option key={detail} value={detail}>{TASK_FEEDBACK_LABELS[detail]}</option>)}
+            </select>
+            <p id="task-feedback-detail-hint" className="faint">
+              Essential shows status. Detailed adds known stages and results. Technical adds this profile’s operation references.
+            </p>
+            {detailErrorProfile === activeProfile.id && <p className="field-error" role="alert">
+              Could not save the background task detail. Your previous setting is still active.
+            </p>}
+          </div>
         </Row>
         <Row title="Desktop Alerts" hint="Deliver native desktop notifications when programmes air or recordings start.">
           {permission === 'granted' ? (

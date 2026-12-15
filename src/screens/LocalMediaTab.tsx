@@ -63,7 +63,7 @@ export function LocalMediaTab() {
   } = useLocalMedia()
 
   const toast = useToast()
-  const { startTask, updateTask, completeTask, failTask } = useBackgroundTasks()
+  const { startTask, completeTask, failTask } = useBackgroundTasks()
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [addType, setAddType] = useState<LocalLibrary['mediaType']>('movies')
   const [addName, setAddName] = useState('')
@@ -187,16 +187,15 @@ export function LocalMediaTab() {
         failTask(taskId, 'Music scan incomplete. Previously indexed tracks were kept.')
         toast('Music scan incomplete. Previously indexed tracks were kept.')
       } else if (res) {
-        updateTask(taskId, { progress: 100, stage: `${res.itemsIndexed} indexed, ${res.itemsRemoved} removed` })
-        completeTask(taskId)
+        completeTask(taskId, `${res.itemsIndexed} indexed, ${res.itemsRemoved} removed`)
         toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
       } else {
         failTask(taskId, 'Kinora received no scan result. Previously indexed files were kept.')
         toast(`Could not scan "${lib.name}". Try Scan Now again.`)
         return
       }
-    } catch (err) {
-      failTask(taskId, err instanceof Error ? err.message : 'Scan failed')
+    } catch {
+      failTask(taskId, 'Local scan did not complete. Try Scan Now again.')
       toast(`Could not scan "${lib.name}".`)
       return
     }

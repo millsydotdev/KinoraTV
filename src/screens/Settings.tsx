@@ -197,6 +197,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment' },
   { label: 'Genre taxonomy', section: 'genres', rowId: 'set-genre-taxonomy', keywords: 'genre taxonomy category mapping discovery art provenance' },
   { label: 'Notifications', section: 'notifications', rowId: 'set-notifications', keywords: 'notification alert reminder recording episode toast' },
+  { label: 'Background task detail', section: 'notifications', rowId: 'set-task-feedback-detail', keywords: 'feedback operation progress status essential detailed technical notification', description: 'Choose how much detail to show in Background Tasks.' },
   { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone', description: 'Choose the button labels shown in the on-screen hint bar.' },
   { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
   { label: 'Privacy and security information', section: 'privacy', rowId: 'set-privacy', keywords: 'privacy security telemetry permissions policy pin encryption', description: 'Read about network protection, credential storage, and telemetry.' },

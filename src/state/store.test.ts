@@ -43,6 +43,13 @@ describe('saved preferences', () => {
     expect(sanitizePrefs({ ...defaultPrefs, soundFeedback: 'no' } as any).soundFeedback).toBe(true)
   })
 
+  it('defaults old background task detail and accepts only supported preference values', () => {
+    expect(sanitizePrefs({ demoMode: true } as any).taskFeedbackDetail).toBe('detailed')
+    expect(sanitizePrefs({ ...defaultPrefs, taskFeedbackDetail: 'unsupported' } as any).taskFeedbackDetail).toBe('detailed')
+    expect(sanitizePrefs({ ...defaultPrefs, taskFeedbackDetail: 'technical' }).taskFeedbackDetail).toBe('technical')
+    expect(sanitizePrefs({ ...defaultPrefs, taskFeedbackDetail: 'essential' }).taskFeedbackDetail).toBe('essential')
+  })
+
   it('drops the removed source-checking settings so they are no longer stored', () => {
     const stored = { ...defaultPrefs, autoRefresh: true, refreshInterval: '12h', validateOnAdd: true, dropAfterFailures: '5', parallelChecks: 8 }
     const clean = sanitizePrefs(stored)

@@ -1,13 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { getTopOverlay } from '../lib/overlayFocus'
+import { DEFAULT_TASK_FEEDBACK_DETAIL, type TaskFeedbackDetail } from '../lib/taskFeedback'
+import { useProfiles } from '../state/profiles'
 import { Icon } from './Icon'
 import { ProgressBar } from './design-system/Feedback'
 import './BackgroundTaskCenter.css'
 
 export interface BackgroundTask {
   id: string
+  actorId: string
   name: string
   stage: string
+  result?: string
   progress?: number // 0-100 or undefined for indeterminate
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   startedAt: number
@@ -20,7 +24,7 @@ interface BackgroundTaskContextType {
   activeTasks: BackgroundTask[]
   startTask: (name: string, initialStage: string, progress?: number) => string
   updateTask: (id: string, updates: { stage?: string; progress?: number }) => void
-  completeTask: (id: string) => void
+  completeTask: (id: string, result?: string) => void
   failTask: (id: string, error: string) => void
   cancelTask: (id: string) => void
   clearCompleted: () => void
@@ -29,12 +33,14 @@ interface BackgroundTaskContextType {
 const BackgroundTaskContext = createContext<BackgroundTaskContextType | null>(null)
 
 export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
+  const { activeProfile: { id: profileId } } = useProfiles()
   const [tasks, setTasks] = useState<BackgroundTask[]>([])
 
   const startTask = useCallback((name: string, initialStage: string, progress?: number): string => {
     const id = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const newTask: BackgroundTask = {
       id,
+      actorId: profileId,
       name,
       stage: initialStage,
       progress,
@@ -43,7 +49,7 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
     }
     setTasks((prev) => [newTask, ...prev])
     return id
-  }, [])
+  }, [profileId])
 
   const updateTask = useCallback((id: string, updates: { stage?: string; progress?: number }) => {
     setTasks((prev) =>
@@ -51,9 +57,9 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
-  const completeTask = useCallback((id: string) => {
+  const completeTask = useCallback((id: string, result?: string) => {
     setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: 'completed', completedAt: Date.now(), progress: 100 } : t)),
+      prev.map((t) => (t.id === id ? { ...t, status: 'completed', completedAt: Date.now(), result } : t)),
     )
   }, [])
 
@@ -107,7 +113,8 @@ export function useBackgroundTasks() {
   return ctx ?? defaultBackgroundTaskContext
 }
 
-export function BackgroundTaskTrigger() {
+export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }: { detail?: TaskFeedbackDetail } = {}) {
+  const { activeProfile: { id: profileId } } = useProfiles()
   const { tasks, activeTasks, clearCompleted } = useBackgroundTasks()
   const [open, setOpen] = useState(false)
   const [keepTrigger, setKeepTrigger] = useState(false)
@@ -171,20 +178,26 @@ export function BackgroundTaskTrigger() {
 
           {tasks.length === 0 && <p className="ds-task-list">No background tasks.</p>}
           {tasks.length > 0 && <ul className="ds-task-list">
-            {tasks.map((t) => (
-              <li key={t.id} className={`ds-task-item ds-task-item-${t.status}`}>
-                <div className="ds-task-item-header">
-                  <span className="ds-task-item-name">{t.name}</span>
-                  <span className={`ds-task-status-pill ds-task-pill-${t.status}`}>
-                    {t.status === 'running' ? 'Active' : t.status === 'completed' ? 'Done' : t.status === 'failed' ? 'Failed' : 'Cancelled'}
-                  </span>
-                </div>
-                <span className="ds-task-item-stage">{t.error ?? t.stage}</span>
-                {t.status === 'running' && (
-                  <ProgressBar progress={t.progress} className="ds-task-progress" />
-                )}
-              </li>
-            ))}
+            {tasks.map((t) => {
+              const message = t.status === 'running' ? t.stage : t.status === 'failed' ? t.error : t.status === 'completed' ? t.result : undefined
+              return (
+                <li key={t.id} className={`ds-task-item ds-task-item-${t.status}`}>
+                  <div className="ds-task-item-header">
+                    <span className="ds-task-item-name">{t.name}</span>
+                    <span className={`ds-task-status-pill ds-task-pill-${t.status}`}>
+                      {t.status === 'running' ? 'Active' : t.status === 'completed' ? 'Done' : t.status === 'failed' ? 'Failed' : 'Cancelled'}
+                    </span>
+                  </div>
+                  {detail !== 'essential' && message && <span className="ds-task-item-stage">{message}</span>}
+                  {detail === 'technical' && t.actorId === profileId && (
+                    <span className="ds-task-item-stage">Operation ID: <code>{t.id}</code></span>
+                  )}
+                  {t.status === 'running' && (
+                    <ProgressBar progress={typeof t.progress === 'number' && Number.isFinite(t.progress) ? t.progress : undefined} className="ds-task-progress" />
+                  )}
+                </li>
+              )
+            })}
           </ul>}
         </div>
       )}

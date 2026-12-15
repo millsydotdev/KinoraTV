@@ -862,7 +862,7 @@ export function PageHeader({
         {search && <HeaderSearch placeholder={searchPlaceholder} onOpenQuickSearch={() => setQuickSearchOpen(true)} />}
         <div className={`header-system-controls${overlay ? '' : ' material-surface'}`} data-material-surface={overlay ? undefined : 'header'}>
           {leadingSystemControl}
-          <BackgroundTaskTrigger />
+          <BackgroundTaskTrigger detail={prefs.taskFeedbackDetail} />
           <NotificationsAndReminders />
           <button
             type="button"
