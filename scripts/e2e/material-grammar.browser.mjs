@@ -16,7 +16,7 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 const git=(...args)=>execFileSync('git',args,{cwd:repo})
 const head=git('rev-parse','HEAD').toString().trim()
 assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
-assert.equal(git('status','--porcelain','--untracked-files=no').toString(),'')
+const sourceDiff=hash(git('diff','--binary','HEAD','--','src')); if(process.env.KINORA_219_SOURCE_DIFF)assert.equal(sourceDiff,process.env.KINORA_219_SOURCE_DIFF);else assert.equal(git('status','--porcelain','--untracked-files=no').toString(),'')
 const dist=path.resolve(process.env.KINORA_APP_DIST??path.join(repo,'dist'))
 const names=readdirSync(path.join(dist,'assets')).filter(n=>/^Library-[A-Za-z0-9_-]+\.js$/.test(n))
 assert.equal(names.length,1,'Extract the exact built Library chunk from this build')
@@ -35,13 +35,14 @@ const m=process.env.KINORA_CHROMIUM?null:req('@sparticuz/chromium')
 const bin=m?.default??m
 const executablePath=process.env.KINORA_CHROMIUM??await bin.executablePath()
 const launch=()=>chromium.launch({headless:true,args:bin?.args,executablePath})
-const report={head,index,chunk,chunkHash,cases:[]}
+const report={head,index,chunk,chunkHash,sourceDiff,cases:[]}
 const cases=[
  {width:1440,height:900,mode:'standard',name:/^Standard/,reduced:false,touch:false},
  {width:390,height:844,mode:'compact',name:/^Compact/,reduced:true,touch:true},
  {width:1440,height:900,mode:'wide',name:/^Wide/,reduced:true,touch:false},
  {width:1920,height:1080,mode:'tv',name:/^TV Mode/,reduced:true,touch:false},
 ]
+const narrowCases=process.env.KINORA_219_PRESS==='1'?cases.filter(x=>x.mode==='standard'||x.mode==='compact'):cases
 const uri=url=>new URL(url,origin).href
 const rootState=p=>p.evaluate(()=>Object.fromEntries(['mode','layout','transparency','motion','motionSource','theme'].map(k=>[k,document.documentElement.dataset[k]])))
 const colors=locator=>locator.evaluate(element=>{
@@ -68,7 +69,7 @@ const colors=locator=>locator.evaluate(element=>{
  return null
 })
 try{
- for(const {width,height,mode,name,reduced,touch} of cases){
+ for(const {width,height,mode,name,reduced,touch} of narrowCases){
   const b=await launch()
   try{
   const c=await b.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'no-preference',serviceWorkers:'block'})
@@ -165,6 +166,32 @@ try{
    await snap('focus')
    const create=p.getByRole('button',{name:'New collection',exact:true})
    const dialog=p.getByRole('dialog',{name:'New collection',exact:true})
+   if(process.env.KINORA_219_PRESS==='1'&&mode==='standard'){
+    const rect=await create.boundingBox();assert.ok(rect);
+    q.actionHeight=rect.height;
+    console.log(JSON.stringify({mode,actionHeight:rect.height}));
+    const ink=()=>create.evaluate(e=>{const s=getComputedStyle(e);return {ink:s.color,fill:s.backgroundColor,border:s.borderColor,hover:e.matches(':hover'),active:e.matches(':active')}});
+    const finishPaint=()=>create.evaluate(async el=>{await new Promise(f=>requestAnimationFrame(()=>requestAnimationFrame(f)));await Promise.allSettled(el.getAnimations().map(a=>a.finished))});
+    await p.mouse.move(1,1);await finishPaint();const normal=await ink();
+    await create.hover();await finishPaint();
+    const hover=await ink();
+    assert.equal(hover.hover,true);assert.equal(hover.active,false);
+    await snap('219-action-hover');
+    try{
+     await p.mouse.down(); await finishPaint(); const pressed=await ink();
+     assert.equal(pressed.active,true);
+     q.distinctPress=pressed.fill!==hover.fill||pressed.border!==hover.border||pressed.ink!==hover.ink;
+     await snap('219-action-pressed');q.press={normal,hover,pressed};
+    }finally{await p.mouse.move(1,1);await p.mouse.up()}
+    assert.equal(await dialog.isVisible(),false,'drag-out released without opening modal');
+    console.log(JSON.stringify({mode,height:rect.height,distinctPress:q.distinctPress,paint:q.press}));
+    assert.equal(q.distinctPress,!process.env.KINORA_219_BASELINE,'momentary press must paint differently from mere hover in current build');
+    if(!process.env.KINORA_219_BASELINE)assert.ok(rect.height>=43.5);
+   }
+
+   if(process.env.KINORA_219_PRESS==='1'&&mode==='compact'&&!process.env.KINORA_219_BASELINE){
+    const mobileTarget=await create.boundingBox();assert.ok(mobileTarget?.height>=43.5);
+   }
    await create.press('Enter');await dialog.waitFor()
    q.dialog=await dialog.evaluate(d=>({modal:d.matches(':modal'),blur:getComputedStyle(d).backdropFilter,scrim:getComputedStyle(d,'::backdrop').backgroundColor}))
    assert.equal(q.dialog.modal,true)
@@ -214,4 +241,4 @@ try{
  }
 }finally{await writeFile(path.join(dir,'229-material-roles.json'),JSON.stringify(report,null,2)+'\n')}
 console.log(JSON.stringify(report))
-assert.equal(report.cases.filter(c=>c.pass).length,cases.length,'Representative cases must all pass')
+assert.equal(report.cases.filter(c=>c.pass).length,narrowCases.length,'Representative cases must all pass')
