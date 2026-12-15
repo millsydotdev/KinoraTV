@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 type SleepMode = 'minutes' | 'programme'
-type SleepSchedule = { owner: string; deadline: number; minutes: number; mode: SleepMode }
+type SleepSchedule = { owner: string; deadline: number; minutes: number; mode: SleepMode; programmeKey?: string }
+
+type ScheduledProgramme = { id: string; start: number; stop: number; title: string; stopEstimated?: boolean }
+export function programmeSleepTarget(programme: ScheduledProgramme | undefined, now: number) {
+  if (!programme || programme.stopEstimated || !Number.isFinite(now) || !Number.isFinite(programme.start) ||
+      !Number.isFinite(programme.stop) || programme.start > now || programme.stop <= now || !programme.title.trim()) return null
+  return {
+    key: JSON.stringify([programme.id, programme.start, programme.stop, programme.title]),
+    title: programme.title,
+    remaining: (programme.stop - now) / 1000,
+    stop: programme.stop,
+  }
+}
 type SleepReading = { schedule: SleepSchedule; seconds: number }
 
 /** UI-scoped elapsed timer. Playback controls/media time never re-arm its deadline. */
@@ -11,9 +23,9 @@ export function useVideoSleepTimer(owner: string | null, onElapsed: () => void) 
   const visible = reading?.schedule.owner === owner ? reading : null
   const schedule = visible?.schedule
 
-  const arm = useCallback((seconds: number, minutes: number, mode: SleepMode): boolean => {
+  const arm = useCallback((seconds: number, minutes: number, mode: SleepMode, programmeKey?: string): boolean => {
     if (owner === null || !Number.isFinite(seconds) || seconds <= 0 || !Number.isFinite(minutes) || minutes <= 0) return false
-    const next = { owner, deadline: performance.now() + seconds * 1000, minutes, mode }
+    const next = { owner, deadline: performance.now() + seconds * 1000, minutes, mode, programmeKey }
     ownedSchedule.current = next
     setReading({ schedule: next, seconds: Math.ceil(seconds) })
     return true

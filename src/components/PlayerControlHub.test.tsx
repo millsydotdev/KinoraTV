@@ -78,7 +78,8 @@ describe('PlayerControlHub context and capability groups', () => {
       onClearLoop: vi.fn(),
       chapters: [],
       onSeekTo: vi.fn(),
-      sleepTimerMinutes: null,
+      sleepPresetMinutes: null,
+      sleepRemainingMinutes: null,
       onSelectSleepTimer: vi.fn(),
       livePlaybackStatus: 'playing' as const satisfies NonNullable<PlayerControlHubProps['livePlaybackStatus']>,
       canJumpToLive: true,
@@ -192,6 +193,33 @@ describe('PlayerControlHub context and capability groups', () => {
     expect(host.querySelector('[data-testid="pch-cat-recording"]')).toBeNull()
     await act(async () => root.render(<PlayerControlHub {...props} isRecording />))
     expect(host.querySelector('[data-testid="pch-cat-recording"]')?.getAttribute('aria-label')).toContain('Recording')
+  })
+
+  it('does not offer an invented programme deadline and keeps programme selection separate from duration presets', async () => {
+    const props = baseProps('playback')
+    const onSelect = vi.fn()
+    const onSelectSleepTimer = vi.fn()
+    const byText = (text: string) => Array.from(host.querySelectorAll('button')).find(button => button.textContent === text)
+    await act(async () => root.render(<PlayerControlHub {...props} />))
+    expect(byText('End of show')?.disabled).toBe(true)
+    await act(async () => byText('End of show')?.click())
+    expect(props.onSelectSleepTimer).not.toHaveBeenCalled()
+    expect(byText('Off')?.getAttribute('aria-pressed')).toBe('true')
+
+    const programmeSleep = { title: 'Owned late bulletin', endLabel: '22:24', selected: true, onSelect }
+    await act(async () => root.render(<PlayerControlHub {...props} {...{ programmeSleep, onSelectSleepTimer }} sleepRemainingMinutes={30} />))
+    expect(host.textContent).toContain('Owned late bulletin · Scheduled end 22:24')
+    expect(byText('End of show')?.getAttribute('aria-pressed')).toBe('true')
+    expect(byText('Off')?.getAttribute('aria-pressed')).toBe('false')
+    expect(byText('30m')?.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => byText('End of show')?.click())
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(onSelectSleepTimer).not.toHaveBeenCalled()
+    await act(async () => byText('Off')?.click())
+    expect(onSelectSleepTimer).toHaveBeenCalledWith(null)
+
+    await act(async () => root.render(<PlayerControlHub {...props} {...{ programmeSleep, onSelectSleepTimer }} isLive={false} />))
+    expect(byText('End of show')).toBeUndefined()
   })
 
   it('hides frame stepping when the media has no seekable range', async () => {

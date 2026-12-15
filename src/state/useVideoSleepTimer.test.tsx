@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { useVideoSleepTimer } from './useVideoSleepTimer'
+import { programmeSleepTarget, useVideoSleepTimer } from './useVideoSleepTimer'
 
 it('keeps a monotonic deadline through active video renders, pause, restart and seek; only explicit re-arm or Cancel changes it', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -16,6 +16,7 @@ it('keeps a monotonic deadline through active video renders, pause, restart and 
       <button type="button" id="arm" onClick={() => arm(4, 1, 'programme')}>Arm</button>
       <button type="button" id="later" onClick={() => arm(6, 1, 'programme')}>Re-arm</button>
       <button type="button" id="cancel" onClick={cancel}>Cancel</button>
+      <button type="button" id="precise" onClick={() => arm(4.563, 1, 'programme', 'owned-timing')}>Exact programme</button>
       <output>{timer?.seconds ?? 'off'}</output>
     </>
   }
@@ -43,17 +44,26 @@ it('keeps a monotonic deadline through active video renders, pause, restart and 
     await tick(3000)
     expect(pause).toHaveBeenCalledTimes(1)
 
+    await click('precise')
+    await tick(4500)
+    expect(display()).toBe('1')
+    expect(pause).toHaveBeenCalledTimes(1)
+    await tick(250)
+    expect(display()).toBe('off')
+    expect(pause).toHaveBeenCalledTimes(2)
+    pause.mockClear()
+
     // The superseded short schedule no longer owns an expiry.
     await click('arm')
     await tick(2000)
     await click('later')
     await tick(2500)
     expect(display()).toBe('4')
-    expect(pause).toHaveBeenCalledTimes(1)
+    expect(pause).not.toHaveBeenCalled()
     await click('cancel')
     await tick(6000)
     expect(display()).toBe('off')
-    expect(pause).toHaveBeenCalledTimes(1)
+    expect(pause).not.toHaveBeenCalled()
 
     // Leaving the exact scope cancels silently; switching back cannot resurrect it.
     await click('arm')
@@ -64,11 +74,22 @@ it('keeps a monotonic deadline through active video renders, pause, restart and 
     await render('profile-A:title-a', 'same-title-later')
     await tick(2000)
     expect(display()).toBe('off')
-    expect(pause).toHaveBeenCalledTimes(1)
+    expect(pause).not.toHaveBeenCalled()
   } finally {
     await act(async () => root.unmount())
     container.remove()
     vi.useRealTimers()
     vi.unstubAllGlobals()
   }
+})
+
+it('retains all programme deadline milliseconds, withholds unconfirmed or stale slots, and distinguishes a replaced slot', () => {
+  const slot = { id: 'channel@1', title: 'Owned bulletin', start: 1000, stop: 5563 }
+  expect(programmeSleepTarget(slot, 1000)).toMatchObject({ remaining: 4.563, stop: 5563 })
+  expect(programmeSleepTarget(slot, 5562)).toMatchObject({ remaining: .001 })
+  expect(programmeSleepTarget(slot, 5563)).toBeNull()
+  expect(programmeSleepTarget(slot, 999)).toBeNull()
+  expect(programmeSleepTarget({ ...slot, stopEstimated: true }, 1000)).toBeNull()
+  expect(programmeSleepTarget({ ...slot, stop: Infinity }, 1000)).toBeNull()
+  expect(programmeSleepTarget({ ...slot, stop: 5999 }, 1000)?.key).not.toBe(programmeSleepTarget(slot, 1000)?.key)
 })

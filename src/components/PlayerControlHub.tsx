@@ -66,8 +66,10 @@ export interface PlayerControlHubProps {
   onClearLoop: () => void
   chapters: ChapterInfo[]
   onSeekTo: (secs: number) => void
-  sleepTimerMinutes: number | null
-  onSelectSleepTimer: (mins: number | null, mode?: 'minutes' | 'programme') => void
+  sleepPresetMinutes: number | null
+  sleepRemainingMinutes: number | null
+  onSelectSleepTimer: (mins: number | null) => void
+  programmeSleep?: { title: string; endLabel: string; selected: boolean; onSelect: () => void }
   // Live TV & DVR
   livePlaybackStatus?: HubStreamStatus
   canJumpToLive?: boolean
@@ -162,7 +164,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
     { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', shortLabel: 'Picture', meta: props.hasRealStream ? `${props.qualityLabel} · ${props.aspectRatio}` : 'No stream' },
     { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: !props.hasRealStream ? 'No stream' : props.isAudioEnhancerEnabled ? `EQ ${EQ_PRESET_LABELS[props.eqPreset]}` : 'DSP Disabled' },
     { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', shortLabel: 'Subtitles', meta: `${props.subStyles.fontSizePercent}%` },
-    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: props.hasRealStream ? `${props.playbackRate}x${props.sleepTimerMinutes ? ` · ${props.sleepTimerMinutes}m` : ''}` : 'No stream' },
+    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: props.hasRealStream ? `${props.playbackRate}x${props.sleepRemainingMinutes ? ` · ${props.sleepRemainingMinutes}m left` : ''}` : 'No stream' },
     { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', shortLabel: 'Live TV', meta: liveStatusText },
     { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'Recording' : 'Available' },
     { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', shortLabel: 'Sources', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
@@ -568,22 +570,40 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
             <div className="pch-group-label">Sleep Timer</div>
             <div className="pch-grid-3">
-              {[null, 15, 30, 45, 60].map((m) => (
+              {[null, 15, 30, 45, 60].map((m) => {
+                const selected = m === null ? props.sleepRemainingMinutes === null : props.sleepPresetMinutes === m
+                return (
+                  <button
+                    key={String(m)}
+                    type="button"
+                    className={`pch-opt-btn tnum ${selected ? 'is-active' : ''}`}
+                    aria-pressed={selected}
+                    onClick={() => props.onSelectSleepTimer(m)}
+                  >
+                    {m === null ? 'Off' : `${m}m`}
+                  </button>
+                )
+              })}
+              {props.isLive && props.hasRealStream && (
                 <button
-                  key={String(m)}
                   type="button"
-                  className={`pch-opt-btn tnum ${props.sleepTimerMinutes === m ? 'is-active' : ''}`}
-                  onClick={() => props.onSelectSleepTimer(m, m ? 'minutes' : undefined)}
+                  className={`pch-opt-btn ${props.programmeSleep?.selected ? 'is-active' : ''}`}
+                  aria-pressed={props.programmeSleep?.selected ?? false}
+                  aria-label={props.programmeSleep ? `End of show (${props.programmeSleep.title})` : 'End of show'}
+                  disabled={!props.programmeSleep}
+                  onClick={props.programmeSleep?.onSelect}
                 >
-                  {m === null ? 'Off' : `${m}m`}
-                </button>
-              ))}
-              {props.isLive && (
-                <button type="button" className="pch-opt-btn" onClick={() => props.onSelectSleepTimer(30, 'programme')}>
-                  End of Show
+                  End of show
                 </button>
               )}
             </div>
+            {props.isLive && props.hasRealStream && (
+              <p className="pch-note">
+                {props.programmeSleep
+                  ? `${props.programmeSleep.title} · Scheduled end ${props.programmeSleep.endLabel}`
+                  : 'Available while watching live with a confirmed programme end time.'}
+              </p>
+            )}
 
             {props.chapters.length > 0 && (
               <>

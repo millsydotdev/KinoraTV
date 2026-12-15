@@ -15,7 +15,7 @@ import { clock, timecode, useNow } from '../lib/time'
 import { describePlayerTrackDiagnostics } from '../lib/playerTrackDiagnostics'
 import { playbackText } from '../lib/playback'
 import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
-import { useVideoSleepTimer } from '../state/useVideoSleepTimer'
+import { programmeSleepTarget, useVideoSleepTimer } from '../state/useVideoSleepTimer'
 import { categoryLabel, unavailableReason } from '../state/playlists'
 import { useStore } from '../state/store'
 import { isTauri } from '../lib/native'
@@ -1126,6 +1126,28 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     ? Math.max(0.05, sleepTimerRemaining / 30) : 1
   const turnOffSleepTimer = () => {
     if (cancelSleepTimer()) toast('Sleep timer turned off')
+  }
+  const selectSleepPreset = (minutes: number | null) => {
+    if (minutes === null) turnOffSleepTimer()
+    else if (armSleepTimer(minutes * 60, minutes, 'minutes')) toast(`Sleep timer set for ${minutes} minutes`)
+  }
+  const currentProgrammeSleepTarget = (at: number) => {
+    if (!channelItem || channelItem.sourceId === null || !hasRealStream || !activeStream?.isLive ||
+        activeStream.ref !== item?.ref || !playbackReady || isTimeshiftDelayed ||
+        store.guideWindowReadiness(startOfDay(at), channelItem) !== 'ready') return null
+    return programmeSleepTarget(store.programmeAt(channelItem, at), at)
+  }
+  const programmeSleep = currentProgrammeSleepTarget(now)
+  const programmeSleepSelected = sleepTimerMode === 'programme' && sleepTimer?.programmeKey === programmeSleep?.key
+  const startProgrammeSleepTimer = () => {
+    const current = currentProgrammeSleepTarget(Date.now())
+    if (!current || current.key !== programmeSleep?.key) {
+      toast('The programme end changed. Check the current listing before setting the timer.')
+      return
+    }
+    if (armSleepTimer(current.remaining, Math.ceil(current.remaining / 60), 'programme', current.key)) {
+      toast(`Sleep timer: Stopping after "${current.title}"`)
+    }
   }
 
   const inactivityOwner = item?.ref
@@ -3367,18 +3389,15 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   >
                     Off
                   </MenuOption>
-                  {programme && programme.stop && (
+                  {programmeSleep && (
                     <MenuOption
-                      selected={sleepTimerMode === 'programme'}
+                      selected={programmeSleepSelected}
                       onSelect={() => {
-                        const remainingSecs = Math.max(15, Math.floor((new Date(programme.stop).getTime() - Date.now()) / 1000))
-                        if (armSleepTimer(remainingSecs, Math.ceil(remainingSecs / 60), 'programme')) {
-                          toast(`Sleep timer: Stopping after "${programme.title}"`)
-                        }
+                        startProgrammeSleepTimer()
                         close()
                       }}
                     >
-                      End of show ({programme.title})
+                      End of show ({programmeSleep.title})
                     </MenuOption>
                   )}
                   {[15, 30, 45, 60, 90, 120].map((m) => (
@@ -3386,7 +3405,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       key={m}
                       selected={sleepTimerMode === 'minutes' && sleepTimerMinutes === m}
                       onSelect={() => {
-                        if (armSleepTimer(m * 60, m, 'minutes')) toast(`Sleep timer set for ${m} minutes`)
+                        selectSleepPreset(m)
                         close()
                       }}
                     >
@@ -3673,11 +3692,15 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               onSeekTo={(secs) => {
                 seek(secs)
               }}
-              sleepTimerMinutes={sleepTimerMinutes}
-              onSelectSleepTimer={(mins, mode = 'minutes') => {
-                if (mins === null) turnOffSleepTimer()
-                else if (armSleepTimer(mins * 60, mins, mode)) toast(`Sleep timer set for ${mins} minutes`)
-              }}
+              sleepPresetMinutes={sleepTimerMode === 'minutes' ? sleepTimerMinutes : null}
+              sleepRemainingMinutes={sleepTimerRemaining === null ? null : Math.ceil(sleepTimerRemaining / 60)}
+              onSelectSleepTimer={selectSleepPreset}
+              programmeSleep={programmeSleep ? {
+                title: programmeSleep.title,
+                endLabel: clock(programmeSleep.stop, store.prefs.timeFormat),
+                selected: programmeSleepSelected,
+                onSelect: startProgrammeSleepTimer,
+              } : undefined}
               livePlaybackStatus={
                 hubStreamStatus === 'playing' && (!playback.ready || !activeStream?.isLive || activeStream.ref !== item?.ref)
                   ? 'connecting'
