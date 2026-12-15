@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider } from '../state/store'
 import { LocalMediaProvider } from '../state/localMedia'
+import { mediaServerEpisodeRef } from '../data/refs'
 import { mediaServerManager, type MediaServerEpisode, type MediaServerItem, type MediaServerSeason } from '../lib/mediaServer'
 import { SeriesDetail } from './SeriesDetail'
 
@@ -143,6 +144,48 @@ describe('SeriesDetail dimensional skeletons, async race safety, and retry', () 
     expect(document.querySelector('.episodes-skeleton')).toBeNull()
   })
 
+  it('withdraws the previous season Play link during loading and failure, and retries only the selected season', async () => {
+    const second = deferred<MediaServerEpisode[]>()
+    const getSeasons = vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue(seasonsFixture)
+    const getEpisodes = vi.spyOn(mediaServerManager, 'getEpisodes')
+      .mockResolvedValueOnce(season1Episodes).mockReturnValueOnce(second.promise).mockResolvedValueOnce(season2Episodes)
+    await mountSeries()
+    const play = () => document.querySelector<HTMLAnchorElement>('.detail-hero .detail-actions a[href^="/watch/"]')
+    expect(play()?.getAttribute('href')).toBe('/watch/' + encodeURIComponent(mediaServerEpisodeRef('srv-1', 'show-1', 'ep-101')))
+    const secondTab = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
+      .find((tab) => tab.textContent === 'Season 2')!
+    await act(async () => { secondTab.click() })
+    expect(secondTab.getAttribute('aria-selected')).toBe('true')
+    expect(play()).toBeNull()
+    expect(document.body.textContent).not.toContain('Docking Bay')
+    expect(document.querySelector('.episodes-skeleton')).not.toBeNull()
+
+    await act(async () => { second.reject(new Error('Fixture season not reachable')) })
+    expect(document.body.textContent).toContain('Fixture season not reachable')
+    expect(secondTab.getAttribute('aria-selected')).toBe('true')
+    expect(play()).toBeNull()
+    const retry = Array.from(document.querySelectorAll<HTMLButtonElement>('.episodes-section button'))
+      .find((button) => button.textContent?.trim() === 'Try again')!
+    await act(async () => { retry.click() })
+    expect(getSeasons).toHaveBeenCalledTimes(1)
+    expect(getEpisodes.mock.calls).toEqual([
+      ['srv-1', 'show-1', 'sn-1'], ['srv-1', 'show-1', 'sn-2'], ['srv-1', 'show-1', 'sn-2'],
+    ])
+    expect(play()?.getAttribute('href')).toBe('/watch/' + encodeURIComponent(mediaServerEpisodeRef('srv-1', 'show-1', 'ep-201')))
+    expect(document.body.textContent).toContain('Outer Relay')
+    expect(document.body.textContent).not.toContain('Docking Bay')
+  })
+
+  it('distinguishes a successfully empty season list from a loader or a failed series', async () => {
+    vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue([])
+    const getEpisodes = vi.spyOn(mediaServerManager, 'getEpisodes')
+    await mountSeries()
+    expect(document.body.textContent).toContain('No seasons found')
+    expect(document.querySelector('.episodes-skeleton')).toBeNull()
+    expect(document.querySelector('.detail-hero .detail-actions a[href^="/watch/"]')).toBeNull()
+    expect(getEpisodes).not.toHaveBeenCalled()
+  })
+
   it('recovers from a media server seasons failure through the Try again action', async () => {
     const getSeasonsSpy = vi.spyOn(mediaServerManager, 'getSeasons')
       .mockRejectedValueOnce(new Error('Media server timed out.'))
@@ -155,7 +198,7 @@ describe('SeriesDetail dimensional skeletons, async race safety, and retry', () 
       await Promise.resolve()
     })
 
-    expect(document.body.textContent).toContain('Unable to load episodes')
+    expect(document.body.textContent).toContain('Unable to load seasons')
     expect(document.body.textContent).toContain('Media server timed out.')
     const retryBtn = [...document.querySelectorAll<HTMLButtonElement>('button')]
       .find((btn) => btn.textContent?.trim() === 'Try again')

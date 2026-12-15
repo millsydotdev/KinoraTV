@@ -46,7 +46,7 @@ export function SeriesDetail() {
     const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId && it.kind === 'series')
     if (msItem) {
       const serverName = mediaServerManager.loadServers().find((srv) => srv.id === serverId)?.name ?? msItem.serverType.toUpperCase()
-      return <MediaServerSeriesDetail item={msItem} serverName={serverName} />
+      return <MediaServerSeriesDetail key={mediaServerSeriesRef(serverId, itemId)} item={msItem} serverName={serverName} />
     }
   }
 
@@ -1250,11 +1250,17 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   const toast = useToast()
   const [seasons, setSeasons] = useState<MediaServerSeason[]>([])
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('')
-  const [episodes, setEpisodes] = useState<MediaServerEpisode[]>([])
+  const [episodePage, setEpisodePage] = useState<
+    { seasonId: string; episodes: MediaServerEpisode[] } | { seasonId: string; error: string } | null
+  >(null)
   const [loadingSeasons, setLoadingSeasons] = useState(true)
-  const [loadingEpisodes, setLoadingEpisodes] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [retryCount, setRetryCount] = useState(0)
+  const [seasonsError, setSeasonsError] = useState<string | null>(null)
+  const [retrySeasons, setRetrySeasons] = useState(0)
+  const [retryEpisodes, setRetryEpisodes] = useState(0)
+  // An old page must be hidden on the selection render, before passive loading effects run.
+  const activePage = episodePage?.seasonId === selectedSeasonId ? episodePage : null
+  const episodes = activePage && 'episodes' in activePage ? activePage.episodes : []
+  const episodesError = activePage && 'error' in activePage ? activePage.error : null
   const [collecting, setCollecting] = useState(false)
 
   const ref = mediaServerSeriesRef(item.serverId, item.id)
@@ -1266,8 +1272,8 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
     setLoadingSeasons(true)
     setSeasons([])
     setSelectedSeasonId('')
-    setEpisodes([])
-    setError(null)
+    setEpisodePage(null)
+    setSeasonsError(null)
     void mediaServerManager.getSeasons(item.serverId, item.id)
       .then((list) => {
         if (!active) return
@@ -1275,33 +1281,30 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
         setSelectedSeasonId(list[0]?.id ?? '')
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load seasons from media server.')
+        if (active) setSeasonsError(err instanceof Error ? err.message : 'Unable to load seasons from media server.')
       })
       .finally(() => {
         if (active) setLoadingSeasons(false)
       })
     return () => { active = false }
-  }, [item.serverId, item.id, retryCount])
+  }, [item.serverId, item.id, retrySeasons])
 
   useEffect(() => {
     if (!selectedSeasonId) return
     let active = true
-    setLoadingEpisodes(true)
-    setError(null)
+    setEpisodePage(null)
     void mediaServerManager.getEpisodes(item.serverId, item.id, selectedSeasonId)
       .then((list) => {
         if (!active) return
         registerMediaServerEpisodes(item.serverId, item.id, list)
-        setEpisodes(list)
+        setEpisodePage({ seasonId: selectedSeasonId, episodes: list })
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load episodes from media server.')
-      })
-      .finally(() => {
-        if (active) setLoadingEpisodes(false)
+        if (active) setEpisodePage({ seasonId: selectedSeasonId,
+          error: err instanceof Error ? err.message : 'Unable to load episodes from media server.' })
       })
     return () => { active = false }
-  }, [item.serverId, item.id, selectedSeasonId, retryCount])
+  }, [item.serverId, item.id, selectedSeasonId, retryEpisodes])
 
   const firstEpRef = episodes[0] ? mediaServerEpisodeRef(item.serverId, item.id, episodes[0].id) : null
 
@@ -1384,30 +1387,20 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
       </header>
 
       <section className="episodes-section" style={{ padding: '24px' }}>
-        {error && (
-          <StateBlock
-            icon="info"
-            title="Unable to load episodes"
-            action={
-              <button
-                type="button"
-                className="btn btn-ghost btn-small"
-                onClick={() => {
-                  setError(null)
-                  setRetryCount((count) => count + 1)
-                }}
-              >
-                Try again
-              </button>
-            }
-          >
-            {error}
-          </StateBlock>
+        {seasonsError && (
+          <StateBlock icon="info" title="Unable to load seasons" action={
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => setRetrySeasons((count) => count + 1)}>
+              Try again
+            </button>
+          }>{seasonsError}</StateBlock>
         )}
-        {!error && loadingSeasons && (
+        {!seasonsError && loadingSeasons && (
           <SeriesEpisodesSkeleton label={`Loading seasons from ${serverName}...`} showSeasonTabs />
         )}
-        {!error && !loadingSeasons && seasons.length > 0 && (
+        {!seasonsError && !loadingSeasons && seasons.length === 0 && (
+          <StateBlock icon="series" title="No seasons found">The media server did not list seasons for this series.</StateBlock>
+        )}
+        {!seasonsError && !loadingSeasons && seasons.length > 0 && (
           <>
             <div className="chips" role="tablist" aria-label="Seasons" style={{ marginBottom: 16 }}>
               {seasons.map((sn) => (
@@ -1423,7 +1416,14 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                 </button>
               ))}
             </div>
-            {loadingEpisodes ? (
+            {episodesError ? (
+              <StateBlock icon="info" title="Unable to load episodes" action={
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => {
+                  setEpisodePage(null)
+                  setRetryEpisodes((count) => count + 1)
+                }}>Try again</button>
+              }>{episodesError}</StateBlock>
+            ) : !activePage ? (
               <SeriesEpisodesSkeleton label="Loading episodes..." />
             ) : episodes.length === 0 ? (
               <StateBlock icon="series" title="No episodes found">This season does not list any playable episodes.</StateBlock>
