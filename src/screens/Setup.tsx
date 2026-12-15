@@ -927,6 +927,9 @@ function GuideStep({
   }
 
   const existingGuides = store.guides
+  const canCheckGuideMatches = store.playlists.some((playlist) =>
+    playlist.channels.length > 0 && existingGuides.some((guide) => guide.playlists.includes(playlist.id)),
+  )
 
   return (
     <section className="setup-card setup-wide" aria-labelledby="setup-title">
@@ -936,6 +939,9 @@ function GuideStep({
         Add your guide's .xml or .xml.gz address separately from your channel playlist.
       </p>
       <p className="muted">Addresses you have not submitted stay in this session. A saved guide can be matched to channels; it does not verify their streams.</p>
+      {existingGuides.length > 0 && <p className="muted">{canCheckGuideMatches
+        ? 'Channel source and guide saved. Check channel matches in TV Guide.'
+        : 'Save a channel source before matching this guide to channels.'}</p>}
 
       {existingGuides.length > 0 && (
         <div className="setup-card-box">
