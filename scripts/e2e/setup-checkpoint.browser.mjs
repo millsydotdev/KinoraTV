@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build once with npm run build, then run node scripts/e2e/setup-checkpoint.browser.mjs.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -10,6 +10,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const guideConsent=process.env.KINORA_SETUP_GUIDE_CONSENT==='1'
+const consentWidth=Number(process.env.KINORA_181_WIDTH)
+const exactConsentSha=guideConsent?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
+if(guideConsent){
+  assert.ok([1440,390].includes(consentWidth),'Run one consent viewport per process')
+  assert.equal(exactConsentSha,process.env.KINORA_E2E_EXPECTED_SHA)
+}
 const modules = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const browserRequire = createRequire(existsSync(modules) ? path.join(modules, '..', 'package.json') : import.meta.url)
 const { chromium } = browserRequire('playwright-core')
@@ -36,7 +43,8 @@ try {
   if(process.env.KINORA_STUDIO_DEFER_REENTRY==='1') await testStudioStatuses({reentryOnly:true})
   else {
     browser=await launch()
-    if(process.env.KINORA_SETUP_VOICE_BOUNDARY061==='1') await testVoiceBoundary061(browser)
+    if(guideConsent) await testCheckpoint(browser)
+    else if(process.env.KINORA_SETUP_VOICE_BOUNDARY061==='1') await testVoiceBoundary061(browser)
     else {
       await testCheckpoint(browser)
       await browser.close()
@@ -51,7 +59,7 @@ try {
 
 async function testCheckpoint(browser) {
 const actual=[]
-  for(const [w,h,touch] of [[1440,900,false],[390,844,true]]) for(const refusal of [true,false]){
+  for(const [w,h,touch] of [[1440,900,false],[390,844,true]].filter(([w])=>!guideConsent||w===consentWidth)) for(const refusal of (guideConsent?[false]:[true,false])){
     const ctx=await browser.newContext({viewport:{width:w,height:h},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
     await ctx.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort())
     const p=await ctx.newPage();p.setDefaultTimeout(7500)
@@ -116,12 +124,39 @@ const actual=[]
         assert.equal(JSON.parse(committed.bytes).step,'guide')
         assert.equal(committed.signals.writes.length,1)
         assert.equal(committed.signals.tours.length,1)
+        if(guideConsent){
+          const panel=p.locator('.guided-tour-callout');
+          const guide=p.locator('[data-tour="setup-current-action"]');
+          await panel.waitFor();
+          await guide.waitFor();
+          assert.equal(await guide.getAttribute('type'),'url');
+          const guideBytes=()=>p.evaluate(()=>['kinora.sources.v1','kinora.library.v2'].map(k=>localStorage.getItem(k)));
+          const before=await guideBytes();
+          const requested=[];
+          await ctx.route('**/fixture-consent-guide.xml',r=>{requested.push(r.request().method());return r.abort()});
+          const authored=origin+'/fixture-consent-guide.xml';
+          await guide.fill(authored);
+          assert.equal(await guide.inputValue(),authored);
+          await guide.press('Tab');
+          const dismiss=panel.getByRole('button',{name:'Pause tour',exact:true});
+          await hit(dismiss);await panel.waitFor({state:'hidden'});
+          // A settled route/UI flush, with no call to Add XMLTV Guide in this arm.
+          await guide.waitFor();
+          assert.equal(await guide.inputValue(),authored);
+          assert.deepEqual(requested,[]);
+          assert.deepEqual(await guideBytes(),before);
+          const exact=await state();
+          assert.equal(JSON.parse(exact.bytes).step,'guide');
+          assert.deepEqual(exact.signals.tours,['setup-step-guide']);
+          if(evidence)await p.screenshot({path:evidence+'/'+w+'-setup-guide-explicit-consent.png',animations:'disabled'})
+          console.log(JSON.stringify({sha:exactConsentSha,width:w,noRequest:true,sourceBytesUnchanged:true,unsubmittedUrlPreserved:true}));
+        }
         actual.push({w,refusal,writes:committed.signals.writes.length,coachStarts:committed.signals.tours.length})
       }
       assert.deepEqual(errors,[])
     } finally {await ctx.close()}
   }
-  assert.equal(actual.length,4)
+  assert.equal(actual.length,guideConsent?1:4)
   console.log('testCheckpoint',JSON.stringify(actual))
 }
 

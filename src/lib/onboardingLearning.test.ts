@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clearGuidedTourProgress, getGuidedTour, HELP_ARTICLES, loadGuidedTourProgress, saveGuidedTourProgress, searchHelpArticles } from './onboardingLearning'
+import { clearGuidedTourProgress, getGuidedTour, GUIDED_TOURS, HELP_ARTICLES, loadGuidedTourProgress, saveGuidedTourProgress, searchHelpArticles } from './onboardingLearning'
 
 describe('Help and Learning Centre content', () => {
   beforeEach(() => localStorage.clear())
@@ -56,16 +56,34 @@ describe('Help and Learning Centre content', () => {
     expect(getGuidedTour('first-run', [])?.steps.map(({ id }) => id)).toEqual(['home', 'search', 'help'])
   })
 
-  it('declares how every tour step may advance', () => {
-    const configured = [
-      ...getGuidedTour('getting-started')!.steps,
-      ...getGuidedTour('live-tv')!.steps,
-      ...getGuidedTour('first-run', ['tv', 'books'])!.steps,
-      ...getGuidedTour('setup-step-guide')!.steps,
-    ]
-    expect(configured.every((step) => ['information', 'explore', 'navigate', 'activate'].includes(step.interaction))).toBe(true)
-    expect(configured.filter((step) => step.interaction === 'navigate').every((step) => Boolean(step.nextRoute))).toBe(true)
-    expect(configured.filter((step) => step.interaction === 'activate').every((step) => !step.nextRoute)).toBe(true)
+  it('declares navigation and deliberate-action boundaries for the complete tour registry', () => {
+    const interests = ['tv', 'films', 'music', 'radio', 'podcasts', 'books', 'audiobooks'] as const
+    const subsets = Array.from({ length: 2 ** interests.length }, (_, mask) => interests.filter((_, index) => (mask & (1 << index)) !== 0))
+    const routes = new Set(['/', '/sources', '/sources/add', '/settings/appearance', '/live', '/library', '/books', '/setup', '/movies', '/music', '/radio', '/podcasts', '/audiobooks', '/help'])
+    for (const selection of subsets) {
+      for (const { id } of GUIDED_TOURS) {
+        const tour = getGuidedTour(id, selection)!
+        expect(new Set(tour.steps.map((step) => step.id)).size).toBe(tour.steps.length)
+        for (const step of tour.steps) {
+          expect(step.id).toBeTruthy()
+          expect(routes.has(step.route)).toBe(true)
+          expect(['information', 'explore', 'navigate', 'activate']).toContain(step.interaction)
+          if (step.interaction === 'navigate') {
+            expect(routes.has(step.nextRoute!)).toBe(true)
+          } else {
+            expect(step.nextRoute).toBeUndefined()
+          }
+          if (step.interaction === 'activate') {
+            if (id === 'live-tv') {
+              expect([step.id, step.route, step.targets]).toEqual(['try-channel', '/live', ['[data-tour="live-channel"]']])
+            } else {
+              expect(id).toMatch(/^setup-step-/)
+              expect([step.route, step.targets]).toEqual(['/setup', ['[data-tour="setup-current-action"]']])
+            }
+          }
+        }
+      }
+    }
   })
 
   it('registers a Library tour for the existing Watchlist and Favourites tabs', () => {
