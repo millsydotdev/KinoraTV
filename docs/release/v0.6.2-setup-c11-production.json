@@ -1,0 +1,207 @@
+{
+  "sha": "45c774356e8d594ecfd73fc320913be1757f0164",
+  "distIndexSha256": "3cd3744b34a7664bd6520d4e714df57af409b24cbfeaff4edd2c157642780bb5",
+  "captures": [
+    {
+      "width": 1440,
+      "mode": "desktop",
+      "name": "welcome",
+      "imageSha256": "d37328e11557032170138709c3300893be6e8b3ef04ca625c9a96dd37ff53754",
+      "height": 900,
+      "scrollWidth": 1440,
+      "title": "Welcome to Kinora",
+      "screen": "Welcome to Kinora"
+    },
+    {
+      "width": 1440,
+      "mode": "desktop",
+      "name": "studio",
+      "imageSha256": "1addf972c7989784b2adbefcfd80cc3899ee5425b2790f05caed16238cac364f",
+      "height": 900,
+      "scrollWidth": 1440,
+      "title": "Welcome to Kinora",
+      "screen": ""
+    },
+    {
+      "width": 1440,
+      "mode": "desktop",
+      "name": "appearance",
+      "imageSha256": "817b361a054a47a48332e768f9b76bd7398192d7f4bd8991c20785bf219c3e57",
+      "height": 900,
+      "scrollWidth": 1440,
+      "title": "Make Kinora yours",
+      "screen": "Make Kinora yours"
+    },
+    {
+      "width": 1440,
+      "mode": "desktop",
+      "name": "device-limits",
+      "imageSha256": "73515059c7a422245238812ca91480b2bf81710b7a344cec3c419c2ae05536b3",
+      "height": 900,
+      "scrollWidth": 1440,
+      "title": "Devices and controls",
+      "screen": "Devices and controls"
+    },
+    {
+      "width": 1440,
+      "mode": "desktop",
+      "name": "review-device-still-optional",
+      "imageSha256": "d495f3be86e1626dd35f1869d3f1cec9e880daa33a6bd25dc0f82892d11b57b6",
+      "height": 900,
+      "scrollWidth": 1440,
+      "title": "Setup review",
+      "screen": "Setup review"
+    },
+    {
+      "width": 390,
+      "mode": "touch",
+      "name": "welcome",
+      "imageSha256": "3fe7d04f4b76c88578b47c4a06e187b1adc29261a63ea534c21227938dbff8b2",
+      "height": 844,
+      "scrollWidth": 390,
+      "title": "Welcome to Kinora",
+      "screen": "Welcome to Kinora"
+    },
+    {
+      "width": 390,
+      "mode": "touch",
+      "name": "studio",
+      "imageSha256": "ef5d46ba0c0b1b5de3f05075d67b00bca1dc3a59682f672f1b8658e8037644f0",
+      "height": 844,
+      "scrollWidth": 390,
+      "title": "Welcome to Kinora",
+      "screen": ""
+    },
+    {
+      "width": 390,
+      "mode": "touch",
+      "name": "appearance",
+      "imageSha256": "6d01dbbd40ec882ac7b13acec8df05712c8cc00514b77f0626231ab182e73ca8",
+      "height": 844,
+      "scrollWidth": 390,
+      "title": "Make Kinora yours",
+      "screen": "Make Kinora yours"
+    },
+    {
+      "width": 390,
+      "mode": "touch",
+      "name": "device-limits",
+      "imageSha256": "9f8da6a60390d6d99443727906a85cbec791663a7e2cb2a2b0611bb8c8571641",
+      "height": 844,
+      "scrollWidth": 390,
+      "title": "Devices and controls",
+      "screen": "Devices and controls"
+    },
+    {
+      "width": 390,
+      "mode": "touch",
+      "name": "review-device-still-optional",
+      "imageSha256": "0c447b894a36eaca6228edf3595eb061f6b80f5b6eb69df104377ad201511be0",
+      "height": 844,
+      "scrollWidth": 390,
+      "title": "Setup review",
+      "screen": "Setup review"
+    },
+    {
+      "width": 1920,
+      "mode": "tv",
+      "name": "welcome",
+      "imageSha256": "c9e4988597c0bbaf3eb9336be1fe1abfec6343be415622b8a57ac2d530bff72d",
+      "height": 1080,
+      "scrollWidth": 1920,
+      "title": "Your personal media center, your way",
+      "screen": "Your personal media center, your way"
+    },
+    {
+      "width": 1920,
+      "mode": "tv",
+      "name": "studio",
+      "imageSha256": "04f2b2c527c6b66ff20c93a99ccbb5a40fc671145e28263f6c694d766a102245",
+      "height": 1080,
+      "scrollWidth": 1920,
+      "title": "Welcome to Kinora",
+      "screen": ""
+    },
+    {
+      "width": 1920,
+      "mode": "tv",
+      "name": "appearance",
+      "imageSha256": "6143c220e6c948e78c09561d9f7aeb294875da92b3e581203df4730c9a6ee8e5",
+      "height": 1080,
+      "scrollWidth": 1920,
+      "title": "Make Kinora yours",
+      "screen": "Make Kinora yours"
+    },
+    {
+      "width": 1920,
+      "mode": "tv",
+      "name": "device-limits",
+      "imageSha256": "c5e44bdb60ac52f066c56fd079e38e5513ea493670969fa78137fcf4e3d8baf6",
+      "height": 1080,
+      "scrollWidth": 1920,
+      "title": "Devices and controls",
+      "screen": "Devices and controls"
+    },
+    {
+      "width": 1920,
+      "mode": "tv",
+      "name": "review-device-still-optional",
+      "imageSha256": "19f0120526be88490e03932705159ad02f1acf3e2b4ddf1732929c61fe50687b",
+      "height": 1080,
+      "scrollWidth": 1920,
+      "title": "Setup review",
+      "screen": "Setup review"
+    },
+    {
+      "width": 3840,
+      "mode": "tv",
+      "name": "welcome",
+      "imageSha256": "66be5f82972e8b4742d56af40dda22987ea437d186a3cc1be30656eae79c7d6d",
+      "height": 2160,
+      "scrollWidth": 3840,
+      "title": "Your personal media center, your way",
+      "screen": "Your personal media center, your way"
+    },
+    {
+      "width": 3840,
+      "mode": "tv",
+      "name": "studio",
+      "imageSha256": "506c60b963d56b18c5e72da7fbc78a9944e8e160cdb3da4513553b4a9b090964",
+      "height": 2160,
+      "scrollWidth": 3840,
+      "title": "Welcome to Kinora",
+      "screen": ""
+    },
+    {
+      "width": 3840,
+      "mode": "tv",
+      "name": "appearance",
+      "imageSha256": "55626563b01c8bf6e53e43feb88c92a1981edb7e38598ea3ea4d19c48a80f600",
+      "height": 2160,
+      "scrollWidth": 3840,
+      "title": "Make Kinora yours",
+      "screen": "Make Kinora yours"
+    },
+    {
+      "width": 3840,
+      "mode": "tv",
+      "name": "device-limits",
+      "imageSha256": "d60757092a6a5ae0f44407b373e405a43f400fd714ec378a306bb122a0bbcaa4",
+      "height": 2160,
+      "scrollWidth": 3840,
+      "title": "Devices and controls",
+      "screen": "Devices and controls"
+    },
+    {
+      "width": 3840,
+      "mode": "tv",
+      "name": "review-device-still-optional",
+      "imageSha256": "33d4313a81b208632b074b79608fb24edfcde819ebc5252ef20d6deb01a186ef",
+      "height": 2160,
+      "scrollWidth": 3840,
+      "title": "Setup review",
+      "screen": "Setup review"
+    }
+  ],
+  "passed": true
+}
