@@ -143,6 +143,22 @@ describe('MediaCategoryPage discovery result groups', () => {
     expect(host.textContent).not.toContain('Zeta Station')
   })
 
+  it('moves focus to the persistent filter group when a reset action disappears', async () => {
+    await setSearch('nothing matches this catalogue term')
+    const reset = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Reset all filters')!
+    reset.focus()
+    expect(document.activeElement).toBe(reset)
+
+    await act(async () => reset.click())
+    const filters = host.querySelector('[role="group"][aria-label="Catalogue filters"]')
+    expect(reset.isConnected).toBe(false)
+    expect(filters).toBeTruthy()
+    expect(document.activeElement).toBe(filters)
+    expect(host.querySelector<HTMLInputElement>('[type="search"]')?.value).toBe('')
+    expect(section('Discovery sources')?.textContent).toContain('Station Index')
+  })
+
   it('keeps search and favourites working for both types without merging their sections', async () => {
     await setSearch('Morning')
     expect(section('Direct media')?.textContent).toContain('Morning Signal')

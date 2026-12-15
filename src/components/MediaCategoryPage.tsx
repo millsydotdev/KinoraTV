@@ -143,6 +143,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
   const visibleDetail = linkedDetails ? linkedDetails.resource : selectedResource
   const selectedIsDirect = visibleDetail !== null && isDirectMediaResource(visibleDetail)
   const detailTrigger = useRef<HTMLButtonElement | null>(null)
+  const filtersRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (visibleDetail || linkedDetails) return
     const trigger = detailTrigger.current
@@ -158,6 +159,8 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
     setSelectedSubcategory('all')
     setStatusFilter('all')
     setViewFilter('all')
+    // The empty-state action will unmount. Move focus to stable controls without opening the touch keyboard.
+    filtersRef.current?.focus()
   }
 
   const renderCards = (resources: MediaResource[], direct: boolean) => (
@@ -259,7 +262,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
         )}
 
         {/* Controls Toolbar */}
-        {(!discoveryHref || hasDirectMedia) && <div className="media-toolbar">
+        {(!discoveryHref || hasDirectMedia) && <div ref={filtersRef} className="media-toolbar" role="group" aria-label="Catalogue filters" tabIndex={-1}>
           <div className="media-search-wrap">
             <Icon name="search" size={16} className="media-search-icon" />
             <input
