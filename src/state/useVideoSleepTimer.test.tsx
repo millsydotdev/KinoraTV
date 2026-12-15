@@ -1,0 +1,74 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { useVideoSleepTimer } from './useVideoSleepTimer'
+
+it('keeps a monotonic deadline through active video renders, pause, restart and seek; only explicit re-arm or Cancel changes it', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date', 'performance'] })
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const pause = vi.fn()
+  function Fixture({ owner, marker }: { owner: string; marker: string }) {
+    const { timer, arm, cancel } = useVideoSleepTimer(owner, () => pause(owner, marker))
+    return <>
+      <button type="button" id="arm" onClick={() => arm(4, 1, 'programme')}>Arm</button>
+      <button type="button" id="later" onClick={() => arm(6, 1, 'programme')}>Re-arm</button>
+      <button type="button" id="cancel" onClick={cancel}>Cancel</button>
+      <output>{timer?.seconds ?? 'off'}</output>
+    </>
+  }
+
+  const render = (owner: string, marker: string) => act(async () => root.render(<Fixture owner={owner} marker={marker} />))
+  const click = (id: string) => act(async () => container.querySelector<HTMLButtonElement>('#' + id)!.click())
+  const tick = (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
+  const display = () => container.querySelector('output')!.textContent
+  try {
+    await render('profile-A:title-a', 'initial')
+    await click('arm')
+    expect(display()).toBe('4')
+    const start = performance.now()
+    vi.setSystemTime(new Date(Date.now() + 6 * 60 * 60 * 1000))
+    expect(performance.now()).toBe(start)
+    for (let i = 1; i <= 15; i++) {
+      await tick(250)
+      await render('profile-A:title-a', i === 2 ? 'paused' : i === 4 ? 'restarted' : i === 9 ? 'seek-to-800' : 'real-position-' + i)
+    }
+    expect(display()).toBe('1')
+    expect(pause).not.toHaveBeenCalled()
+    await tick(250)
+    expect(display()).toBe('off')
+    expect(pause.mock.calls).toEqual([['profile-A:title-a', 'real-position-15']])
+    await tick(3000)
+    expect(pause).toHaveBeenCalledTimes(1)
+
+    // The superseded short schedule no longer owns an expiry.
+    await click('arm')
+    await tick(2000)
+    await click('later')
+    await tick(2500)
+    expect(display()).toBe('4')
+    expect(pause).toHaveBeenCalledTimes(1)
+    await click('cancel')
+    await tick(6000)
+    expect(display()).toBe('off')
+    expect(pause).toHaveBeenCalledTimes(1)
+
+    // Leaving the exact scope cancels silently; switching back cannot resurrect it.
+    await click('arm')
+    await tick(3750)
+    await render('profile-B:title-a', 'other-owner')
+    expect(display()).toBe('off')
+    await render('profile-A:title-b', 'different-title')
+    await render('profile-A:title-a', 'same-title-later')
+    await tick(2000)
+    expect(display()).toBe('off')
+    expect(pause).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})

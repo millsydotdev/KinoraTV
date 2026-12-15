@@ -15,6 +15,7 @@ import { clock, timecode, useNow } from '../lib/time'
 import { describePlayerTrackDiagnostics } from '../lib/playerTrackDiagnostics'
 import { playbackText } from '../lib/playback'
 import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
+import { useVideoSleepTimer } from '../state/useVideoSleepTimer'
 import { categoryLabel, unavailableReason } from '../state/playlists'
 import { useStore } from '../state/store'
 import { isTauri } from '../lib/native'
@@ -360,10 +361,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const playerDrawerRef = useRef<HTMLElement | null>(null)
   const broadcastHubHostRef = useRef<HTMLDivElement | null>(null)
 
-  // Player capabilities expansion: sleep timer, diagnostics HUD, delay persistence flag, up next
-  const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null)
-  const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(null)
-  const [sleepTimerMode, setSleepTimerMode] = useState<'minutes' | 'programme' | null>(null)
+  // Player diagnostics HUD, delay persistence flag, up next
   const recallHistoryRef = useRef<string[]>([])
   const [statsHudOpen, setStatsHudOpen] = useState(false)
   const [rememberOffsets, setRememberOffsets] = useState(false)
@@ -1114,35 +1112,21 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     }
   }
 
-  // Sleep timer countdown with smooth audio fade
-  useEffect(() => {
-    if (sleepTimerRemaining === null || sleepTimerRemaining <= 0) return
-    const interval = window.setInterval(() => {
-      setSleepTimerRemaining((prev) => {
-        if (prev === null || prev <= 1) {
-          clearInterval(interval)
-          if (playback.ready && playback.state.status === 'playing') {
-            playback.togglePlay()
-          }
-          toast('Sleep timer: Playback stopped')
-          return null
-        }
-        if (prev <= 30) {
-          const fadeMultiplier = Math.max(0.05, prev / 30)
-          playbackCtx.setAudioEnhancerSettings({
-            dialogueBoost,
-            nightMode,
-            volumeBoost: volumeBoost * fadeMultiplier,
-            audioDelayMs,
-            autoLoudness,
-            ...eqBands,
-          })
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => clearInterval(interval)
-  }, [sleepTimerRemaining, playback, playbackCtx.setAudioEnhancerSettings, toast, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqBands])
+  const timerOwner = item ? JSON.stringify([profileId, item.ref]) : null
+  const { timer: sleepTimer, arm: armSleepTimer, cancel: cancelSleepTimer } = useVideoSleepTimer(timerOwner, () => {
+    const video = videoRef.current
+    if (!hasRealStream || !item || activeStream?.ref !== item.ref || !video?.isConnected || video.paused || video.ended) return
+    video.pause()
+    if (video.paused) toast('Sleep timer: Playback stopped')
+  })
+  const sleepTimerMinutes = sleepTimer?.minutes ?? null
+  const sleepTimerRemaining = sleepTimer?.seconds ?? null
+  const sleepTimerMode = sleepTimer?.mode ?? null
+  const sleepGain = sleepTimerRemaining !== null && sleepTimerRemaining <= 30
+    ? Math.max(0.05, sleepTimerRemaining / 30) : 1
+  const turnOffSleepTimer = () => {
+    if (cancelSleepTimer()) toast('Sleep timer turned off')
+  }
 
   const inactivityOwner = item?.ref
   const inactivityPlaybackActive = Boolean(inactivityOwner && hasRealStream && playback.ready && playback.state.status === 'playing')
@@ -1195,12 +1179,21 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     playbackCtx.setAudioEnhancerSettings({
       dialogueBoost,
       nightMode,
-      volumeBoost,
+      volumeBoost: volumeBoost * sleepGain,
       audioDelayMs,
       autoLoudness,
       ...eqBands,
     })
-  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqBands])
+  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqBands, sleepGain])
+
+  const restoreSleepGainOnLeave = useEffectEvent(() => {
+    if (sleepGain < 1) {
+      const attenuated = volumeBoost * sleepGain
+      playbackCtx.setAudioEnhancerSettings((current) =>
+        current.volumeBoost === attenuated ? { ...current, volumeBoost } : current)
+    }
+  })
+  useEffect(() => () => restoreSleepGainOnLeave(), [])
 
   const setPlayerFullscreen = async (enabled: boolean) => {
     try {
@@ -2424,12 +2417,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               type="button"
               className="player-sleep-hud-badge material-surface"
               data-material-surface="playerInfo"
-              onClick={() => {
-                setSleepTimerMinutes(null)
-                setSleepTimerRemaining(null)
-                setSleepTimerMode(null)
-                toast('Sleep timer turned off')
-              }}
+              onClick={turnOffSleepTimer}
               title={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
               aria-label={`Sleep timer: stopping playback in ${Math.ceil(sleepTimerRemaining / 60)} minutes. Click to cancel.`}
               data-testid="player-sleep-timer-badge"
@@ -3373,10 +3361,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   <MenuOption
                     selected={!sleepTimerMinutes}
                     onSelect={() => {
-                      setSleepTimerMinutes(null)
-                      setSleepTimerRemaining(null)
-                      setSleepTimerMode(null)
-                      toast('Sleep timer turned off')
+                      turnOffSleepTimer()
                       close()
                     }}
                   >
@@ -3387,10 +3372,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       selected={sleepTimerMode === 'programme'}
                       onSelect={() => {
                         const remainingSecs = Math.max(15, Math.floor((new Date(programme.stop).getTime() - Date.now()) / 1000))
-                        setSleepTimerMinutes(Math.ceil(remainingSecs / 60))
-                        setSleepTimerRemaining(remainingSecs)
-                        setSleepTimerMode('programme')
-                        toast(`Sleep timer: Stopping after "${programme.title}"`)
+                        if (armSleepTimer(remainingSecs, Math.ceil(remainingSecs / 60), 'programme')) {
+                          toast(`Sleep timer: Stopping after "${programme.title}"`)
+                        }
                         close()
                       }}
                     >
@@ -3402,10 +3386,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       key={m}
                       selected={sleepTimerMode === 'minutes' && sleepTimerMinutes === m}
                       onSelect={() => {
-                        setSleepTimerMinutes(m)
-                        setSleepTimerRemaining(m * 60)
-                        setSleepTimerMode('minutes')
-                        toast(`Sleep timer set for ${m} minutes`)
+                        if (armSleepTimer(m * 60, m, 'minutes')) toast(`Sleep timer set for ${m} minutes`)
                         close()
                       }}
                     >
@@ -3694,17 +3675,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               }}
               sleepTimerMinutes={sleepTimerMinutes}
               onSelectSleepTimer={(mins, mode = 'minutes') => {
-                if (mins === null) {
-                  setSleepTimerMinutes(null)
-                  setSleepTimerRemaining(null)
-                  setSleepTimerMode(null)
-                  toast('Sleep timer turned off')
-                } else {
-                  setSleepTimerMinutes(mins)
-                  setSleepTimerRemaining(mins * 60)
-                  setSleepTimerMode(mode)
-                  toast(`Sleep timer set for ${mins} minutes`)
-                }
+                if (mins === null) turnOffSleepTimer()
+                else if (armSleepTimer(mins * 60, mins, mode)) toast(`Sleep timer set for ${mins} minutes`)
               }}
               livePlaybackStatus={
                 hubStreamStatus === 'playing' && (!playback.ready || !activeStream?.isLive || activeStream.ref !== item?.ref)
