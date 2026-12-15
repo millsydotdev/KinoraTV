@@ -42,7 +42,9 @@ else{
 }
 assert.notEqual(!red&&observed,'c797d19d50c1ac959c1a5ebf7dd812da0a4e6aa97e9027e51c03062d9e560491')
 const source={id:'xt-226-audit',name:'S02 configured fixture',addedAt:1,lastSuccess:1,movies:0,series:0,enabled:true}
-function boot({version,source}){
+const unknown={...source,id:source.id+'-unknown',name:'Credential check unavailable'}
+const missing={...source,id:source.id+'-missing',name:'Credentials absent'}
+function boot({version,source,unknown,missing,red}){
  const put=(k,v)=>{if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify(v))}
  localStorage.setItem('kinora.version.v1',version)
  put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
@@ -56,8 +58,11 @@ function boot({version,source}){
   async invoke(cmd,args){
    if(cmd==='app_info')return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
    if(cmd==='get_platform_mode')return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
-   if(cmd==='load_sources')return{sources:[],guides:[],mappings:[],xtreamSources:[source],notice:null}
-   if(cmd==='is_xtream_connected')return args?.sourceId===source.id
+   if(cmd==='load_sources')return{sources:[],guides:[],mappings:[],xtreamSources:red?[source]:[source,unknown,missing],notice:null}
+   if(cmd==='is_xtream_connected'){
+    if(args?.sourceId===unknown.id)throw Error('Auth bridge status unavailable')
+    return args?.sourceId===source.id
+   }
    if(cmd==='load_xtream_catalogue'&&args?.sourceId===source.id){
     window.fixture226.catalogue.push(source.id);return{movies:[],series:[]}
    }
@@ -80,7 +85,7 @@ try{
   page.on('pageerror',error=>errors.push(error.message))
   try{
    await context.route('**/*',r=>new URL(r.request().url()).origin===origin.origin?r.continue():r.abort())
-   await context.addInitScript(boot,{version,source})
+   await context.addInitScript(boot,{version,source,unknown,missing,red})
    const take=name=>page.screenshot({path:path.join(dir,w+'-'+name+'.png'),animations:'disabled'})
    const hit=target=>w===390?target.tap():target.press('Enter')
    const heading=name=>page.getByRole('heading',{name,exact:true})
@@ -110,7 +115,28 @@ try{
    assert.equal(await active.getAttribute('aria-selected'),'true')
    assert.equal(await saved.getAttribute('aria-selected'),'false')
    const managed=page.locator('.source-row').filter({has:provider})
-   await managed.getByText('Active',{exact:true}).waitFor()
+   await managed.getByText(red?'Active':'Credentials loaded',{exact:true}).waitFor()
+   if(!red){
+    for(const [item,status,canRefresh] of [
+     [source,'Credentials loaded',true],
+     [unknown,'Credential status unknown',false],
+     [missing,'Credentials not loaded',false],
+    ]){
+     const row=page.getByRole('button',{name:item.name+', IPTV provider. Open details',exact:true})
+     await row.getByText(status,{exact:true}).waitFor()
+     await hit(row)
+     const detail=page.getByRole('dialog').filter({hasText:item.name})
+     await detail.getByText(status,{exact:true}).waitFor()
+     await detail.getByText('Credential status does not confirm account validity, availability or playback.',{exact:true}).waitFor()
+     assert.equal(await detail.getByRole('button',{name:'Refresh all services',exact:true}).count(),Number(canRefresh))
+     if(item===unknown)assert.equal(await detail.getByRole('link',{name:'Open provider login',exact:true}).count(),1)
+     await hit(detail.getByRole('button',{name:'Close',exact:true}))
+     // The title disappears before the native dialog closes and restores focus.
+     await page.locator('dialog[open]').waitFor({state:'hidden'})
+     if(w===1440)await page.waitForFunction((label)=>document.activeElement?.getAttribute('aria-label')===label,item.name+', IPTV provider. Open details')
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    }
+   }
    await take('226-manager-owner')
    // Sources tab switch uses history replace; actual Back still returns to the documentary empty owner.
    await page.goBack()

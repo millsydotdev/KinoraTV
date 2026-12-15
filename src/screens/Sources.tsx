@@ -69,6 +69,11 @@ const PLAYLIST_ACCEPT = '.m3u,.m3u8,audio/x-mpegurl,audio/mpegurl,application/vn
 const kindLabel: Record<SourceKind, string> = { m3u: 'M3U playlist', m3u8: 'M3U8 playlist', xmltv: 'XMLTV guide', 'url-list': 'URL list' }
 const kindIcon: Record<SourceKind, IconName> = { m3u: 'live', m3u8: 'live', xmltv: 'guide', 'url-list': 'link' }
 
+function xtreamCredentialLabel(source: XtreamSource) {
+  if (source.connectionUnknown) return 'Credential status unknown'
+  return source.connected ? 'Credentials loaded' : 'Credentials not loaded'
+}
+
 export function Sources() {
   const now = useNow()
   const store = useStore()
@@ -404,9 +409,7 @@ export function Sources() {
                   </span>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     {source.enabled === false && <span className="pill pill-pending">Disabled</span>}
-                    <span className={`pill pill-${source.connected ? 'healthy' : 'pending'}`}>
-                      {source.connected ? 'Active' : 'Offline'}
-                    </span>
+                    <span className="pill pill-pending">{xtreamCredentialLabel(source)}</span>
                   </div>
                 </button>
               </li>
@@ -745,9 +748,7 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
   return (
     <div className="source-detail">
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-        <span className={`pill pill-${source.connected ? 'healthy' : 'pending'}`}>
-          {source.connected ? 'Connected' : 'Offline / Reconnect required'}
-        </span>
+        <span className="pill pill-pending">{xtreamCredentialLabel(source)}</span>
         {source.enabled === false && <span className="pill pill-pending">Disabled</span>}
       </div>
 
@@ -764,16 +765,17 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
 
       <dl className="detail-facts">
         <div><dt>Type</dt><dd>Managed IPTV Provider (Live TV, VOD, Series, EPG)</dd></div>
+        <div><dt>Connection check</dt><dd>Credential status does not confirm account validity, availability or playback.</dd></div>
         <div><dt>Live TV</dt><dd className="tnum">{source.liveChannels ?? 0} channels</dd></div>
         <div><dt>Movies</dt><dd className="tnum">{source.movies} titles</dd></div>
         <div><dt>Series</dt><dd className="tnum">{source.series} series</dd></div>
         <div><dt>EPG Guide</dt><dd>{source.hasEpg ? 'Supported' : 'Not reported'}</dd></div>
         <div><dt>Catch-up TV</dt><dd>{source.hasCatchup ? 'Supported' : 'Not reported'}</dd></div>
-        {source.status && <div><dt>Account Status</dt><dd>{source.status}</dd></div>}
+        {source.status && <div><dt>Last reported account status</dt><dd>{source.status}</dd></div>}
         {source.expDate && <div><dt>Account Expiration</dt><dd>{source.expDate}</dd></div>}
         {source.serverInfo?.url && <div><dt>Server</dt><dd>{source.serverInfo.url}</dd></div>}
         {source.serverInfo?.timezone && <div><dt>Timezone</dt><dd>{source.serverInfo.timezone}</dd></div>}
-        <div><dt>Last read</dt><dd>{source.lastSuccess ? relative(source.lastSuccess, Date.now()) : 'Never'}</dd></div>
+        <div><dt>Last successful catalogue read</dt><dd>{source.lastSuccess ? relative(source.lastSuccess, Date.now()) : 'Never'}</dd></div>
         <div><dt>Saved</dt><dd>Provider configuration and credentials are saved in the local encrypted vault.</dd></div>
       </dl>
 
@@ -805,7 +807,7 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
         </button>
         <Link to={`/sources/add?kind=xtream&source=${encodeURIComponent(source.id)}`} className="btn btn-ghost btn-small">
           <Icon name="link" size={16} />
-          {source.connected ? 'Reconnect / Edit' : 'Enter login to reconnect'}
+          {source.connected ? 'Reconnect / Edit' : source.connectionUnknown ? 'Open provider login' : 'Enter login to reconnect'}
         </Link>
         <button type="button" className="btn btn-ghost btn-small" onClick={onRemove} disabled={busy}>
           <Icon name="trash" size={16} />
