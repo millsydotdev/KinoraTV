@@ -28,7 +28,7 @@ export const MATERIAL_SURFACES = {
 } as const satisfies Record<string, readonly [string, string]>
 export type MaterialSurface = keyof typeof MATERIAL_SURFACES
 export const MATERIAL_ACTIVE_SURFACES: readonly MaterialSurface[] = [
-  'sidebar', 'sidebarSelection', 'header', 'search', 'content', 'homeControls', 'mediaCard', 'guideToolbar', 'guideInfo', 'channelDrawer', 'videoDock', 'playbackControls', 'broadcastHub', 'miniGuide', 'playerHub', 'playerInfo', 'recovery', 'audioBar', 'audioExpanded', 'menu', 'contextMenu', 'popover', 'tourGuidance', 'dialog', 'drawer', 'notification', 'task', 'settings', 'microphone', 'device', 'command',
+  'sidebar', 'sidebarSelection', 'header', 'search', 'content', 'homeControls', 'mediaCard', 'guideToolbar', 'guideInfo', 'channelDrawer', 'videoDock', 'playbackControls', 'broadcastHub', 'miniGuide', 'playerHub', 'playerInfo', 'recovery', 'audioBar', 'audioExpanded', 'menu', 'submenu', 'contextMenu', 'popover', 'tourGuidance', 'dialog', 'drawer', 'notification', 'task', 'settings', 'microphone', 'device', 'command',
 ]
 
 export interface MaterialValues extends Record<MaterialProperty, number> { tier: MaterialTier }

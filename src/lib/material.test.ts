@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MATERIAL_PRESETS, MATERIAL_SURFACES, defaultMaterial, defaultSpatialMaterial, resolveMaterial, sanitizeMaterial, type MaterialSurface } from './material'
+import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, defaultMaterial, defaultSpatialMaterial, resolveMaterial, sanitizeMaterial, type MaterialSurface } from './material'
 
 describe('material configuration', () => {
   it('provides distinct presets with bounded optical behaviour', () => {
@@ -43,6 +43,15 @@ describe('material configuration', () => {
     expect(custom.tokens['--material-header-opacity']).toBe(base.tokens['--material-header-opacity'])
     expect(custom.tokens['--material-header-blur']).toBe(base.tokens['--material-header-blur'])
     expect(custom.requested.opacity).toBe(defaultMaterial.values.opacity)
+  })
+
+  it('exposes the independently mounted submenu and keeps its override separate from the parent', () => {
+    expect(MATERIAL_ACTIVE_SURFACES).toContain('submenu')
+    expect(MATERIAL_ACTIVE_SURFACES).not.toContain('bottomSheet')
+    const original = resolveMaterial(defaultMaterial)
+    const customised = resolveMaterial({ ...defaultMaterial, surfaces: { submenu: { opacity: 1 } } })
+    expect(customised.surfaces.submenu.effective.opacity).toBe(1)
+    expect(customised.surfaces.contextMenu).toEqual(original.surfaces.contextMenu)
   })
 
   it('keeps context menus and submenus readable without flattening structural material', () => {

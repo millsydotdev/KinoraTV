@@ -7,7 +7,7 @@ import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
 import { focusAndReveal } from '../lib/remoteNav'
 import { navigationTourTarget } from '../lib/tourNavigationTargets'
-import { childId, navGroups, orderSidebarItems, useSidebarCustomization, type NavLeaf, type NavSection } from '../lib/sidebarNavigation'
+import { childId, liveSidebarDestination, navGroups, orderSidebarItems, useSidebarCustomization, type NavLeaf, type NavSection } from '../lib/sidebarNavigation'
 import { Icon } from './Icon'
 import { KPlayMark } from './KPlayMark'
 import { Tooltip } from './design-system/Tooltip'
@@ -419,6 +419,9 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
   const isLeafActive = (leaf: NavLeaf) => {
     const params = new URLSearchParams(search)
+    if (pathname === '/live' && (leaf.to === '/live' || leaf.to.startsWith('/live?'))) {
+      return leaf.to === liveSidebarDestination(params)
+    }
     if (leaf.to.includes('?')) {
       const [leafPath, leafQuery] = leaf.to.split('?')
       if (pathname !== leafPath) return false
@@ -429,9 +432,6 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       return true
     }
     if (leaf.exact) {
-      if (leaf.to === '/live') {
-        return pathname === '/live' && params.get('view') !== 'channels' && params.get('tab') !== 'catchup'
-      }
       return pathname === leaf.to && !search
     }
     if (leaf.to === '/series') {

@@ -2051,9 +2051,9 @@ dialog.dialog::backdrop, dialog.sheet::backdrop { background: rgb(var(--scrim) /
 .dialog-foot { flex: none; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding: 16px 24px 22px; }
 dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; width: min(540px, 100vw); padding: 0; color: var(--text); border: 0; border-left: 1px solid var(--line-strong); overflow: hidden; animation: sheet-in 240ms var(--ease); }
 
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  dialog.dialog[open], dialog.sheet[open] { backdrop-filter: none; }
-}
+/* The reduced-transparency and forced-colors no-blur rule below also covers
+   these native dialogs and sheets. Keep their sizes and borders local to
+   the primitives so the fallback changes materials, not interaction. */
 @keyframes sheet-in { from { transform: translateX(32px); opacity: 0; } }
 
 .toasts { position: static; transform: none; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
@@ -2098,7 +2098,7 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
   }
 }
 
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) { /* Shared OS no-blur cascade. */
   .sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .toast,
   .ds-modal-dialog, .ds-dropdown-menu, .ds-tooltip, .broadcast-hub, .pch-root, .recovery-card,
   .audio-player-bar, .quick-channel-drawer, .player-dock, .player-drawer, .player-status,
@@ -2107,10 +2107,10 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
 
 @media (forced-colors: active) {
   :root, .force-dark { --glass-surface: Canvas; --glass-raised: Canvas; --glass-sidebar: Canvas; --glass-blur: 0px; --glass-saturation: 1; --glass-blur-structural: 0px; --glass-blur-floating-soft: 0px; --glass-blur-floating: 0px; --glass-blur-interactive: 0px; --glass-blur-modal: 0px; --glass-blur-scrim-soft: 0px; --glass-blur-scrim: 0px; --glass-blur-scrim-strong: 0px; --glass-blur-scrim-focus: 0px; --glass-blur-cinema-soft: 0px; --glass-blur-cinema: 0px; --glass-blur-optical: 0px; }
-  .sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .toast,
-  .ds-modal-dialog, .ds-dropdown-menu, .ds-tooltip, .broadcast-hub, .pch-root, .recovery-card,
-  .audio-player-bar, .quick-channel-drawer, .player-dock, .player-drawer, .player-status,
-  .stream-telemetry-hud, .remote-hint-container { backdrop-filter: none; }
+  /* The system palette is specific to forced colours, not to reduced
+     transparency alone. Opting out of blur must not also replace the
+     user's active theme. The shared no-blur selector above serves both
+     modes without changing the policy for unsupported filter engines. */
 }
 
 /* States */

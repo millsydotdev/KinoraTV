@@ -285,12 +285,12 @@
       "stableId": "KUI-MAT-SUBMENU",
       "role": "Floating",
       "label": "Submenu",
-      "consumer": null,
-      "selector": null,
-      "consumerStatus": "prepared-for-future",
+      "consumer": "src/components/design-system/ContextMenu.tsx",
+      "selector": ".ds-context-submenu[data-material-surface=\"submenu\"]",
+      "consumerStatus": "integrated-but-runtime-unverified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
-      "customisation": "No production consumer yet; this role remains registered for future use."
+      "customisation": "Inherits global and role defaults; individual numeric overrides are available in Appearance."
     },
     {
       "id": "contextMenu",

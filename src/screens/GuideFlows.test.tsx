@@ -835,6 +835,61 @@ describe('Live TV with a guide', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
+  it.each([
+    ['PageUp', 'Channel One', 'tvg:one'],
+    ['PageDown', 'No Id Channel', 'name:abc#1'],
+    ['p', 'Channel One', 'tvg:one'],
+  ])('keeps %s inside Guide Categories until Escape restores focus', async (key, destination, destId) => {
+    native.fetchPlaylist.mockResolvedValueOnce({
+      ...fresh,
+      channels: fresh.channels.map((channel, index) => ({ ...channel, streamUrl: `https://cdn.example/owned-${index}.m3u8` })),
+    })
+    await mount('/live')
+    const tune = (name: string) => click(row(name).querySelector('.guide-channel-tune')!)
+    await tune('Channel One')
+    await tune('Gone Channel')
+    const active = () => new URLSearchParams(locationKey.split('?')[1]).get('channel')
+    expect(active()).toBe(channelId('tvg:gone'))
+    const opens = native.openStream.mock.calls.length
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Open Category Drawer"]')!
+    await act(async () => trigger.focus())
+    await click(trigger)
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Search categories and bouquets'))
+    const categoryButton = document.querySelector<HTMLButtonElement>('.category-drawer-panel .category-item-btn')!
+    await act(async () => categoryButton.focus())
+    const send = async (target: Element, name: string) => {
+      await act(async () => target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })))
+      await settle()
+    }
+    await send(categoryButton, key)
+    expect(active()).toBe(channelId('tvg:gone'))
+    expect(document.activeElement).toBe(categoryButton)
+    expect(native.openStream).toHaveBeenCalledTimes(opens)
+
+    await send(categoryButton, 'Escape')
+    expect(document.querySelector('.category-drawer-panel')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    await send(trigger, key)
+    expect(active()).toBe(channelId(destId))
+    expect(row(destination).querySelector('.guide-channel-tune')?.getAttribute('aria-current')).toBe('true')
+    expect(native.openStream.mock.calls.length).toBeGreaterThan(opens)
+  })
+
+  it('owns semantic channel actions while Guide Categories is the top overlay', async () => {
+    await mount('/live')
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Open Category Drawer"]')!
+    const dispatch = async (action: string) => {
+      const ev = new CustomEvent('kinora:input-action', { cancelable: true, detail: { action, source: 'remote' } })
+      await act(async () => window.dispatchEvent(ev))
+      return ev.defaultPrevented
+    }
+    await click(trigger)
+    for (const action of ['channelUp', 'channelDown', 'recall']) expect(await dispatch(action)).toBe(true)
+    expect(await dispatch('down')).toBe(false)
+    await click(document.querySelector('[aria-label="Close categories drawer"]')!)
+    for (const action of ['channelUp', 'channelDown', 'recall']) expect(await dispatch(action)).toBe(false)
+  })
+
   it('enters Guide Tools on keyboard activation, moves across groups and restores the exact trigger', async () => {
     await mount('/live')
     const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Live TV tools"]')!

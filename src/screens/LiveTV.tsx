@@ -948,6 +948,9 @@ export function LiveTV() {
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || document.querySelector('dialog[open]')) return
       if (catchupModalOpen && !(e.altKey && e.key.toLowerCase() === 'u')) return
       if (contextChannel && getTopOverlay()?.closest('[data-input-scope="live-guide-channel-context"]')) return
+      // Categories is a custom dialog, so the native dialog selector above cannot see it.
+      if (categoryDrawerOpen && getTopOverlay()?.dataset.inputScope === 'live-guide-categories' &&
+          !(e.altKey && e.key.toLowerCase() === 'c')) return
       if (e.key === 'PageUp') { e.preventDefault(); step(-1) }
       if (e.key === 'PageDown') { e.preventDefault(); step(1) }
       if ((e.key === 'p' || e.key === 'P' || (e.altKey && e.key === 'ArrowLeft')) && prevChannelRef.current) {

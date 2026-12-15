@@ -123,6 +123,9 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     ['/live?view=channels', '/live?view=channels'],
     ['/live?view=channels&group=News', '/live?view=channels'],
     ['/live?tab=catchup', '/live?tab=catchup'],
+    ['/live?view=channels&tab=catchup', '/live?view=channels'],
+    ['/live?tab=catchup&group=News', '/live'],
+    ['/live?group=Catch-up', '/live?tab=catchup'],
     ['/recordings', '/recordings'],
     ['/movies', '/movies'],
     ['/movies/example', '/movies'],
@@ -294,6 +297,19 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(container.querySelector('#sidebar-children-live')).toBeNull()
     expect(document.querySelectorAll('#sidebar-flyout-live a[href="/live"]')).toHaveLength(1)
     expect(document.querySelectorAll('.sidebar a[href="/live"]')).toHaveLength(0)
+  })
+
+  it('keeps a combined Live TV URL in one active context and restores the compact opener', async () => {
+    await mount('/live?view=channels&tab=catchup')
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!.click())
+    const opener = container.querySelector<HTMLButtonElement>('.sidebar-section-wrap button[aria-label="Live TV"]')!
+    await act(async () => opener.click())
+    const flyout = document.querySelector('#sidebar-flyout-live')!
+    expect([...flyout.querySelectorAll('[aria-current="page"]')].map(link => link.textContent?.trim())).toEqual(['Channels'])
+    expect(flyout.querySelector('a[href="/live?view=channels"]')).toBe(document.activeElement)
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
+    expect(document.activeElement).toBe(opener)
   })
 
   it('returns focus to the dock trigger when its active flyout route is selected', async () => {

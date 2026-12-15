@@ -76,6 +76,8 @@ describe('ContextMenu', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
     })
     const child = document.body.querySelector<HTMLElement>('.ds-context-submenu [role="menuitem"]')!
+    expect(child.closest('[role="menu"]')?.getAttribute('data-material-surface')).toBe('submenu')
+    expect(parent.closest('[role="menu"]')?.getAttribute('data-material-surface')).toBe('contextMenu')
     expect(document.activeElement).toBe(child)
 
     await act(async () => {

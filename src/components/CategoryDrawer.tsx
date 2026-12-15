@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef, type KeyboardEvent } from 'react'
 import { Icon, type IconName } from './Icon'
 import type { Bouquet } from '../lib/bouquetManager'
+import { getTopOverlay } from '../lib/overlayFocus'
 import './CategoryDrawer.css'
 
 interface CategoryDrawerProps {
@@ -63,6 +64,19 @@ export function CategoryDrawer({
     }
   }, [open])
 
+  // Standard Ch+/Ch-/Recall must stay inside the local category dialog, not
+  // fall through to the global tuner. Do not intercept explicit app/server commands.
+  useEffect(() => {
+    if (!open) return
+    const retainChannel = (event: Event) => {
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action
+      if ((action === 'channelUp' || action === 'channelDown' || action === 'recall') &&
+          drawerRef.current && getTopOverlay() === drawerRef.current) event.preventDefault()
+    }
+    window.addEventListener('kinora:input-action', retainChannel)
+    return () => window.removeEventListener('kinora:input-action', retainChannel)
+  }, [open])
+
   // Handle escape key
   useEffect(() => {
     if (!open) return
@@ -118,6 +132,7 @@ export function CategoryDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="Channel Categories and Bouquets"
+        data-input-scope="live-guide-categories"
       >
         <div className="category-drawer-head">
           <div className="category-drawer-title">

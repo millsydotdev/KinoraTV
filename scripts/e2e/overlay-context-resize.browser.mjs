@@ -21,6 +21,8 @@ assert.ok(response.ok, 'Use the corresponding running application preview')
 const index = sha(Buffer.from(await response.arrayBuffer()))
 assert.equal(index,sha(await readFile(path.resolve(process.env.KINORA_096_DIST_INDEX??'dist/index.html'))),'Use exact running compiled index')
 const red = process.env.KINORA_096_OLD === '1'
+const submenuAudit = process.env.KINORA_189_SUBMENU
+assert.ok(!submenuAudit || ['baseline','verify'].includes(submenuAudit))
 await mkdir(out, { recursive: true })
 const executable = process.env.KINORA_CHROMIUM ?? await binary.executablePath()
 const launch = () => chromium.launch({
@@ -29,7 +31,9 @@ const launch = () => chromium.launch({
   headless: true,
 })
 const result = { head, hashDiff, index, red, records: [], failures: [] }
-const seed = () => {
+const seed = (submenuAudit) => {
+  if (submenuAudit && localStorage.getItem('kinora.189-submenu-seeded')) return
+  if (submenuAudit) localStorage.setItem('kinora.189-submenu-seeded','1')
   const put = (key, value) => localStorage.setItem(key, JSON.stringify(value))
   const version = '0.6.2'
   localStorage.setItem('kinora.version.v1', version)
@@ -49,6 +53,21 @@ const box = async (locator) => {
   return data
 }
 const opener = (page, name) => page.getByRole('menu', { name: 'Options for ' + name, exact: true })
+const roles = (submenu, parentOpacity) => submenu.evaluate((node,parentOpacity)=>{
+ const effective=getComputedStyle(node)
+ const root=getComputedStyle(document.documentElement)
+ return {
+   role:node.getAttribute('data-material-surface'), visibleOpacity:effective.getPropertyValue('--material-opacity-effective').trim(),
+   submenuToken:root.getPropertyValue('--material-submenu-opacity-effective').trim(),
+   parentToken:root.getPropertyValue('--material-contextMenu-opacity-effective').trim(), parentOpacity,
+ }
+},parentOpacity)
+async function proveMountedRole(submenu, parentOpacity, scene) {
+ if(submenuAudit!=='verify')return
+ const proof=await roles(submenu,parentOpacity)
+ assert.deepEqual(proof,{role:'submenu',visibleOpacity:'100%',submenuToken:'100%',parentToken:parentOpacity,parentOpacity})
+ result.records.push({scene,isolatedSubmenuAppearance:proof})
+}
 try {
  for (const scene of red ? ['desktop'] : ['desktop', 'compact']) {
   const browser = await launch()
@@ -65,7 +84,36 @@ try {
       foreign.push(url.origin)
       return route.abort()
     })
-    await page.addInitScript(seed)
+    await page.addInitScript(seed,submenuAudit)
+    let parentOpacity
+    if(submenuAudit){
+      await page.goto(origin+'/settings/appearance')
+      const activate=control=>touch?control.tap():control.click()
+      const fine=page.locator('details.appearance-customize')
+      const fineSummary=fine.locator(':scope > summary[data-tour="appearance-fine-tune"]')
+      await fineSummary.waitFor()
+      if(!await fine.evaluate(node=>node.open))await activate(fineSummary)
+      const section=fine.locator('details#set-material-glass')
+      const summary=section.locator(':scope > summary')
+      await summary.waitFor()
+      if(!await section.evaluate(node=>node.open))await activate(summary)
+      const select=section.getByRole('combobox',{name:/^Application surface/})
+      await select.waitFor()
+      const option=select.locator('option[value="submenu"]')
+      if(submenuAudit==='baseline'){
+        assert.equal(await option.count(),0)
+        result.records.push({scene,submenuMissingFromRealAppearance:true})
+        continue
+      }
+      parentOpacity=await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--material-contextMenu-opacity-effective').trim())
+      assert.ok(parentOpacity&&parentOpacity!=='100%')
+      await select.selectOption('submenu')
+      const opacity=section.getByRole('slider',{name:/^Surface opacity/})
+      await opacity.press('End')
+      const apply=page.locator('.appearance-draft-bar').getByRole('button',{name:'Apply changes',exact:true})
+      await activate(apply)
+      await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').material?.surfaces?.submenu?.opacity===1)
+    }
     await page.goto(origin + '/movies')
     const browse = page.getByRole('button', { name: 'A-Z', exact: true })
     if (touch) await browse.tap()
@@ -95,6 +143,7 @@ try {
       await menu.getByRole('menuitem', {name:'More actions',exact:true}).tap()
       const sub = children(page)
       await sub.waitFor()
+      await proveMountedRole(sub,parentOpacity,scene)
       assert.equal(await page.locator('.ds-context-menu.is-media-card-menu[aria-hidden="true"][inert]').count(),1)
       assert.equal(await page.getByRole('menu').count(),1)
       const compact = await box(sub)
@@ -112,6 +161,7 @@ try {
       await more.press('ArrowRight')
       const sub = children(page)
       await sub.waitFor()
+      await proveMountedRole(sub,parentOpacity,scene)
       await frame(page)
       const root0 = await box(menu), sub0 = await box(sub)
       assert.ok(sub0.x >= root0.x + root0.width - 16, 'Must start on the right: '+JSON.stringify({root0,sub0}))

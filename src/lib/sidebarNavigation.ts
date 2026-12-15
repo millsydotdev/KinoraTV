@@ -132,6 +132,13 @@ export const navGroups: NavGroup[] = [
 
 const CUSTOMIZATION_KEY = 'kinora.sidebar.customization.v1.'
 export const PROTECTED_ROOT_DESTINATIONS = new Set(['home', 'sources', 'help'])
+// LiveTV chooses the Channels composition first. An explicit group overrides
+// an old tab fallback, while tune/time/filter parameters do not own navigation.
+export function liveSidebarDestination(params: URLSearchParams): string {
+  if (params.get('view') === 'channels') return '/live?view=channels'
+  const catchup = (params.get('group') ?? (params.get('tab') === 'catchup' ? 'Catch-up' : null)) === 'Catch-up'
+  return catchup ? '/live?tab=catchup' : '/live'
+}
 export const childId = (section: NavSection, leaf: NavLeaf) => `${section.id}:${leaf.to}`
 export const SIDEBAR_ITEM_IDS = navGroups.flatMap((group) => group.sections.flatMap((section) => [section.id, ...(section.children ?? []).map((leaf) => childId(section, leaf))]))
 
