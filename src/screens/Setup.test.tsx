@@ -719,7 +719,7 @@ describe('a new user', () => {
     expect(text()).toContain('You can return to setup from Settings.')
     expect(text()).toContain('Saved for later: Live TV sources')
     await click('Go to Home')
-    expect(text()).toContain('Nothing to watch yet')
+    expect(text()).toContain('Connect a Live TV source')
   })
 
   it('resumes a saved Advanced Setup checkpoint', async () => {
@@ -878,7 +878,7 @@ describe('a new user', () => {
     expect(document.querySelectorAll('.setup-preview-plan')).toHaveLength(2)
     await click('Save and leave')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
-    expect(text()).toContain('Nothing to watch yet')
+    expect(text()).toContain('Connect a Live TV source')
     expect(text()).toContain('Setup checklist')
     expect(text()).toContain('Review and finish')
     expect(text()).toContain('Review saved sources; re-enter the address if it was not added.')
@@ -1006,7 +1006,7 @@ describe('a new user', () => {
     try {
       await click('Save and leave')
       expect(text()).toContain('Setup needs attention')
-      expect(text()).not.toContain('Nothing to watch yet')
+      expect(text()).not.toContain('Connect a Live TV source')
       expect(document.activeElement).toBe(document.querySelector('#setup-recovery-title'))
     } finally {
       write.mockRestore()

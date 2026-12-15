@@ -650,9 +650,9 @@ function HomeLiveTvSetupBanner({ onLookAround }: { onLookAround?: () => void }) 
             <Icon name="live" size={12} />
             Live TV Setup
           </span>
-          <h2 className="home-setup-banner-title">Nothing to watch yet: Connect Playlists & Tuners</h2>
+          <h2 className="home-setup-banner-title">Connect a Live TV source</h2>
           <p className="home-setup-banner-desc">
-            Kinora has no channels or films of its own. It plays the sources you add, such as your own TV tuner lineup or personal M3U playlists.
+            Add a lineup from your TV tuner or an M3U playlist to watch live channels.
           </p>
           <div className="home-setup-banner-actions">
             <Link to="/setup" className="btn btn-primary">

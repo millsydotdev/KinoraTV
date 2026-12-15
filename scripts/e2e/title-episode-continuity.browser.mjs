@@ -23,7 +23,8 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local'].includes(surface))
+assert(['both','curated','local','home','home-empty'].includes(surface))
+const home=surface.startsWith('home')
 const clips=(surface==='curated'?[]:['ALPHA','BETA']).map(key=>{
  const location=process.env['KINORA_079_CLIP_'+key]
  const expected=process.env['KINORA_271_CLIP_'+key+'_SHA']
@@ -43,7 +44,7 @@ const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIU
 const cases=Number(process.env.KINORA_271_WIDTH??0)
 assert([0,1440,390].includes(cases))
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations}){
+function seed({version,demo,ids,names,durations,emptyCatalogue}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -91,7 +92,7 @@ function seed({version,demo,ids,names,durations}){
     case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
     case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[]}
     case 'get_local_libraries':return[library]
-    case 'get_local_media_catalogue':window.kinora271.reads++;return catalogue
+    case 'get_local_media_catalogue':window.kinora271.reads++;return emptyCatalogue?{movies:[],series:[],music:[],totalMediaBytes:0}:catalogue
     case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return[]
     case 'open_stream':case 'open_local_media_stream':
      window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected local fixture admission'}
@@ -123,7 +124,7 @@ async function run(w,h,demo){
    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration)})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty'})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>w===390?loc.tap():loc.press('Enter')
@@ -148,6 +149,42 @@ async function run(w,h,demo){
     return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
    },{ref,target})
    return frame.jsonValue()
+  }
+  if(home){
+   const empty=surface==='home-empty'
+   const railLink=page.locator('a[href="/watch/'+encodeURIComponent('local-movie:'+ids.movie)+'"]').filter({hasText:names.movie}).first()
+   const tv=page.getByRole('region',{name:'Connect Live Television',exact:true})
+   const contextState=()=>page.evaluate(()=>({
+    demo:JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').demoMode,
+    sources:localStorage.getItem('kinora.sources.v1'),
+    mediaOperations:window.kinora271?.streams,
+    blocked:window.kinora271?.unexpected,
+   }))
+   await page.goto(base+'/')
+   await tv.waitFor()
+   await page.waitForFunction(()=>window.kinora271?.reads>0)
+   if(empty)assert.equal(await railLink.count(),0)
+   else {
+    await railLink.waitFor()
+    await exactPlay(railLink,'local-movie:'+ids.movie)
+   }
+   assert.equal(await tv.getByRole('heading',{name:'Connect a Live TV source',exact:true}).count(),1,'Live TV guidance must not describe the entire catalogue as empty')
+   assert.doesNotMatch(await tv.innerText(),/Nothing to watch yet|no channels or films of its own/i)
+   await widthCheck()
+   const before=await contextState()
+   assert.equal(before.demo,false)
+   const add=tv.getByRole('link',{name:'Add your own source',exact:true})
+   assert.equal(await href(add),'/sources/add')
+   if(out)await tv.screenshot({path:path.join(out,'home-tv-setup-'+w+(empty?'-empty':'-owned')+'.png')})
+   await act(add)
+   await page.waitForURL('**/sources/add')
+   await page.goBack()
+   await tv.waitFor()
+   if(!empty)await railLink.waitFor()
+   assert.deepEqual(await contextState(),before)
+   assert.deepEqual(served,[])
+   assert.deepEqual(errors,[])
+   return {w,scope:'Live TV setup assistance on actual Home',empty,exactOwnedFilm:!empty,sourceDestination:true,noAutomaticAdmission:true}
   }
   if(demo){
    await page.goto(base+'/movies')
@@ -385,4 +422,4 @@ async function run(w,h,demo){
   }
  }
  console.log(JSON.stringify(result))
- assert.equal(result.failures.length,0,'Real paired D06 journeys did not all pass.')
+ assert.equal(result.failures.length,0,'Real paired browser journeys did not all pass.')
