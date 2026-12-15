@@ -210,7 +210,7 @@ async function run(w,h,demo){
    if(raw.startsWith('data:')||raw.startsWith('blob:'+base+'/'))return r.continue()
    if(surface==='s071-dock'&&raw===audioHandle){
     const [,first,last]=r.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)||[]
-    const lo=Number(first??0),hi=Math.min(Number(last??wav.length-1),wav.length-1)
+    const lo=Number(first??0),hi=Math.min(last ? Number(last) : wav.length-1,wav.length-1)
     const headers={'Cache-Control':'no-store','Accept-Ranges':'bytes','Access-Control-Allow-Origin':base}
     if(lo>hi)return r.fulfill({status:416,headers:{...headers,'Content-Range':'bytes */'+wav.length}})
     if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+wav.length
