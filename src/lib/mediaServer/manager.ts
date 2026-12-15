@@ -278,7 +278,12 @@ export class MediaServerManager {
       const map: Record<string, MediaServerItem[]> = JSON.parse(raw)
       const active = this.loadServers()
       return active.filter((server) => serverId === undefined || server.id === serverId)
-        .flatMap((server) => (map[server.id] || []).filter((item) => item.serverId === server.id))
+        .flatMap((server) => {
+          // A disabled library stops contributing immediately, even when a previous sync's cache remains.
+          const disabledLibraries = new Set(Array.isArray(server.libraries) ? server.libraries.flatMap((library) =>
+            library?.enabled === false && typeof library.id === 'string' ? [library.id] : []) : [])
+          return (map[server.id] || []).filter((item) => item.serverId === server.id && !disabledLibraries.has(item.libraryId))
+        })
         .map((item) => this.restoreItemCredentials(item))
     } catch {
       return []

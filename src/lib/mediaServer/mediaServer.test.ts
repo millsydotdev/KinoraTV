@@ -609,6 +609,47 @@ describe('MediaServerManager', () => {
     expect(mediaServerManager.loadServers()[0]?.lastConnected).toBe(lastConnected)
   })
 
+  it('hides explicitly disabled cached libraries before and after a sibling-library refresh fails', async () => {
+    const owner = { ...testConfig, authToken: '', lastConnected: '2026-01-01T00:00:00.000Z' }
+    const active = { id: 'enabled-library', name: 'Enabled films', kind: 'movies' as const }
+    const disabled = { id: 'disabled-library', name: 'Disabled films', kind: 'movies' as const, enabled: false }
+    const sibling = { ...owner, id: 'second-owner', libraries: [{ ...disabled, enabled: true }] }
+    await mediaServerManager.saveServer({ ...owner, libraries: [active, disabled] })
+    await mediaServerManager.saveServer(sibling)
+    const movie = (id: string, libraryId: string, serverId = owner.id) => ({
+      id, libraryId, serverId, serverType: 'jellyfin' as const,
+      kind: 'movie' as const, title: id, streamUrl: 'https://media.fixture.invalid/old',
+    })
+    const snapshot = JSON.stringify({
+      [owner.id]: [movie('enabled-title', active.id), movie('disabled-title', disabled.id), movie('legacy-title', 'legacy-no-config-row')],
+      [sibling.id]: [movie('matching-library-id', disabled.id, sibling.id)],
+    })
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, snapshot)
+
+    expect(mediaServerManager.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title', 'legacy-title'])
+    expect(mediaServerManager.getCachedItems().map(item => item.id)).toEqual(['enabled-title', 'legacy-title', 'matching-library-id'])
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(snapshot)
+
+    const fetcher = vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response)
+    vi.stubGlobal('fetch', fetcher)
+    try {
+      await expect(mediaServerManager.syncServer(owner.id)).rejects.toThrow('Cached items were kept')
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('ParentId=enabled-library'), expect.anything())
+      expect(mediaServerManager.loadServers().find(server => server.id === owner.id)?.lastConnected).toBe(owner.lastConnected)
+      expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(snapshot)
+      const reopened = new MediaServerManager()
+      await reopened.hydrateCredentials()
+      expect(reopened.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title', 'legacy-title'])
+      await reopened.updateServerSettings(owner.id, { libraries: [active, { ...disabled, enabled: true }] })
+      expect(reopened.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title', 'disabled-title', 'legacy-title'])
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(snapshot)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each(['discovery', 'items', 'replaced'] as const)('does not publish a retired server catalogue during %s', async (phase) => {
     const owner = { ...testConfig, authToken: '', url: 'https://retired.fixture.invalid' }
     const movies = { id: 'owned-library', name: 'Films', kind: 'movies' as const }
