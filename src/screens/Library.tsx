@@ -1138,7 +1138,7 @@ function Collections() {
     <>
       <div className="lib-toolbar">
         <p className="faint">{store.library.collections.length} collections{isSmartCollectionsEnabled ? ` · ${smartCollections.length} smart` : ''}</p>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="lib-collection-actions">
           {isSmartCollectionsEnabled && (
             <button type="button" ref={smartListAction} data-preserve-route-focus className="btn btn-secondary btn-small" onClick={() => setSmartModalOpen(true)}>
               <Icon name="sparkles" size={16} />Smart Collections

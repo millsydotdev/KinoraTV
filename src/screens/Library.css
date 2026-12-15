@@ -1,6 +1,8 @@
 .lib-panel { padding-top: 4px; }
 .lib-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 20px; }
 .lib-toolbar .chips { flex: 1 1 320px; }
+.lib-collection-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+.lib-collection-actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
 .channel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
 .channel-grid li { position: relative; }
