@@ -322,6 +322,17 @@ export function GuidedTourHost() {
   }, [tourId, tourStep, ownerProfileId, replayOf, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
+    if (!tourId?.startsWith('setup-step-') || ownerProfileId !== store.activeProfile.id) return
+    const settleSetupTour = (event: Event) => {
+      const disposition = (event as CustomEvent<unknown>).detail
+      if (disposition === 'paused' || (disposition === 'step-changed' && pendingRouteRef.current !== '__finish__')) pause()
+      if (disposition === 'dismissed') dismiss()
+    }
+    window.addEventListener('kinora:setup-tour-exit', settleSetupTour)
+    return () => window.removeEventListener('kinora:setup-tour-exit', settleSetupTour)
+  }, [tourId, ownerProfileId, store.activeProfile.id, tourStep, currentStep, tourContext, replayOf])
+
+  useEffect(() => {
     if (!tourId || ownerProfileId === store.activeProfile.id) return
     writeTourProgress(ownerProfileId, tourId, { step: tourStep, stepId: currentStep?.id, status: 'paused', context: tourContext, replayOf })
     close()

@@ -2,7 +2,7 @@
 // Build once with npm run build, then run node scripts/e2e/setup-checkpoint.browser.mjs.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -23,17 +23,26 @@ if (evidence) await mkdir(evidence,{recursive:true})
 assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Run npm run build first')
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] })
 let browser
+const launch=async()=>chromium.launch({args:bin?.args,executablePath:process.env.KINORA_CHROMIUM??await bin.executablePath(),headless:true})
 try {
   for (let attempt = 0; ; attempt += 1) {
     if (preview.exitCode !== null || attempt === 80) throw new Error('Production preview did not start')
     if (await fetch(origin).then(response=>response.ok,()=>false)) break
     await delay(125)
   }
-  browser = await chromium.launch({ args: bin?.args, executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath(), headless: true })
-  if (process.env.KINORA_SETUP_VOICE_BOUNDARY061 === '1') await testVoiceBoundary061(browser)
+  const served=await fetch(origin+'/setup')
+  assert.equal(served.status,200)
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
+  if(process.env.KINORA_STUDIO_DEFER_REENTRY==='1') await testStudioStatuses({reentryOnly:true})
   else {
-    await testCheckpoint(browser)
-    await testStudioStatuses(browser)
+    browser=await launch()
+    if(process.env.KINORA_SETUP_VOICE_BOUNDARY061==='1') await testVoiceBoundary061(browser)
+    else {
+      await testCheckpoint(browser)
+      await browser.close()
+      browser=undefined
+      await testStudioStatuses()
+    }
   }
 } finally {
   await browser?.close()
@@ -116,14 +125,16 @@ const actual=[]
   console.log('testCheckpoint',JSON.stringify(actual))
 }
 
-async function testStudioStatuses(browser) {
+async function testStudioStatuses({reentryOnly=false}={}) {
 const actual=[]
-  for(const [w,h,hasTouch] of [[1440,900,false],[390,844,true]]) for(const interrupted of [true,false]){
+  for(const [w,h,hasTouch] of [[1440,900,false],[390,844,true]]) for(const interrupted of reentryOnly?[false]:[true,false]){
+    const browser=await launch()
     const ctx=await browser.newContext({viewport:{width:w,height:h},hasTouch,reducedMotion:'reduce',serviceWorkers:'block'})
     await ctx.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort())
     const p=await ctx.newPage();p.setDefaultTimeout(6500)
     const errors=[];p.on('pageerror',e=>errors.push(String(e)))
     await p.addInitScript(({interrupted})=>{
+      if(localStorage.getItem('kinora.onboarding.v2'))return
       localStorage.setItem('kinora.onboarding.v2',JSON.stringify({
         version:2,status:'in_progress',path:'advanced',step:'advanced',interests:['tv'],
         completedSteps:['channels','artwork'],pendingOperations:interrupted?['guide-previous-session']:[],
@@ -150,11 +161,78 @@ const actual=[]
         await p.getByRole('heading',{name:'Electronic Programme Guide (EPG)',exact:true}).waitFor()
         await p.locator('.setup-storage-notice').filter({hasText:'Review saved sources; re-enter the address if it was not added.'}).waitFor()
       }
+      if(reentryOnly){
+        const hit=l=>hasTouch?l.tap():l.click()
+        const read=()=>p.evaluate(()=>({
+          setup:JSON.parse(localStorage.getItem('kinora.onboarding.v2')),
+          prefs:localStorage.getItem('kinora.prefs.v2'),
+          sources:localStorage.getItem('kinora.sources.v1'),
+          coach:JSON.parse(localStorage.getItem('kinora.guided_tour.v2.default.setup-step-guide')??'null')
+        }))
+        const coach=p.locator('.guided-tour-callout').getByRole('heading',{name:'TV guide',exact:true})
+        const before=await read()
+        await hit(central)
+        const skip=p.getByRole('button',{name:'Skip guide',exact:true})
+        await skip.waitFor()
+        if(evidence)await p.screenshot({path:evidence+'/'+w+'-studio-guide-optional.png',animations:'disabled'})
+        await hit(skip)
+        await p.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.onboarding.v2')).step==='artwork')
+        const deferred=await read()
+        assert.equal(deferred.setup.completedSteps.includes('guide'),false)
+        assert.equal(deferred.setup.unresolvedRequirements.includes('guide'),true)
+        assert.deepEqual(deferred.setup.completedSteps,before.setup.completedSteps)
+        await coach.waitFor({state:'hidden'})
+        await hit(p.getByRole('region',{name:'Logos & Artwork Privacy',exact:true}).getByRole('button',{name:'Back',exact:true}))
+        await skip.waitFor()
+        assert.equal((await read()).setup.step,'guide')
+        await hit(p.locator('.setup-checklist--header').getByRole('button',{name:/^TV guide:/}))
+        await coach.waitFor()
+        await hit(p.getByRole('button',{name:'Save and leave',exact:true}))
+        await p.waitForURL(origin+'/')
+        await coach.waitFor({state:'hidden'})
+        const paused=await read()
+        assert.equal(paused.setup.status,'paused')
+        assert.equal(paused.coach.status,'paused')
+        assert.equal(paused.setup.step,'guide')
+        assert.deepEqual(paused.setup.unresolvedRequirements,deferred.setup.unresolvedRequirements)
+        const settings=p.locator('[data-tour="nav-settings"]')
+        if(hasTouch&&!await settings.isVisible())await hit(p.getByRole('button',{name:'Open menu',exact:true}))
+        try{await hit(settings)}catch(error){
+          if(evidence)await p.screenshot({path:evidence+'/'+w+'-settings-unavailable.png',animations:'disabled'})
+          console.error(await p.locator('body').innerText(),p.url());throw error
+        }
+        await p.waitForURL(u=>u.pathname.startsWith('/settings'))
+        if(hasTouch)await p.getByRole('combobox',{name:'Settings category',exact:true}).selectOption('data')
+        else await p.getByRole('navigation',{name:'Settings sub navigation',exact:true}).getByRole('button',{name:'Advanced',exact:true}).press('Enter')
+        await hit(p.getByRole('link',{name:'Resume setup',exact:true}))
+        await p.waitForURL(origin+'/setup')
+        await skip.waitFor()
+        await p.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.onboarding.v2')).status==='in_progress')
+        const resumed=await read()
+        assert.equal(resumed.setup.step,'guide')
+        assert.deepEqual(resumed.setup.completedSteps,before.setup.completedSteps)
+        assert.deepEqual(resumed.setup.unresolvedRequirements,paused.setup.unresolvedRequirements)
+        assert.equal(resumed.prefs,before.prefs)
+        assert.equal(resumed.sources,before.sources)
+        if(evidence)await p.screenshot({path:evidence+'/'+w+'-studio-guide-resumed.png',animations:'disabled'})
+        await hit(p.locator('.setup-checklist--header').getByRole('button',{name:/^TV guide:/}))
+        await coach.waitFor()
+        await hit(p.getByRole('button',{name:'Cancel setup',exact:true}))
+        await p.waitForURL(origin+'/')
+        await coach.waitFor({state:'hidden'})
+        const canceled=await read()
+        assert.equal(canceled.setup.status,'cancelled')
+        assert.equal(canceled.coach.status,'dismissed')
+        assert.equal(canceled.setup.path,'advanced')
+        assert.deepEqual(canceled.setup.pendingOperations,[])
+        assert.equal(canceled.sources,before.sources)
+        assert.equal(canceled.prefs,before.prefs)
+      }
       assert.deepEqual(errors,[])
-      actual.push({w,interrupted,central:interrupted?'Review needed':'Optional',preview:expected})
-    } finally {await ctx.close()}
+      actual.push({w,interrupted,central:interrupted?'Review needed':'Optional',preview:expected,...(reentryOnly?{settingsResume:true,cancelWithActiveCoach:true,freshRouteAfterSave:true}:{})})
+    } finally {await browser.close()}
   }
-  assert.equal(actual.length,4)
+  assert.equal(actual.length,reentryOnly?2:4)
   console.log('testStudioStatuses',JSON.stringify(actual))
 }
 

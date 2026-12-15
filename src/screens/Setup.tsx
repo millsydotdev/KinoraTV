@@ -129,10 +129,14 @@ export function Setup() {
   const workflow = useMemo(() => getWorkflow(store.setupPath ?? 'advanced'), [store.activeProfile.id, store.setupPath, store.setupInterests, store.setupCompletedSteps, store.playlists.length, store.guides.length])
   const isKnownStep = (value: string): value is Step => value === 'welcome' || value === 'advanced' || workflow.some(({ id }) => id === value)
   const [step, setActiveStep] = useState<Step>(() => isKnownStep(store.setupStep) ? store.setupStep : 'welcome')
+  const exitStepTour = (disposition: 'paused' | 'dismissed' | 'step-changed') => {
+    // A saved Setup transition owns its route and leaves the old coach behind.
+    window.dispatchEvent(new CustomEvent('kinora:setup-tour-exit', { detail: disposition }))
+  }
   const setStep = (next: Step, outcome?: { completed?: string; deferred?: string }) => {
     invalidateSetupOperations()
     setActiveStep(next)
-    store.saveSetupStep(next, outcome)
+    if (store.saveSetupStep(next, outcome) && next !== step) exitStepTour('step-changed')
   }
   const advance = (current: Step, outcome: 'completed' | 'deferred' = 'completed') => {
     const index = workflow.findIndex(({ id }) => id === current)
@@ -174,9 +178,17 @@ export function Setup() {
     navigate('/', { replace: true })
     window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run', profileId: store.activeProfile.id } }))
   }
+  const saveAndLeave = () => {
+    invalidateSetupOperations()
+    if (!store.pauseSetup()) return
+    exitStepTour('paused')
+    navigate('/')
+  }
   const cancel = () => {
     invalidateSetupOperations()
-    if (store.cancelSetup()) navigate('/', { replace: true })
+    if (!store.cancelSetup()) return
+    exitStepTour('dismissed')
+    navigate('/', { replace: true })
   }
   const [sampleChooser, setSampleChooser] = useState<{ profileId: string; step: Step } | null>(null)
   const showSampleChooser = () => setSampleChooser({ profileId: store.activeProfile.id, step })
@@ -243,7 +255,7 @@ export function Setup() {
     <div className={`setup${step === 'welcome' ? ' force-dark' : ''} ${step === 'welcome' && store.prefs.viewMode === 'tv' ? 'setup--tv' : step === 'welcome' ? 'setup--welcome' : step === 'advanced' ? 'setup--studio' : step === 'appearance' && store.prefs.viewMode === 'tv' ? 'setup--flow setup--appearance-tv' : 'setup--flow'}`}>
       {step !== 'advanced' && <header className="setup-head">
         <Logo />
-        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={() => { invalidateSetupOperations(); if (store.pauseSetup()) navigate('/') }}>Save and leave</button>}
+        {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={saveAndLeave}>Save and leave</button>}
         {step !== 'welcome' && <button type="button" className="btn btn-ghost btn-small" onClick={cancel}>Cancel setup</button>}
         {step !== 'welcome' && <SetupChecklist variant="header" onSelect={selectSavedChecklistStep} />}
       </header>}
