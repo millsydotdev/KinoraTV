@@ -29,8 +29,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && !Object.hasOwn(timeCases, scene)))
+  ['settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -66,7 +66,7 @@ if(scenes.includes('track-attempt') || scenes.includes('settings-continuity')){
 const videoRoute = '/__guide_qa/owned-replay.webm'
 const mediaRequests = []
 let movie
-if (scenes.includes('catch-up') || scenes.includes('tour-target')) {
+if (scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063')) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -136,9 +136,10 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
   const playlist = 'pl-replay-owned'
   const guide = 'gd-replay-owned'
   const secondaryGuide = 'gd-replay-secondary'
+  const delayedGuide = scene === 'guide-delayed-063'
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
-  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232') ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
@@ -258,7 +259,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
-          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission) {
+          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission || delayedGuide) {
             entry.phase = 'ready'
             const date = new Date(args.from).toISOString().slice(0,10)
             return args.queries.map(query => ({
@@ -345,7 +346,7 @@ function seedGuide({ version, videoRoute, scene, fixtureClock }) {
             const opaque=(phase==='A'?'a':'b').repeat(32)
             return {url:'http://kstream.localhost/'+opaque,session:index,format:'hls'}
           }
-          if (scene === 'tour-target') {
+          if (scene === 'tour-target' || delayedGuide) {
             admissions.push({ command, url: args.url })
             if (args.url !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected tour tune' }
             return { url: mediaHandle, session: 33, format: 'direct' }
@@ -526,6 +527,52 @@ async function check031Listings({page,touch,capture}) {
  const trace=await receipt(page)
  assert.deepEqual(trace.admissions,[],'browsing never tunes or records')
  return {focusNow,focusOn,returnNow,returnOn,originGuide:originGuide.pathname+originGuide.search}
+}
+
+async function checkDelayedGuide({ page, hit, capture }) {
+  const tune = page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' })
+  const row = page.getByRole('row').filter({ has: tune })
+  const cell = row.getByRole('gridcell', { name: /^Owned listing 2026-12-12 rc-0 11,/ })
+  await cell.waitFor()
+  assert.match(await cell.getAttribute('aria-label'), /scheduled now/)
+  assert.doesNotMatch(await cell.getAttribute('aria-label'), /currently playing/)
+  const requestCount = mediaRequests.length
+  await hit(tune)
+  const video = page.locator('video.pip-video-element')
+  const sample = () => video.evaluate(v => ({
+    time: v.currentTime,
+    frames: v.getVideoPlaybackQuality().totalVideoFrames,
+    edge: v.seekable.length ? v.seekable.end(v.seekable.length - 1) : null,
+    width: v.videoWidth, paused: v.paused,
+  }))
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video.pip-video-element')
+    return !!v && v.videoWidth === 640 && !v.paused && v.currentTime > 0.45 && v.seekable.length &&
+      v.seekable.end(v.seekable.length - 1) - v.currentTime > 8
+  })
+  const before = await sample()
+  await page.waitForFunction(before => {
+    const v = document.querySelector('video.pip-video-element')
+    return !!v && !v.paused && v.currentTime > before.time + 0.35 &&
+      v.getVideoPlaybackQuality().totalVideoFrames > before.frames
+  }, before)
+  const after = await sample()
+  assert.ok(after.edge - after.time > 8 && after.frames > before.frames)
+  assert.ok(mediaRequests.slice(requestCount).includes('GET'))
+  await hit(cell)
+  await page.waitForFunction(() => [...document.querySelectorAll('.prog[aria-selected=true]')]
+    .some(el => el.getAttribute('aria-label')?.startsWith('Owned listing 2026-12-12 rc-0 11,')))
+  assert.match(await cell.getAttribute('aria-label'), /scheduled now/)
+  if (process.env.KINORA_063_DELAYED_RED === '1') {
+    assert.match(await cell.getAttribute('aria-label'), /currently playing/)
+  } else {
+    assert.doesNotMatch(await cell.getAttribute('aria-label'), /currently playing/)
+    assert.doesNotMatch(await cell.getAttribute('class'), /is-playing/)
+    assert.match(await tune.getAttribute('aria-label'), /watching delayed playback/)
+  }
+  assert.deepEqual((await receipt(page)).admissions, [{ command: 'open_stream', url: 'https://fixture.invalid/rc-0.webm' }])
+  await capture('schedule-selected-during-delayed-playback')
+  return { before, after, programmeLabel: await cell.getAttribute('aria-label'), channelLabel: await tune.getAttribute('aria-label') }
 }
 
 async function checkRecordingAdmission({ page, hit, capture }) {
@@ -1342,7 +1389,7 @@ try {
         if (scene !== 'tour-target') {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
-        const check = scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
+        const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
         const run = await check({ page, touch, hit, capture, scene })

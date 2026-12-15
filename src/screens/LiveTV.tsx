@@ -93,7 +93,7 @@ function useMedia(query: string) {
 export function LiveTV() {
   const now = useNow(15_000)
   const store = useStore()
-  const { activeStream, playbackState, pipMode, playStream, setPipMode } = useUniversalPlayback()
+  const { activeStream, playbackState, pipMode, playStream, setPipMode, isTimeshiftDelayed } = useUniversalPlayback()
   const { isKidsMode, activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const [bouquetConfig, setBouquetConfig] = useState<BouquetConfig>(() => loadBouquetConfig(profileId))
@@ -2252,6 +2252,7 @@ export function LiveTV() {
                   const isPlaying = reallyPlaying && isActiveInDock && playbackState.status === 'playing'
                   const isBuffering = isActiveInDock && playbackState.status === 'buffering'
                   const isPaused = isActiveInDock && playbackState.status === 'paused'
+                  const delayed = isActiveInDock && isTimeshiftDelayed
                   const playbackLabel = isPlaying ? 'Playing' : isBuffering ? 'Buffering' : isPaused ? 'Paused' : null
                   const playbackAnnouncement = isPlaying
                     ? ', currently playing'
@@ -2307,7 +2308,7 @@ export function LiveTV() {
                             setFocusChannelId(c.id)
                             gridHasFocusRef.current = true
                           }}
-                          aria-label={`Watch ${c.number} ${c.name}${isPlaying ? ', now watching' : ''}${failure ? `, offline (${failure.message})` : ''}`}
+                          aria-label={`Watch ${c.number} ${c.name}${isPlaying ? delayed ? ', watching delayed playback' : ', now watching' : ''}${failure ? `, offline (${failure.message})` : ''}`}
                           aria-current={isTuned ? 'true' : undefined}
                         >
                           <ChannelMark channel={c} size={compactCol ? 24 : 34} />
@@ -2316,7 +2317,7 @@ export function LiveTV() {
                             {c.name !== cleanName && <span className="sr-only">{c.name}</span>}
                             {!compactCol && (
                               <span className="guide-channel-subline">
-                                {playbackLabel && <span className={`watching is-${playbackLabel.toLowerCase()}`}><Icon name={isPlaying ? 'play' : isBuffering ? 'refresh' : 'pause'} size={9} />{playbackLabel}</span>}
+                                {playbackLabel && <span className={`watching is-${playbackLabel.toLowerCase()}`}><Icon name={isPlaying ? 'play' : isBuffering ? 'refresh' : 'pause'} size={9} />{isPlaying && delayed ? 'Delayed playback' : playbackLabel}</span>}
                                 {failure && (
                                   <span
                                     className="guide-channel-tag tag-offline"
@@ -2408,6 +2409,8 @@ export function LiveTV() {
                                 }
                               }
                               const onNow = !retainedListing && p.start <= now && now < p.stop
+                              // A delayed decoder does not establish which scheduled programme it contains.
+                              const nowAtLiveEdge = onNow && !delayed
                               const past = p.stop <= now
                               const catchupAvailability = !retainedListing && past ? getProgrammeCatchupAvailability(c, p, now) : 'unavailable'
                               const catchupLabel = catchupAvailability === 'available'
@@ -2448,7 +2451,7 @@ export function LiveTV() {
                                   data-p-width={Math.round(Math.max(0, w))}
                                   tabIndex={p.id === effectiveFocus ? 0 : -1}
                                   aria-selected={selected?.id === p.id}
-                                  className={`prog${onNow ? ' is-now' : ''}${onNow && isPlaying ? ' is-playing' : ''}${onNow && isBuffering ? ' is-buffering' : ''}${onNow && isPaused ? ' is-paused' : ''}${past || retainedListing ? ' is-past' : ''}${retainedListing ? ' is-retained' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
+                                  className={`prog${onNow ? ' is-now' : ''}${nowAtLiveEdge && isPlaying ? ' is-playing' : ''}${nowAtLiveEdge && isBuffering ? ' is-buffering' : ''}${nowAtLiveEdge && isPaused ? ' is-paused' : ''}${past || retainedListing ? ' is-past' : ''}${retainedListing ? ' is-retained' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
                                   style={{ left, width: Math.max(0, w) }}
                                   onClick={() => select(p)}
                                   onFocus={() => {
@@ -2456,16 +2459,16 @@ export function LiveTV() {
                                     setFocusChannelId(c.id)
                                   }}
                                   title={`${p.title} (${gridClock(p.start)} - ${gridClock(p.stop)})`}
-                                  aria-label={`${p.title}, ${c.name}, ${gridClock(p.start)} to ${gridClock(p.stop)}${onNow ? ', scheduled now' : ''}${onNow ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${!retainedListing && library.reminders.includes(p.id) ? ', reminder set' : ''}`}
+                                  aria-label={`${p.title}, ${c.name}, ${gridClock(p.start)} to ${gridClock(p.stop)}${onNow ? ', scheduled now' : ''}${nowAtLiveEdge ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${!retainedListing && library.reminders.includes(p.id) ? ', reminder set' : ''}`}
                                 >
                                   <span className="prog-label">
                                     {prefs.guideArt && p.icon && w >= 180 && (
                                       <ProgrammeArt programme={p} channel={c} alt="" backdropOnly className="prog-thumb-art" />
                                     )}
                                     <span className="prog-title">
-                                      {onNow && isPlaying && <Icon name="play" size={10} className="prog-playing" aria-hidden="true" />}
-                                      {onNow && isBuffering && <Icon name="refresh" size={10} className="prog-playback-state is-buffering" aria-hidden="true" />}
-                                      {onNow && isPaused && <Icon name="pause" size={10} className="prog-playback-state is-paused" aria-hidden="true" />}
+                                      {nowAtLiveEdge && isPlaying && <Icon name="play" size={10} className="prog-playing" aria-hidden="true" />}
+                                      {nowAtLiveEdge && isBuffering && <Icon name="refresh" size={10} className="prog-playback-state is-buffering" aria-hidden="true" />}
+                                      {nowAtLiveEdge && isPaused && <Icon name="pause" size={10} className="prog-playback-state is-paused" aria-hidden="true" />}
                                       {past && catchupAvailability !== 'unavailable' && (
                                         <span
                                           title={catchupAvailability === 'available' ? 'Catch-up available' : 'Catch-up window not reported by source'}

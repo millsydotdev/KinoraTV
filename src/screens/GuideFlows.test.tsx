@@ -991,6 +991,33 @@ describe('Live TV with a guide', () => {
     expect(button('Schedule Recording').disabled).toBe(false)
   })
 
+  it('keeps delayed decoding at channel scope instead of claiming the scheduled programme', async () => {
+    await mount('/live')
+    await click(row('Channel One').querySelector('.guide-channel-tune')!)
+    const video = document.querySelector<HTMLVideoElement>('.player-video')!
+    Object.defineProperty(video, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
+    Object.defineProperty(video, 'currentTime', { configurable: true, writable: true, value: 119 })
+    const current = () => [...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
+      .find((programme) => programme.textContent?.includes('Current Show'))!
+    const refreshTime = () => act(async () => { video.dispatchEvent(new Event('timeupdate')) })
+    await act(async () => { video.dispatchEvent(new Event('playing')) })
+    await refreshTime()
+    expect(current().getAttribute('aria-label')).toContain('currently playing')
+    await click(current())
+    video.currentTime = 90
+    await refreshTime()
+    expect(current().getAttribute('aria-label')).toContain('scheduled now')
+    expect(current().getAttribute('aria-label')).not.toContain('currently playing')
+    expect(current().getAttribute('aria-selected')).toBe('true')
+    expect(current().classList.contains('is-playing')).toBe(false)
+    expect(row('Channel One').querySelector('.guide-channel-tune')?.getAttribute('aria-label')).toContain('watching delayed playback')
+
+    video.currentTime = 119
+    await refreshTime()
+    expect(current().getAttribute('aria-label')).toContain('currently playing')
+    expect(current().getAttribute('aria-selected')).toBe('true')
+  })
+
   it('keeps selected, scheduled-now, and actually-playing states distinct when tuning another channel', async () => {
     const otherStream = 'https://cdn.example/live/2.m3u8?token=STREAMTOKEN'
     native.fetchPlaylist.mockResolvedValueOnce({
