@@ -60,8 +60,10 @@ export function LyricsViewer({
   // Smoothly scroll active line into center
   useEffect(() => {
     if (activeLineRef.current && scrollContainerRef.current) {
+      const reduceMotion = document.documentElement.dataset.motion === 'reduce'
+        || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
       activeLineRef.current.scrollIntoView({
-        behavior: 'smooth',
+        behavior: reduceMotion ? 'instant' : 'smooth',
         block: 'center',
       })
     }

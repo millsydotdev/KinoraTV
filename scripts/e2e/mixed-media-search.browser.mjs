@@ -9,12 +9,14 @@ const preview=new URL(process.env.KINORA_E2E_ORIGIN||'http://127.0.0.1:4191').or
 assert.equal(new URL(preview).hostname,'127.0.0.1')
 const tools=path.resolve(process.env.KINORA_BROWSER_TOOLS||'../.kinora-browser-tools/node_modules')
 const {chromium}=await import(pathToFileURL(path.join(tools,'playwright-core/index.mjs')))
-const bin=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/index.js')))).default
-const b=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM||await bin.executablePath(),args:bin?.args,headless:true})
+const bin=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/esm/index.js')))).default
+const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM||await bin.executablePath(),args:bin?.args,headless:true})
 const ui='http://tauri.localhost'
 const version=JSON.parse(readFileSync('package.json','utf8')).version
 const only=Number(process.env.KINORA_E2E_WIDTH||0)
 assert.ok([0,1440,390].includes(only))
+const lyricsMode=process.env.KINORA_158_LYRICS_MODE
+const fixtureDuration=lyricsMode?45:12
 const token='AuditGem'
 const episode='AuditGem Audio Dispatch',track='AuditGem River Sessions',book='AuditGem Field Book',directory='AuditGem Publisher Directory'
 const artist='Unmatched Stone Quartet',album='Distinct Cobalt Record'
@@ -23,7 +25,7 @@ const local='http://kstream.localhost/local/la_auditgem/stream',pod='http://kstr
 const xml='<rss version="2.0"><channel><title>Scoped Dispatches</title><description>Authored local audio</description><author>Fixture Announcer</author>'+
   '<item><title>'+episode+'</title><guid isPermaLink="false">audit-gem-draft-only</guid><enclosure url="'+enclosure+'" type="audio/wav"/></item></channel></rss>'
 function wave(hz){
-  const n=12*12000,q=Buffer.alloc(44+n*2)
+  const n=fixtureDuration*12000,q=Buffer.alloc(44+n*2)
   q.write('RIFF');q.writeUInt32LE(q.length-8,4);q.write('WAVEfmt ',8)
   q.writeUInt32LE(16,16);q.writeUInt16LE(1,20);q.writeUInt16LE(1,22)
   q.writeUInt32LE(12000,24);q.writeUInt32LE(24000,28);q.writeUInt16LE(2,32);q.writeUInt16LE(16,34)
@@ -36,7 +38,8 @@ const marker='The carved indigo map lay safely beneath the compass.'
 const text=Buffer.from('Chapter 1: Morning Survey\n\n'+marker+'\n\nChapter 2: Another Survey\n\nNothing was missing.')
 
 async function scenario(width){
-  const context=await b.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce',serviceWorkers:'block'})
+  const b=await launch()
+  const context=await b.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:!lyricsMode||lyricsMode==='os'?'reduce':'no-preference',serviceWorkers:'block'})
   const mediaRequests=[]
   try{
     await context.route('**/*',async r=>{
@@ -55,10 +58,10 @@ async function scenario(width){
       if(parsed.origin===ui)return r.fulfill({response:await r.fetch({url:preview+parsed.pathname+parsed.search})})
       return r.abort()
     })
-    await context.addInitScript(({version,feed,enclosure,xml,track,artist,album,directory,pod})=>{
+    await context.addInitScript(({version,feed,enclosure,xml,track,artist,album,directory,pod,lyricsMode,fixtureDuration})=>{
       const seed=(k,v)=>{if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify(v))}
       seed('kinora.profiles.v1',[{id:'default',name:'Mixed Search Fixture',avatarColor:'#b6384e',avatarIcon:'user',isKids:false,createdAt:1}])
-      seed('kinora.prefs.v2',{demoMode:false})
+      seed('kinora.prefs.v2',{demoMode:false,reduceMotion:lyricsMode==='app'})
       seed('kinora.onboarding.v2',{
         version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],
         unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false,
@@ -86,7 +89,7 @@ async function scenario(width){
           if(cmd==='dvr_get_recordings'||cmd==='dvr_get_rules'||cmd==='get_downloads')return[]
           if(cmd==='get_local_libraries')return[{id:library,name:'Authored permanent music folder',folders:['/fixture/local-music'],mediaType:'music',lastScannedAt:1,autoScan:false,scanIntervalHours:24}]
           if(cmd==='get_local_media_catalogue')return{movies:[],series:[],totalMediaBytes:0,music:[{
-            id:'la_auditgem',libraryId:library,title:track,artist,album,trackNumber:1,durationSecs:12,format:'wav',
+            id:'la_auditgem',libraryId:library,title:track,artist,album,trackNumber:1,durationSecs:fixtureDuration,format:'wav',
           }]}
           if(cmd==='load_podcast_profile')return sessionStorage.getItem('fixture-241-vault:'+args.profileId)
           if(cmd==='save_podcast_profile'){sessionStorage.setItem('fixture-241-vault:'+args.profileId,args.data);return null}
@@ -102,10 +105,67 @@ async function scenario(width){
           return null
         }
       }
-    },{version,feed,enclosure,xml,track,artist,album,directory,pod})
+    },{version,feed,enclosure,xml,track,artist,album,directory,pod,lyricsMode,fixtureDuration})
     const p=await context.newPage()
     const action=loc=>width===390?loc.tap():loc.press('Enter')
     const fileAction=loc=>width===390?loc.tap():loc.click()
+    if(lyricsMode){
+      const mode=lyricsMode;
+      assert.ok(['app','os','normal'].includes(mode));
+      await p.goto(ui+'/music?play=la_auditgem');
+      await p.waitForFunction(src=>{
+        const a=document.querySelector('aside.audio-player-bar audio');
+        if(!(a?.currentSrc===src&&!a.paused&&a.currentTime>.35&&a.webkitAudioDecodedByteCount>0))return false;
+        window.lyricFixtureAudio=a;
+        return true;
+      },local);
+      assert.equal(await p.evaluate(()=>document.documentElement.dataset.motion==='reduce'),mode!=='normal')
+      const opener=width===390?p.getByRole('button',{name:'Open Now Playing: '+track,exact:true}):p.getByRole('button',{name:'Expand Now Playing Visualizer',exact:true});
+      await action(opener);
+      if(width===390)await action(p.getByText('Listening tools',{exact:true}));
+      await action(p.getByRole('tab',{name:'Lyrics',exact:true}));
+      const region=p.getByRole('region',{name:'Synchronized Lyrics',exact:true});
+      await p.evaluate(()=>{
+        const native=Element.prototype.scrollIntoView;
+        window.lyricFixtureScroll=[];
+        Element.prototype.scrollIntoView=function(options){
+          const scroll=this.closest('.lyrics-scroll-body');
+          if(!scroll||this.textContent.trim()!=='Final timed line')return Reflect.apply(native,this,[options]);
+          const record={requested:options?.behavior,start:scroll.scrollTop,frames:[],audioTime:window.lyricFixtureAudio.currentTime,
+            active:document.activeElement};
+          window.lyricFixtureScroll.push(record);
+          const result=Reflect.apply(native,this,[options]);
+          const until=performance.now()+700;
+          function observe(t){
+            record.frames.push(scroll.scrollTop);
+            if(t<until)requestAnimationFrame(observe);
+            else{record.sameFocus=record.active===document.activeElement;delete record.active;record.done=true;}
+          }
+          requestAnimationFrame(observe);
+          return result;
+        };
+      });
+      const chosen=p.waitForEvent('filechooser');
+      await fileAction(region.getByRole('button',{name:'Load LRC',exact:true}));
+      const lines=['[00:00.00]Opening lyric',...Array.from({length:54},(_,i)=>'[00:20.00]Authored chorus '+i)];
+      lines.push('[00:20.00]Final timed line');
+      await (await chosen).setFiles({name:'owned-motion-probe.lrc',mimeType:'text/plain',buffer:Buffer.from(lines.join('\n'))});
+      await region.getByRole('button',{name:'Final timed line',exact:true}).waitFor();
+      await p.waitForFunction(()=>window.lyricFixtureScroll.some(r=>r.done),null,{timeout:27000});
+      const record=await p.evaluate(()=>window.lyricFixtureScroll.find(r=>r.done));
+      assert.ok(record.audioTime>=19.7&&record.audioTime<23);
+      assert.ok(record.sameFocus);
+      assert.ok(Math.abs(record.frames.at(-1)-record.start)>120,'fixture must exercise real travel');
+      const expected=mode==='normal'||process.env.KINORA_158_LYRICS_BASELINE==='1'?'smooth':'instant';
+      assert.equal(record.requested,expected);
+      if(expected==='instant')assert.ok(Math.abs(record.frames[0]-record.frames.at(-1))<=1);
+      await p.waitForFunction(src=>{
+        const audio=window.lyricFixtureAudio;
+        return audio?.isConnected&&audio.currentSrc===src&&!audio.paused&&audio.currentTime>20.5;
+      },local);
+      console.log(JSON.stringify({scope:'158-lyrics-motion',mode,width,record}));
+      return;
+    }
     await p.goto(ui+'/books')
     const chooserPromise=p.waitForEvent('filechooser')
     await fileAction(p.getByRole('button',{name:'Open a local book',exact:true}))
@@ -183,6 +243,6 @@ async function scenario(width){
     assert.ok(mediaRequests.some(([url,method])=>url===pod&&method==='GET'))
     assert.ok(mediaRequests.some(([url,method])=>url===local&&method==='GET'))
     console.log(JSON.stringify({width,mixedTypes:Object.keys(groups),actualReopenedText:true,exactPodcastDecoded:true,exactLocalTrackDecoded:true,artistAndAlbumTerms:true,directoryDidNotStartATransport:true}))
-  }finally{await context.close()}
+  }finally{await b.close()}
 }
-try{for(const width of [1440,390])if(!only||width===only)await scenario(width)}finally{await b.close()}
+for(const width of [1440,390])if(!only||width===only)await scenario(width)
