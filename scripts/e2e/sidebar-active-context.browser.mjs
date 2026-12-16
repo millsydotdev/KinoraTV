@@ -13,7 +13,9 @@ const digest = data => createHash('sha256').update(data).digest('hex')
 const git = (...args) => execFileSync('git', args, { cwd: root })
 const sha = git('rev-parse', 'HEAD').toString().trim()
 assert.equal(sha, process.env.KINORA_E2E_EXPECTED_SHA)
-const ownedDiff = git('diff', 'HEAD', '--binary', '--', 'src/components/Sidebar.tsx', 'src/lib/sidebarNavigation.ts')
+const productFiles=['src/components/Sidebar.tsx','src/lib/sidebarNavigation.ts']
+if(process.env.KINORA_163_REMOTE_BACK==='1')productFiles.push('src/components/GuidedTourHost.tsx')
+const ownedDiff = git('diff', 'HEAD', '--binary', '--', ...productFiles)
 if (process.env.KINORA_E2E_EXPECTED_DIFF_SHA) assert.equal(digest(ownedDiff), process.env.KINORA_E2E_EXPECTED_DIFF_SHA)
 else assert.equal(ownedDiff.length, 0)
 const modules = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../browser-tools/node_modules')
@@ -23,6 +25,7 @@ const packed = external ? null : req('@sparticuz/chromium')
 const chromiumBin = packed?.default ?? packed
 const { chromium } = req('playwright-core')
 const evidence = process.env.KINORA_E2E_EVIDENCE_DIR
+const remoteBack = process.env.KINORA_163_REMOTE_BACK === '1'
 const server = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port: 0, strictPort: true } })
 const origin = 'http://127.0.0.1:' + server.httpServer.address().port
 const dist = await readFile(path.join(root, 'dist/index.html'))
@@ -45,12 +48,19 @@ try {
       const bad = []
       await ctx.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
       await ctx.addInitScript(({origin,mode})=>{
-        if(location.origin!==origin || localStorage.getItem('p228-seeded')) return
+        if(location.origin!==origin) return
+        window.p163Inputs=[]
+        window.addEventListener('kinora:input-action', e=>{
+          const {action,source,rawInput}=e.detail??{}
+          if(action==='back'&&window.p163Inputs.length<20)window.p163Inputs.push({action,source,rawInput})
+        })
+        if(localStorage.getItem('p228-seeded')) return
         localStorage.setItem('p228-seeded','1')
         localStorage.setItem('kinora.version.v1','0.6.2')
         localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
         localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],pendingOperations:[],unresolvedRequirements:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
         localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:mode,layoutMode:mode==='tv'?'tv':'standard',sidebarCollapsed:false,demoMode:false,contextualGuidance:false,soundFeedback:false}))
+
       },{origin,mode})
       const page = await ctx.newPage()
       page.setDefaultTimeout(8000)
@@ -107,9 +117,31 @@ try {
       assert.ok(await open.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}), 'open rail control must remain hittable')
       assert.ok(Math.abs(canvasAfter.x-canvasBefore.x) < 1 && Math.abs(canvasAfter.width-canvasBefore.width) < 1)
       await capture('compact-direction')
-      await page.keyboard.press('Escape')
-      await panel.waitFor({state:'hidden'})
-      assert.equal(await open.evaluate(el=>document.activeElement===el),true)
+      if(remoteBack&&mode==='tv'){
+        const route=page.url()
+        const prefs=()=>page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
+        const before=await prefs()
+        await page.keyboard.press('Backspace')
+        await panel.waitFor({state:'hidden'})
+        assert.equal(page.url(),route,'Mapped Back belongs to the focused grouped menu, not browser route history')
+        assert.equal(await open.evaluate(el=>document.activeElement===el),true)
+        assert.deepEqual(await page.evaluate(()=>window.p163Inputs),[{action:'back',source:'remote',rawInput:'Backspace'}])
+        assert.equal(await prefs(),before)
+        await page.reload()
+        await page.waitForFunction(()=>document.documentElement.dataset.sidebar==='collapsed')
+        assert.equal(page.url(),route)
+        // The collapsed rail mounts its selected child only when this group opens.
+        await open.press('Enter')
+        await panel.waitFor()
+        await assertCurrent('/live?view=channels')
+        await page.keyboard.press('Backspace')
+        await panel.waitFor({state:'hidden'})
+        assert.equal(await open.evaluate(el=>document.activeElement===el),true)
+      }else{
+        await page.keyboard.press('Escape')
+        await panel.waitFor({state:'hidden'})
+        assert.equal(await open.evaluate(el=>document.activeElement===el),true)
+      }
       await open.click()
       await panel.waitFor()
       await panel.getByRole('link',{name:'TV Guide',exact:true}).click()
@@ -120,7 +152,8 @@ try {
       await assertCurrent('/live')
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
       assert.deepEqual(bad,[])
-      cases.push({...record, uniqueSelectedContext:true, dpadFocusAndEscape:true, pointerNavigationRetained:true, canvasUntouched:true})
+      cases.push({...record, uniqueSelectedContext:true, dpadFocusAndEscape:!remoteBack||mode!=='tv',
+        mappedBackAndPersisted:remoteBack&&mode==='tv', pointerNavigationRetained:true, canvasUntouched:true})
     } finally { await ctx.close() }
   }
   assert.equal(cases.length,3)

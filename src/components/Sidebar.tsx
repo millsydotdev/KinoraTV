@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../state/store'
@@ -6,6 +6,7 @@ import { useProfiles } from '../state/profiles'
 import { mediaServerManager } from '../lib/mediaServer'
 import { loadSavedStalkerPortals } from '../lib/stalker'
 import { focusAndReveal } from '../lib/remoteNav'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { navigationTourTarget } from '../lib/tourNavigationTargets'
 import { childId, liveSidebarDestination, navGroups, orderSidebarItems, useSidebarCustomization, type NavLeaf, type NavSection } from '../lib/sidebarNavigation'
 import { Icon } from './Icon'
@@ -308,6 +309,26 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     setFlyout(null)
   }, [pathname, search, isMobileViewport, open])
 
+  const closeFlyout = useCallback((restoreFocus: boolean) => {
+    if (restoreFocus) flyoutTriggerRef.current?.focus({ preventScroll: true })
+    setFlyout(null)
+  }, [])
+
+  useEffect(() => {
+    if (!flyout) return
+    const onBack = (event: Event) => {
+      const { action, source } = (event as CustomEvent<{ action?: string; source?: string }>).detail ?? {}
+      if (event.defaultPrevented || action !== 'back' || (source !== 'remote' && source !== 'gamepad') || getTopOverlay()) return
+      const focus = document.activeElement
+      const panel = flyoutRef.current
+      if (!panel?.isConnected || !focus || (!panel.contains(focus) && focus !== flyoutTriggerRef.current)) return
+      event.preventDefault()
+      closeFlyout(true)
+    }
+    window.addEventListener('kinora:input-action', onBack)
+    return () => window.removeEventListener('kinora:input-action', onBack)
+  }, [flyout, closeFlyout])
+
   useEffect(() => {
     if (!flyout) return
     const dismissOutside = (event: Event) => {
@@ -383,11 +404,6 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     setFlyout((current) => current?.sectionId === section.id
       ? null
       : { sectionId: section.id, top, left, railScrollTop, keepsCompactReveal })
-  }
-
-  const closeFlyout = (restoreFocus: boolean) => {
-    if (restoreFocus) flyoutTriggerRef.current?.focus({ preventScroll: true })
-    setFlyout(null)
   }
 
   useEffect(() => {

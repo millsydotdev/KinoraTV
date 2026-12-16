@@ -66,6 +66,7 @@ export function GuidedTourHost() {
     : pathname === '/' && currentStep?.presentation === 'cinematic' ? 'cinematic' : null
   const [stageSlot, setStageSlot] = useState<{ mode: 'inline' | 'cinematic'; node: HTMLElement } | null>(null)
   const inlineSlot = stageSlot && stageSlot.mode === inlinePresentation ? stageSlot.node : null
+  const hasCinematicStage = inlinePresentation === 'cinematic' && inlineSlot !== null
 
   useLayoutEffect(() => {
     if (!inlinePresentation) {
@@ -173,13 +174,13 @@ export function GuidedTourHost() {
     setTargetRect(null)
     setTargetResolved(false)
     if (!currentStep || pathname !== currentStep.route) return
-    if (currentStep.presentation === 'overview' || currentStep.presentation === 'cinematic') {
+    if (currentStep.presentation === 'overview' || hasCinematicStage) {
       const frame = requestAnimationFrame(() => {
         if (getTopOverlay()) return
         const heading = calloutRef.current?.querySelector<HTMLElement>('h2')
         if (!heading || heading.closest('[inert]')) return
         heading.focus({ preventScroll: true })
-        if (currentStep.presentation === 'cinematic' && inlineSlot) {
+        if (hasCinematicStage) {
           heading.scrollIntoView({ block: 'nearest', inline: 'nearest' })
         }
       })
@@ -271,7 +272,7 @@ export function GuidedTourHost() {
       window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', scroll, true)
     }
-  }, [currentStep, pathname, inlineSlot, readerSurface, store.prefs.layoutMode, store.prefs.reduceMotion, store.prefs.viewMode])
+  }, [currentStep, pathname, hasCinematicStage, inlineSlot, readerSurface, store.prefs.layoutMode, store.prefs.reduceMotion, store.prefs.viewMode])
 
   useEffect(() => {
     if ((!target && currentStep?.presentation !== 'overview') || typeof ResizeObserver === 'undefined') return
@@ -412,6 +413,8 @@ export function GuidedTourHost() {
       const { action, source } = (event as CustomEvent<{ action?: string; source?: string }>).detail ?? {}
       if (source !== 'remote' && source !== 'gamepad' && store.prefs.viewMode !== 'tv' && store.prefs.layoutMode !== 'tv') return
       if (action === 'back') {
+        if ((source === 'remote' || source === 'gamepad') &&
+          document.activeElement?.closest('.sidebar-flyout, [aria-controls^="sidebar-flyout-"][aria-expanded="true"]')) return
         event.preventDefault()
         pause()
         return
@@ -546,7 +549,7 @@ export function GuidedTourHost() {
         <div className="guided-tour-progress" role="progressbar" aria-label="Tour progress" aria-valuemin={1} aria-valuemax={tour.steps.length} aria-valuenow={tourStep + 1}>
           <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
         </div>
-        <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' || currentStep.presentation === 'cinematic' ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
+        <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' || hasCinematicStage ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
         <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
         {target && !readerSurface && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
         {!readerSurface && target && currentStep.demonstration === 'restore-review' && <RestoreTourDemonstration key={currentStep.id} />}

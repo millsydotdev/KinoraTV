@@ -10,7 +10,7 @@ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 let root: Root
 function CurrentPath() { return <output>{useLocation().pathname}</output> }
-function TourPages() {
+function TourPages({ cinematic = true }: { cinematic?: boolean }) {
   const path = useLocation().pathname
   const [menuOpen, setMenuOpen] = useState(false)
   useLayoutEffect(() => {
@@ -22,8 +22,8 @@ function TourPages() {
   })
   return <>
     {path === '/' && <>
-      <div data-tour="home-cinematic-guide" />
-      <nav data-tour="home-quick-jump">Home links</nav>
+      {cinematic && <div data-tour="home-cinematic-guide" />}
+      <nav data-tour="home-quick-jump" tabIndex={-1}>Home links</nav>
       <input data-tour="global-search" aria-label="Search Kinora" />
       <button type="button" data-tour="nav-toggle" onClick={() => setMenuOpen((open) => !open)}>Menu</button>
       {menuOpen && <Link to="/live" data-tour="nav-live">Live TV</Link>}
@@ -54,13 +54,13 @@ afterEach(async () => {
 })
 
 describe('guided tour', () => {
-  async function mountAt(path: string) {
+  async function mountAt(path: string, cinematic = true) {
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
     await act(async () => root.render(
       <MemoryRouter initialEntries={[path]}>
-        <Routes><Route path="*" element={<><CurrentPath /><TourPages /></>} /></Routes>
+        <Routes><Route path="*" element={<><CurrentPath /><TourPages cinematic={cinematic} /></>} /></Routes>
         <StoreProvider><GuidedTourHost /></StoreProvider>
       </MemoryRouter>,
     ))
@@ -123,6 +123,18 @@ describe('guided tour', () => {
     await start('getting-started')
     await settle()
     expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+  })
+
+  it('uses the existing Home target when the route has no cinematic slot', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/', false)
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'first-run' } })))
+    await settle()
+    const panel = document.querySelector('.guided-tour-callout')
+    expect(panel?.getAttribute('data-placement')).not.toBe('cinematic')
+    expect(panel?.hasAttribute('data-target-missing')).toBe(false)
+    expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+    expect(document.activeElement).toBe(document.querySelector('[data-tour="home-quick-jump"]'))
   })
 
   it('pauses with Escape and resumes at the recorded route and target', async () => {
