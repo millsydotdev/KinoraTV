@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {createRequire} from 'node:module'
 import {readFile,writeFile} from 'node:fs/promises'
 import {execFileSync} from 'node:child_process'
@@ -9,14 +10,18 @@ try{
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert(['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname))
 const mountedTiers=process.env.KINORA_193_PERFORMANCE_TIER==='1'
-const width=mountedTiers?Number(process.env.KINORA_193_WIDTH??1440):1440
+const savedSystem=process.env.KINORA_216_SAVED_SYSTEM==='1'
+assert.ok(!savedSystem||(!mountedTiers&&process.env.KINORA_APPEARANCE_CONSTRAINT!=='1'))
+const width=savedSystem?Number(process.env.KINORA_216_WIDTH??1440):mountedTiers?Number(process.env.KINORA_193_WIDTH??1440):1440
 assert.ok([1440,390].includes(width))
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
-if(mountedTiers){
+if(mountedTiers||savedSystem){
  assert.equal(sha,process.env.KINORA_E2E_EXPECTED_SHA)
  const served=await fetch(origin+'/settings/appearance')
  assert.ok(served.ok)
- assert.deepEqual(Buffer.from(await served.arrayBuffer()),await readFile('dist/index.html'))
+ const index=await readFile('dist/index.html')
+ assert.deepEqual(Buffer.from(await served.arrayBuffer()),index)
+ if(savedSystem)console.log(JSON.stringify({sha,indexSha256:createHash('sha256').update(index).digest('hex')}))
 }
 const context=await browser.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,serviceWorkers:'block',reducedMotion:'reduce'})
 await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
@@ -41,7 +46,7 @@ const expand=async()=>{if(!(await detailsOpen(fine)))await fine.click();if(!(awa
 const stage=()=>page.evaluate(()=>({theme:document.documentElement.dataset.theme,style:document.documentElement.dataset.materialStyle,opacity:getComputedStyle(document.documentElement).getPropertyValue('--material-opacity-effective-global').trim()}))
 const snap=()=>page.evaluate(()=>Object.fromEntries(['kinora.prefs.v2','kinora.prefs.v2.guest-profile','kinora.appearance.looks.v1','kinora.appearance.looks.v1.guest-profile','kinora.active_profile.v1'].map(k=>[k,localStorage.getItem(k)])))
 const bar=page.locator('.appearance-draft-bar')
-const use=name=>bar.getByRole('button',{name,exact:true}).click()
+const use=name=>{const button=bar.getByRole('button',{name,exact:true});return savedSystem?(width===390?button.tap():button.press('Enter')):button.click()}
 const waitSaved=async()=>{await page.getByText('Preview has unapplied changes',{exact:true}).waitFor({state:'hidden'})}
 const checked=async()=>page.getByRole('radio',{name:'Accent violet'}).getAttribute('aria-checked')
 const reload=async()=>{await page.reload({waitUntil:'domcontentloaded'});await heading.waitFor();await expand()}
@@ -49,7 +54,38 @@ const shot=async name=>{await page.getByRole('heading',{name:'Live Spatial Studi
 await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
 await heading.waitFor()
 await expand()
-if(mountedTiers){
+if(process.env.KINORA_216_SAVED_SYSTEM==='1'){
+ const expectTheme=t=>page.waitForFunction(t=>document.documentElement.dataset.theme===t,t)
+ const mode=page.getByRole('radiogroup',{name:'Theme mode',exact:true})
+ const system=mode.getByRole('radio',{name:/^System\b/})
+ const before=await snap()
+ await page.emulateMedia({colorScheme:'light'})
+ if(width===390)await system.tap();else await system.press('Enter')
+ await expectTheme('light')
+ assert.deepEqual(await snap(),before)
+ await use('Apply changes')
+ await waitSaved()
+ const committed=await snap()
+ assert.equal(JSON.parse(committed['kinora.prefs.v2']).themeMode,'system')
+ for(const k of Object.keys(before).filter(k=>k!=='kinora.prefs.v2'))assert.equal(committed[k],before[k])
+ await page.goto(origin+'/',{waitUntil:'domcontentloaded'})
+ await expectTheme('light')
+ await page.emulateMedia({colorScheme:'dark'})
+ await expectTheme('dark')
+ await page.reload({waitUntil:'domcontentloaded'})
+ await expectTheme('dark')
+ await page.emulateMedia({colorScheme:'light'})
+ await expectTheme('light')
+ assert.deepEqual(await snap(),committed)
+ await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
+ await heading.waitFor();await expand()
+ assert.equal(await system.getAttribute('aria-checked'),'true')
+ assert.deepEqual(await snap(),committed)
+ const preferences=JSON.parse(committed['kinora.prefs.v2'])
+ for(const key of ['demoMode','showMediaRatings','guideZoom'])assert.equal(preferences[key],JSON.parse(before['kinora.prefs.v2'])[key])
+ console.log(JSON.stringify({sha,width,scope:'216-saved-system-route-authority',homeFollowsOS:true,noPreferenceRewrite:true,mode:preferences.themeMode}))
+ await context.close()
+}else if(mountedTiers){
 const tier=page.getByRole('combobox',{name:'Performance tier',exact:true})
 const advanced=page.locator('.settings-material-global .settings-material-advanced > summary')
 const reveal=async()=>{if(!await detailsOpen(advanced))await advanced.click();await tier.waitFor()}
