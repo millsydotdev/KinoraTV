@@ -27,6 +27,18 @@ import './Bookshelf.css'
 
 const BOOKSHELF_PAGE_SIZE = 8
 
+type DownloadOpening = {
+  profileId: string
+  downloadId: string
+  generation: number
+  phase: 'opening' | 'failed'
+  showRetry: boolean
+}
+
+class DownloadedBookBodyUnavailable extends Error {
+  constructor() { super('The downloaded book file is unavailable.') }
+}
+
 const sameBookTitle = (left: string, right: string) => left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase()
 
 export function BooksScreen() {
@@ -44,6 +56,10 @@ export function BooksScreen() {
   activeProfileIdRef.current = profileId
   setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests }
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const localBookOpenerRef = useRef<HTMLButtonElement>(null)
+  const downloadedBookRetryRef = useRef<HTMLButtonElement>(null)
+  const [downloadOpening, setDownloadOpening] = useState<DownloadOpening | null>(null)
+  const currentDownloadOpening = downloadOpening?.profileId === profileId ? downloadOpening : null
 
   const catalogues = getOpdsCatalogs()
   const requestedCatalogueId = searchParams.get('catalogue')
@@ -93,8 +109,10 @@ export function BooksScreen() {
   const beginReaderOpen = () => {
     const requestProfileId = profileId
     const generation = ++readerOpenGeneration.current
+    setDownloadOpening(null)
     return {
       requestProfileId,
+      generation,
       isCurrent: () => generation === readerOpenGeneration.current &&
         activeProfileIdRef.current === requestProfileId && mountedRef.current,
     }
@@ -120,6 +138,7 @@ export function BooksScreen() {
 
   useEffect(() => {
     readerOpenGeneration.current += 1
+    setDownloadOpening(null)
     setBookshelf(loadBookshelf(profileId))
     setShelfQuery('')
     setShelfLimit(BOOKSHELF_PAGE_SIZE)
@@ -265,22 +284,33 @@ export function BooksScreen() {
     }
   }
 
-  const loadDownloadedBookFile = async (downloadId: string, knownItem?: DownloadItem | null): Promise<{ item: DownloadItem; file: File } | null> => {
+  const loadDownloadedBookFile = async (
+    downloadId: string, knownItem?: DownloadItem | null, isCurrent?: () => boolean,
+  ): Promise<{ item: DownloadItem; file: File } | null> => {
     const item = knownItem === undefined ? (await getDownloads(true)).find((download) => download.id === downloadId) : knownItem
-    if (!item || item.kind !== 'book' || item.status !== 'completed') return null
+    if ((isCurrent && !isCurrent()) || !item || item.kind !== 'book' || item.status !== 'completed') return null
     const size = item.totalBytes || item.downloadedBytes
     if (!size || size > MAX_BOOK_FILE_BYTES) throw new Error('Only completed books up to 25 MiB can be opened in Kinora Reader.')
-    const response = await fetch(getOfflinePlaybackUrl(item))
-    if (!response.ok) throw new Error('The downloaded book file is unavailable.')
-    const blob = await response.blob()
+    let blob: Blob
+    try {
+      const response = await fetch(getOfflinePlaybackUrl(item))
+      if (!response.ok) throw new DownloadedBookBodyUnavailable()
+      blob = await response.blob()
+    } catch {
+      throw new DownloadedBookBodyUnavailable()
+    }
     if (blob.size > MAX_BOOK_FILE_BYTES) throw new Error('Only completed books up to 25 MiB can be opened in Kinora Reader.')
     return { item, file: new File([blob], `${item.title}.${item.extension}`) }
   }
 
-  const handleOpenDownloadedBook = async (downloadId: string) => {
-    const { requestProfileId, isCurrent } = beginReaderOpen()
+  const handleOpenDownloadedBook = async (downloadId: string, retryGeneration?: number) => {
+    if (retryGeneration !== undefined && (!mountedRef.current || activeProfileIdRef.current !== profileId ||
+      readerOpenGeneration.current !== retryGeneration)) return
+    const { requestProfileId, generation, isCurrent } = beginReaderOpen()
+    const attempt = { profileId: requestProfileId, downloadId, generation }
+    setDownloadOpening({ ...attempt, phase: 'opening', showRetry: retryGeneration !== undefined })
     try {
-      const downloaded = await loadDownloadedBookFile(downloadId)
+      const downloaded = await loadDownloadedBookFile(downloadId, undefined, isCurrent)
       if (!isCurrent()) return
       if (!downloaded) throw new Error('This completed book download is no longer available.')
       const { item, file } = downloaded
@@ -310,12 +340,20 @@ export function BooksScreen() {
       setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((entryId) => entryId !== id))
       setUnreadableBookIds((ids) => ids.filter((entryId) => entryId !== id))
+      // The retry control is retiring. Give the Reader's existing opener restoration a real target.
+      if (retryGeneration !== undefined && (document.activeElement === downloadedBookRetryRef.current ||
+        document.activeElement === document.body)) localBookOpenerRef.current?.focus({ preventScroll: true })
+      setDownloadOpening(null)
       openReader({ ...parsed, id })
       toast(shelfSaved
         ? `Opened "${parsed.title}" and saved it to this profile's bookshelf.`
         : `Opened "${parsed.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
     } catch (err) {
-      if (isCurrent()) {
+      if (!isCurrent()) return
+      if (err instanceof DownloadedBookBodyUnavailable) {
+        setDownloadOpening({ ...attempt, phase: 'failed', showRetry: true })
+      } else {
+        setDownloadOpening(null)
         toast(err instanceof Error ? err.message : 'Could not open the downloaded book.')
       }
     }
@@ -431,6 +469,7 @@ export function BooksScreen() {
               recoveryTargetRef.current = null
               fileInputRef.current?.click()
             }}
+            ref={localBookOpenerRef}
             data-tour="book-open"
           >
             <Icon name="folder" size={15} />
@@ -445,6 +484,29 @@ export function BooksScreen() {
             <span>Browse OPDS Catalogues</span>
           </button>
         </div>
+
+        {currentDownloadOpening && (
+          <div className="downloaded-book-opening" data-downloaded-reader-opening data-phase={currentDownloadOpening.phase}>
+            <p className="faint" role="status">
+              {currentDownloadOpening.phase === 'opening' ? 'Opening downloaded book…' : 'Could not open the downloaded book.'}
+            </p>
+            {currentDownloadOpening.showRetry && (
+              <button
+                ref={downloadedBookRetryRef}
+                type="button"
+                className="btn btn-secondary btn-small"
+                aria-disabled={currentDownloadOpening.phase === 'opening'}
+                onClick={() => {
+                  if (currentDownloadOpening.phase === 'failed') {
+                    void handleOpenDownloadedBook(currentDownloadOpening.downloadId, currentDownloadOpening.generation)
+                  }
+                }}
+              >
+                Retry opening download
+              </button>
+            )}
+          </div>
+        )}
 
         {recentProgress.length > 0 && (
           <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-2)' }}>

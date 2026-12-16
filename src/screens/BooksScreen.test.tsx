@@ -376,6 +376,73 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(loadCachedBookFile).toHaveBeenCalledWith('download:book-download-opds', 'profile-reader')
   })
 
+  it('reports a refused downloaded body in place and retries the same verified edition exactly once', async () => {
+    const item = { id: 'body-download-097', kind: 'book', status: 'completed', title: 'Owned book', extension: 'epub',
+      totalBytes: 32, downloadedBytes: 32 }
+    getDownloads.mockResolvedValue([item])
+    let releaseFailure!: (value: { ok: boolean }) => void
+    let releaseSuccess!: (value: { ok: boolean; blob: () => Promise<Blob> }) => void
+    const read = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { releaseFailure = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { releaseSuccess = resolve }))
+    vi.stubGlobal('fetch', read)
+    await mount('/books', item.id)
+    const scope = () => host.querySelector<HTMLElement>('[data-downloaded-reader-opening]')
+    const retry = () => scope()?.querySelector<HTMLButtonElement>('button')
+    expect(scope()?.dataset.phase).toBe('opening')
+    expect(scope()?.querySelector('[role="status"]')?.textContent).toContain('Opening downloaded book')
+    expect(retry()).toBeNull()
+    expect(shelf.has('profile-reader')).toBe(false)
+    await act(async () => { releaseFailure({ ok: false }) })
+    expect(scope()?.dataset.phase).toBe('failed')
+    expect(scope()?.querySelector('[role="status"]')?.textContent).toContain('Could not open the downloaded book.')
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    expect(parseLocalBookFile).not.toHaveBeenCalled()
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    const control = retry()!
+    control.focus()
+    await act(async () => {
+      control.click()
+      control.click()
+    })
+    expect(scope()?.dataset.phase).toBe('opening')
+    expect(retry()).toBe(control)
+    expect(control.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(control)
+    expect(getDownloads.mock.calls).toEqual([[true], [true]])
+    expect(read.mock.calls).toEqual(Array.from({ length: 2 }, () => ['kstream://localhost/downloads/body-download-097/video.epub']))
+    await act(async () => {
+      releaseSuccess({ ok: true, blob: async () => new Blob(['owned book bytes']) })
+    })
+    expect(scope()).toBeNull()
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('download:body-download-097')
+    expect(shelf.get('profile-reader')).toHaveLength(1)
+    expect(shelf.get('profile-reader')?.[0]).toMatchObject({ id: 'download:body-download-097', downloadId: item.id, hasCachedFile: true })
+    expect(cacheBookFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('never publishes a late refused download after a newer saved book is selected', async () => {
+    const previous = { id: 'kept-txt', title: 'Kept book', author: 'Owner', format: 'txt',
+      fileName: 'kept.txt', hasCachedFile: true, addedAt: '2026-12-10', lastOpenedAt: '2026-12-10' }
+    shelf.set('profile-reader', [previous])
+    cachedFiles.set('profile-reader:kept-txt', new File(['owned newer text'], 'kept.txt'))
+    getDownloads.mockResolvedValue([{ id: 'old-body-download', kind: 'book', status: 'completed', title: 'Retired book',
+      extension: 'epub', totalBytes: 32, downloadedBytes: 32 }])
+    let refuse!: (cause: Error) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((_, reject) => { refuse = reject })))
+    await mount('/books', 'old-body-download')
+    expect(host.querySelector('[data-downloaded-reader-opening]')).not.toBeNull()
+    const kept = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Kept book (TXT)'))
+    expect(kept).toBeDefined()
+    await act(async () => { kept?.click() })
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('kept-txt')
+    await act(async () => { refuse(new Error('/private-retired-body')) })
+    expect(host.querySelector('[data-downloaded-reader-opening]')).toBeNull()
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('kept-txt')
+    expect(shelf.get('profile-reader')?.map(entry => entry.id)).toEqual(['kept-txt'])
+    expect(toast).not.toHaveBeenCalled()
+  })
+
   it('does not read a downloaded book larger than the reader cache limit', async () => {
     getDownloads.mockResolvedValue([{
       id: 'book-download-large',

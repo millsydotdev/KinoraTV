@@ -1,3 +1,24 @@
+.downloaded-book-opening {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(48%);
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.75rem;
+  margin-block-start: 0.45rem;
+  max-inline-size: 32rem;
+  font-size: 0.875rem;
+}
+
+.downloaded-book-opening > p { margin: 0; }
+.downloaded-book-opening > button {
+  justify-self: end;
+  white-space: normal;
+  text-align: center;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+}
+.downloaded-book-opening > button[aria-disabled='true'] { cursor: wait; }
+
 .bookshelf-region {
   margin-top: 0.95rem;
   padding: 0.9rem;
