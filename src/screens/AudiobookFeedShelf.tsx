@@ -86,6 +86,7 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
   }
 
   function playFrom(selectedBook: FeedAudiobook, chapterIndex: number) {
+    offline.cancelPendingPlay()
     mediaLibrary.playAudioSequence(selectedBook.chapters.slice(chapterIndex).map((chapter) => audiobookChapterTrack(selectedBook, chapter)))
   }
 
@@ -152,7 +153,14 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
               <strong>{index + 1}. {chapter.title}</strong>
               <div className="audiobook-chapter-actions">
                 <button type="button" className="btn btn-secondary btn-small" aria-label={`${playing ? 'Pause' : 'Play'} ${chapter.title}`}
-                  onClick={() => playing ? mediaLibrary.toggleAudioPlay() : playFrom(book, index)}>{playing ? 'Pause' : 'Play'}</button>
+                  onClick={() => {
+                    if (playing) {
+                      offline.cancelPendingPlay()
+                      mediaLibrary.toggleAudioPlay()
+                    } else {
+                      playFrom(book, index)
+                    }
+                  }}>{playing ? 'Pause' : 'Play'}</button>
                 {complete ? <button type="button" className="btn btn-secondary btn-small" aria-disabled={working}
                   aria-label={`${unavailable ? 'Recheck saved copy of' : 'Play saved'} ${chapter.title}`}
                   onClick={() => void offline.play(book, chapter, (url) => mediaLibrary.playAudio({

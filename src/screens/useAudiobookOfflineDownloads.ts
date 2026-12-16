@@ -1,5 +1,5 @@
 import { useTrackedDownloadAdmission } from '../components/useTrackedDownloadAdmission'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AudiobookChapter, FeedAudiobook } from '../lib/audiobookFeed'
 import {
   audiobookOfflineExtension, exactAudiobookDownload, isCompleteAudiobookDownload, loadAudiobookDownloadBindings,
@@ -22,7 +22,13 @@ export function useAudiobookOfflineDownloads(profileId: string, bookId: string |
   const refreshId = useRef(0)
   const locked = useRef(new Set<string>())
   const activeBook = useRef(bookId)
-  activeBook.current = bookId
+  const playSequence = useRef(0)
+  const cancelPendingPlay = () => { playSequence.current++ }
+  useLayoutEffect(() => {
+    activeBook.current = bookId
+    // Even returning to a previous book cannot renew ownership of its old file check.
+    playSequence.current++
+  }, [bookId])
 
   useEffect(() => () => { lifetime.current++ }, [])
 
@@ -116,27 +122,31 @@ export function useAudiobookOfflineDownloads(profileId: string, bookId: string |
     }
   })
 
-  const play = (book: FeedAudiobook, chapter: AudiobookChapter, onReady: (url: string) => void) => withChapter(chapter, async (view) => {
+  const play = (book: FeedAudiobook, chapter: AudiobookChapter, onReady: (url: string) => void) => {
     const id = bindings?.[chapter.id]
-    if (!id) return
-    const current = await refresh()
-    if (view !== lifetime.current || activeBook.current !== book.id) return
-    const saved = await openSavedAudiobookChapter(chapter, id, current ?? [])
-    if (view !== lifetime.current || activeBook.current !== book.id) return
-    if (!saved) {
-      setUnavailable((previous) => new Set(previous).add(id))
-      setNotice({ bookId: book.id, message: 'The saved chapter is unavailable. Check it in Downloads.', error: true })
-      void refresh()
-      return
-    }
-    setUnavailable((previous) => {
-      if (!previous.has(id)) return previous
-      const next = new Set(previous)
-      next.delete(id)
-      return next
+    if (!id || locked.current.has(chapter.id) || activeBook.current !== book.id) return
+    const request = ++playSequence.current
+    return withChapter(chapter, async (view) => {
+      const ownsPlayback = () => view === lifetime.current && activeBook.current === book.id && request === playSequence.current
+      const current = await refresh()
+      if (!ownsPlayback()) return
+      const saved = await openSavedAudiobookChapter(chapter, id, current ?? [])
+      if (!ownsPlayback()) return
+      if (!saved) {
+        setUnavailable((previous) => new Set(previous).add(id))
+        setNotice({ bookId: book.id, message: 'The saved chapter is unavailable. Check it in Downloads.', error: true })
+        void refresh()
+        return
+      }
+      setUnavailable((previous) => {
+        if (!previous.has(id)) return previous
+        const next = new Set(previous)
+        next.delete(id)
+        return next
+      })
+      onReady(saved)
     })
-    onReady(saved)
-  })
+  }
 
   function status(chapter: AudiobookChapter) {
     const id = bindings?.[chapter.id]
@@ -148,5 +158,5 @@ export function useAudiobookOfflineDownloads(profileId: string, bookId: string |
     }
   }
 
-  return { bindings, listError, notice: notice?.bookId === bookId ? notice : null, refresh, save, play, status }
+  return { bindings, listError, notice: notice?.bookId === bookId ? notice : null, refresh, save, play, cancelPendingPlay, status }
 }

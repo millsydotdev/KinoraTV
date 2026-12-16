@@ -109,6 +109,51 @@ describe('soundEffects', () => {
     expect(context.createGain).toHaveBeenCalledTimes(2)
   })
 
+  it('plays one brief navigation cue for an input burst without queueing the rest', async () => {
+    const { playNavTickSound } = await loadService()
+    playNavTickSound()
+    context.currentTime = 0.01
+    playNavTickSound()
+    context.currentTime = 0.03
+    playNavTickSound()
+    expect(context.createOscillator).toHaveBeenCalledTimes(1)
+    context.currentTime = 0.056
+    playNavTickSound()
+    expect(context.createOscillator).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets the channel confirmation follow the navigation tail without stacking another cue', async () => {
+    const { playChannelSwitchSound, playNavTickSound } = await loadService()
+    playNavTickSound()
+    context.currentTime = 0.008
+    playChannelSwitchSound()
+    context.currentTime = 0.018
+    playChannelSwitchSound()
+    context.currentTime = 0.06
+    playNavTickSound()
+    expect(context.createOscillator).toHaveBeenCalledTimes(2)
+    const [nav, tune] = context.createOscillator.mock.results.map(({ value }) => value as MockOscillator)
+    expect(nav?.stop).toHaveBeenCalledWith(0.02)
+    expect(tune?.start).toHaveBeenCalledWith(0.02)
+    expect(tune?.stop.mock.calls[0]?.[0]).toBeCloseTo(0.14)
+
+    context.currentTime = 0.14
+    playNavTickSound()
+    expect(context.createOscillator).toHaveBeenCalledTimes(3)
+  })
+
+  it('treats the intentional two-note favourite as one cue, not two independent actions', async () => {
+    const { playFavoriteSound, playNavTickSound, playChannelSwitchSound } = await loadService()
+    playFavoriteSound()
+    context.currentTime = 0.09
+    playChannelSwitchSound()
+    playNavTickSound()
+    expect(context.createOscillator).toHaveBeenCalledTimes(2)
+    context.currentTime = 0.171
+    playChannelSwitchSound()
+    expect(context.createOscillator).toHaveBeenCalledTimes(3)
+  })
+
   it('silences all sound effects when disabled', async () => {
     const { playChannelSwitchSound, playNavTickSound, setSoundFeedbackEnabled } = await loadService()
     setSoundFeedbackEnabled(false)

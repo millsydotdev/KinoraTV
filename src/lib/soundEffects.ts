@@ -7,6 +7,25 @@ let audioContext: AudioContext | null = null
 let soundEnabled = true
 let soundContextFailed = false
 
+type FeedbackKind = 'navigation' | 'action'
+let occupiedUntil = 0
+let nextNavigation = 0
+let lastFeedback: FeedbackKind | null = null
+
+function reserveFeedback(context: AudioContext, kind: FeedbackKind, duration: number): number | null {
+  const now = context.currentTime
+  const busy = now < occupiedUntil
+  if (kind === 'navigation' && (busy || now < nextNavigation)) return null
+  if (kind === 'action' && busy && lastFeedback !== 'navigation') return null
+  // An intentional action can follow the current 20ms navigation tick, but
+  // never overlap it. Do not queue repeated actions or directional key repeats.
+  const start = busy ? occupiedUntil : now
+  occupiedUntil = start + duration
+  nextNavigation = start + 0.055
+  lastFeedback = kind
+  return start
+}
+
 const getAudioContextConstructor = () => typeof window !== 'undefined'
   ? window.AudioContext
   : (globalThis as { AudioContext?: typeof AudioContext }).AudioContext
@@ -33,6 +52,9 @@ function withSoundContext(render: (context: AudioContext) => void): void {
 export function resetAudioContextForTesting(): void {
   audioContext = null
   soundContextFailed = false
+  occupiedUntil = 0
+  nextNavigation = 0
+  lastFeedback = null
 }
 
 export function setSoundFeedbackEnabled(enabled: boolean): void {
@@ -57,7 +79,8 @@ function ensureRunningContext(context: AudioContext): void {
  */
 export function playChannelSwitchSound(): void {
   withSoundContext((context) => {
-    const now = context.currentTime
+    const now = reserveFeedback(context, 'action', 0.12)
+    if (now === null) return
     const osc = context.createOscillator()
     const gain = context.createGain()
 
@@ -86,7 +109,8 @@ export function playChannelSwitchSound(): void {
  */
 export function playNavTickSound(): void {
   withSoundContext((context) => {
-    const now = context.currentTime
+    const now = reserveFeedback(context, 'navigation', 0.02)
+    if (now === null) return
     const osc = context.createOscillator()
     const gain = context.createGain()
 
@@ -115,7 +139,8 @@ export function playNavTickSound(): void {
  */
 export function playFavoriteSound(): void {
   withSoundContext((context) => {
-    const now = context.currentTime
+    const now = reserveFeedback(context, 'action', 0.17)
+    if (now === null) return
 
     // First tone: 523.25 Hz (C5)
     const osc1 = context.createOscillator()
