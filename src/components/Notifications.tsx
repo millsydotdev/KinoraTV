@@ -310,6 +310,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               className={`toast toast-${t.level} material-surface kinora-glass-notice kinora-notice-${t.level}`}
               data-glass-host=""
               data-material-surface="notification"
+              data-transient-undo={t.action?.label === 'Undo' ? '' : undefined}
               onMouseEnter={() => pauseToast(t.id)}
               onMouseLeave={() => resumeToast(t.id)}
               onFocus={() => pauseToast(t.id)}
@@ -329,6 +330,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               className={`ds-toast ds-toast-${t.level} material-surface kinora-glass-notice kinora-notice-${t.level}`}
               data-glass-host=""
               data-material-surface="notification"
+              data-transient-undo={t.action?.label === 'Undo' ? '' : undefined}
               role={t.level === 'error' ? 'alert' : undefined}
               aria-live={t.level === 'error' ? 'assertive' : undefined}
               onMouseEnter={() => pauseToast(t.id)}
