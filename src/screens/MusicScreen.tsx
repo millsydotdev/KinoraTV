@@ -58,7 +58,7 @@ export function MusicScreen() {
             <h2 id={`${filterId}-heading`}>Local Music</h2>
             <p className="faint">Play indexed PCM WAV and FLAC files. Kinora uses embedded FLAC tags when available and falls back to file and folder names.</p>
           </div>
-          <Link className="btn btn-secondary" to="/library?tab=local&addFolder=1&mediaType=music">
+          <Link className="btn btn-secondary" to="/sources?section=local-folders&addFolder=1&mediaType=music">
             <Icon name="folder" size={16} /> Connect Music Folder
           </Link>
         </div>

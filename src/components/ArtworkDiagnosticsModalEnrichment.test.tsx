@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from '../data/metadataProviders'
-import { artworkEngine } from '../data/artworkEngine'
+import { artworkEngine, type ArtworkType } from '../data/artworkEngine'
 import * as native from '../lib/native'
 import { clearCustomArtworksForTesting, getCustomArtwork } from '../state/customArtwork'
 import { ToastContext } from './Toast'
@@ -40,10 +40,10 @@ describe('Artwork diagnostics enrichment feedback', () => {
     vi.restoreAllMocks()
   })
 
-  function renderModal(itemId: string, onClose = () => {}) {
+  function renderModal(itemId: string, onClose = () => {}, role?: ArtworkType) {
     root.render(
       <ToastContext.Provider value={toast}>
-        <ArtworkDiagnosticsModal open onClose={onClose} itemRef={itemId} title="Fixture Film" />
+        <ArtworkDiagnosticsModal open onClose={onClose} itemRef={itemId} title="Fixture Film" role={role} />
       </ToastContext.Provider>,
     )
   }
@@ -78,6 +78,50 @@ describe('Artwork diagnostics enrichment feedback', () => {
     })
 
     expect(reEnrichButton().textContent).toContain('Re-enrich')
+  })
+
+  it('does not claim a backdrop update when only a poster was stored', async () => {
+    vi.spyOn(native, 'fetchMetadata').mockResolvedValue(JSON.stringify({ results: [{
+      id: 987651, title: 'Fixture Film', release_date: '2024-01-01',
+      poster_path: '/fixture-poster.jpg', backdrop_path: null,
+    }] }))
+    const id = 'movie:diagnostics-other-role-fixture'
+    await act(async () => { renderModal(id, undefined, 'movie-backdrop') })
+    await act(async () => {
+      reEnrichButton().click()
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('No new artwork was stored for this role.'))
+    })
+    expect(artworkEngine.getArtwork(id, 'movie-backdrop')).toBeNull()
+    expect(artworkEngine.getArtwork(id, 'movie-poster')).not.toBeNull()
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('this role')
+  })
+
+  it('does not publish an unpersisted artwork write and lets a retry save it', async () => {
+    vi.spyOn(native, 'fetchMetadata').mockResolvedValue(JSON.stringify({ results: [{
+      id: 987652, title: 'Fixture Film', release_date: '2024-01-01',
+      poster_path: '/fixture-poster.jpg', backdrop_path: null,
+    }] }))
+    const setItem = localStorage.setItem.bind(localStorage)
+    let refused = true
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (refused && key === 'kinora.artwork_registry.v1') throw new Error('Owned artwork write refused')
+      setItem(key, value)
+    })
+    const id = 'movie:diagnostics-refused-registry-fixture'
+    await act(async () => { renderModal(id) })
+    await act(async () => {
+      reEnrichButton().click()
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('No artwork was added')))
+    })
+    expect(artworkEngine.getArtwork(id, 'movie-poster')).toBeNull()
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('Artwork updated'))
+    refused = false
+    await act(async () => {
+      reEnrichButton().click()
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('Artwork updated for Fixture Film'))
+    })
+    const stored = JSON.parse(localStorage.getItem('kinora.artwork_registry.v1') ?? '{}')
+    expect(stored['movie-poster:'+id]?.contentId).toBe(id)
   })
 
   it('reports when the provider fixture fails instead of claiming a refresh', async () => {

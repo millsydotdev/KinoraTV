@@ -20,6 +20,7 @@ import { loadStalkerVodItems } from './stalker'
 import type { TechnicalFormat } from '../components/TechnicalBadges'
 import { PARENT_GENRES, type GenreDefinition } from '../data/genreTaxonomy'
 import { classifyMovie, classifySeries, classifyChannel } from './genreClassifier'
+import { isHomeArchiveSource } from './homeArchiveSource'
 
 export type { FeaturedSlide } from './featuredSelection'
 
@@ -40,6 +41,7 @@ export interface HomeFeedInputs {
   }
   mediaLibrary: {
     allResources: MediaResource[]
+    isSourceEnabled?: (resourceId: string) => boolean
     mySources: Array<{ resource: MediaResource }>
   }
   localCatalogue?: any
@@ -761,40 +763,18 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     }
   }
 
-  // 7. Cultural Vault & Historical Archives (deduplicated public domain resources)
-  const culturalVault: CulturalVaultItem[] = []
-  const publicArchiveResources = mediaLibrary.allResources.filter(
-    (r) =>
-      r.category === 'movies' ||
-      r.category === 'films' ||
-      r.category === 'series' ||
-      r.subcategory.includes('film') ||
-      r.subcategory.includes('cinema') ||
-      r.subcategory.includes('archive') ||
-      r.subcategory.includes('broadcasting'),
-  )
-
-  for (const r of publicArchiveResources) {
-    const isSeriesResource = r.category === 'series' || r.subcategory.includes('series')
-    const dKey = getMediaDedupeKey(r.name, undefined, isSeriesResource ? 'series' : 'movie')
-    if (seenRefs.has(r.id) || (dKey && seenDedupeKeys.has(dKey)) || hiddenItems.includes(r.id)) {
-      continue
-    }
-    seenRefs.add(r.id)
-    if (dKey) seenDedupeKeys.add(dKey)
-    culturalVault.push({
-      id: r.id,
-      ref: r.id,
-      title: r.name,
-      to: isSeriesResource ? `/series/${encodeURIComponent(r.id)}` : `/movies/${encodeURIComponent(r.id)}`,
-      art: r.artworkUrl,
-      provider: r.provider || 'Archive',
-      subcategory: r.subcategory || 'Public Domain',
-      line: [r.provider, r.subcategory].filter(Boolean).join(' · '),
-      category: isSeriesResource ? 'series' : 'movies',
-    })
-    if (culturalVault.length >= 16) break
-  }
+  // 7. Archive discovery has its own identity; providers aren't playable titles.
+  const culturalVault: CulturalVaultItem[] = mediaLibrary.allResources
+    .filter((resource) => !isKidsMode && isHomeArchiveSource(resource) &&
+      !hiddenItems.includes(resource.id) && mediaLibrary.isSourceEnabled?.(resource.id) !== false)
+    .slice(0, 16).map((resource) => ({
+      id: resource.id, ref: resource.id, title: resource.name,
+      to: '/archives?source=' + encodeURIComponent(resource.id),
+      provider: resource.provider || 'Archive source',
+      subcategory: resource.subcategory,
+      line: [resource.provider, 'Archive source'].filter(Boolean).join(' · '),
+      category: 'archive',
+    }))
 
   // 8. Live Radio & Spoken Audio
   const audioItems = mediaLibrary.allResources.filter(

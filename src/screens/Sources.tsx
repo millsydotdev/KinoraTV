@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
 import { Dialog } from '../components/Dialog'
+import { Tabs } from '../components/design-system/Tabs'
 import { ContextualTip } from '../components/ContextualTip'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -23,14 +24,13 @@ import { isSportsPublisherFeed, publisherFeedHostname, SPORTS_PUBLISHER_FEED } f
 import { EDUCATION_LESSON_TAG, educationLessonUrl } from '../lib/educationLessons'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { isPausedOnboardingHandoff, nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
-import { focusAndReveal } from '../lib/remoteNav'
-import { getTopOverlay } from '../lib/overlayFocus'
-import type { InputAction, InputSourceKind } from '../lib/inputManager'
 import { XtreamServerModal } from '../components/XtreamServerModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
 import { StalkerServerModal } from '../components/StalkerServerModal'
 import { MediaServerModal } from '../components/MediaServerModal'
 import { useMediaServers } from '../state/mediaServers'
+import { useLocalMedia } from '../state/localMedia'
+import { LOCAL_FOLDER_SOURCES, LocalMediaTab } from './LocalMediaTab'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import {
@@ -81,8 +81,10 @@ export function Sources() {
   const store = useStore()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
-  const tabsRef = useRef<HTMLDivElement>(null)
   const tabParam = params.get('tab')
+  const localFoldersFocus = params.get('section') === 'local-folders'
+  const { libraries: localLibraries } = useLocalMedia()
+  const localFolderCount = store.isKidsMode ? 0 : localLibraries.length
   const opdsFocus = params.get('section') === 'opds'
   const [opdsCatalogues, setOpdsCatalogues] = useState(getOpdsCatalogs)
   const savedOpds = store.isKidsMode ? [] : configuredOpdsCatalogs(opdsCatalogues)
@@ -91,7 +93,7 @@ export function Sources() {
     path: store.setupPath, interests: store.setupInterests })
   setupBookSource.current = { profileId: store.activeProfile.id, active: isPausedOnboardingHandoff(params, 'books', store.setupStatus, store.setupStep),
     path: store.setupPath, interests: store.setupInterests }
-  const fromFilmsSetup = isPausedOnboardingHandoff(params, 'films', store.setupStatus, store.setupStep)
+  const fromFilmsSetup = !localFoldersFocus && isPausedOnboardingHandoff(params, 'films', store.setupStatus, store.setupStep)
   const highlightId = params.get('highlight')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [removeId, setRemoveId] = useState<string | null>(null)
@@ -172,7 +174,7 @@ export function Sources() {
 
   const listedConfiguredCount = store.playlists.length + store.guides.length + store.xtreamSources.length
   const configuredServerCount = mediaServers.length
-  const configuredCount = listedConfiguredCount + configuredServerCount + savedOpds.length
+  const configuredCount = listedConfiguredCount + configuredServerCount + savedOpds.length + localFolderCount
   const sampleCount = store.sources.length
   const hasInlineSourceRows = listedConfiguredCount + sampleCount > 0
   const sourceTabs = [
@@ -186,65 +188,9 @@ export function Sources() {
     if (fromFilmsSetup) next.set('onboarding', 'films')
     setParams(next, { replace: true })
   }, [fromFilmsSetup, setParams])
-  const moveTab = useCallback((command: 'previous' | 'next' | 'first' | 'last', source?: 'remote' | 'gamepad') => {
-    const buttons = [...(tabsRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])]
-    const currentIndex = buttons.findIndex((button) => button === document.activeElement)
-    if (currentIndex < 0) return false
-    const nextIndex = command === 'first' ? 0
-      : command === 'last' ? buttons.length - 1
-      : (currentIndex + buttons.length + (command === 'next' ? 1 : -1)) % buttons.length
-    const target = buttons[nextIndex]
-    if (!target) return false
-    if (nextIndex === currentIndex) return true
-    if (source) focusAndReveal(target, true, source)
-    else target.focus()
-    selectTab(target.value)
-    return true
-  }, [selectTab])
-
-  useEffect(() => {
-    const onInputAction = (event: Event) => {
-      if (event.defaultPrevented || getTopOverlay()) return
-      const { action, source } = (event as CustomEvent<{ action: InputAction; source: InputSourceKind }>).detail
-      if ((source === 'remote' || source === 'gamepad') && (action === 'left' || action === 'right')
-        && moveTab(action === 'left' ? 'previous' : 'next', source)) {
-        event.preventDefault()
-      }
-    }
-    // Spatial navigation excludes tabindex=-1, so a focused tab owns horizontal D-pad movement.
-    window.addEventListener('kinora:input-action', onInputAction)
-    return () => window.removeEventListener('kinora:input-action', onInputAction)
-  }, [moveTab])
-
-  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    const command = event.key === 'ArrowLeft' ? 'previous'
-      : event.key === 'ArrowRight' ? 'next'
-      : event.key === 'Home' ? 'first'
-      : event.key === 'End' ? 'last' : null
-    if (command && moveTab(command)) event.preventDefault()
-  }
   const tabs = (
-    <div ref={tabsRef} className="tabs sources-tabs" role="tablist" aria-label="Sources">
-      {sourceTabs.map(({ id, label }) => (
-        <button
-          key={id}
-          id={`sources-tab-${id}`}
-          type="button"
-          role="tab"
-          className="tab"
-          aria-selected={tab === id}
-          aria-controls="sources-panel"
-          tabIndex={tab === id ? 0 : -1}
-          value={id}
-          data-preserve-route-focus
-          onClick={() => selectTab(id)}
-          onKeyDown={onTabKeyDown}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <Tabs items={sourceTabs} activeId={tab} onChange={selectTab} ariaLabel="Sources" className="sources-tabs"
+      route={{ idPrefix: 'sources-tab', panelId: 'sources-panel', mappedHorizontal: true }} />
   )
 
   return (
@@ -261,9 +207,15 @@ export function Sources() {
         }
       />
       <div className="page sources" id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`}>
-        {(fromFilmsSetup || booksSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
+        {(!store.isKidsMode || fromFilmsSetup || booksSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
           <div className="sources-tools-bar" role="toolbar" aria-label="Source tools and connectors">
             {(fromFilmsSetup || booksSetupLink) && <Link className="btn btn-secondary" to="/setup">Return to setup</Link>}
+            {localFoldersFocus && <Link className="btn btn-secondary btn-small" to="/sources">Back to Active Sources</Link>}
+            {!store.isKidsMode && !localFoldersFocus && (
+              <Link className="btn btn-secondary btn-small" to={LOCAL_FOLDER_SOURCES}>
+                <Icon name="folder" size={15} /> Local folders{localFolderCount > 0 ? ` (${localFolderCount})` : ''}
+              </Link>
+            )}
             {isDeadStreamTrackerEnabled && store.channels.length > 0 && (
               <button
                 type="button"
@@ -311,7 +263,12 @@ export function Sources() {
           </p>
         )}
 
-        {tab === 'active' && <OpdsSources key={store.activeProfile.id} catalogues={savedOpds} focused={opdsFocus}
+        {tab === 'active' && localFoldersFocus && (
+          store.isKidsMode ? <StateBlock icon="lock" title="Local folder setup is unavailable in Kids Mode">
+            A household member can manage device folders in Sources.
+          </StateBlock> : <LocalMediaTab key={store.activeProfile.id} manageFolders />
+        )}
+        {tab === 'active' && !localFoldersFocus && <OpdsSources key={store.activeProfile.id} catalogues={savedOpds} focused={opdsFocus}
           canManage={!store.isKidsMode} onChanged={() => setOpdsCatalogues(getOpdsCatalogs())} onConnected={() => {
             const current = setupBookSource.current
             if (current.active && current.profileId === store.activeProfile.id) {
@@ -319,7 +276,7 @@ export function Sources() {
             }
           }} />}
 
-        {tab === 'my-sources' ? (
+        {tab === 'active' && localFoldersFocus ? null : tab === 'my-sources' ? (
           <SourcesPersonalTab
             linkedResourceId={params.get('select')}
             onDismissLinkedResource={() => setParams((current) => {
@@ -339,7 +296,7 @@ export function Sources() {
                 ? 'Open Media Servers to manage these connections. Saved settings do not confirm availability.'
                 : 'Media-server tools are turned off. Saved connections have not been removed.'}
             </StateBlock>
-          ) : savedOpds.length > 0 ? null : (
+          ) : savedOpds.length > 0 || localFolderCount > 0 ? null : (
             <>
               <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary" data-tour="source-add"><Icon name="plus" size={18} />Add Source</Link>}>
                 Add an M3U playlist you are allowed to use, such as your own tuner's channel lineup, or an XMLTV guide feed.
@@ -1830,7 +1787,10 @@ export function AddSource() {
         </ol>
 
         {step === 1 && !sourceToReconnect && !store.isKidsMode && !isPublisherFeed && (
-          <Link to="/sources?section=opds" className="text-link">Connect an OPDS book catalogue in Sources</Link>
+          <>
+            <Link to={LOCAL_FOLDER_SOURCES} className="text-link">Connect a local media folder in Sources</Link>
+            <Link to="/sources?section=opds" className="text-link">Connect an OPDS book catalogue in Sources</Link>
+          </>
         )}
 
         {step === 1 && isXtream && (

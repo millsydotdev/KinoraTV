@@ -38,7 +38,7 @@ const areaSteps: Partial<Record<OnboardingInterest, OnboardingWorkflowStep>> = {
   films: {
     id: 'films', title: 'Films and series',
     description: 'A local folder is a source on this device. A media server supplies its own catalogue and may ask you to sign into that server. Neither adding a folder nor signing in checks which formats will play here. Return to this step after opening your chosen source.',
-    destinations: [{ label: 'Connect a local media folder', to: '/library?tab=local&onboarding=films' }, { label: 'Connect a media server', to: '/sources?onboarding=films' }],
+    destinations: [{ label: 'Connect a local media folder', to: '/sources?section=local-folders&onboarding=films' }, { label: 'Connect a media server', to: '/sources?onboarding=films' }],
   },
   music: { id: 'music', title: 'Music', description: 'Save a catalogue or archive to My Sources, then return to confirm. Saving adds a profile-scoped reference; it does not confirm that the source is connected or playable.', destinations: [{ label: 'Choose a music catalogue or archive', to: '/music?onboarding=music' }] },
   radio: { id: 'radio', title: 'Radio', description: 'Browse station directories or try a custom stream. A listing or playback attempt does not prove that a station works for you; return to confirm manually.', destinations: [{ label: 'Browse radio stations', to: '/radio?onboarding=radio' }] },

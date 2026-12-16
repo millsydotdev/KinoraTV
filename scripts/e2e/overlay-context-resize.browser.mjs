@@ -22,6 +22,9 @@ const index = sha(Buffer.from(await response.arrayBuffer()))
 assert.equal(index,sha(await readFile(path.resolve(process.env.KINORA_096_DIST_INDEX??'dist/index.html'))),'Use exact running compiled index')
 const red = process.env.KINORA_096_OLD === '1'
 const submenuAudit = process.env.KINORA_189_SUBMENU
+const artworkAuthority=process.env.KINORA_098_ENRICH==='1'
+const ownedPoster=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAHgAAAC0CAIAAADQLH9KAAABTElEQVR4nO3QMRHAIAAAMRxUHwJYqqIaUYQLhm/uoiBjvfua55u/NUSLThEtukW06BbRoltEi24RLbpFtOgW0aJbRItuES26RbToFtGiW0SLbhEtukW06BbRoltEi24RLbpFtOgW0aJbRItuES26RbToFtGiW0SLbhEtukW06BbRoltEi24RLbpFtOgW0aJbRItuES26RbToFtGiW0SLbhEtukW06BbRoltEi24RLbpFtOgW0aJbRItuES26RbToFtGiW0SLbhEtukW06BbRoltEi24RLbpFtOgW0aJbRItuES26RbToFtGiW0SLbhEtukW06BbRoltEi24RLbpFtOgW0aJbRItuES26RbToFtGiW0SLbhEtukW06BbRoltEi24RLbpFtOgW0aJbRItuES26RbToFtGiW0SLbhEtukW06BbRoltEi24RfckB03zHUwh0qxsAAAAASUVORK5CYII=','base64')
+assert.ok(!artworkAuthority||!submenuAudit)
 assert.ok(!submenuAudit || ['baseline','verify'].includes(submenuAudit))
 await mkdir(out, { recursive: true })
 const executable = process.env.KINORA_CHROMIUM ?? await binary.executablePath()
@@ -78,9 +81,35 @@ try {
   const faults = [], foreign = []
   page.on('pageerror', e => faults.push(e.message))
   try {
-    await context.route('**/*', route => {
+    let expectedArtworkTitle, releaseArtworkRequest, armedArtworkOperation
+    const artworkRequests=[], backgroundFixtureRequests=[]
+    const titleKey=text=>(text??'').replace(/[._-]+/g,' ').replace(/\s+/g,' ').trim().toLowerCase()
+    await context.route('**/*', async route => {
       const url = new URL(route.request().url())
       if (url.origin === origin || url.protocol === 'data:') return route.continue()
+      if(artworkAuthority && expectedArtworkTitle &&
+        url.origin==='https://api.themoviedb.org'&&url.pathname==='/3/search/movie'&&
+        url.searchParams.get('api_key')==='owned-098-browser-fixture'){
+        const query=url.searchParams.get('query')
+        const year=url.searchParams.get('year')
+        const apiReply=results=>route.fulfill({status:200,contentType:'application/json',
+          headers:{'Access-Control-Allow-Origin':origin},body:JSON.stringify({results})})
+        // The diagnostics dialog uses a title-only explicit lookup. Mounted card
+        // enrichment can separately request year-qualified or unrelated titles.
+        // No background request may receive the explicitly selected artwork.
+        if(!armedArtworkOperation||year!==null||titleKey(query)!==titleKey(expectedArtworkTitle)){
+          backgroundFixtureRequests.push({query,year})
+          return apiReply([])
+        }
+        const operation=armedArtworkOperation
+        armedArtworkOperation=undefined
+        artworkRequests.push({operation,query})
+        if(operation==='held-refusal')await new Promise(resolve=>{releaseArtworkRequest=resolve})
+        return apiReply([{id:83098,title:expectedArtworkTitle,release_date:'2024-01-01',poster_path:'/owned-098-poster.png'}])
+      }
+      if(artworkAuthority&&url.origin==='https://image.tmdb.org'&&/^\/t\/p\/w\d+\/owned-098-poster\.png$/.test(url.pathname)){
+        return route.fulfill({status:200,contentType:'image/png',body:ownedPoster})
+      }
       foreign.push(url.origin)
       return route.abort()
     })
@@ -133,6 +162,66 @@ try {
     const data = await readData(page)
     const pageURL = page.url()
     const menu = opener(page, candidate.title)
+    if(artworkAuthority){
+      if(touch){
+        const cdp=await context.newCDPSession(page)
+        const x=Math.round(press.x+press.width/2), y=Math.round(press.y+Math.min(52,press.height/2))
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+        try{await menu.waitFor()}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}
+      }else await card.click({button:'right',position:{x:Math.min(60,press.width/2),y:Math.min(45,press.height/2)}})
+      const activate=control=>touch?control.tap():control.click()
+      await activate(menu.getByRole('menuitem',{name:'More actions',exact:true}))
+      await activate(children(page).getByRole('menuitem',{name:'Artwork Details and Diagnostics...',exact:true}))
+      const dialog=page.getByRole('dialog',{name:'Artwork Diagnostics and Provenance',exact:true})
+      const refresh=dialog.getByRole('button',{name:'Re-enrich',exact:true})
+      await refresh.waitFor()
+      expectedArtworkTitle=candidate.title
+      await page.evaluate(()=>{
+        const native=Storage.prototype.setItem
+        window.owned098Refusal=true
+        window.owned098Writes=0
+        Storage.prototype.setItem=function(key,value){
+          if(this===localStorage&&key==='kinora.artwork_registry.v1'&&window.owned098Refusal){
+            window.owned098Writes++
+            throw new DOMException('Owned artwork registry write refusal','QuotaExceededError')
+          }
+          return Reflect.apply(native,this,[key,value])
+        }
+        localStorage.setItem('kinora.metadataConfig.v1',JSON.stringify({
+          tmdbEnabled:true, tmdbApiKey:'owned-098-browser-fixture',movieProviderPriority:['tmdb'],tvmazeEnabled:false, tvdbEnabled:false,
+        }))
+      })
+      assert.deepEqual(artworkRequests,[],'No explicit request before the user action')
+      armedArtworkOperation='held-refusal'
+      await activate(refresh)
+      await dialog.getByRole('button',{name:'Refreshing...',exact:true}).waitFor()
+      for(let i=0;i<100&&!releaseArtworkRequest;i++)await new Promise(resolve=>setTimeout(resolve,30))
+      assert.ok(releaseArtworkRequest,'Own bounded mock search endpoint was requested.')
+      assert.equal(await dialog.getByRole('status').count(),0,'Held operation cannot claim success.')
+      releaseArtworkRequest()
+      await dialog.getByRole('status').filter({hasText:'No artwork was added.'}).waitFor()
+      assert.equal(await page.evaluate(()=>window.owned098Writes),1)
+      const owns=()=>page.evaluate(()=>Object.values(JSON.parse(localStorage.getItem('kinora.artwork_registry.v1')??'{}'))
+        .filter(entry=>entry.sourceUrl.endsWith('/owned-098-poster.png')).map(entry=>entry.contentId))
+      assert.deepEqual(await owns(),[])
+      await page.evaluate(()=>{window.owned098Refusal=false})
+      armedArtworkOperation='explicit-retry'
+      await activate(refresh)
+      await dialog.getByRole('status').filter({hasText:'Artwork updated for '+candidate.title}).waitFor()
+      const stored=await owns()
+      assert.equal(stored.length,1)
+      assert.equal(stored[0],'movie:'+decodeURIComponent(candidate.elHref.split('/').at(-1)))
+      const ownedPreview=dialog.locator('.art-diag-candidate-img img[src$="/owned-098-poster.png"]').first()
+      await ownedPreview.waitFor()
+      assert.deepEqual(await ownedPreview.evaluate(async img=>{await img.decode();return [img.naturalWidth,img.naturalHeight]}),[120,180])
+      assert.deepEqual(artworkRequests.map(({operation})=>operation),['held-refusal','explicit-retry'])
+      assert.ok(artworkRequests.every(({query})=>titleKey(query)===titleKey(expectedArtworkTitle)))
+      assert.equal(armedArtworkOperation,undefined)
+      assert.deepEqual(faults,[])
+      await snap(page,scene+'-098-owned-enrichment-refused-then-accepted')
+      result.records.push({scene,title:candidate.title,refused:true,retried:true,stored,artworkRequests,backgroundFixtureRequests,blockedExternalOrigins:[...new Set(foreign)],authoredAssetSha256:sha(ownedPoster)})
+      continue
+    }
     if (touch) {
       const cdp = await context.newCDPSession(page)
       const x = Math.round(press.x + press.width / 2), y = Math.round(press.y + Math.min(52, press.height / 2))

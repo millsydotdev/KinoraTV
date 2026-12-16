@@ -11,7 +11,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { Art } from './ui'
@@ -66,6 +66,13 @@ export function ArtworkDiagnosticsModal({
   const [artworkRetry, setArtworkRetry] = useState(0)
   const [customInputUrl, setCustomInputUrl] = useState('')
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [refreshFeedback, setRefreshFeedback] = useState('')
+  const refreshOwner = useRef(0)
+  useEffect(() => {
+    setIsRefreshing(false)
+    setRefreshFeedback('')
+    return () => { refreshOwner.current++ }
+  }, [open, itemRef, title, role])
   if (!open) return null
 
   const mediaKind = itemRef ? classifyMediaKind(itemRef) : 'programme'
@@ -165,8 +172,11 @@ export function ArtworkDiagnosticsModal({
   }
 
   const handleRefreshEnrichment = async () => {
+    const operation = ++refreshOwner.current
     setIsRefreshing(true)
+    setRefreshFeedback('')
     const id = itemRef || `${mediaKind}:${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+    const before = artworkEngine.getArtwork(id, role)
     try {
       const enriched = await artworkEngine.requestEnrichment({
         id,
@@ -174,11 +184,22 @@ export function ArtworkDiagnosticsModal({
         year: typeof year === 'number' ? year : undefined,
         type: mediaKind === 'movie' ? 'movie' : 'series',
       })
-      toast(enriched ? `Artwork updated for ${title}` : 'No artwork was added. Check metadata settings or try again later.')
+      if (operation !== refreshOwner.current) return
+      const exactRoleChanged = artworkEngine.getArtwork(id, role) !== before
+      const feedback = enriched && exactRoleChanged
+        ? `Artwork updated for ${title}`
+        : enriched
+          ? 'No new artwork was stored for this role.'
+          : 'No artwork was added. Check metadata settings or try again later.'
+      setRefreshFeedback(feedback)
+      toast(feedback)
     } catch {
-      toast('Artwork refresh failed. Check metadata settings or try again later.')
+      if (operation !== refreshOwner.current) return
+      const feedback = 'Artwork refresh failed. Check metadata settings or try again later.'
+      setRefreshFeedback(feedback)
+      toast(feedback)
     } finally {
-      setIsRefreshing(false)
+      if (operation === refreshOwner.current) setIsRefreshing(false)
     }
   }
 
@@ -296,6 +317,7 @@ export function ArtworkDiagnosticsModal({
             </button>
           </div>
 
+          {refreshFeedback && <p role="status" className="faint">{refreshFeedback}</p>}
           {candidates.length === 0 ? (
             <p className="faint art-diag-empty-candidates">
               No alternate candidate records registered for this role. Click Re-enrich to query external metadata providers.

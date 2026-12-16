@@ -649,10 +649,10 @@ class ContentArtworkEngine {
     this.notifyArtworkSubscribers()
   }
 
-  private upsertEnrichedRecord(record: ArtworkRecord): void {
+  private upsertEnrichedRecord(record: ArtworkRecord): boolean {
     const existing = this.registry.get(record.id)
     // Never overwrite manual user resolutions or higher-confidence verified records with lower confidence
-    if (this.userResolutions.has(record.contentId)) return
+    if (this.userResolutions.has(record.contentId)) return false
     if (
       existing &&
       existing.sourceProvider !== 'embedded' &&
@@ -660,9 +660,10 @@ class ContentArtworkEngine {
       existing.sourceUrl &&
       existing.confidence > record.confidence
     ) {
-      return
+      return false
     }
     this.registry.set(record.id, record)
+    return true
   }
 
   /**
@@ -730,12 +731,15 @@ class ContentArtworkEngine {
 
       if (results.length === 0) return false
 
-      let storedAny = false
+      const prior = new Map<string, ArtworkRecord | undefined>()
       for (const res of results) {
         const url = res.artworkType.includes('backdrop') ? res.backdropUrl : res.posterUrl
         if (!url) continue
         const key = `${res.artworkType}:${item.id}`
-        this.upsertEnrichedRecord({
+        const previous = this.registry.get(key)
+        if (previous?.sourceUrl === url && previous.sourceProvider === res.provider
+          && previous.sourceIdentifier === (res.imdbId || res.providerId)) continue
+        const accepted = this.upsertEnrichedRecord({
           id: key,
           contentId: item.id,
           artworkType: res.artworkType,
@@ -752,14 +756,21 @@ class ContentArtworkEngine {
           cacheKey: key,
           attribution: METADATA_ATTRIBUTIONS[res.provider]?.attributionText,
         })
-        storedAny = true
+        if (accepted && !prior.has(key)) prior.set(key, previous)
       }
 
-      if (storedAny) {
-        this.persistToStorage()
-        this.notifyArtworkSubscribers()
+      if (!prior.size) return false
+      if (!this.persistToStorage([...prior.keys()])) {
+        for (const [key, record] of prior) {
+          if (record) this.registry.set(key, record)
+          else this.registry.delete(key)
+        }
+        // A write refusal may be retried immediately without waiting out provider backoff.
+        this.onDemandAttempted.delete(`${item.type}:${item.id}`)
+        return false
       }
-      return storedAny
+      this.notifyArtworkSubscribers()
+      return true
     } catch {
       return false
     }
@@ -990,17 +1001,26 @@ class ContentArtworkEngine {
     } catch {}
   }
 
-  private persistToStorage() {
-    if (typeof localStorage === 'undefined') return
+  private persistToStorage(requiredKeys: string[] = []): boolean {
+    if (typeof localStorage === 'undefined') return false
     try {
       const obj: Record<string, ArtworkRecord> = {}
       // Keep most relevant 2000 entries
-      const entries = Array.from(this.registry.entries()).slice(0, 2000)
+      const requested = new Set(requiredKeys)
+      const selected = requiredKeys.flatMap(key => {
+        const entry = this.registry.get(key)
+        return entry ? [[key, entry] as const] : []
+      })
+      const older = Array.from(this.registry.entries()).filter(([key]) => !requested.has(key))
+      const entries = [...selected, ...older].slice(0, 2000)
       for (const [k, v] of entries) {
         obj[k] = v
       }
       localStorage.setItem('kinora.artwork_registry.v1', JSON.stringify(obj))
-    } catch {}
+      return true
+    } catch {
+      return false
+    }
   }
 
   public getArtwork(contentId: string, preferredType?: ArtworkType): ArtworkRecord | null {

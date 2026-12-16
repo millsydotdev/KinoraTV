@@ -38,6 +38,7 @@ async function mount(initialEntry = '/library?tab=local&onboarding=films') {
     root.render(<MemoryRouter initialEntries={[initialEntry]}>
       <StoreProvider><ToastProvider><LocationProbe /><Routes>
         <Route path="/library" element={<LocalMediaTab />} />
+        <Route path="/sources" element={<LocalMediaTab manageFolders />} />
         <Route path="/setup" element={<Setup />} />
       </Routes></ToastProvider></StoreProvider>
     </MemoryRouter>)
@@ -105,7 +106,7 @@ describe('local media onboarding', () => {
 
     expect(media.addLibrary).toHaveBeenCalledWith('Movies', 'movies', '/media/films')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'appearance', completedSteps: ['films'] })
-    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local&onboarding=films')
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/sources?section=local-folders&onboarding=films')
     await click('Return to setup')
     expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/setup')
   })
@@ -148,7 +149,7 @@ describe('local media onboarding', () => {
     expect(text()).toContain('A browser cannot grant access to arbitrary folders.')
     expect(text()).not.toContain('Connect & Scan')
     expect(document.querySelector('[data-testid="add-local-folder-btn"]')).toBeNull()
-    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local&onboarding=films')
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/sources?section=local-folders&onboarding=films')
     expect(media.chooseFolder).not.toHaveBeenCalled()
     expect(media.addLibrary).not.toHaveBeenCalled()
     expect(localStorage.getItem('kinora.onboarding.v2')).toBe(initialProgress)
@@ -169,6 +170,6 @@ describe('local media onboarding', () => {
     await mount('/library?tab=local&addFolder=1')
 
     expect(text()).toContain('Connect Local Media Folder')
-    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/library?tab=local')
+    expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/sources?section=local-folders')
   })
 })

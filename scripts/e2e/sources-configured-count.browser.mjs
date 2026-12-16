@@ -28,13 +28,15 @@ const red = process.env.KINORA_239_COUNT_RED === '1'
 const refreshAudit=process.env.KINORA_239_REFRESH
 if(refreshAudit)assert.ok(!red && ['baseline','candidate'].includes(refreshAudit))
 const sourceOwner=process.env.KINORA_189_SOURCES_OWNER==='1'
+const tabsAudit=process.env.KINORA_151_SOURCES_TABS
+if(tabsAudit)assert.ok(!red&&!refreshAudit&&!sourceOwner&&['baseline','candidate'].includes(tabsAudit))
 assert.ok(!sourceOwner||(!red&&!refreshAudit))
 const req = createRequire(pw)
 const { chromium } = req('playwright-core')
 const mod = process.env.KINORA_CHROMIUM ? null : req('@sparticuz/chromium')
 const binary = mod?.default ?? mod
 await mkdir(dir, { recursive: true })
-const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, refreshAudit, sourceOwner, observations: [], failures: [] }
+const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, refreshAudit, sourceOwner, tabsAudit, observations: [], failures: [] }
 
 
 const guards={
@@ -43,7 +45,9 @@ const guards={
 }
 if (red || process.env.KINORA_239_EXACT_HISTORIC === '1') for(const [file,hash] of Object.entries(guards))assert.equal(sha(await readFile(path.join(root,file))),hash,file)
 report.actionSources=guards
-const states=sourceOwner ? [
+const states=tabsAudit ? [
+ {name:'routed-source-tabs',servers:0,sample:0,on:false,sharedTabs:true},
+] : sourceOwner ? [
  {name:'shared-source-owner',nativeRefresh:'files',servers:0,sample:0,on:false},
 ] : refreshAudit ? [
  {name:'file-only',nativeRefresh:'files',servers:0,sample:0,on:false},
@@ -79,7 +83,7 @@ try{
     if(location.protocol!=='http:'||location.hostname!=='127.0.0.1'||localStorage.getItem('kinora.version.v1'))return
     const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v))
     localStorage.setItem('kinora.version.v1',version)
-    put('kinora.feature_flags.v1',{mediaServers:s.on})
+    put('kinora.feature_flags.v1',{mediaServers:s.on,...(s.sharedTabs?{sourceDiscovery:false}:{})})
     put('kinora.prefs.v2',{demoMode:s.sample>0,viewMode:'desktop',layoutMode:'standard',sidebarCollapsed:false,soundFeedback:false,refreshSchedule:'manual',contextualGuidance:false})
     put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
     put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
@@ -275,6 +279,78 @@ try{
    }else assert.equal(await configured.count(),0)
    assert.equal(await manage.count(),s.servers&&s.on?1:0)
    const before=await read()
+   if(tabsAudit){
+    const technical=tabs.getByRole('tab',{name:'Technical & EPG',exact:true})
+    assert.equal(await tabs.getByRole('tab').count(),3,'Stays capability-aware; Discovery is disabled in this profile')
+    const records=[]
+    const audit=async (id,target,focusOwner='tab')=>{
+     await page.waitForURL(u=>u.pathname==='/sources'&&(u.searchParams.get('tab')??'active')===id)
+     // URL history can change before the controlled routes commit their ARIA owners.
+     await page.waitForFunction(id=>{
+      const t=document.getElementById('sources-tab-'+id)
+      const p=document.getElementById('sources-panel')
+      return t?.getAttribute('aria-selected')==='true' &&
+       t.tabIndex===0 && p?.getAttribute('aria-labelledby')===t.id
+     },id)
+     const measured=await target.evaluate((el,id)=>{
+      const r=el.getBoundingClientRect(), css=getComputedStyle(el), line=getComputedStyle(el,'::after')
+      const outer=el.closest('[role=tablist]')
+      const buttons=[...outer.querySelectorAll('button[role=tab]')]
+      const focus=document.activeElement
+      const panel=document.getElementById(el.getAttribute('aria-controls'))
+      return {id:el.id,controlled:el.getAttribute('aria-controls'),selected:el.getAttribute('aria-selected'),
+       preserve:el.hasAttribute('data-preserve-route-focus'),shared:el.dataset.tabId===id,
+       focused:el===focus,focusInPanel:focus instanceof HTMLElement && panel?.contains(focus) &&
+        !outer.contains(focus) && focus.matches('.sources-tools-bar button, .sources-tools-bar a, .technical-subtabs button'),
+       focusLabel:focus?.getAttribute('aria-label')||focus?.textContent?.trim(),color:css.color,background:css.backgroundColor,
+       line:line.backgroundColor,w:r.width,h:r.height,top:r.top,wrap:line.height,
+       tabStops:buttons.filter(b=>b.tabIndex===0).map(b=>b.id)}
+     },id)
+     assert.equal(measured.id,'sources-tab-'+id)
+     assert.equal(measured.controlled,'sources-panel')
+     assert.equal(await panel.getAttribute('aria-labelledby'),measured.id)
+     assert.equal(measured.preserve,true)
+     assert.equal(measured.shared,tabsAudit==='candidate')
+     assert.equal(measured.selected,'true')
+     assert.deepEqual(measured.tabStops,[measured.id])
+     assert.ok(measured.h>=(touch?44:40)&&measured.w>0)
+     assert.equal(measured.wrap,'2px')
+     if(focusOwner==='tab')assert.equal(measured.focused,true,'expected own top-level tab focus: '+JSON.stringify(measured))
+     if(focusOwner==='panel')assert.equal(measured.focusInPanel,true,'vertical input should enter the actual selected panel: '+JSON.stringify(measured))
+     records.push({focusOwner,...measured})
+    }
+    const mapped=(action,source)=>page.evaluate(({action,source})=>{
+     const event=new CustomEvent('kinora:input-action',{detail:{action,source},cancelable:true})
+     window.dispatchEvent(event)
+     return event.defaultPrevented
+    },{action,source})
+    await active.focus()
+    await audit('active',active)
+    await active.press('ArrowLeft')
+    await audit('technical',technical)
+    await technical.press('ArrowDown')
+    // Horizontal Tabs intentionally hand vertical movement back to normal
+    // spatial navigation. Technical remains selected while focus enters it.
+    await audit('technical',technical,'panel')
+    assert.equal(await mapped('right','remote'),false,'Ordinary panel controls do not lend focus ownership back to the tab strip')
+    await technical.press('Home')
+    await audit('active',active)
+    assert.equal(await mapped('right','remote'),true)
+    await audit('my-sources',personal)
+    assert.equal(await mapped('left','gamepad'),true)
+    await audit('active',active)
+    await active.press('End')
+    await audit('technical',technical)
+    if(touch)await personal.tap()
+    else await technical.press('ArrowLeft')
+    await audit('my-sources',personal,touch?'pointer':'tab')
+    await snap('151-actual-shared-route-tabs')
+    assert.deepEqual(await read(),before)
+    assert.deepEqual(blocked.filter(r=>r.type!=='image'),[])
+    assert.deepEqual(errors,[])
+    report.observations.push({width,state:s.name,records,actualRoutes:true,mappedInputs:true,savedStateUntouched:true})
+    continue
+   }
    if(s.servers&&s.on){
     await hit(manage)
     const dialog=page.getByRole('dialog',{name:'Personal Media Servers (Jellyfin / Emby / Plex)',exact:true})
@@ -309,7 +385,7 @@ try{
   }finally{await ctx.close(); await browser.close()}
  }
 }finally{
- await writeFile(path.join(dir,'receipt-'+(sourceOwner?'189-source-role-owner':'239-'+(refreshAudit?'bulk-refresh-'+refreshAudit:'configured-count-'+(red?'red':'green')))+'.json'),JSON.stringify(report,null,2)+'\n')
+ await writeFile(path.join(dir,'receipt-'+(sourceOwner?'189-source-role-owner':tabsAudit?'151-source-tabs-'+tabsAudit:'239-'+(refreshAudit?'bulk-refresh-'+refreshAudit:'configured-count-'+(red?'red':'green')))+'.json'),JSON.stringify(report,null,2)+'\n')
 }
 console.log(JSON.stringify(report))
 assert.deepEqual(report.failures,[])

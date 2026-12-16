@@ -1,4 +1,7 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import type { InputAction, InputSourceKind } from '../../lib/inputManager'
+import { getTopOverlay } from '../../lib/overlayFocus'
+import { focusAndReveal } from '../../lib/remoteNav'
 import { Icon, type IconName } from '../Icon'
 import './design-system.css'
 
@@ -21,6 +24,8 @@ export interface TabsProps {
   size?: TabsSize
   ariaLabel?: string
   className?: string
+  /** Route-selected tabs retain the app's dense header styling and stable panel links. */
+  route?: { idPrefix: string; panelId: string; mappedHorizontal?: boolean }
 }
 
 export function Tabs({
@@ -31,41 +36,58 @@ export function Tabs({
   size = 'medium',
   ariaLabel = 'Navigation tabs',
   className = '',
+  route,
 }: TabsProps) {
   const id = useId()
   const tabListRef = useRef<HTMLDivElement>(null)
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-    const currentItem = items[currentIndex]
-    if (!currentItem) return
-    const enabledTabs = items.filter((item) => !item.disabled)
-    const currentEnabledIndex = enabledTabs.findIndex((item) => item.id === currentItem.id)
-    if (currentEnabledIndex < 0 || enabledTabs.length === 0) return
-
-    let nextIndex = -1
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault()
-      nextIndex = (currentEnabledIndex + 1) % enabledTabs.length
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      nextIndex = (currentEnabledIndex - 1 + enabledTabs.length) % enabledTabs.length
-    } else if (e.key === 'Home') {
-      e.preventDefault()
-      nextIndex = 0
-    } else if (e.key === 'End') {
-      e.preventDefault()
-      nextIndex = enabledTabs.length - 1
-    }
-
-    if (nextIndex >= 0) {
-      const targetItem = enabledTabs[nextIndex]
-      if (!targetItem) return
-      const targetId = targetItem.id
-      onChange(targetId)
-      const tabElements = tabListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-      const targetElement = Array.from(tabElements || []).find((el) => el.getAttribute('data-tab-id') === targetId)
+  const isRouted = Boolean(route)
+  const mappedHorizontal = route?.mappedHorizontal === true
+  const move = useCallback((currentId: string | undefined, command: 'previous' | 'next' | 'first' | 'last', source?: InputSourceKind) => {
+    const enabled = items.filter(item => !item.disabled)
+    const index = enabled.findIndex(item => item.id === currentId)
+    if (index < 0) return false
+    const next = command === 'first' ? 0 : command === 'last' ? enabled.length - 1
+      : (index + enabled.length + (command === 'next' ? 1 : -1)) % enabled.length
+    const target = enabled[next]
+    if (!target) return false
+    if (isRouted && next === index) return true
+    const targetElement = Array.from(tabListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])
+      .find(el => el.dataset.tabId === target.id)
+    if (isRouted && !targetElement) return false
+    if (isRouted && targetElement) {
+      if (source) focusAndReveal(targetElement, true, source)
+      else targetElement.focus()
+      onChange(target.id)
+    } else {
+      onChange(target.id)
       targetElement?.focus()
     }
+    return true
+  }, [items, isRouted, onChange])
+
+  useEffect(() => {
+    if (!mappedHorizontal) return
+    const onInputAction = (event: Event) => {
+      const focused = document.activeElement
+      if (event.defaultPrevented || !(focused instanceof HTMLButtonElement) ||
+          !tabListRef.current?.contains(focused) || getTopOverlay()) return
+      const detail = (event as CustomEvent<{ action: InputAction; source: InputSourceKind }>).detail
+      if (!detail || (detail.source !== 'remote' && detail.source !== 'gamepad')) return
+      const command = detail.action === 'left' ? 'previous' : detail.action === 'right' ? 'next' : null
+      if (command && move(focused.dataset.tabId, command, detail.source)) event.preventDefault()
+    }
+    window.addEventListener('kinora:input-action', onInputAction)
+    return () => window.removeEventListener('kinora:input-action', onInputAction)
+  }, [mappedHorizontal, move])
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentId: string) => {
+    if (isRouted && (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)) return
+    const key = event.key
+    const command = key === 'ArrowRight' || (!isRouted && key === 'ArrowDown') ? 'next'
+      : key === 'ArrowLeft' || (!isRouted && key === 'ArrowUp') ? 'previous'
+      : key === 'Home' ? 'first' : key === 'End' ? 'last' : null
+    if (command && move(currentId, command)) event.preventDefault()
   }
 
   return (
@@ -73,9 +95,9 @@ export function Tabs({
       ref={tabListRef}
       role="tablist"
       aria-label={ariaLabel}
-      className={`ds-tabs ds-tabs-${variant} ds-tabs-${size} ${className}`}
+      className={route ? `tabs ${className}` : `ds-tabs ds-tabs-${variant} ds-tabs-${size} ${className}`}
     >
-      {items.map((item, index) => {
+      {items.map((item) => {
         const isActive = item.id === activeId
         return (
           <button
@@ -83,16 +105,19 @@ export function Tabs({
             role="tab"
             type="button"
             data-tab-id={item.id}
-            id={`${id}-${item.id}`}
+            id={`${route?.idPrefix ?? id}-${item.id}`}
+            aria-controls={route?.panelId}
+            data-preserve-route-focus={route ? true : undefined}
+            value={route ? item.id : undefined}
             aria-selected={isActive}
             tabIndex={isActive ? 0 : -1}
             disabled={item.disabled}
             onClick={() => !item.disabled && onChange(item.id)}
-            onKeyDown={(e) => handleKeyDown(e, index)}
-            className={`ds-tab ${isActive ? 'is-active' : ''} ${item.disabled ? 'is-disabled' : ''}`}
+            onKeyDown={(e) => handleKeyDown(e, item.id)}
+            className={route ? "tab" : `ds-tab ${isActive ? 'is-active' : ''} ${item.disabled ? 'is-disabled' : ''}`}
           >
             {item.icon && <Icon name={item.icon} size={size === 'small' ? 14 : size === 'large' ? 18 : 16} />}
-            <span className="ds-tab-label">{item.label}</span>
+            {route ? item.label : <span className="ds-tab-label">{item.label}</span>}
             {item.count !== undefined && item.count !== null && (
               <span className="ds-tab-count tnum">{item.count}</span>
             )}

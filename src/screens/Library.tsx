@@ -344,7 +344,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
             <ContextualTip>If you’re browsing first, save one title to your watchlist. There is no need to connect a folder to use the watchlist.</ContextualTip>
             <div className="library-starter-actions">
               <Link to="/movies" className="btn btn-primary"><Icon name="film" size={16} /> Browse movies</Link>
-              <button type="button" className="btn btn-secondary" onClick={() => go('local')}><Icon name="folder" size={16} /> Manage local folders</button>
+              <Link className="btn btn-secondary" to="/sources?section=local-folders"><Icon name="folder" size={16} /> Manage local folders</Link>
               <Link to="/sources?tab=my-sources" className="btn btn-ghost"><Icon name="sources" size={16} /> Saved sources</Link>
             </div>
           </div>
@@ -650,7 +650,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const reconnectActions = (
     <div className="title-actions">
       {unavailableExternal && <Link to="/sources" className="btn btn-ghost">Manage sources</Link>}
-      {unavailableLocal && <Link to="/library?tab=local" className="btn btn-ghost">Manage local folders</Link>}
+      {unavailableLocal && <Link to="/sources?section=local-folders" className="btn btn-ghost">Manage local folders</Link>}
     </div>
   )
 
@@ -1048,7 +1048,7 @@ function Collections() {
     const reconnect = (
       <div className="title-actions">
         {unavailableSources > 0 && <Link to="/sources" className="btn btn-ghost">Manage sources</Link>}
-        {unavailableLocal > 0 && <Link to="/library?tab=local" className="btn btn-ghost">Manage local folders</Link>}
+        {unavailableLocal > 0 && <Link to="/sources?section=local-folders" className="btn btn-ghost">Manage local folders</Link>}
       </div>
     )
     return (
@@ -1061,7 +1061,7 @@ function Collections() {
             {' · '}created {relative(open.createdAt, now)}
           </p>
           {checkingLocal > 0 && <p role="status">Checking {checkingLocal} saved local {checkingLocal === 1 ? 'title' : 'titles'}…</p>}
-          {items.length > 0 && unavailableLocal > 0 && <Link to="/library?tab=local" className="btn btn-ghost btn-small">Manage local folders</Link>}
+          {items.length > 0 && unavailableLocal > 0 && <Link to="/sources?section=local-folders" className="btn btn-ghost btn-small">Manage local folders</Link>}
           <div className="title-actions">
             <button type="button" className="btn btn-ghost btn-small" onClick={() => startDialog('rename')}><Icon name="edit" size={16} />Rename</button>
             <button

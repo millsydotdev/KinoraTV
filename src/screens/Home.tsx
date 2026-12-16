@@ -964,9 +964,9 @@ export function Home() {
           key="cultural-vault"
           id="cultural-vault"
           icon="library"
-          title="Cultural Film Vault &amp; Archives"
-          sub="Curated classic cinema and national registries"
-          viewAll="/movies"
+          title="Archive Sources"
+          sub="Discover preservation organisations and catalogues, not individual playable titles"
+          viewAll="/archives"
           layout="poster"
         >
           {feed.culturalVault.map((r) => (
@@ -976,7 +976,7 @@ export function Home() {
               title={r.title}
               art={r.art}
               line={r.line}
-              flag={<><Icon name="library" size={10} />Archive</>}
+              flag={<><Icon name="library" size={10} />Source</>}
             />
           ))}
         </ContentRail>
@@ -1029,8 +1029,8 @@ export function Home() {
           key="recommended-for-you"
           id="recommended-for-you"
           icon="clapperboard"
-          title="Recommended for You"
-          sub="Personalised based on your ratings and library"
+          title={demoTitles ? 'Sample Recommendations' : 'Recommended for You'}
+          sub={demoTitles ? 'Curated sample titles, separate from your ratings and viewing history' : 'From available titles; your ratings and viewing history can refine these suggestions'}
           viewAll="/movies"
           layout="poster"
         >
@@ -1191,7 +1191,7 @@ export function Home() {
       visibleSections.splice(insertAt, 0, { id: 'series-rail', title: 'Series & TV Shows', visible: true, order: 4 })
     }
     if (!homeSections.some((s: { id: string }) => s.id === 'cultural-vault')) {
-      visibleSections.push({ id: 'cultural-vault', title: 'Cultural Film Vault & Archives', visible: true, order: 7 })
+      visibleSections.push({ id: 'cultural-vault', title: 'Archive Sources', visible: true, order: 7 })
     }
     if (!homeSections.some((s: { id: string }) => s.id === 'explore-genres')) {
       visibleSections.push({ id: 'explore-genres', title: 'Explore Genres', visible: true, order: 8 })

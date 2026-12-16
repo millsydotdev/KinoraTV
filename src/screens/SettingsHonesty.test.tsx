@@ -128,6 +128,7 @@ async function renderSettingsLocalMediaFlow(initialPath: string) {
                 <Routes>
                   <Route path="/settings/:section" element={<Settings />} />
                   <Route path="/library" element={<LocalMediaTab />} />
+        <Route path="/sources" element={<LocalMediaTab manageFolders />} />
                 </Routes>
               </LocalMediaProvider>
             </StoreProvider>
@@ -383,7 +384,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => addFolder!.click())
     await settle()
     expect(native.selectLocalMediaFolder).toHaveBeenNthCalledWith(3, undefined)
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/library?tab=local')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/sources?section=local-folders')
     expect(document.body.textContent).toContain('Connect Local Media Folder')
 
     const folderInput = document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')!
@@ -441,7 +442,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
 
     await act(async () => manual.click())
     await settle()
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/library?tab=local')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/sources?section=local-folders')
     const folderInput = document.querySelector<HTMLInputElement>('input[placeholder="Enter a folder path"]')!
     expect(folderInput.value).toBe('')
     await act(async () => finishPicker({ status: 'selected', path: '/disposable/old-picker' }))

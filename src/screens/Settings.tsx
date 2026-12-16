@@ -2285,9 +2285,9 @@ function StorageSettingsSection() {
       if (pickerRequest.current !== request) return
       setPickerState('idle')
       if (result.status === 'selected') {
-        navigate('/library?tab=local&addFolder=1', { state: { selectedFolder: result.path } })
+        navigate('/sources?section=local-folders&addFolder=1', { state: { selectedFolder: result.path } })
       } else if (result.status === 'unsupported') {
-        navigate('/library?tab=local&addFolder=1')
+        navigate('/sources?section=local-folders&addFolder=1')
       }
     } catch {
       if (pickerRequest.current === request) setPickerState('failed')
@@ -2343,11 +2343,11 @@ function StorageSettingsSection() {
                 >
                   <Icon name="folder" size={14} /> {pickerState === 'opening' ? 'Opening folder picker…' : 'Add folder'}
                 </button>
-                <Link to="/library?tab=local&addFolder=1" className="btn btn-ghost btn-sm">
+                <Link to="/sources?section=local-folders&addFolder=1" className="btn btn-ghost btn-sm">
                   Enter path manually
                 </Link>
               </>}
-              <Link to="/library?tab=local" className="btn btn-ghost btn-sm">
+              <Link to="/sources?section=local-folders" className="btn btn-ghost btn-sm">
                 {isNativeStorage ? 'Manage folders' : 'View local media'}
               </Link>
             </div>
