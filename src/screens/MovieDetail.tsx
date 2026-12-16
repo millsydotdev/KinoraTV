@@ -15,7 +15,7 @@ import { useToast } from '../components/Toast'
 import { Art, DemoNote, ProgressBar, StateBlock } from '../components/ui'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
 import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
-import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { AgeRatingBadge, canDisplaySourceRating } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges, resolutionFromDimensions } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
@@ -396,7 +396,7 @@ function MovieDetailView({
             <dl className="detail-facts">
               <div><dt>Genres</dt><dd>{movie.genres.join(', ')}</dd></div>
               <div><dt>Running time</dt><dd>{runtimeLabel(movie.runtime)}</dd></div>
-              {movie.certificate && <div className="rating-classification-fact"><dt>Certificate</dt><dd><AgeRatingBadge rating={movie.certificate} /></dd></div>}
+              {movie.certificate && canDisplaySourceRating(movie.certificate) && <div className="rating-classification-fact"><dt>Certificate</dt><dd><AgeRatingBadge rating={movie.certificate} /></dd></div>}
               <div><dt>Audio</dt><dd>{movie.audio.join(', ')}</dd></div>
               <div><dt>Subtitles</dt><dd>{movie.subtitles.join(', ')}</dd></div>
             </dl>

@@ -24,6 +24,10 @@ function sourceRating(rating: string, system: RatingSystem): string | null {
   return null
 }
 
+export function canDisplaySourceRating(rating: string, system: RatingSystem = 'auto'): boolean {
+  return sourceRating(rating, system) !== null
+}
+
 export function AgeRatingBadge({ rating, system = 'auto', className = '', title }: AgeRatingBadgeProps) {
   const code = sourceRating(rating, system)
   if (!code) return null
