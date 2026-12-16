@@ -18,12 +18,14 @@ const soundMetadata=process.env.KINORA_202_SOUND_METADATA
 assert.ok(!soundMetadata||['baseline','candidate'].includes(soundMetadata))
 const audioLanguage=process.env.KINORA_202_AUDIO_LANGUAGE
 assert.ok(!audioLanguage||['baseline','candidate'].includes(audioLanguage))
-assert.ok([safeDataSearch,staleAnchor,soundMetadata,castAvailability,audioLanguage].filter(Boolean).length<=1,'Use one opt-in per run')
-const revision=(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
+const historyOwner=process.env.KINORA_202_HISTORY_OWNER
+assert.ok(!historyOwner||['baseline','candidate'].includes(historyOwner))
+assert.ok([safeDataSearch,staleAnchor,soundMetadata,castAvailability,audioLanguage,historyOwner].filter(Boolean).length<=1,'Use one opt-in per run')
+const revision=(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage||historyOwner)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
 const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
 const audioDelta=audioLanguage?createHash('sha256').update(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html'],{cwd:root})).digest('hex'):null
 if(audioLanguage)assert.equal(audioDelta,process.env.KINORA_202_AUDIO_PRODUCT_DELTA)
-if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage||historyOwner)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
@@ -36,7 +38,7 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
-  if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage)assert.deepEqual(Buffer.from(await (await fetch(origin+(audioLanguage?'/settings/appearance':'/settings/data'))).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
+  if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage||historyOwner)assert.deepEqual(Buffer.from(await (await fetch(origin+((audioLanguage||historyOwner)?'/settings/appearance':'/settings/data'))).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
   browser = await chromium.launch({ headless: true, args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
   for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
     const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
@@ -48,7 +50,7 @@ try {
         if(safeDataSearch)localStorage.setItem('kinora.prefs.v2',JSON.stringify({keepHistory:false,theme:'slate',subtitles:true,refreshSchedule:'manual'}))
         localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
         localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-      },safeDataSearch||Boolean(staleAnchor))
+      },safeDataSearch||Boolean(staleAnchor)||Boolean(historyOwner))
       const page=await context.newPage(), errors=[]
       page.on('pageerror', e=>errors.push(String(e)))
       page.setDefaultTimeout(6000)
@@ -286,6 +288,48 @@ try {
         assert.equal(await language.inputValue(),'Welsh')
         assert.deepEqual(errors,[])
         console.log(JSON.stringify({revision,width,height,audioLanguage,audioDelta,exactOwner:true,searchReadOnly:true,explicitSelectionPersisted:true}))
+        continue
+      }
+      if(historyOwner){
+        const green=historyOwner==='candidate'
+        const state=()=>page.evaluate(()=>['kinora.prefs.v2','kinora.library.v2','kinora.active_profile.v1','kinora.prefs.v2.guest'].map(k=>localStorage.getItem(k)))
+        const go=async(query,label,id)=>{
+          await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
+          const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
+          await input.waitFor()
+          const before=await state()
+          assert.equal(JSON.parse(before[0]).keepHistory,false)
+          await input.fill(query)
+          const list=page.getByRole('listbox',{name:'Matching settings'})
+          const option=list.getByRole('option',{name:label,exact:true})
+          await option.waitFor()
+          if(query==='history'){
+            assert.equal(await list.getByRole('option',{name:'Film layout and history',exact:true}).count(),green?0:1)
+            assert.equal(await list.getByRole('option',{name:'Keep viewing history',exact:true}).count(),green?1:0)
+            if(green)assert.match(await option.getAttribute('aria-description'),/Default: On\./)
+          }
+          if(touch)await option.tap()
+          else {
+            const oid=await option.getAttribute('id')
+            const count=await list.getByRole('option').count()
+            for(let n=0;n<count;n++){
+              await input.press('ArrowDown')
+              if(await input.getAttribute('aria-activedescendant')===oid)break
+            }
+            assert.equal(await input.getAttribute('aria-activedescendant'),oid)
+            await input.press('Enter')
+          }
+          await page.waitForURL(u=>u.pathname==='/settings/library'&&u.searchParams.get('highlight')===id)
+          await page.waitForFunction(row=>document.activeElement?.id===row,id)
+          const consent=page.getByRole('switch',{name:'Keep viewing history',exact:true})
+          await consent.waitFor()
+          assert.equal(await consent.getAttribute('aria-checked'),'false')
+          assert.deepEqual(await state(),before)
+        }
+        await go('history',green?'Keep viewing history':'Film layout and history',green?'set-keep-viewing-history':'set-film-layout')
+        await go('Film layout',green?'Film layout':'Film layout and history','set-film-layout')
+        assert.deepEqual(errors,[])
+        console.log(JSON.stringify({revision,width,height,mode:historyOwner,historyOwner:green?'set-keep-viewing-history':'set-film-layout',filmOwner:'set-film-layout',writes:false}))
         continue
       }
       const destinations = [
