@@ -250,7 +250,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
       : new Set(filteredHistory.map((h) => h.ref)).size
 
   return (
-    <div className="stack library-overview">
+    <div className="library-overview">
       {(resume.length > 0 || focusResume) && (
         <section id="library-continue-watching" ref={resumeRegion} tabIndex={-1} data-preserve-route-focus aria-labelledby="library-continue-watching-title">
           <div className="section-head">

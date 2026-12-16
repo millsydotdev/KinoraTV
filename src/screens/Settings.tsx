@@ -191,6 +191,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
   { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
   { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume' },
+  { label: 'Interface sound level', section: 'audio', rowId: 'set-interface-sound-level', keywords: 'ui cues navigation chime channel tune favourites feedback volume', description: 'Set interface cue volume independently of the media player.' },
   { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
   { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption color colour opacity box style shadow' },
   { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
@@ -1885,6 +1886,14 @@ function Section({ id }: { id: string }) {
           {toggle('soundFeedback', 'Interface sounds', isSoundFeedbackAvailable()
             ? 'Plays short tones when changing channels, adding a channel to Favourites in the Guide or moving focus in TV mode. Turn it off to silence interface sounds.'
             : 'Interface sounds are unavailable in this session. Channel changes and focus still work, and your sound preference is kept.')}
+          <Row id="set-interface-sound-level" title="Interface sound level" htmlFor="interface-sound-level"
+            hint={prefs.soundFeedback ? 'Changes interface cues only, not programme or music volume.' : 'Turn on Interface sounds to adjust this level.'}>
+            <input id="interface-sound-level" className="range" type="range" min={0} max={100} step={1}
+              data-native-range-keys="true" aria-valuetext={`${prefs.interfaceSoundLevel}%`}
+              disabled={!prefs.soundFeedback || !isSoundFeedbackAvailable()} value={prefs.interfaceSoundLevel}
+              onChange={(event) => setPref('interfaceSoundLevel', Number(event.target.value))} />
+            <output htmlFor="interface-sound-level" aria-hidden="true">{prefs.interfaceSoundLevel}%</output>
+          </Row>
         </Group>
       )
     case 'subtitles':

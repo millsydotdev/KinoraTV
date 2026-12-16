@@ -49,6 +49,14 @@ describe('saved preferences', () => {
   })
 
   it('defaults interface sounds on and keeps an explicit opt-out', () => {
+    const { interfaceSoundLevel, ...legacyPrefs } = defaultPrefs
+    const defaultPrefsBeforeSoundLevel = JSON.parse(JSON.stringify(legacyPrefs))
+    expect(interfaceSoundLevel).toBe(100)
+    expect(sanitizePrefs(defaultPrefsBeforeSoundLevel).interfaceSoundLevel).toBe(100)
+    expect(sanitizePrefs({ ...defaultPrefs, interfaceSoundLevel: 37.4 }).interfaceSoundLevel).toBe(37)
+    expect(sanitizePrefs({ ...defaultPrefs, interfaceSoundLevel: -3 }).interfaceSoundLevel).toBe(0)
+    expect(sanitizePrefs({ ...defaultPrefs, interfaceSoundLevel: 120 }).interfaceSoundLevel).toBe(100)
+    expect(sanitizePrefs({ ...defaultPrefs, interfaceSoundLevel: Number.NaN }).interfaceSoundLevel).toBe(100)
     expect(defaultPrefs.soundFeedback).toBe(true)
     expect(sanitizePrefs({ demoMode: true } as any).soundFeedback).toBe(true)
     expect(sanitizePrefs({ ...defaultPrefs, soundFeedback: false } as any).soundFeedback).toBe(false)

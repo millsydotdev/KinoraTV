@@ -5,6 +5,7 @@
 
 let audioContext: AudioContext | null = null
 let soundEnabled = true
+let soundLevel = 1
 let soundContextFailed = false
 
 type FeedbackKind = 'navigation' | 'action'
@@ -34,14 +35,14 @@ export function isSoundFeedbackAvailable(): boolean {
   return !soundContextFailed && typeof getAudioContextConstructor() === 'function'
 }
 
-function withSoundContext(render: (context: AudioContext) => void): void {
-  if (!soundEnabled || !isSoundFeedbackAvailable()) return
+function withSoundContext(render: (context: AudioContext, level: number) => void): void {
+  if (!soundEnabled || soundLevel === 0 || !isSoundFeedbackAvailable()) return
   const AudioCtx = getAudioContextConstructor()
   if (!AudioCtx) return
   try {
     const context = audioContext ??= new AudioCtx()
     ensureRunningContext(context)
-    render(context)
+    render(context, soundLevel)
   } catch {
     // Optional feedback must never block a channel change, focus marker, or scroll.
     soundContextFailed = true
@@ -61,6 +62,10 @@ export function setSoundFeedbackEnabled(enabled: boolean): void {
   soundEnabled = enabled
 }
 
+export function setInterfaceSoundLevel(percent: number): void {
+  soundLevel = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) / 100 : 1
+}
+
 export function isSoundFeedbackEnabled(): boolean {
   return soundEnabled
 }
@@ -78,7 +83,7 @@ function ensureRunningContext(context: AudioContext): void {
  * Rising confirmation chime on channel switch (660 Hz to 990 Hz over 70ms).
  */
 export function playChannelSwitchSound(): void {
-  withSoundContext((context) => {
+  withSoundContext((context, level) => {
     const now = reserveFeedback(context, 'action', 0.12)
     if (now === null) return
     const osc = context.createOscillator()
@@ -89,7 +94,7 @@ export function playChannelSwitchSound(): void {
     osc.frequency.exponentialRampToValueAtTime(990, now + 0.07)
 
     gain.gain.setValueAtTime(0.0001, now)
-    gain.gain.exponentialRampToValueAtTime(0.15, now + 0.012)
+    gain.gain.exponentialRampToValueAtTime(0.15 * level, now + 0.012)
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11)
 
     osc.connect(gain)
@@ -108,7 +113,7 @@ export function playChannelSwitchSound(): void {
  * Soft tactile micro-click for TV remote D-pad navigation.
  */
 export function playNavTickSound(): void {
-  withSoundContext((context) => {
+  withSoundContext((context, level) => {
     const now = reserveFeedback(context, 'navigation', 0.02)
     if (now === null) return
     const osc = context.createOscillator()
@@ -119,7 +124,7 @@ export function playNavTickSound(): void {
     osc.frequency.exponentialRampToValueAtTime(800, now + 0.012)
 
     gain.gain.setValueAtTime(0.0001, now)
-    gain.gain.linearRampToValueAtTime(0.05, now + 0.003)
+    gain.gain.linearRampToValueAtTime(0.05 * level, now + 0.003)
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.018)
 
     osc.connect(gain)
@@ -138,7 +143,7 @@ export function playNavTickSound(): void {
  * Cheerful two-tone chime when starring or favoriting an item (C5 -> E5).
  */
 export function playFavoriteSound(): void {
-  withSoundContext((context) => {
+  withSoundContext((context, level) => {
     const now = reserveFeedback(context, 'action', 0.17)
     if (now === null) return
 
@@ -148,7 +153,7 @@ export function playFavoriteSound(): void {
     osc1.type = 'sine'
     osc1.frequency.setValueAtTime(523.25, now)
     gain1.gain.setValueAtTime(0.0001, now)
-    gain1.gain.exponentialRampToValueAtTime(0.12, now + 0.01)
+    gain1.gain.exponentialRampToValueAtTime(0.12 * level, now + 0.01)
     gain1.gain.exponentialRampToValueAtTime(0.0001, now + 0.08)
     osc1.connect(gain1)
     gain1.connect(context.destination)
@@ -165,7 +170,7 @@ export function playFavoriteSound(): void {
     osc2.type = 'sine'
     osc2.frequency.setValueAtTime(659.25, now + 0.07)
     gain2.gain.setValueAtTime(0.0001, now + 0.07)
-    gain2.gain.exponentialRampToValueAtTime(0.14, now + 0.08)
+    gain2.gain.exponentialRampToValueAtTime(0.14 * level, now + 0.08)
     gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.16)
     osc2.connect(gain2)
     gain2.connect(context.destination)

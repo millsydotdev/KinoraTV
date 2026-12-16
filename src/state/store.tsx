@@ -151,6 +151,8 @@ export interface Prefs {
   reminderAlerts: boolean
   /** Interface feedback tones on channel changes. Off silences the whole feedback path. */
   soundFeedback: boolean
+  /** Feedback-only amplitude (0–100); not the media decoder volume. */
+  interfaceSoundLevel: number
   /** Whether scheduled DVR recording events trigger notifications. */
   recordingAlerts: boolean
   /** Whether background source refresh completions trigger notifications. */
@@ -197,7 +199,7 @@ export const defaultPrefs: Prefs = {
   appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'balanced', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: SPATIAL_ENVIRONMENTS[0].secondary, environmentTint: SPATIAL_ENVIRONMENTS[0].tint }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
-  reminderAlerts: true, recordingAlerts: true, refreshAlerts: false, soundFeedback: true,
+  reminderAlerts: true, recordingAlerts: true, refreshAlerts: false, soundFeedback: true, interfaceSoundLevel: 100,
   taskFeedbackDetail: DEFAULT_TASK_FEEDBACK_DETAIL,
 }
 
@@ -339,6 +341,8 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     refreshSchedule: pick('refreshSchedule', ['4h', '8h', '12h', '24h', 'manual']),
     reminderAlerts: p.reminderAlerts !== false,
     soundFeedback: p.soundFeedback !== false,
+    interfaceSoundLevel: typeof p.interfaceSoundLevel === 'number' && Number.isFinite(p.interfaceSoundLevel)
+      ? Math.max(0, Math.min(100, Math.round(p.interfaceSoundLevel))) : defaultPrefs.interfaceSoundLevel,
     recordingAlerts: p.recordingAlerts !== false,
     refreshAlerts: p.refreshAlerts === true,
     taskFeedbackDetail: pick('taskFeedbackDetail', TASK_FEEDBACK_LEVELS),

@@ -143,7 +143,9 @@
   font-size: .8125rem;
 }
 .library-sample-note svg { flex: none; }
-.library-overview { gap: clamp(24px, 3.5vw, 44px); }
+/* One owner for overview rhythm. Keep children shrinkable at phone widths. */
+.library-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section, 40px); }
+.library-overview > * { min-width: 0; }
 :is(.library-overview-shelf, .library-result-grid) .card-wide .card-caption { padding-block: 10px 12px; }
 :is(.library-overview-shelf, .library-result-grid) .card-media .art-fallback .fallback-title { display: none; }
 .library-overview-shelf .card-wide { min-width: 0; }

@@ -23,6 +23,7 @@ const guideBadgeScene = 'guide-catchup-badges-063'
 const guideRecordingBadgeScene = 'guide-dvr-markers-063'
 const sportsCatalogueScene = 'sports-scheduled-content-274'
 const guideRouteTuneScene = 'guide-route-tune-107'
+const interfaceLevelScene = 'interface-sound-level-220'
 const interfaceFavouriteScene = 'interface-guide-favourite-220'
 const interfaceBurstScene = 'interface-feedback-burst-220'
 const guideCategoryKeysScene = 'guide-category-keys-107'
@@ -30,6 +31,8 @@ const hubConfigScene = 'broadcast-hub-layout-077'
 const miniMidnightScene = 'mini-guide-midnight-077'
 const playerHubFocusScene = 'player-hub-focus-066'
 const guideLongGroupScene = 'guide-long-group-062'
+const spacingAudit = process.env.KINORA_156_DENSITY === '1'
+if (spacingAudit) assert.equal(onlyScene, guideLongGroupScene)
 const longGuideGroup = 'Regional Premium · Cinema · Documentary · International · Children’s Learning and Education · Local Culture · Live Events and Regional Public Service · Community Specials and Simulcasts · International Satellite and Terrestrial Backup'
 const timeCases = {
   'record-admission-089': { clock: '2026-12-12T12:00:00Z', startRoute: '/live' },
@@ -41,9 +44,9 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
-const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+  [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene || onlyScene === interfaceLevelScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
@@ -90,7 +93,7 @@ if (scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategor
   report.alternateFixtureMediaSha256 = sha(tuneBMovie)
 }
 let movie
-if (scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(hubConfigScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
+if (scenes.includes(interfaceLevelScene) || scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(hubConfigScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -148,7 +151,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit }) {
   const boot = fixtureClock
   const day = (offset) => {
     const date = new Date(boot)
@@ -169,7 +172,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const mixed = scene === 'guide-mixed-080'
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
-  const routeTune = scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
+  const routeTune = scene === 'interface-sound-level-220' || scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
   const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
@@ -250,12 +253,16 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
   }))
   // This scene checks preference reload; its fixture may seed only a fresh profile.
-  if (scene !== 'broadcast-hub-layout-077' || !localStorage.getItem('kinora.prefs.v2')) localStorage.setItem('kinora.prefs.v2', JSON.stringify({
+  if ((!spacingAudit || !sessionStorage.getItem('kinora.p156-spaces-boot')) && (!['broadcast-hub-layout-077','interface-sound-level-220'].includes(scene) || !localStorage.getItem('kinora.prefs.v2'))) localStorage.setItem('kinora.prefs.v2', JSON.stringify({
     demoMode: false, viewMode: scene === 'interface-feedback-burst-220' || ((sportsCatalogue || guideRecordingBadges || scene === 'broadcast-hub-layout-077') && fixtureView === 'tv') ? 'tv' : 'desktop',
     layoutMode: 'standard', refreshSchedule: 'manual',
     ...(scene === 'artwork-232' ? { guideArt: true } : {}),
     ...(continuity ? { reduceTransparency: false, contextualGuidance: false, soundFeedback: false } : {}),
   }))
+  if (spacingAudit) {
+    sessionStorage.setItem('kinora.p156-spaces-boot', '1')
+    localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({ versions:[version],features:[],pendingVersions:[],deferredVersions:[] }))
+  }
   if(continuity || scene === 'artwork-232') localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
     versions:[version],features:[],pendingVersions:[],deferredVersions:[],
   }))
@@ -853,6 +860,7 @@ async function checkGuide({ page, hit, capture }) {
 function instrumentInterfaceFeedback() {
   const NativeContext = window.AudioContext
   const log = window.interfaceFeedbackEvidence = { events: [], tones: [] }
+  const envelopes = new WeakMap()
   window.addEventListener('keydown', event => {
     if (['PageDown', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
       log.events.push({key:event.key, trusted:event.isTrusted, at:performance.now(),
@@ -860,12 +868,30 @@ function instrumentInterfaceFeedback() {
     }
   }, true)
   window.AudioContext = class extends NativeContext {
+    createGain() {
+      const gain = super.createGain()
+      const envelope = []
+      envelopes.set(gain,envelope)
+      for(const method of ['exponentialRampToValueAtTime','linearRampToValueAtTime']){
+        const run = gain.gain[method].bind(gain.gain)
+        gain.gain[method] = (amplitude,time) => {
+          envelope.push({amplitude,time})
+          return run(amplitude,time)
+        }
+      }
+      return gain
+    }
     createOscillator() {
       const osc = super.createOscillator()
       const context = this
       const start = osc.start.bind(osc)
       const stop = osc.stop.bind(osc)
       const event = {contextState:context.state, callAt:performance.now()}
+      const connect = osc.connect.bind(osc)
+      osc.connect = (destination,...ports) => {
+        if(envelopes.has(destination)) event.envelope=envelopes.get(destination)
+        return connect(destination,...ports)
+      }
       osc.start = (...args) => {
         event.kind = osc.type
         event.start = args[0] ?? context.currentTime
@@ -880,6 +906,73 @@ function instrumentInterfaceFeedback() {
       return osc
     }
   }
+}
+
+async function checkInterfaceLevels({ page, hit, capture }) {
+  const level=page.getByRole('slider',{name:'Interface sound level',exact:true})
+  const enabled=page.getByRole('switch',{name:'Interface sounds',exact:true})
+  const receiptPrefs=() => page.evaluate(()=>{
+    const prefs=JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}')
+    return {level:prefs.interfaceSoundLevel,enabled:prefs.soundFeedback!==false}
+  })
+  const show=route=>page.goto(origin+route,{waitUntil:'domcontentloaded'})
+  const set=async percent=>{
+    await level.press('Home')
+    for(let amount=0;amount<percent;amount+=10) await level.press('PageUp')
+    assert.equal(await level.inputValue(),String(percent))
+    assert.equal(await level.getAttribute('aria-valuetext'),percent+'%')
+    await page.waitForFunction(expected=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').interfaceSoundLevel===expected,percent)
+  }
+  const observeGuide=async (label,expectedPeak)=>{
+    await show('/live')
+    const before=await page.evaluate(()=>window.interfaceFeedbackEvidence.tones)
+    assert.deepEqual(before,[],'do not play interface sounds on startup')
+    await hit(page.locator('.guide-channel-tune').filter({hasText:'Fixture Replay Station 000'}))
+    const playback=await page.waitForFunction(()=>{
+      const v=document.querySelector('video.pip-video-element')
+      if(!v||v.paused||v.ended||v.videoWidth!==640||v.currentTime<0.6||v.readyState<2)return
+      const frames=v.getVideoPlaybackQuality().totalVideoFrames
+      if(!frames)return
+      return {time:v.currentTime,frames,volume:v.volume,muted:v.muted}
+    }).then(handle=>handle.jsonValue())
+    const tones=await page.evaluate(()=>window.interfaceFeedbackEvidence.tones)
+    const peak=tones.length ? Math.max(...tones[0].envelope.map(x=>x.amplitude)) : null
+    if(expectedPeak===null) assert.deepEqual(tones,[])
+    else {
+      assert.equal(tones.length,1)
+      assert.ok(tones[0].ended && tones[0].kind==='sine')
+      assert.ok(Math.abs(peak-expectedPeak)<0.0001,'observed amplitude on the actual native Web Audio graph')
+    }
+    assert.deepEqual((await receipt(page)).admissions.map(x=>x.owner),['A'])
+    return {label,peak,tones,playback}
+  }
+  await level.waitFor()
+  assert.equal(await level.inputValue(),'100')
+  await set(50)
+  await page.reload()
+  assert.equal(await level.inputValue(),'50')
+  await capture('feedback-level-50-after-reload')
+  const halfway=await observeGuide('50 percent',0.075)
+  await show('/settings/audio')
+  await set(0)
+  const silent=await observeGuide('zero percent',null)
+  await show('/settings/audio')
+  await set(50)
+  await enabled.press('Enter')
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').soundFeedback===false)
+  assert.equal(await level.isDisabled(),true)
+  assert.deepEqual(await receiptPrefs(),{level:50,enabled:false})
+  const globalOff=await observeGuide('master Off with saved 50%',null)
+  for(const outcome of [silent,globalOff]){
+    assert.deepEqual([outcome.playback.volume,outcome.playback.muted],[halfway.playback.volume,halfway.playback.muted])
+  }
+  await show('/settings/audio')
+  assert.equal(await level.inputValue(),'50')
+  await enabled.press('Enter')
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').soundFeedback===true)
+  assert.equal(await level.isEnabled(),true)
+  const restored=await observeGuide('master re-enabled',0.075)
+  return {halfway,silent,globalOff,restored}
 }
 
 async function checkInterfaceFavourite({ page, hit, capture }) {
@@ -1020,6 +1113,108 @@ async function checkGuideRouteTune({ page, hit, capture }) {
   assert.equal(await station(1).getAttribute('aria-current'), 'true')
   await capture('alternate-category-decoder-and-route-agree')
   return { firstA, firstB, finalB, admissions: (await receipt(page)).admissions }
+}
+
+async function checkSpacingDensity({ page, touch, hit, capture }) {
+  const viewport = page.viewportSize()
+  const report = []
+  const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem('kinora.prefs.v2')))
+  const layout = touch ? 'compact' : 'wide'
+  const selectedLayout = touch ? /^Compact/ : /^Wide/
+  async function settings() {
+    await page.goto(origin + '/settings/appearance')
+    const fine = page.locator('details.appearance-customize')
+    const summary = fine.locator(':scope > summary[data-tour="appearance-fine-tune"]')
+    await summary.waitFor()
+    if (!await fine.evaluate(el => el.open)) await hit(summary)
+    return fine.getByRole('radiogroup', { name:'Interface Density', exact:true })
+  }
+  await settings()
+  await hit(page.getByRole('radiogroup', { name:'Layout mode', exact:true }).getByRole('radio', { name:selectedLayout }))
+  await page.waitForFunction(expected => document.documentElement.dataset.layout === expected,layout)
+  const baselinePrefs = await prefs()
+  for (const [density,label,expectedRow] of [['comfortable','Comfortable',64],['compact','Compact',52],['spacious','Spacious',76]]) {
+    const type = await settings()
+    const target = type.getByRole('radio',{name:label,exact:true})
+    await hit(target)
+    await page.waitForFunction(expected => document.documentElement.dataset.density === expected,density)
+    assert.equal(await target.getAttribute('aria-checked'),'true')
+    if (touch) assert.ok((await target.boundingBox()).height>=44)
+    const current = await prefs()
+    assert.equal(current.layoutMode,layout)
+    for (const key of ['guideZoom','viewMode','textSize','accent','layoutMode']) assert.deepEqual(current[key],baselinePrefs[key])
+
+    await page.goto(origin + '/library?focus=continue-watching')
+    const overview=page.locator('.library-overview')
+    await overview.waitFor()
+    const library = await overview.evaluate(el => {
+      const sections=[...el.querySelectorAll(':scope > section')].filter(section=>section.getClientRects().length>0)
+      const first=sections[0]?.getBoundingClientRect(), second=sections[1]?.getBoundingClientRect()
+      const spacing=getComputedStyle(el), marginTop=sections[1]?parseFloat(getComputedStyle(sections[1]).marginTop)||0:null
+      const transforms=[]
+      for(let node=el;node;node=node.parentElement){
+        const transform=getComputedStyle(node).transform
+        if(transform!=='none'){
+          const matrix=new DOMMatrixReadOnly(transform)
+          transforms.push({scaleX:Math.hypot(matrix.a,matrix.b),scaleY:Math.hypot(matrix.c,matrix.d)})
+        }
+      }
+      return {gap:parseFloat(spacing.rowGap), actualGap:first&&second?second.top-first.bottom:null,
+       role:parseFloat(spacing.getPropertyValue('--space-section')),display:spacing.display, marginTop,
+       sectionCount:sections.length, overflow:document.documentElement.scrollWidth-innerWidth,
+       title:sections[0]?.querySelector('h2')?.textContent,
+       cap:parseFloat(getComputedStyle(el.closest('.page')).maxWidth), transforms}
+    })
+    assert.ok(library.sectionCount>=2,'Measure real adjacent sections, not only their CSS token')
+    assert.ok(Math.abs(library.actualGap-library.role)<2,'Rendered separation follows the semantic section role')
+    if(process.env.KINORA_156_DENSITY_BASELINE==='1'){
+      assert.equal(library.display,'block','Old literal gap is on a non-grid, non-flex container')
+      assert.ok(Math.abs(library.marginTop-library.role)<1,'Legacy sibling margins actually owned spacing')
+    }else{
+      assert.equal(library.display,'grid')
+      assert.ok(Math.abs(library.gap-library.role)<1)
+      assert.ok(library.marginTop<=1,'Avoid double spacing from inherited stack margins')
+    }
+    assert.ok(library.overflow<=0)
+    assert.ok(library.transforms.every(s=>s.scaleX===1&&s.scaleY===1),'No geometry from root scaling')
+    assert.equal(library.cap,touch?1280:2560)
+    await capture('156-library-'+density)
+
+    await page.goto(origin + '/live')
+    const long=page.getByRole('gridcell',{name:/^Owned listing 2026-12-12 rc-0 11,/})
+    const short=page.getByRole('gridcell',{name:/^Owned listing 2026-12-12 rc-0 13,/})
+    await long.waitFor()
+    await short.waitFor()
+    const guide=await long.evaluate((cell,shortText)=>{
+      const row = cell.closest('[role="row"]')
+      const sibling = [...row.querySelectorAll('[role="gridcell"]')].find(el=>el.getAttribute('aria-label')?.startsWith(shortText))
+      const viewport = row.closest('.guide-scroll')
+      const nextRow = row.nextElementSibling?.matches('.guide-row') ? row.nextElementSibling : null
+      return {
+        rowHeight:row.getBoundingClientRect().height,
+        rowPitch:nextRow?nextRow.getBoundingClientRect().top-row.getBoundingClientRect().top:null,
+        rowToken:parseFloat(getComputedStyle(viewport).getPropertyValue('--row-h')),
+        timelineViewport:viewport.clientWidth, stationWidth:parseFloat(getComputedStyle(viewport).getPropertyValue('--col-w')),
+        twoHourWidth:cell.getBoundingClientRect().width, oneHourWidth:sibling?.getBoundingClientRect().width,
+        pageOverflow:document.documentElement.scrollWidth-innerWidth, admissions:window.guideFixture.admissions.length,
+      }
+    },'Owned listing 2026-12-12 rc-0 13,')
+    assert.ok(Math.abs(guide.rowHeight-expectedRow)<1,JSON.stringify(guide))
+    assert.equal(guide.rowToken,expectedRow)
+    assert.ok(guide.rowPitch!==null && Math.abs(guide.rowPitch-expectedRow)<2)
+    assert.ok(Math.abs(guide.twoHourWidth-2*guide.oneHourWidth)<4,'Long and short cells retain proportional duration')
+    const declaredHours = current.guideZoom ?? 3
+    const expectedTwoHours = (guide.timelineViewport-guide.stationWidth)/declaredHours*2
+    assert.ok(Math.abs(guide.twoHourWidth-expectedTwoHours)<4,JSON.stringify({density, declaredHours, expectedTwoHours, guide}))
+    assert.ok(guide.pageOverflow<=0,'Only the feature-owned horizontal Guide track may scroll')
+    assert.equal(guide.admissions,0)
+    await capture('156-guide-'+density)
+    report.push({density,library,guide})
+  }
+  const [comfortable,compact,spacious]=report
+  assert.ok(compact.library.actualGap<comfortable.library.actualGap&&comfortable.library.actualGap<spacious.library.actualGap,
+    'Rendered Library sections follow Compact / Comfortable / Spacious independently of layout width')
+  return {viewport,layout,report}
 }
 
 async function checkGuideLongGroup({ page, touch, hit, capture }) {
@@ -2193,19 +2388,25 @@ try {
         })
         const fixtureClock = Date.parse(scene === miniMidnightScene ? '2026-12-12T23:45:00Z' : timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z')
         await page.clock.setFixedTime(new Date(fixtureClock))
-        if (scene === interfaceBurstScene || scene === interfaceFavouriteScene) await context.addInitScript(instrumentInterfaceFeedback)
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop' })
+        if (scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) await context.addInitScript(instrumentInterfaceFeedback)
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
-        const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : timeCases[scene]?.startRoute ?? '/live'))
-        if (scene === interfaceBurstScene || scene === interfaceFavouriteScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
-        if (scene !== 'tour-target' && scene !== sportsCatalogueScene) {
+        const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
+        if (spacingAudit || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        if (scene !== 'tour-target' && scene !== sportsCatalogueScene && scene !== interfaceLevelScene) {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
+        }
+        if (spacingAudit) {
+          const run = await checkSpacingDensity({page,touch,hit,capture})
+          assert.deepEqual(faults, [], 'page error during density replay')
+          report.runs.push({scene,width,height,...run})
+          continue
         }
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
+        const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

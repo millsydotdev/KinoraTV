@@ -154,6 +154,36 @@ describe('soundEffects', () => {
     expect(context.createOscillator).toHaveBeenCalledTimes(3)
   })
 
+  it('sets the cue gain without changing the original envelope timing', async () => {
+    const { playChannelSwitchSound, playNavTickSound, playFavoriteSound, setInterfaceSoundLevel } = await loadService()
+    setInterfaceSoundLevel(50)
+    playChannelSwitchSound()
+    expect(context.createGain.mock.results[0]!.value.gain.exponentialRampToValueAtTime).toHaveBeenCalledWith(0.075, 0.012)
+    context.currentTime = 1
+    playNavTickSound()
+    expect(context.createGain.mock.results[1]!.value.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.025, 1.003)
+    context.currentTime = 2
+    playFavoriteSound()
+    expect(context.createGain.mock.results[2]!.value.gain.exponentialRampToValueAtTime).toHaveBeenCalledWith(0.06, 2.01)
+    expect(context.createGain.mock.results[3]!.value.gain.exponentialRampToValueAtTime).toHaveBeenCalledWith(0.07, 2.08)
+  })
+
+  it('does not start an audio graph at zero and keeps global Off authoritative', async () => {
+    const { playChannelSwitchSound, playNavTickSound, playFavoriteSound, setInterfaceSoundLevel, setSoundFeedbackEnabled } = await loadService()
+    setInterfaceSoundLevel(0)
+    playChannelSwitchSound()
+    playNavTickSound()
+    playFavoriteSound()
+    expect(AudioContextMock).not.toHaveBeenCalled()
+    setSoundFeedbackEnabled(false)
+    setInterfaceSoundLevel(30)
+    playChannelSwitchSound()
+    expect(AudioContextMock).not.toHaveBeenCalled()
+    setSoundFeedbackEnabled(true)
+    playChannelSwitchSound()
+    expect(context.createGain.mock.results[0]!.value.gain.exponentialRampToValueAtTime).toHaveBeenCalledWith(0.045, 0.012)
+  })
+
   it('silences all sound effects when disabled', async () => {
     const { playChannelSwitchSound, playNavTickSound, setSoundFeedbackEnabled } = await loadService()
     setSoundFeedbackEnabled(false)
