@@ -62,11 +62,15 @@ export function markOpdsCatalogValidated(catalogId: string, validatedAt = Date.n
   return saveOpdsCatalog({ ...catalog, lastValidatedAt: validatedAt })
 }
 
-export function removeOpdsCatalog(catalogId: string): void {
-  const current = getOpdsCatalogs().filter((c) => c.id !== catalogId)
+export function removeOpdsCatalog(catalogId: string): boolean {
+  const previous = getOpdsCatalogs()
+  const found = previous.find((catalogue) => catalogue?.id === catalogId)
+  if (!found || found.isDefault) return false
+  const current = previous.filter((catalogue) => catalogue?.id !== catalogId)
   try {
     localStorage.setItem(OPDS_CATALOGS_STORAGE_KEY, JSON.stringify(current))
+    return true
   } catch {
-    // Storage safety
+    return false
   }
 }

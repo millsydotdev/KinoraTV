@@ -34,3 +34,13 @@ export function resolveMotion(value: MotionConfig, options: { reduceMotion?: boo
   }
   return { config, intensity, reduced, tokens }
 }
+
+
+/** Imperative scrolling must follow the same resolved policy as CSS motion. */
+export function uiScrollBehavior(animate = true): 'instant' | 'smooth' {
+  if (!animate) return 'instant'
+  const motion = typeof document === 'undefined' ? undefined : document.documentElement.dataset.motion
+  const system = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return system || motion === 'reduce' || motion === 'minimal' ? 'instant' : 'smooth'
+}

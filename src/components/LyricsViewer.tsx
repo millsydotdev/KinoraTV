@@ -1,3 +1,4 @@
+import { uiScrollBehavior } from '../lib/motion'
 // LyricsViewer.tsx - Synchronized karaoke lyrics display for music, radio, and audio streams.
 // Automatically scrolls to active lyric line and supports line-click seeking and LRC file import.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
@@ -60,10 +61,8 @@ export function LyricsViewer({
   // Smoothly scroll active line into center
   useEffect(() => {
     if (activeLineRef.current && scrollContainerRef.current) {
-      const reduceMotion = document.documentElement.dataset.motion === 'reduce'
-        || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
       activeLineRef.current.scrollIntoView({
-        behavior: reduceMotion ? 'instant' : 'smooth',
+        behavior: uiScrollBehavior(),
         block: 'center',
       })
     }

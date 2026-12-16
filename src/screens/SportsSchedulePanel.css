@@ -1,0 +1,32 @@
+.sports-schedule {
+  display: grid;
+  gap: 12px;
+  padding: clamp(14px, 2vw, 24px);
+  border-radius: var(--r-m);
+  border: 1px solid var(--line);
+}
+
+.sports-schedule-head,
+.sports-schedule-status,
+.sports-schedule-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 18px;
+  row-gap: 8px;
+}
+
+.sports-schedule-head > div,
+.sports-schedule-list > li > div { min-width: 0; flex: 1 1 240px; }
+.sports-schedule p { margin: 0; }
+.sports-schedule h2,
+.sports-schedule h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
+.sports-schedule-list { list-style: none; display: grid; gap: 0; margin: 0; padding: 0; }
+.sports-schedule-list > li { border-top: 1px solid var(--line); padding-block: 12px; }
+.sports-schedule-time { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: .8rem; }
+.sports-schedule :is(.btn, a.btn) { min-height: 44px; }
+
+@media (max-width: 540px) {
+  .sports-schedule-list > li > div { flex-basis: 100%; }
+}

@@ -1,3 +1,4 @@
+import { uiScrollBehavior } from '../lib/motion'
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -27,10 +28,6 @@ function railTargets(track: HTMLElement): HTMLElement[] {
     targets.push(target)
   }
   return targets
-}
-
-function scrollBehavior(): ScrollBehavior {
-  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 }
 
 /**
@@ -89,7 +86,7 @@ export function ContentRail({
     const el = trackRef.current
     if (!el) return
     const step = Math.max(300, Math.floor(el.clientWidth * 0.72))
-    el.scrollBy({ left: direction * step, behavior: scrollBehavior() })
+    el.scrollBy({ left: direction * step, behavior: uiScrollBehavior() })
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -108,7 +105,7 @@ export function ContentRail({
     const currentIndex = cards.indexOf(active)
     if (currentIndex === -1) return
 
-    const behavior = scrollBehavior()
+    const behavior = uiScrollBehavior()
 
     if (e.key === 'ArrowRight') {
       e.preventDefault()

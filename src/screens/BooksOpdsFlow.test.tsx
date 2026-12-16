@@ -221,7 +221,7 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     ])
   })
 
-  it('paginates >24 OPDS entries, handles failed acquisition with retry, opens in Reader, persists chapter + bookmark across restart, and rejects malformed custom URLs', async () => {
+  it('paginates >24 OPDS entries, handles failed acquisition with retry, opens in Reader, persists chapter + bookmark across restart', async () => {
     await mount()
 
     // 1. Open OPDS modal -> verify >24 entries (entry 28 rendered) and Next Page link
@@ -234,19 +234,8 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     })
     await vi.waitFor(() => expect(host.textContent).toContain('Fixture Volume 28'))
 
-    // 2. Reject malformed custom OPDS URL without crashing
-    const customInput = host.querySelector<HTMLInputElement>('.opds-custom-input')
-    expect(customInput).not.toBeNull()
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-    await act(async () => {
-      setter?.call(customInput, 'not a url')
-      customInput!.dispatchEvent(new Event('input', { bubbles: true }))
-      customInput!.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    await act(async () => {
-      host.querySelector<HTMLFormElement>('.opds-custom-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    })
-    expect(host.textContent).toMatch(/valid OPDS catalogue address/i)
+    expect(host.querySelector('.opds-custom-form')).toBeNull()
+    expect(host.querySelector('a[href="/sources?section=opds"]')).not.toBeNull()
 
     // 3. Paginate to Page 2
     const nextBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>

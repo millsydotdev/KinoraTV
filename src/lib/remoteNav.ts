@@ -1,3 +1,4 @@
+import { uiScrollBehavior } from './motion'
 import { getTopOverlay } from './overlayFocus'
 // Reusable universal spatial navigation and remote control manager for Kinora.
 // Supports keyboards, Firestick / Android TV / PC remotes (IR, RF, MCE, CEC, AirMouse),
@@ -268,11 +269,8 @@ export function focusAndReveal(element: HTMLElement, playFeedback = true, source
   )
 
   try {
-    const reduceMotion =
-      document.documentElement.dataset.motion === 'reduce' ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     element.scrollIntoView({
-      behavior: reduceMotion ? 'auto' : 'smooth',
+      behavior: uiScrollBehavior(),
       block: 'nearest',
       inline: 'nearest',
     })
@@ -537,11 +535,11 @@ export function executeInputAction(
       return false
     }
     case 'pageUp': {
-      window.scrollBy({ top: -Math.round(window.innerHeight * 0.7), behavior: 'smooth' })
+      window.scrollBy({ top: -Math.round(window.innerHeight * 0.7), behavior: uiScrollBehavior() })
       return true
     }
     case 'pageDown': {
-      window.scrollBy({ top: Math.round(window.innerHeight * 0.7), behavior: 'smooth' })
+      window.scrollBy({ top: Math.round(window.innerHeight * 0.7), behavior: uiScrollBehavior() })
       return true
     }
     case 'colorRed': {

@@ -1,4 +1,3 @@
-import { useTrackedDownloadAdmission } from '../components/useTrackedDownloadAdmission'
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -9,9 +8,8 @@ import { BookReaderModal } from '../components/BookReaderModal'
 import { OpdsCatalogModal } from '../components/OpdsCatalogModal'
 import { useToast } from '../components/Toast'
 import { useProfiles } from '../state/profiles'
-import { fetchOpdsCatalogue, opdsAcquisitionNotice, type OpdsEntry, type OpdsCatalogConfig } from '../lib/opds'
-import { readOpdsTextEdition, type OpdsEditionSource } from '../lib/opds/textEdition'
-import { getOpdsCatalogs, markOpdsCatalogValidated, removeOpdsCatalog, saveOpdsCatalog } from '../state/opdsCatalogs'
+import type { OpdsEntry } from '../lib/opds'
+import { getOpdsCatalogs } from '../state/opdsCatalogs'
 import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
 import {
   cacheBookFile,
@@ -32,7 +30,6 @@ const BOOKSHELF_PAGE_SIZE = 8
 const sameBookTitle = (left: string, right: string) => left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase()
 
 export function BooksScreen() {
-  const startDownload = useTrackedDownloadAdmission()
   const toast = useToast()
   const store = useStore()
   const { activeProfile } = useProfiles()
@@ -48,23 +45,15 @@ export function BooksScreen() {
   setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests }
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
-  const [selectedCatalogId, setSelectedCatalogId] = useState<string>(() => catalogs[0]?.id ?? '')
-  const [opdsBooks, setOpdsBooks] = useState<OpdsEntry[]>([])
-  const [inlineEditionSource, setInlineEditionSource] = useState<OpdsEditionSource | null>(null)
-  const inlineFeedGeneration = useRef(0)
-  const [opdsVisibleCount, setOpdsVisibleCount] = useState(24)
-  const [opdsFeedTitle, setOpdsFeedTitle] = useState<string>('')
-  const [opdsCurrentUrl, setOpdsCurrentUrl] = useState<string | null>(null)
-  const [opdsNextPageUrl, setOpdsNextPageUrl] = useState<string | null>(null)
-  const [opdsPrevPageUrl, setOpdsPrevPageUrl] = useState<string | null>(null)
-  const [opdsLoading, setOpdsLoading] = useState(false)
-  const [opdsError, setOpdsError] = useState<string | null>(null)
-  const [opdsOpen, setOpdsOpen] = useState(false)
+  const catalogues = getOpdsCatalogs()
+  const requestedCatalogueId = searchParams.get('catalogue')
+  const requestedCatalogue = requestedCatalogueId && !store.isKidsMode
+    ? catalogues.find((catalogue) => catalogue?.id === requestedCatalogueId)
+    : undefined
   const [opdsModalOpen, setOpdsModalOpen] = useState(false)
-
-  const [newCatalogName, setNewCatalogName] = useState('')
-  const [newCatalogUrl, setNewCatalogUrl] = useState('')
+  useEffect(() => {
+    if (requestedCatalogue) setOpdsModalOpen(true)
+  }, [requestedCatalogueId, requestedCatalogue?.id])
 
   const [readerOpen, setReaderOpen] = useState(false)
   const [activeBook, setActiveBook] = useState<ParsedBook | null>(null)
@@ -416,76 +405,6 @@ export function BooksScreen() {
     }
   }
 
-  const handleBrowseOpds = async (catalog?: OpdsCatalogConfig, pageUrl?: string): Promise<boolean> => {
-    const target = catalog ?? catalogs.find((c) => c.id === selectedCatalogId) ?? catalogs[0]
-    const requestUrl = pageUrl ?? target?.url
-    if (!requestUrl) return false
-    const generation = ++inlineFeedGeneration.current
-    if (target) setSelectedCatalogId(target.id)
-    setOpdsCurrentUrl(requestUrl)
-    setOpdsOpen(true)
-    setOpdsLoading(true)
-    setOpdsError(null)
-    try {
-      const feed = await fetchOpdsCatalogue(requestUrl)
-      if (generation !== inlineFeedGeneration.current) return false
-      setInlineEditionSource({ url: target?.url ?? requestUrl, label: target?.name || feed.title || 'OPDS Catalogue' })
-      setOpdsFeedTitle(feed.title || target?.name || 'OPDS Catalogue')
-      setOpdsBooks(feed.entries)
-      setOpdsVisibleCount(24)
-      setOpdsNextPageUrl(feed.nextPageUrl ?? null)
-      setOpdsPrevPageUrl(feed.prevPageUrl ?? null)
-      if (feed.entries.length === 0) {
-        setOpdsError('Catalogue loaded, but no book entries were found at this feed level.')
-      }
-      if (target && !target.isDefault) {
-        if (!markOpdsCatalogValidated(target.id)) {
-          setOpdsError('Catalogue loaded, but Kinora could not save its verified status. Check available storage and try again.')
-          return false
-        }
-        completeOnboardingStep(profileId)
-      }
-      return true
-    } catch (err) {
-      if (generation !== inlineFeedGeneration.current) return false
-      setInlineEditionSource(null)
-      setOpdsBooks([])
-      setOpdsNextPageUrl(null)
-      setOpdsPrevPageUrl(null)
-      setOpdsError(err instanceof Error ? err.message : 'Could not fetch OPDS catalogue.')
-      return false
-    } finally {
-      if (generation === inlineFeedGeneration.current) setOpdsLoading(false)
-    }
-  }
-
-  const handleAddOpdsCatalog = (e: React.FormEvent) => {
-    e.preventDefault()
-    const url = newCatalogUrl.trim()
-    const name = newCatalogName.trim() || url
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      toast('OPDS catalogue address must start with http:// or https://')
-      return
-    }
-    const created: OpdsCatalogConfig = {
-      id: `opds-custom-${Date.now()}`,
-      name,
-      url,
-      icon: 'book',
-      isDefault: false,
-    }
-    if (!saveOpdsCatalog(created)) {
-      toast('Kinora could not save this OPDS catalogue. Check available storage and try again.')
-      return
-    }
-    setCatalogs(getOpdsCatalogs())
-    setNewCatalogName('')
-    setNewCatalogUrl('')
-    void handleBrowseOpds(created).then((connected) => {
-      toast(connected ? `Added and connected OPDS catalogue: ${name}` : `Saved OPDS catalogue: ${name}. Connection could not be confirmed yet.`)
-    })
-  }
-
   const customHero = (
     <div className="media-hero-banner books-hero">
       <input
@@ -626,7 +545,7 @@ export function BooksScreen() {
                           fileInputRef.current?.click()
                         }}
                       >Choose matching file</button>
-                      {inNativeShell() && catalogs.length > 0 && (
+                      {inNativeShell() && catalogues.length > 0 && (
                         <button
                           type="button"
                           className="btn btn-secondary btn-small"
@@ -660,184 +579,7 @@ export function BooksScreen() {
           </section>
         )}
 
-        {opdsOpen && (
-          <div style={{ marginTop: '16px', padding: '14px', borderRadius: '10px', background: 'var(--surface)', border: '1px solid var(--line)' }}>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' }}>
-              {catalogs.map((cat) => (
-                <div key={cat.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  <button
-                    type="button"
-                    className={`btn btn-small ${selectedCatalogId === cat.id ? 'btn-primary' : 'btn-ghost'}`}
-                    onClick={() => void handleBrowseOpds(cat)}
-                  >
-                    {cat.name}
-                  </button>
-                  {!cat.isDefault && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small"
-                      aria-label={`Remove ${cat.name}`}
-                      onClick={() => {
-                        removeOpdsCatalog(cat.id)
-                        setCatalogs(getOpdsCatalogs())
-                      }}
-                    >
-                      x
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
 
-            <form onSubmit={handleAddOpdsCatalog} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-              <input
-                type="text"
-                className="input-text"
-                placeholder="Catalogue name"
-                value={newCatalogName}
-                onChange={(e) => setNewCatalogName(e.target.value)}
-                style={{ width: '180px', padding: '5px 8px', fontSize: '0.8125rem' }}
-              />
-              <input
-                type="url"
-                className="input-text"
-                placeholder="https://example.org/opds/feed.xml"
-                value={newCatalogUrl}
-                onChange={(e) => setNewCatalogUrl(e.target.value)}
-                style={{ flex: 1, minWidth: '220px', padding: '5px 8px', fontSize: '0.8125rem' }}
-              />
-              <button type="submit" className="btn btn-secondary btn-small">
-                Add OPDS Feed
-              </button>
-            </form>
-
-            {opdsLoading && <p className="muted" style={{ margin: '8px 0' }}>Loading OPDS catalogue...</p>}
-            {opdsError && (
-              <div role="alert" style={{ margin: '8px 0', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <p style={{ margin: 0, color: 'var(--bad)', fontSize: '0.875rem' }}>{opdsError}</p>
-                {opdsCurrentUrl && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    disabled={opdsLoading}
-                    onClick={() => void handleBrowseOpds(undefined, opdsCurrentUrl)}
-                  >
-                    Retry
-                  </button>
-                )}
-              </div>
-            )}
-
-            {!opdsLoading && opdsBooks.length > 0 && (
-              <div>
-                <div style={{ fontSize: '0.8125rem', color: 'var(--text-2)', marginBottom: '8px' }}>
-                  {opdsFeedTitle}: showing {Math.min(opdsVisibleCount, opdsBooks.length)} of {opdsBooks.length} entries
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px', maxHeight: '280px', overflowY: 'auto' }}>
-                  {opdsBooks.slice(0, opdsVisibleCount).map((book) => {
-                    const directLinks = book.acquisitionLinks.filter((link) => !opdsAcquisitionNotice(link))
-                    const epubOrPdf = directLinks.find((l) => (l.type ?? '').includes('epub') || (l.type ?? '').includes('pdf')) ?? directLinks[0]
-                    const formatLabel = epubOrPdf?.title || 'Download'
-                    const acquireBook = async () => {
-                      if (!epubOrPdf) return
-                      const retry = { label: 'Retry', run: () => { void acquireBook() } }
-                      const lowerType = (epubOrPdf.type || '').toLowerCase()
-                      const lowerHref = epubOrPdf.href.split('?')[0]?.toLowerCase() ?? ''
-                      const isHtml = lowerType.includes('html') || lowerHref.endsWith('.html') || lowerHref.endsWith('.htm')
-                      const isPlain = lowerType.includes('text/plain') || lowerHref.endsWith('.txt') || lowerHref.endsWith('.md')
-                      if (isHtml || isPlain) {
-                        try {
-                          if (!inlineEditionSource) return
-                          const { book: parsed, file } = await readOpdsTextEdition(
-                            inlineEditionSource, book, epubOrPdf.href, isHtml ? 'html' : lowerHref.endsWith('.md') ? 'md' : 'txt',
-                          )
-                          await handleOpenOpdsBook(parsed, file, inlineEditionSource.label)
-                          return
-                        } catch {
-                          // Fall through to retry/fallback feedback below
-                        }
-                        if (isPlain) {
-                          toast(`Could not open the text edition of ${book.title} in Kinora Reader.`, retry)
-                          return
-                        }
-                      }
-                      if (inNativeShell()) {
-                        const ext = lowerType.includes('pdf') || lowerHref.endsWith('.pdf') ? 'pdf' : 'epub'
-                        try {
-                          const item = await startDownload(epubOrPdf.href, book.title, 'book', ext, book.coverUrl ?? null)
-                          if (item) {
-                            recordOpdsDownload(book, item)
-                            toast(`Download started: ${book.title}`, {
-                              label: 'View Downloads',
-                              run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
-                            })
-                            return
-                          }
-                          toast(`Could not start download for ${book.title}.`, retry)
-                          return
-                        } catch (err) {
-                          toast(err instanceof Error ? err.message : `Could not download ${book.title}.`, retry)
-                          return
-                        }
-                      }
-                      window.open(epubOrPdf.href, '_blank', 'noopener,noreferrer')
-                    }
-                    return (
-                      <div key={book.id} style={{ padding: '10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <strong style={{ fontSize: '0.875rem' }}>{book.title}</strong>
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>{book.authors.join(', ') || 'Unknown Author'}</span>
-                        {!epubOrPdf && book.acquisitionLinks[0] && (
-                          <span role="note">{opdsAcquisitionNotice(book.acquisitionLinks[0])}</span>
-                        )}
-                        {epubOrPdf && (
-                          <button
-                            type="button"
-                            className="text-link"
-                            style={{ fontSize: '0.75rem', marginTop: '4px', textAlign: 'left', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
-                            onClick={() => { void acquireBook() }}
-                          >
-                            Acquire ({formatLabel})
-                          </button>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-                {(opdsBooks.length > opdsVisibleCount || opdsPrevPageUrl || opdsNextPageUrl) && (
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
-                    {opdsBooks.length > opdsVisibleCount && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-small"
-                        onClick={() => setOpdsVisibleCount((count) => count + 24)}
-                      >
-                        Show more ({opdsBooks.length - opdsVisibleCount} remaining)
-                      </button>
-                    )}
-                    {opdsPrevPageUrl && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-small"
-                        onClick={() => void handleBrowseOpds(undefined, opdsPrevPageUrl)}
-                      >
-                        Previous Page
-                      </button>
-                    )}
-                    {opdsNextPageUrl && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-small"
-                        onClick={() => void handleBrowseOpds(undefined, opdsNextPageUrl)}
-                      >
-                        Next Page
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   )
@@ -863,10 +605,16 @@ export function BooksScreen() {
         open={opdsModalOpen}
         onCatalogConnected={() => completeOnboardingStep(profileId)}
         onDownloadStarted={(entry, item) => recordOpdsDownload(entry, item)}
+        initialCatalogUrl={requestedCatalogue?.url}
+        manageSourcesLink={!store.isKidsMode && <Link to={fromOnboarding ? "/sources?section=opds&onboarding=books" : "/sources?section=opds"} onClick={() => setOpdsModalOpen(false)}>Manage OPDS catalogues in Sources</Link>}
         onClose={() => {
           recoveryTargetRef.current = null
           setOpdsModalOpen(false)
-          setCatalogs(getOpdsCatalogs())
+          if (requestedCatalogueId) setSearchParams((current) => {
+            const next = new URLSearchParams(current)
+            next.delete('catalogue')
+            return next
+          }, { replace: true })
         }}
         onOpenBook={(book, sourceFile, catalogueName) => { void handleOpenOpdsBook(book, sourceFile, catalogueName) }}
       />

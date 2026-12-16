@@ -1,3 +1,4 @@
+import { uiScrollBehavior } from '../lib/motion'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type Ref, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
@@ -874,7 +875,7 @@ export function Home() {
               setPref('demoMode', true)
               toast('Sample mode enabled: exploring with fictional channels, films and series')
               if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-                window.scrollTo({ top: 0, behavior: 'smooth' })
+                window.scrollTo({ top: 0, behavior: uiScrollBehavior() })
               }
             }}
           />

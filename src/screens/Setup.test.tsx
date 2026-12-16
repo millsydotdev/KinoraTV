@@ -15,6 +15,7 @@ import { BooksScreen } from './BooksScreen'
 import { MusicScreen } from './MusicScreen'
 import { RadioScreen } from './RadioScreen'
 import { Setup } from './Setup'
+import { Sources } from './Sources'
 
 const native = vi.hoisted(() => ({
   inNativeShell: vi.fn(),
@@ -116,6 +117,7 @@ async function mount(path: string, withProfiles = false, sourceProbe = false) {
       <Route path="/series/:ref" element={<div>Sample series route</div>} />
       <Route path="/podcasts" element={<PodcastsScreen />} />
       <Route path="/books" element={<BooksScreen />} />
+      <Route path="/sources" element={<Sources />} />
       <Route path="/music" element={<MusicScreen />} />
       <Route path="/radio" element={<RadioScreen />} />
     </Routes></ToastProvider>
@@ -471,8 +473,9 @@ describe('a new user', () => {
     await click('Open Books')
     expect(text()).toContain('Return to setup')
     await click('Browse OPDS Catalogues')
-    await setInput('input[placeholder="https://example.com/opds"]', 'https://books.example.test/opds')
-    await click('Load Feed')
+    await click('Manage OPDS catalogues in Sources')
+    await setInput('section[aria-label="OPDS book catalogues"] input[required]', 'https://books.example.test/opds')
+    await click('Connect catalogue')
 
     expect(opds.fetchOpdsCatalogue).toHaveBeenCalledWith('https://books.example.test/opds')
     expect(JSON.parse(localStorage.getItem('kinora.opds.catalogs.v1') ?? '[]')).toEqual(expect.arrayContaining([expect.objectContaining({ url: 'https://books.example.test/opds', lastValidatedAt: expect.any(Number) })]))
@@ -504,19 +507,20 @@ describe('a new user', () => {
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('data-state')).toBe('current')
   })
 
-  it('does not complete Books when the saved OPDS catalogue cannot connect', async () => {
+  it('does not save the OPDS source or complete Books when the shared connector cannot verify it', async () => {
     opds.fetchOpdsCatalogue.mockRejectedValue(new Error('Catalogue unavailable.'))
     await mount('/setup')
     await click('Books')
     await click('Easy Setup')
     await click('Open Books')
     await click('Browse OPDS Catalogues')
-    await setInput('input[placeholder="https://example.com/opds"]', 'https://books.example.test/opds')
-    await click('Load Feed')
+    await click('Manage OPDS catalogues in Sources')
+    await setInput('section[aria-label="OPDS book catalogues"] input[required]', 'https://books.example.test/opds')
+    await click('Connect catalogue')
 
     const catalogs = JSON.parse(localStorage.getItem('kinora.opds.catalogs.v1') ?? '[]') as Array<Record<string, unknown>>
-    expect(catalogs).toEqual(expect.arrayContaining([expect.objectContaining({ url: 'https://books.example.test/opds' })]))
-    expect(catalogs.find((catalog) => catalog.url === 'https://books.example.test/opds')?.lastValidatedAt).toBeUndefined()
+    expect(catalogs.some((catalog) => catalog.url === 'https://books.example.test/opds')).toBe(false)
+    expect(text()).toContain('Nothing was added.')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'books' })
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps ?? []).not.toContain('books')
   })

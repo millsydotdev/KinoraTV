@@ -22,7 +22,7 @@ import { loadNewsFeed, newsUrl } from '../lib/newsFeeds'
 import { isSportsPublisherFeed, publisherFeedHostname, SPORTS_PUBLISHER_FEED } from '../lib/publisherFeeds'
 import { EDUCATION_LESSON_TAG, educationLessonUrl } from '../lib/educationLessons'
 import { useFeatureFlag } from '../lib/featureFlags'
-import { isPausedOnboardingHandoff } from '../lib/onboardingWorkflow'
+import { isPausedOnboardingHandoff, nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { focusAndReveal } from '../lib/remoteNav'
 import { getTopOverlay } from '../lib/overlayFocus'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
@@ -47,6 +47,8 @@ import {
 } from '../lib/stalker'
 import { SourcesPersonalTab } from './SourcesPersonalTab'
 import { SourcesTechnicalTab } from './SourcesTechnicalTab'
+import { configuredOpdsCatalogs, OpdsSources } from './OpdsSources'
+import { getOpdsCatalogs } from '../state/opdsCatalogs'
 import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
 import { SourceIndexDiscovery } from '../components/SourceIndexDiscovery'
 import { MEDIA_TAXONOMY, getCategory } from '../data/mediaTaxonomy'
@@ -81,6 +83,14 @@ export function Sources() {
   const [params, setParams] = useSearchParams()
   const tabsRef = useRef<HTMLDivElement>(null)
   const tabParam = params.get('tab')
+  const opdsFocus = params.get('section') === 'opds'
+  const [opdsCatalogues, setOpdsCatalogues] = useState(getOpdsCatalogs)
+  const savedOpds = store.isKidsMode ? [] : configuredOpdsCatalogs(opdsCatalogues)
+  const booksSetupLink = params.get('onboarding') === 'books'
+  const setupBookSource = useRef({ profileId: store.activeProfile.id, active: isPausedOnboardingHandoff(params, 'books', store.setupStatus, store.setupStep),
+    path: store.setupPath, interests: store.setupInterests })
+  setupBookSource.current = { profileId: store.activeProfile.id, active: isPausedOnboardingHandoff(params, 'books', store.setupStatus, store.setupStep),
+    path: store.setupPath, interests: store.setupInterests }
   const fromFilmsSetup = isPausedOnboardingHandoff(params, 'films', store.setupStatus, store.setupStep)
   const highlightId = params.get('highlight')
   const [detailId, setDetailId] = useState<string | null>(null)
@@ -162,7 +172,7 @@ export function Sources() {
 
   const listedConfiguredCount = store.playlists.length + store.guides.length + store.xtreamSources.length
   const configuredServerCount = mediaServers.length
-  const configuredCount = listedConfiguredCount + configuredServerCount
+  const configuredCount = listedConfiguredCount + configuredServerCount + savedOpds.length
   const sampleCount = store.sources.length
   const hasInlineSourceRows = listedConfiguredCount + sampleCount > 0
   const sourceTabs = [
@@ -251,9 +261,9 @@ export function Sources() {
         }
       />
       <div className="page sources" id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`}>
-        {(fromFilmsSetup || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
+        {(fromFilmsSetup || booksSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
           <div className="sources-tools-bar" role="toolbar" aria-label="Source tools and connectors">
-            {fromFilmsSetup && <Link className="btn btn-secondary" to="/setup">Return to setup</Link>}
+            {(fromFilmsSetup || booksSetupLink) && <Link className="btn btn-secondary" to="/setup">Return to setup</Link>}
             {isDeadStreamTrackerEnabled && store.channels.length > 0 && (
               <button
                 type="button"
@@ -301,6 +311,14 @@ export function Sources() {
           </p>
         )}
 
+        {tab === 'active' && <OpdsSources key={store.activeProfile.id} catalogues={savedOpds} focused={opdsFocus}
+          canManage={!store.isKidsMode} onChanged={() => setOpdsCatalogues(getOpdsCatalogs())} onConnected={() => {
+            const current = setupBookSource.current
+            if (current.active && current.profileId === store.activeProfile.id) {
+              store.saveSetupStep(nextOnboardingWorkflowStep(current.path, current.interests, 'books'), { completed: 'books' })
+            }
+          }} />}
+
         {tab === 'my-sources' ? (
           <SourcesPersonalTab
             linkedResourceId={params.get('select')}
@@ -321,7 +339,7 @@ export function Sources() {
                 ? 'Open Media Servers to manage these connections. Saved settings do not confirm availability.'
                 : 'Media-server tools are turned off. Saved connections have not been removed.'}
             </StateBlock>
-          ) : (
+          ) : savedOpds.length > 0 ? null : (
             <>
               <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary" data-tour="source-add"><Icon name="plus" size={18} />Add Source</Link>}>
                 Add an M3U playlist you are allowed to use, such as your own tuner's channel lineup, or an XMLTV guide feed.
@@ -1807,6 +1825,10 @@ export function AddSource() {
             </li>
           ))}
         </ol>
+
+        {step === 1 && !sourceToReconnect && !store.isKidsMode && !isPublisherFeed && (
+          <Link to="/sources?section=opds" className="text-link">Connect an OPDS book catalogue in Sources</Link>
+        )}
 
         {step === 1 && isXtream && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>

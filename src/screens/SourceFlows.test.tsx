@@ -260,7 +260,7 @@ describe('importing a playlist file', () => {
 describe('refreshing and removing', () => {
   async function openSource() {
     await click(document.querySelector<HTMLElement>('.source-main')!)
-    expect(document.querySelector('dialog')?.textContent).toContain('https://playlists.example/…')
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('https://playlists.example/…')
   }
 
   it('refreshes a source and shows the new result', async () => {

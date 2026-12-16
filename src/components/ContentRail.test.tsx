@@ -225,5 +225,18 @@ describe('ContentRail component', () => {
       prevBtn.click()
     })
     expect(scrollBySpy).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+
+    for (const appearance of ['minimal', 'reduce']) {
+      document.documentElement.dataset.motion = appearance
+      try {
+        scrollBySpy.mockClear()
+        await act(async () => nextBtn.click())
+        expect(scrollBySpy).toHaveBeenCalledOnce()
+        expect(scrollBySpy).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }))
+      } finally {
+        delete document.documentElement.dataset.motion
+      }
+    }
+
   })
 })

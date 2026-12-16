@@ -1,3 +1,4 @@
+import { uiScrollBehavior } from '../lib/motion'
 import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -737,7 +738,7 @@ export function LiveTV() {
     const targetLeft = Math.min(maxLeft, Math.max(0, x(t) - 30 * ppm))
     scrollLeftRef.current = targetLeft
     geometryRef.current.left = targetLeft
-    scroller.current?.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' })
+    scroller.current?.scrollTo({ left: targetLeft, behavior: uiScrollBehavior(smooth) })
     syncOverviewFromLeft(targetLeft)
     syncStraddlingLabels(targetLeft)
     if (!smooth) {
@@ -977,7 +978,7 @@ export function LiveTV() {
           if (matchChan) {
             if (view === 'guide' && scrollState.clientHeight > 0 && visible.length > 15) {
               const targetTop = Math.max(0, matchIdx * ROW_H[prefs.density] - (scrollState.clientHeight || 600) / 3)
-              scroller.current?.scrollTo({ top: targetTop, behavior: 'smooth' })
+              scroller.current?.scrollTo({ top: targetTop, behavior: uiScrollBehavior() })
               setFocusChannelId(matchChan.id)
             } else {
               if (matchIdx >= shownCount) {
@@ -985,7 +986,7 @@ export function LiveTV() {
               }
               window.setTimeout(() => {
                 const row = document.getElementById(`guide-row-${matchChan.id}`)
-                row?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                row?.scrollIntoView({ block: 'center', behavior: uiScrollBehavior() })
               }, 40)
             }
             toast(`Jumped to '${letter}': ${matchChan.name}`, { dedupeKey: 'live-letter-jump' })
@@ -2637,7 +2638,7 @@ export function LiveTV() {
                         const channelIndex = visible.findIndex((item) => item.id === c.id)
                         if (isVirtualised) {
                           const targetTop = Math.max(0, channelIndex * rowH - (scrollState.clientHeight || 600) / 3)
-                          scroller.current?.scrollTo({ top: targetTop, behavior: 'smooth' })
+                          scroller.current?.scrollTo({ top: targetTop, behavior: uiScrollBehavior() })
                           scrollToTime(p.start, true)
                           setFocusChannelId(c.id)
                           setFocusId(p.id)
@@ -2649,7 +2650,7 @@ export function LiveTV() {
                           window.setTimeout(() => {
                             scrollToTime(p.start, true)
                             const row = document.getElementById(`guide-row-${c.id}`)
-                            row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+                            row?.scrollIntoView({ block: 'nearest', behavior: uiScrollBehavior() })
                           }, 50)
                         }
                         setEpgSearchOpen(false)

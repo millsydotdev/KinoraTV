@@ -1,3 +1,4 @@
+import { uiScrollBehavior } from '../lib/motion'
 import { useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon, type IconName } from './Icon'
@@ -381,7 +382,7 @@ export function StreamingRail({
     const el = trackRef.current
     if (!el) return
     const step = Math.max(300, Math.floor(el.clientWidth * 0.75))
-    el.scrollBy({ left: direction * step, behavior: 'smooth' })
+    el.scrollBy({ left: direction * step, behavior: uiScrollBehavior() })
   }
 
   return (

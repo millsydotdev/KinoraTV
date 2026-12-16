@@ -1,3 +1,4 @@
+import { uiScrollBehavior } from './motion'
 export type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number }
 export type TourPosition = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' | 'dock' | 'sheet' }
 
@@ -24,7 +25,7 @@ export const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) =>
     return
   }
   if (rect.top < 0 || rect.bottom > window.innerHeight) {
-    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' })
+    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: uiScrollBehavior(!reduceMotion) })
   }
 }
 

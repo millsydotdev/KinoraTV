@@ -187,6 +187,7 @@ body { font-size: 1rem; line-height: var(--type-line-body, 1.45); font-weight: v
 :root[data-motion='minimal'] *::after {
   transition-duration: var(--motion-immediate) !important;
   animation-duration: var(--motion-immediate) !important;
+  scroll-behavior: auto !important;
 }
 :root[data-motion='reduce'] *,
 :root[data-motion='reduce'] *::before,

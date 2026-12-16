@@ -23,7 +23,7 @@ import {
   type OpdsEntry,
   type OpdsFeedResult,
 } from '../lib/opds'
-import { getOpdsCatalogs, markOpdsCatalogValidated, saveOpdsCatalog } from '../state/opdsCatalogs'
+import { getOpdsCatalogs, markOpdsCatalogValidated } from '../state/opdsCatalogs'
 import { inNativeShell, type DownloadItem } from '../lib/native'
 import type { ParsedBook } from '../lib/bookParser'
 import { readOpdsTextEdition, type OpdsEditionSource } from '../lib/opds/textEdition'
@@ -36,12 +36,13 @@ export interface OpdsCatalogModalProps {
   initialCatalogUrl?: string
   onOpenBook?: (book: ParsedBook, sourceFile?: File, catalogueName?: string) => void
   onDownloadStarted?: (entry: OpdsEntry, download: DownloadItem) => void
+  manageSourcesLink?: React.ReactNode
 }
 
-export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogConnected, onOpenBook, onDownloadStarted }: OpdsCatalogModalProps) {
+export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogConnected, onOpenBook, onDownloadStarted, manageSourcesLink }: OpdsCatalogModalProps) {
   const startDownload = useTrackedDownloadAdmission()
   const toast = useToast()
-  const [catalogs, setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
+  const [catalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const [currentUrl, setCurrentUrl] = useState<string>(
     initialCatalogUrl || catalogs[0]?.url || 'https://standardebooks.org/opds/all',
   )
@@ -56,7 +57,6 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const [feedLoadError, setFeedLoadError] = useState<string | null>(null)
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
-  const [customUrlInput, setCustomUrlInput] = useState('')
   const [acquiringHref, setAcquiringHref] = useState<string | null>(null)
   const [acquisitionError, setAcquisitionError] = useState<{ message: string; retry: () => void } | null>(null)
   const acquisitionInFlightRef = useRef(false)
@@ -139,39 +139,6 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
     if (!searchQuery.trim() || !feedResult?.searchUrl) return
     const searchUrl = buildOpdsSearchUrl(feedResult.searchUrl, searchQuery)
     loadFeed(searchUrl)
-  }
-
-  const handleAddCustomCatalog = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const trimmed = customUrlInput.trim()
-    if (!trimmed) return
-
-    let parsedUrl: URL
-    try {
-      parsedUrl = new URL(trimmed)
-    } catch {
-      toast('Enter a valid OPDS catalogue address starting with http:// or https://.')
-      return
-    }
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      toast('OPDS catalogue address must start with http:// or https://.')
-      return
-    }
-
-    const newCat: OpdsCatalogConfig = {
-      id: `opds-${Date.now()}`,
-      name: `Custom Catalogue (${parsedUrl.hostname})`,
-      url: parsedUrl.href,
-    }
-    if (!saveOpdsCatalog(newCat)) {
-      toast('Kinora could not save this catalogue. Check available storage and try again.')
-      return
-    }
-    setCatalogs(getOpdsCatalogs())
-    setCustomUrlInput('')
-    if (await loadFeed(newCat.url, 'push', newCat.id)) {
-      toast('Added and connected custom OPDS catalogue.')
-    }
   }
 
   const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
@@ -449,23 +416,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
           </div>
         )}
 
-        {/* Custom OPDS Feed Drawer */}
-        <div className="opds-custom-drawer">
-          <form className="opds-custom-form" onSubmit={handleAddCustomCatalog}>
-            <label className="opds-custom-label">Add Custom OPDS Feed URL:</label>
-            <div className="opds-custom-input-row">
-              <input
-                className="input opds-custom-input"
-                placeholder="https://example.com/opds"
-                value={customUrlInput}
-                onChange={(e) => setCustomUrlInput(e.target.value)}
-              />
-              <button type="submit" className="btn btn-secondary btn-sm" disabled={!customUrlInput.trim()}>
-                Load Feed
-              </button>
-            </div>
-          </form>
-        </div>
+        {manageSourcesLink && <div className="opds-custom-drawer">{manageSourcesLink}</div>}
       </div>
     </Dialog>
   )

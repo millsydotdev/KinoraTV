@@ -232,27 +232,6 @@
   padding-top: 8px;
 }
 
-.opds-custom-form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.opds-custom-label {
-  font-size: 0.8rem;
-  color: var(--text-2);
-}
-
-.opds-custom-input-row {
-  display: flex;
-  gap: 8px;
-}
-
-.opds-custom-input {
-  flex: 1;
-  font-size: 0.82rem;
-}
-
 .opds-empty-notice {
   grid-column: 1 / -1;
   text-align: center;

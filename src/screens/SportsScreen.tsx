@@ -1,5 +1,6 @@
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { NewsFeedPanel } from './NewsFeedPanel'
+import { SportsSchedulePanel } from './SportsSchedulePanel'
 
 export function SportsScreen() {
   const customHero = (
@@ -16,5 +17,5 @@ export function SportsScreen() {
 
   const featured = ['res-live-redbull-tv', 'res-spo-olympic-channel', 'res-spo-formula-e']
 
-  return <MediaCategoryPage categoryId="sports" customBannerHero={<><NewsFeedPanel sports />{customHero}</>} featuredIds={featured} />
+  return <MediaCategoryPage categoryId="sports" customBannerHero={<><SportsSchedulePanel /><NewsFeedPanel sports />{customHero}</>} featuredIds={featured} />
 }
