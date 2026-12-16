@@ -3223,6 +3223,15 @@ async function checkSettingsContinuity({page,touch,hit,capture}) {
  const first=control.getByRole('button',{name:'Close Playback Control Hub',exact:true})
  await first.waitFor()
  await page.waitForFunction(el=>el===document.activeElement,await first.elementHandle())
+ const paired151=process.env.KINORA_151_PAIRED_SURFACES==='1'
+ let playerRole151
+ if(paired151){
+   playerRole151=await control.evaluate(el=>{
+     const owner=el.closest('.player-drawer')
+     return owner&&{tag:owner.tagName,role:owner.getAttribute('role'),material:owner.dataset.materialSurface,modal:Boolean(owner.closest('dialog:modal'))}
+   })
+   assert.deepEqual(playerRole151,{tag:'ASIDE',role:'region',material:'playerHub',modal:false})
+ }
  await hit(pictureCategory)
  const back=control.getByTestId('pch-back-btn')
  await back.waitFor()
@@ -3262,6 +3271,33 @@ async function checkSettingsContinuity({page,touch,hit,capture}) {
  if(await programme.isVisible()){
    await hit(programme.getByRole('button',{name:'Close',exact:true}))
    await programme.waitFor({state:'hidden'})
+ }
+ if(paired151){
+   // Route-origin programmes are optional. Open a real B grid cell now,
+   // even if the route had already opened a programme on arrival.
+   const row=page.locator('[id="guide-row-'+channelB+'"]')
+   const target=row.getByRole('gridcell',{name:/^Owned C20 Now 001,/})
+   await target.waitFor()
+   const programmeId=await target.getAttribute('data-pid')
+   assert.ok(programmeId?.startsWith(channelB+'@'),String(programmeId))
+   const title='Owned C20 Now 001'
+   // Keyboard's press focuses this genuine grid cell; no forced event.
+   await hit(target)
+   await programme.waitFor()
+   await programme.getByRole('heading',{name:title,exact:true}).waitFor()
+   const guideRole=await programme.evaluate(el=>({
+     modal:el.matches(':modal'),material:el.dataset.materialSurface,sheet:el.classList.contains('sheet'),
+     scrim:getComputedStyle(el,'::backdrop').backgroundColor,
+   }))
+   assert.equal(guideRole.modal,true)
+   assert.equal(guideRole.material,'drawer')
+   assert.equal(guideRole.sheet,true)
+   assert.ok(guideRole.scrim && guideRole.scrim!=='transparent' && guideRole.scrim!=='rgba(0, 0, 0, 0)')
+   await hit(programme.getByRole('button',{name:'Close',exact:true}))
+   await programme.waitFor({state:'hidden'})
+   await page.waitForFunction(pid=>document.activeElement?.getAttribute('data-pid')===pid,programmeId)
+   await measure('151 Programme sheet returned without retuning original A','docked')
+   console.log(JSON.stringify({scope:'151-paired-surface-exception',programmeId,title,playerRole151,guideRole,touch}))
  }
  if(touch){
    await hit(page.getByRole('button',{name:'Open menu',exact:true}))
