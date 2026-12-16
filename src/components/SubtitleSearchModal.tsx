@@ -146,7 +146,7 @@ export function SubtitleSearchModal({
             ? err.message
             : apiKey
             ? 'Unable to query subtitle provider. Check network connection.'
-            : 'Unable to query OpenSubtitles. Configure an OpenSubtitles API key in Settings -> Metadata.',
+            : 'Unable to query OpenSubtitles. Configure an OpenSubtitles API key in Sources under Metadata providers.',
         )
       }
     } finally {

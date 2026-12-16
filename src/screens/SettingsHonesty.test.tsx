@@ -9,6 +9,7 @@ import { createSource } from '../state/playlists'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
 import { Settings } from './Settings'
+import { Sources } from './Sources'
 import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
@@ -138,6 +139,35 @@ async function renderSettingsLocalMediaFlow(initialPath: string) {
     )
   })
   await settle()
+}
+
+async function renderArtworkControls(owner: 'metadata' | 'data') {
+  await act(async () => {
+    root!.render(
+      <MemoryRouter initialEntries={[owner === 'metadata' ? '/settings/metadata?highlight=set-enable-tmdb-metadata' : '/settings/data']}>
+        <ToastProvider>
+          <StoreProvider>
+            <SettingsLocationProbe />
+            <Routes>
+              <Route path="/settings/:section" element={<Settings />} />
+              <Route path="/sources" element={<Sources />} />
+            </Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+  })
+  await settle()
+  if (owner === 'metadata') {
+    const settingsEntry = document.querySelector<HTMLAnchorElement>('#set-enable-tmdb-metadata a[href="/sources?section=metadata"]')
+    expect(settingsEntry).not.toBeNull()
+    expect(document.querySelector('#set-offline-artwork-cache')).toBeNull()
+    expect(document.querySelector('#set-catalogue-enrichment')).toBeNull()
+    await act(async () => { settingsEntry!.click() })
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/sources?section=metadata')
+    expect(document.querySelector('[aria-label="Metadata and subtitle providers"]')).not.toBeNull()
+  }
 }
 
 const currentUserRatings = () => (window as typeof window & {
@@ -1296,22 +1326,9 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   it.each([
     ['metadata', 'Offline Artwork Cache'],
     ['data', 'Artwork & image cache'],
-  ])('reports failed artwork cache deletion on the %s Settings route', async (section, rowTitle) => {
+  ] as const)('reports failed artwork cache deletion through the %s artwork controls', async (section, rowTitle) => {
     vi.mocked(native.clearArtworkCache).mockResolvedValue(null)
-    await act(async () => {
-      root!.render(
-        <MemoryRouter initialEntries={[`/settings/${section}`]}>
-          <ToastProvider>
-            <StoreProvider>
-              <Routes>
-                <Route path="/settings/:section" element={<Settings />} />
-              </Routes>
-            </StoreProvider>
-          </ToastProvider>
-        </MemoryRouter>
-      )
-    })
-    await settle()
+    await renderArtworkControls(section)
 
     const row = [...document.querySelectorAll('.set-row')]
       .find((item) => item.textContent?.includes(rowTitle))
@@ -1326,46 +1343,20 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   })
 
   it('does not report artwork enrichment complete when every metadata provider is disabled', async () => {
-    await act(async () => {
-      root!.render(
-        <MemoryRouter initialEntries={['/settings/metadata']}>
-          <ToastProvider>
-            <StoreProvider>
-              <Routes>
-                <Route path="/settings/:section" element={<Settings />} />
-              </Routes>
-            </StoreProvider>
-          </ToastProvider>
-        </MemoryRouter>
-      )
-    })
-    await settle()
+    await renderArtworkControls('metadata')
 
     const refreshButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === 'Refresh Metadata & Art')
     expect(refreshButton).toBeDefined()
     await act(async () => refreshButton!.click())
 
-    expect(document.body.textContent).toContain('No artwork refresh: enable a metadata provider in Settings.')
+    expect(document.body.textContent).toContain('No artwork refresh: enable a metadata provider in Sources.')
     expect(document.body.textContent).not.toContain('Complete. Cached locally in Rust engine.')
   })
 
   it('reports when persisted artwork retry state could not be reset', async () => {
     vi.mocked(native.retryFailedArtwork).mockResolvedValue(false)
-    await act(async () => {
-      root!.render(
-        <MemoryRouter initialEntries={['/settings/metadata']}>
-          <ToastProvider>
-            <StoreProvider>
-              <Routes>
-                <Route path="/settings/:section" element={<Settings />} />
-              </Routes>
-            </StoreProvider>
-          </ToastProvider>
-        </MemoryRouter>
-      )
-    })
-    await settle()
+    await renderArtworkControls('metadata')
 
     const row = [...document.querySelectorAll('.set-row')]
       .find((item) => item.textContent?.includes('Offline Artwork Cache'))

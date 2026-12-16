@@ -3,6 +3,9 @@
 // Start the exact production build on a local preview before running.
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
@@ -11,8 +14,15 @@ const {chromium}=await import(pathToFileURL(path.join(tools,'playwright-core/ind
 const binary=process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/index.js')))).default
 const base=new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
 assert.equal(new URL(base).hostname,'127.0.0.1')
+if(process.env.CASE==='home-density-receipt'){
+ const hash=b=>createHash('sha256').update(b).digest('hex')
+ assert.equal(execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.KINORA_E2E_EXPECTED_SHA)
+ const served=await fetch(base+'/')
+ assert.equal(served.ok,true)
+ assert.equal(hash(Buffer.from(await served.arrayBuffer())),hash(await readFile(path.join(root,'dist/index.html'))))
+}
 const b=await chromium.launch({args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath(),headless:true})
-const cases=[[1440,900,false,'legacy'],[390,844,true,'legacy'],[1440,900,false,'mixed'],[390,844,true,'mixed'],[1440,900,false,'sidebar'],[1440,900,false,'flyout-tab'],[1024,768,false,'flyout-tab']]
+const cases=[[1440,900,false,'home-density-receipt'],[390,844,true,'home-density-receipt'],[1440,900,false,'legacy'],[390,844,true,'legacy'],[1440,900,false,'mixed'],[390,844,true,'mixed'],[1440,900,false,'sidebar'],[1440,900,false,'flyout-tab'],[1024,768,false,'flyout-tab']]
 try{
  for(const [width,height,touch,scenario] of cases){
   if(process.env.CASE && scenario!==process.env.CASE)continue
@@ -46,7 +56,40 @@ try{
    const err=p.getByRole('heading',{name:'Something went wrong',exact:true})
    await p.getByRole('button',{name:'Personalise Home',exact:true}).waitFor()
    assert.equal(await err.count(),0)
-   if(scenario==='sidebar'){
+   if(scenario==='home-density-receipt'){
+    const owner='kinora.userPreferences.v1.default'
+    const open=p.getByRole('button',{name:'Personalise Home',exact:true})
+    await click(open)
+    const dialog=p.getByRole('dialog',{name:'Personalise Home Screen',exact:true})
+    const compact=dialog.getByRole('button',{name:/^Compact/})
+    const spacious=dialog.getByRole('button',{name:/^Spacious/})
+    await click(spacious)
+    await p.waitForFunction(()=>document.querySelector('.home-density-spacious'))
+    const before=await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),owner)
+    assert.equal(before.cardDensity,'spacious')
+    await p.evaluate(k=>{
+     const original=Storage.prototype.setItem
+     Storage.prototype.setItem=function(key,value){
+      if(key===k&&JSON.parse(value).cardDensity==='compact') throw new DOMException('Authored write refusal','QuotaExceededError')
+      return original.call(this,key,value)
+     }
+     window.restoreDensityWriter=()=>{ Storage.prototype.setItem=original }
+    },owner)
+    await click(compact)
+    await dialog.getByText('Save failed',{exact:true}).waitFor()
+    assert.equal(await compact.getAttribute('aria-pressed'),'false')
+    assert.equal(await spacious.getAttribute('aria-pressed'),'true')
+    assert.equal(await p.locator('.home-density-spacious').count(),1)
+    assert.deepEqual(await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),owner),before)
+    await p.evaluate(()=>window.restoreDensityWriter())
+    await click(compact)
+    await p.waitForFunction(()=>document.querySelector('.home-density-compact'))
+    assert.deepEqual(await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),owner),{...before,cardDensity:'compact'})
+    await p.reload()
+    await p.locator('.home-density-compact').waitFor()
+    await click(open)
+    assert.equal(await compact.getAttribute('aria-pressed'),'true')
+   }else if(scenario==='sidebar'){
     await expectLiveDefault(p)
    }else{
     await click(p.getByRole('button',{name:'Personalise Home',exact:true}))

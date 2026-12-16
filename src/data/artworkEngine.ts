@@ -1944,7 +1944,7 @@ class ContentArtworkEngine {
       this.enrichmentState.succeeded = 0
       this.enrichmentState.isRunning = false
       this.enrichmentState.isPaused = false
-      this.enrichmentState.currentStage = 'No artwork refresh: enable a metadata provider in Settings.'
+      this.enrichmentState.currentStage = 'No artwork refresh: enable a metadata provider in Sources.'
       if (onProgress) onProgress(this.enrichmentState)
       this.notifyListeners()
       return

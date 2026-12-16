@@ -80,9 +80,11 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
   }
 
   const handleReset = () => {
+    if (!userPrefs?.setCardDensity('comfortable', DEFAULT_HOME_SECTIONS)) {
+      setStorageErrorProfile(profileId)
+      return
+    }
     setSections(DEFAULT_HOME_SECTIONS)
-    userPrefs?.setHomeSectionsConfig(DEFAULT_HOME_SECTIONS)
-    userPrefs?.setCardDensity('comfortable')
     try {
       localStorage.removeItem(profileKey)
       setStorageErrorProfile(null)
@@ -110,7 +112,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
                 className={`density-btn ${currentDensity === d.id ? 'is-active' : ''}`}
                 aria-pressed={currentDensity === d.id}
                 onClick={() => {
-                  userPrefs?.setCardDensity(d.id)
+                  setStorageErrorProfile(userPrefs?.setCardDensity(d.id) ? null : profileId)
                 }}
               >
                 <strong>{d.label}</strong>

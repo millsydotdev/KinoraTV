@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type RatingValue = 'like' | 'dislike' | 'strong-like' | 1 | 2 | 3 | 4 | 5
 
@@ -129,12 +129,26 @@ export function useUserPreferencesStore(profileId = 'default') {
   const [data, setData] = useState<UserPreferencesData>(() => loadUserPreferences(profileId))
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
+  const savedTimer = useRef<number | undefined>(undefined)
+  const cancelSavedTimer = useCallback(() => {
+    window.clearTimeout(savedTimer.current)
+    savedTimer.current = undefined
+  }, [])
+  const publishSaved = useCallback(() => {
+    cancelSavedTimer()
+    setSaveState('saved')
+    savedTimer.current = window.setTimeout(() => setSaveState('idle'), 1500)
+  }, [cancelSavedTimer])
+
   useEffect(() => {
     setData(loadUserPreferences(profileId))
-  }, [profileId])
+    setSaveState('idle')
+    return cancelSavedTimer
+  }, [profileId, cancelSavedTimer])
 
   const persist = useCallback((next: UserPreferencesData) => {
     setData(next)
+    cancelSavedTimer()
     setSaveState('saving')
     try {
       const key = profileId ? `kinora.userPreferences.v1.${profileId}` : STORAGE_KEY
@@ -143,13 +157,11 @@ export function useUserPreferencesStore(profileId = 'default') {
       if (profileId === 'default') {
         localStorage.setItem(STORAGE_KEY, json)
       }
-      setSaveState('saved')
-      const timer = window.setTimeout(() => setSaveState('idle'), 1500)
-      return () => clearTimeout(timer)
+      publishSaved()
     } catch {
       setSaveState('error')
     }
-  }, [profileId])
+  }, [profileId, cancelSavedTimer, publishSaved])
 
   const refreshRestoredPreferences = useCallback(() => {
     setData(loadUserPreferences(profileId))
@@ -246,14 +258,24 @@ export function useUserPreferencesStore(profileId = 'default') {
   )
 
   const setCardDensity = useCallback(
-    (density: 'compact' | 'comfortable' | 'spacious') => {
-      setData((prev) => {
-        const next = { ...prev, cardDensity: density }
-        persist(next)
-        return next
-      })
+    (density: UserPreferencesData['cardDensity'], resetSections?: HomeSectionSetting[]): boolean => {
+      const next = { ...data, cardDensity: density, ...(resetSections && { homeSectionsConfig: resetSections }) }
+      cancelSavedTimer()
+      try {
+        localStorage.setItem(`kinora.userPreferences.v1.${profileId}`, JSON.stringify(next))
+      } catch {
+        setSaveState('error')
+        return false
+      }
+      if (profileId === 'default') {
+        // The canonical profile write already succeeded; the legacy mirror is not authoritative.
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)) } catch {}
+      }
+      setData(next)
+      publishSaved()
+      return true
     },
-    [persist],
+    [data, profileId, cancelSavedTimer, publishSaved],
   )
 
   const setChannelSortOrder = useCallback(

@@ -366,7 +366,7 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
 
     await artworkEngine.runEnrichment()
     expect(states.at(-1)).toEqual({
-      currentStage: 'No artwork refresh: enable a metadata provider in Settings.',
+      currentStage: 'No artwork refresh: enable a metadata provider in Sources.',
       processed: 0,
       succeeded: 0,
     })

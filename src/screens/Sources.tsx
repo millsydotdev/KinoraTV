@@ -31,6 +31,7 @@ import { MediaServerModal } from '../components/MediaServerModal'
 import { useMediaServers } from '../state/mediaServers'
 import { useLocalMedia } from '../state/localMedia'
 import { LOCAL_FOLDER_SOURCES, LocalMediaTab } from './LocalMediaTab'
+import { MetadataSources } from './MetadataSources'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import {
@@ -83,6 +84,8 @@ export function Sources() {
   const [params, setParams] = useSearchParams()
   const tabParam = params.get('tab')
   const localFoldersFocus = params.get('section') === 'local-folders'
+  const metadataFocus = params.get('section') === 'metadata'
+  const focusedSourceSettings = localFoldersFocus || metadataFocus
   const { libraries: localLibraries } = useLocalMedia()
   const localFolderCount = store.isKidsMode ? 0 : localLibraries.length
   const opdsFocus = params.get('section') === 'opds'
@@ -212,8 +215,13 @@ export function Sources() {
         {(!store.isKidsMode || fromFilmsSetup || booksSetupLink || podcastSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
           <div className="sources-tools-bar" role="toolbar" aria-label="Source tools and connectors">
             {(fromFilmsSetup || booksSetupLink || podcastSetupLink) && <Link className="btn btn-secondary" to="/setup">Return to setup</Link>}
-            {localFoldersFocus && <Link className="btn btn-secondary btn-small" to="/sources">Back to Active Sources</Link>}
-            {!store.isKidsMode && !localFoldersFocus && (
+            {focusedSourceSettings && <Link className="btn btn-secondary btn-small" to="/sources">Back to Active Sources</Link>}
+            {!store.isKidsMode && !focusedSourceSettings && (
+              <Link className="btn btn-secondary btn-small" to="/sources?section=metadata">
+                <Icon name="sparkles" size={15} /> Metadata providers
+              </Link>
+            )}
+            {!store.isKidsMode && !focusedSourceSettings && (
               <Link className="btn btn-secondary btn-small" to={LOCAL_FOLDER_SOURCES}>
                 <Icon name="folder" size={15} /> Local folders{localFolderCount > 0 ? ` (${localFolderCount})` : ''}
               </Link>
@@ -270,7 +278,16 @@ export function Sources() {
             A household member can manage device folders in Sources.
           </StateBlock> : <LocalMediaTab key={store.activeProfile.id} manageFolders />
         )}
-        {tab === 'active' && !localFoldersFocus && <OpdsSources key={store.activeProfile.id} catalogues={savedOpds} focused={opdsFocus}
+        {tab === 'active' && metadataFocus && (
+          store.isKidsMode ? <StateBlock icon="lock" title="Metadata provider management is unavailable in Kids Mode">
+            A household member can manage provider and artwork options in Sources.
+          </StateBlock> : <section aria-label="Metadata and subtitle providers">
+            <h2 className="title-m">Metadata and subtitle providers</h2>
+            <p className="faint">These connections supply descriptions, artwork and subtitles, not playable media.</p>
+            <MetadataSources key={store.activeProfile.id} />
+          </section>
+        )}
+        {tab === 'active' && !focusedSourceSettings && <OpdsSources key={store.activeProfile.id} catalogues={savedOpds} focused={opdsFocus}
           canManage={!store.isKidsMode} onChanged={() => setOpdsCatalogues(getOpdsCatalogs())} onConnected={() => {
             const current = setupBookSource.current
             if (current.active && current.profileId === store.activeProfile.id) {
@@ -278,7 +295,7 @@ export function Sources() {
             }
           }} />}
 
-        {tab === 'active' && localFoldersFocus ? null : tab === 'my-sources' ? (
+        {tab === 'active' && focusedSourceSettings ? null : tab === 'my-sources' ? (
           <SourcesPersonalTab
             podcastOnboarding={podcastSetupLink}
             onPodcastConnected={fromPodcastSetup ? () => store.saveSetupStep(nextOnboardingWorkflowStep(store.setupPath, store.setupInterests, 'podcasts'), { completed: 'podcasts' }) : undefined}
@@ -1974,7 +1991,9 @@ export function AddSource() {
               {kind === 'podcast'
                 ? 'Kinora reads the feed and indexes actual audio episodes. Review the results before saving to this profile.'
                 : isSportsFeed ? 'Read and review this public feed before saving it to this profile. It will not play or embed sports media.'
+                : kind === 'api' ? 'This saves an API resource link. It does not enable a metadata adapter.'
                 : `Personal sources are saved into your device library (${store.mediaLibrary.mySources.length} saved).`}
+              {kind === 'api' && <> <Link to="/sources?section=metadata">Manage connected metadata providers</Link></>}
             </p>
             </fieldset>
             {isSportsFeed && busy && <button type="button" className="btn btn-secondary" onClick={cancelSportsValidation}>Cancel feed validation</button>}
