@@ -24,8 +24,10 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes'].includes(surface))
+assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results'].includes(surface))
 const home=surface.startsWith('home')
+const ownedResults=surface==='b03-owned-results'
+const ownedResultsRed=process.env.KINORA_264_OWNED_RESULTS_BASELINE==='1'
 const savedLists=surface==='saved-lists'
 const trailerProof=process.env.KINORA_264_TRAILER==='1'
 if(trailerProof){
@@ -57,6 +59,12 @@ const names={movie:'Survey Light (authored local film)',series:'Field Station (a
 const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args.filter(arg=>arg!=='--single-process'),headless:true})
 const cases=Number(process.env.KINORA_271_WIDTH??0)
 if(trailerProof)assert([1440,390].includes(cases),'Use one viewport per trailer honesty replay')
+if(ownedResults){
+ assert([1440,390].includes(cases),'Use one viewport per exact B03 results replay.')
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.match(process.env.KINORA_264_OWNED_RESULTS_DELTA??'',/^[0-9a-f]{64}$/)
+ assert.equal(diffSha,process.env.KINORA_264_OWNED_RESULTS_DELTA,'Exact owned-results product diff')
+}
 assert((surface==='s071-dock'?[1440,844]:[0,1440,390]).includes(cases),'Run one width per process for S07.1')
 const audioPath='/__kinora271/authored-audio.wav'
 const audioHandle='http://kstream.localhost/02480248024802480248024802480248'
@@ -75,7 +83,7 @@ if(surface==='s071-dock'){
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,audioDock,audioPath,audioHandle,vodOwner}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,audioDock,audioPath,audioHandle,vodOwner}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -157,12 +165,38 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    audioUrl:location.origin+audioPath,mimeType:'audio/wav',duration:'0:35',durationMs:35000,
   }))})
  }
+ if(ownedResults&&!localStorage.getItem('kinora.media_servers.v1')){
+  // Authored and configured independently; two instances deliberately share bare movie and series IDs.
+  const serverIds=['b03-jelly-one','b03-jelly-two']
+  const serverOwners=['Authored North Server','Authored South Server']
+  const libraryIds=['b03-films','b03-shows','b03-disabled']
+  const ownerUrl=id=>location.origin+'/__kinora-b03/'+id
+  const servers=serverIds.map((id,i)=>({id,name:serverOwners[i],serverType:'jellyfin',url:ownerUrl(id),
+   userId:'authored-user-'+i,authToken:'',libraries:[
+    {id:libraryIds[0],kind:'movies',name:'Own authored films',enabled:true},
+    {id:libraryIds[1],kind:'series',name:'Own authored shows',enabled:true},
+    {id:libraryIds[2],kind:'movies',name:'Hidden old film cache',enabled:false},
+   ]}))
+  const row=(serverId,id,kind,title,libraryId,overview)=>({serverId,id,kind,title,libraryId,overview,year:2024,
+   serverType:'jellyfin',streamUrl:ownerUrl(serverId)+'/browse-do-not-play/'+kind+'/'+id})
+  const cache=Object.fromEntries(serverIds.map((id,i)=>[id,[
+   row(id,ids.movie,'movie','Authored Harbour Film',libraryIds[0],'Owned movie synopsis '+i),
+   row(id,ids.series,'series','Authored Harbour Series',libraryIds[1],'Owned series synopsis '+i),
+   row(id,'b03-disabled-film','movie','Authored Disabled Film',libraryIds[2],'Must stay in storage and off catalogue'),
+  ]]))
+  cache[serverIds[0]].push(row(serverIds[1],'b03-foreign-film','movie','Authored Foreign Film',libraryIds[0],'Wrong cache owner'))
+  cache['b03-removed']=[row('b03-removed','b03-orphan-series','series','Authored Orphan Series',libraryIds[1],'No configured owner')]
+  put('kinora.media_servers.v1',servers)
+  put('kinora.media_server_items.v1',cache)
+ }
  const providerId='xt-c17-maker',otherProviderId='xt-c17-other'
- const source=(id,name,series)=>({id,name,addedAt:1765000000,lastSuccess:1765000000,movies:0,series,enabled:true})
+ const source=(id,name,series)=>({id,name,addedAt:1765000000,lastSuccess:1765000000,movies:ownedResults?1:0,series,enabled:true})
  const providerSources=providerProof?[source(providerId,'Authored Relay Source',3),source(otherProviderId,'Other Relay Source',1)]:[]
  const title=(id,name,categoryId)=>({id,name,categoryId,year:2024,plot:'Source-supplied series overview.',extension:'webm',artworkKey:'authored:c17:series:'+id})
- const providerList=sourceId=>({movies:[],series:sourceId===providerId?[
-  title('100','Provider Field Radio','c17-drama'),title('200','Same Source Drama','c17-drama'),title('300','Different Category','c17-news'),
+ const providerList=sourceId=>({movies:ownedResults?[title(
+  sourceId===providerId?'100':'101',sourceId===providerId?'Authored Relay Feature':'Other Provider Feature','c17-drama',
+ )]:[],series:sourceId===providerId?[
+  title('100',ownedResults?'Authored Relay Series':'Provider Field Radio','c17-drama'),title('200','Same Source Drama','c17-drama'),title('300','Different Category','c17-news'),
  ]:sourceId===otherProviderId?[title('100','Other Source Drama','c17-drama')]:[]})
  const episode=(id,number,title,plot,runtimeSeconds,releaseDate)=>({id,number,title,plot,runtimeSeconds,releaseDate,extension:'webm',artworkKey:'authored:c17:episode:'+id})
  const seriesDetails={plot:'An authored series description for the exact configured source.',genre:'Drama, Mystery',cast:'Ada Relay, Bea Field',seasons:[
@@ -275,7 +309,7 @@ async function run(w,h,demo){
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
   if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined',audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults,ownedResults,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -300,6 +334,136 @@ async function run(w,h,demo){
     return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
    },{ref,target})
    return frame.jsonValue()
+  }
+  if(ownedResults){
+   const evidence=[]
+   const snapshot=()=>page.evaluate(()=>['kinora.media_servers.v1','kinora.media_server_items.v1'].map(key=>localStorage.getItem(key)))
+   const route=(family,id)=>'/'+family+'/'+encodeURIComponent(id)
+   const cases=[
+    {family:'movies', kind:'movie', localRef:'local-movie:', nav:'Movies browsing sections',
+     railHref:'/watch/'+encodeURIComponent('local-movie:'+ids.movie), provider:'Authored Relay Feature',
+     exactLocal:'Survey Light', absent:'No movies match your criteria'},
+    {family:'series', kind:'series', localRef:'local-series:', nav:'TV Shows navigation',
+     railHref:route('series','local-series:'+ids.series), provider:'Authored Relay Series',
+     exactLocal:'Field Station', absent:'No TV shows match your criteria'},
+   ]
+   for(const c of cases){
+    const browse='/'+c.family
+    const localPath=route(c.family,c.localRef+ids[c.kind])
+    const firstServer=route(c.family,'ms:b03-jelly-one:'+ids[c.kind])
+    const secondServer=route(c.family,'ms:b03-jelly-two:'+ids[c.kind])
+    const provider=page.locator('.grid-posters a.card-poster').filter({hasText:c.provider})
+    const localGroup=page.getByRole('region',{name:'From Your Local Media Library',exact:true})
+    const serverGroup=page.getByRole('region',{name:'From Your Personal Media Servers',exact:true})
+    const links=group=>group.locator('.grid-posters a.card-poster')
+    const hrefs=group=>links(group).evaluateAll(nodes=>nodes.map(a=>a.getAttribute('href')))
+    const card=(group,to)=>group.locator('a.card-poster[href="'+to+'"]')
+    const search=page.locator('.provider-search input[type="search"]')
+    const layout=page.getByRole('combobox',{name:'Results layout',exact:true})
+    await page.goto(base+browse)
+    await page.locator('.streaming-rail-track a[href="'+c.railHref+'"]').first().waitFor()
+    await page.locator('.streaming-rail-track a[href="'+firstServer+'"]').first().waitFor()
+    await page.locator('.streaming-rail-track a[href="'+secondServer+'"]').first().waitFor()
+    const initial=await snapshot()
+    assert(initial.every(raw=>typeof raw==='string'&&raw.length>20))
+    assert.equal(Object.keys(JSON.parse(initial[1])).length,3,'Two configured and one retired cache bucket')
+    await act(btn('A-Z',page.getByRole('navigation',{name:c.nav,exact:true})))
+    await provider.waitFor()
+    if(!ownedResultsRed){
+     await card(localGroup,localPath).waitFor()
+     await card(serverGroup,firstServer).waitFor()
+     await card(serverGroup,secondServer).waitFor()
+    }
+    await search.fill(' AUTHORed ')
+    await provider.waitFor()
+    if(ownedResultsRed){
+     assert.equal(await page.locator('.grid-posters a[href="'+localPath+'"]').count(),0)
+     assert.equal(await page.locator('.grid-posters a[href="'+firstServer+'"]').count(),0)
+     assert.equal(await page.locator('.grid-posters a[href="'+secondServer+'"]').count(),0)
+     assert.deepEqual(await snapshot(),initial)
+     evidence.push({family:c.family,observed:'same exact owned titles visible on rails, missing in A-Z/search'})
+     continue
+    }
+    await card(localGroup,localPath).waitFor()
+    await card(serverGroup,firstServer).waitFor()
+    const gridOrder=[await hrefs(localGroup),await hrefs(serverGroup)]
+    assert.deepEqual(gridOrder,[[localPath],[firstServer,secondServer]])
+    assert.equal(await card(serverGroup,firstServer).getAttribute('aria-label').then(s=>s.includes('Authored North Server')),true)
+    assert.equal(await card(serverGroup,secondServer).getAttribute('aria-label').then(s=>s.includes('Authored South Server')),true)
+    assert.equal(await page.getByRole('link',{name:/Authored (Disabled Film|Foreign Film|Orphan Series)/}).count(),0)
+    assert.equal(await page.locator('.personal-video-results a[href^="/watch/"]').count(),0)
+    await layout.selectOption('list')
+    await page.waitForURL(u=>u.searchParams.get('layout')==='list')
+    for(const group of [localGroup,serverGroup]){
+     const list=group.locator('.grid-posters[data-results-layout="list"]')
+     await list.waitFor()
+     for(const entry of await links(group).all()){
+      const g=await entry.evaluate(el=>{
+       const row=el.getBoundingClientRect(),grid=el.parentElement.getBoundingClientRect()
+       const detail=el.querySelector('.card-caption')
+       const tiny=el.querySelector('.card-media :is(.fallback-title,.xtream-fallback-title)')
+       return {row:[row.width,row.height],grid:grid.width,mediaRight:el.querySelector('.card-media').getBoundingClientRect().right,
+        captionLeft:detail.getBoundingClientRect().left, captionBorder:getComputedStyle(detail).borderTopWidth, materialOwner:el.getAttribute('data-material-surface'),
+        hasDuplicateTitle:!!tiny&&tiny.getClientRects().length>0}
+      })
+      assert.ok(g.row[1]>=44&&g.row[0]>=g.grid-1&&g.mediaRight<=g.captionLeft+1,JSON.stringify(g))
+      assert.equal(g.captionBorder,'0px','compact row owns a single border rather than a nested caption box')
+      assert.equal(g.materialOwner,'mediaCard','Appearance follows the whole row rather than a nested panel')
+      assert.equal(g.hasDuplicateTitle,false,'the small thumbnail must not duplicate a truncated caption')
+     }
+    }
+    assert.deepEqual([await hrefs(localGroup),await hrefs(serverGroup)],gridOrder)
+    const rhythm=await page.locator('.browse-results-body').evaluate(node=>Number.parseFloat(getComputedStyle(node).rowGap))
+    assert.ok(rhythm>=20&&rhythm<=32,'consistent results rhythm without oversized default section gaps')
+    await widthCheck();await screenshot('b03-'+c.family+'-owned-list')
+    await layout.selectOption('grid')
+    await page.waitForURL(u=>!u.searchParams.has('layout'))
+    assert.deepEqual([await hrefs(localGroup),await hrefs(serverGroup)],gridOrder)
+    await widthCheck();await screenshot('b03-'+c.family+'-owned-grid')
+
+    const providerSelect=page.getByRole('combobox',{name:'Provider',exact:true})
+    await providerSelect.selectOption('xt-c17-maker')
+    await page.waitForURL(u=>u.searchParams.get('provider')==='xt-c17-maker')
+    await Promise.all([localGroup.waitFor({state:'detached'}),serverGroup.waitFor({state:'detached'})])
+    assert.equal(await localGroup.count(),0,'A named Xtream scope must not include device titles')
+    assert.equal(await serverGroup.count(),0,'A named Xtream scope must not include other personal sources')
+    await provider.waitFor()
+    await providerSelect.selectOption('All')
+    await card(localGroup,localPath).waitFor()
+    assert.deepEqual(await snapshot(),initial)
+
+    // Go through the honest film/series Detail route without starting any media.
+    if(c.kind==='movie'){
+     await act(card(serverGroup,secondServer))
+     await page.waitForURL(u=>decodeURIComponent(u.pathname)===decodeURIComponent(secondServer))
+     await heading('Authored Harbour Film').waitFor()
+     assert.match(await page.locator('.detail-hero .kicker').textContent(),/Authored South Server/)
+     await page.getByText('Owned movie synopsis 1',{exact:true}).waitFor()
+     assert.equal(await page.getByText('Owned movie synopsis 0',{exact:true}).count(),0)
+     assert.deepEqual(await snapshot(),initial)
+    }
+    // Exact local-only and actual no-match checks are through the routed A-Z search textbox.
+    await page.goto(base+browse)
+    await page.locator('.streaming-rail-track a[href="'+c.railHref+'"]').first().waitFor()
+    await act(btn('A-Z',page.getByRole('navigation',{name:c.nav,exact:true})))
+    await search.fill(c.exactLocal)
+    await card(localGroup,localPath).waitFor()
+    assert.equal(await page.getByText(c.absent,{exact:true}).count(),0,'Owned-only matches must suppress the global false no-results state')
+    assert.equal(await serverGroup.count(),0,'Exact local title search must exclude the other sources')
+    await search.fill('no-such-authored-video-264')
+    await page.getByText(c.absent,{exact:true}).waitFor()
+    await search.fill(c.exactLocal)
+    await act(card(localGroup,localPath))
+    await page.waitForURL(u=>decodeURIComponent(u.pathname)===decodeURIComponent(localPath))
+    await heading(names[c.kind]).waitFor()
+    assert.deepEqual(await snapshot(),initial)
+    evidence.push({family:c.family,rawExactHrefOrder:gridOrder,matchedProvider:c.provider,sourceBytesUnchanged:true,
+     localOnlySearch:true,actualEmptySearch:true,serverDetailOpened:c.kind==='movie'})
+   }
+   assert.deepEqual(served,[],'Catalogue browsing must not start authored local video')
+   assert.equal(await page.evaluate(()=>window.kinora271.unexpected.length),0)
+   assert.deepEqual(errors,[])
+   return {w,scope:'B03 independently owned personal catalogue Grid/List',red:ownedResultsRed,evidence,externalProviders:false,nativeVerified:false}
   }
   if(surface==='d11-video-modes'){
    assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)

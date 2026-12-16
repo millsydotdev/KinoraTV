@@ -8,6 +8,7 @@ import type { Movie } from '../data/types'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, XtreamPosterCard } from '../components/Tiles'
+import { PersonalVideoResults, pickPersonalVideoResults } from '../components/PersonalVideoResults'
 import { GenreCard } from '../components/GenreCard'
 import { Art, DemoNote, StateBlock } from '../components/ui'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
@@ -502,6 +503,16 @@ export function Movies() {
   }, [hasXtream, vodCategories, hasDemo, openMovies.length, activeCinemaMovies, publicDiscoveryFilms])
 
   const isFiltering = category !== 'All' || provider !== 'All' || year !== 'All' || Boolean(normalizedQuery) || Boolean(selectedGenre) || activeTab === 'a-z'
+
+  // Provider categories and genre tags are not part of the local or personal-server index.
+  // Do not put unclassified titles into a filtered genre or an explicitly selected provider.
+  const includePersonalResults = (activeTab === 'browse' || activeTab === 'a-z') && category === 'All' && provider === 'All' && !selectedGenre
+  const personalResults = useMemo(() => includePersonalResults ? pickPersonalVideoResults({
+    kind: 'movie', local: localCatalogue.movies, items: mediaServerMovies, servers: mediaServers,
+    query: normalizedQuery, sort, isKidsMode, watched: library.watched, hideWatched: prefs.hideWatched,
+    year,
+  }) : [], [includePersonalResults, localCatalogue.movies, mediaServerMovies, mediaServers, normalizedQuery, sort, isKidsMode, library.watched, year, prefs.hideWatched])
+  const hasPersonalResults = personalResults.length > 0
 
   const sourceName = (id: string) => store.xtreamSources.find((s) => s.id === id)?.name ?? 'Provider'
 
@@ -1287,7 +1298,7 @@ export function Movies() {
 
       {/* Filtered Grid or Non-Browse Tab View */}
       {!isCollectionsTab && (activeTab !== 'genres' || Boolean(selectedGenre)) && (isFiltering || activeTab !== 'browse') && (
-        <div className="streaming-body" style={{ paddingTop: 20 }}>
+        <div className="streaming-body browse-results-body" style={{ paddingTop: 20 }}>
           <label className="browse-results-layout">
             <span>Results layout</span>
             <select className="input" value={resultsLayout} onChange={(event) => setResultsLayout(event.target.value)}>
@@ -1295,12 +1306,13 @@ export function Movies() {
               <option value="list">Compact list</option>
             </select>
           </label>
+          <PersonalVideoResults key={JSON.stringify([normalizedQuery, sort, year])} layout={resultsLayout} groups={personalResults} />
           {hasXtream ? (
             <div>
               <p className="browse-count faint">
                 Showing {Math.min(displayedXtream.length, providerLimit)} of {displayedXtream.length} movies{enabledSources.length > 1 ? ` (aggregated across ${enabledSources.length} sources)` : ' from connected sources'}.
               </p>
-              {displayedXtream.length === 0 ? (
+              {displayedXtream.length === 0 ? (!hasPersonalResults && (
                 <StateBlock
                   icon="search"
                   title="No movies match your criteria"
@@ -1321,7 +1333,7 @@ export function Movies() {
                 >
                   Try clearing the search query or changing category filters.
                 </StateBlock>
-              ) : (
+              )) : (
                 <div className="grid-posters" data-results-layout={resultsLayout}>
                   {displayedXtream.slice(0, providerLimit).map((movie) => {
                     const routeId = `xt:${movie.sourceId}:${movie.id}`
@@ -1332,6 +1344,7 @@ export function Movies() {
                     const isWatched = library.watched.includes(ref)
                     return (
                       <XtreamPosterCard
+                        compactRow={resultsLayout === 'list'}
                         key={`${movie.sourceId}:${movie.id}`}
                         to={`/movies/${encodeURIComponent(routeId)}`}
                         title={movie.name}
@@ -1367,7 +1380,7 @@ export function Movies() {
               <p className="browse-count faint">
                 Showing {filteredDemo.length} films in {hasDemo ? 'curated' : 'open'} catalogue.
               </p>
-              {filteredDemo.length === 0 ? (
+              {filteredDemo.length === 0 ? (!hasPersonalResults && (
                 <StateBlock
                   icon="film"
                   title="No movies found"
@@ -1388,10 +1401,11 @@ export function Movies() {
                 >
                   Try selecting another category or resetting the search term.
                 </StateBlock>
-              ) : (
+              )) : (
                 <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredDemo.map((movie) => (
                     <PosterCard
+                      compactRow={resultsLayout === 'list'}
                       key={movie.id}
                       to={`/movies/${movie.id}`}
                       title={movie.title}
@@ -1409,7 +1423,7 @@ export function Movies() {
               <p className="browse-count faint">
                 Showing {filteredPublicDiscovery.length} films and archives in public discovery catalogue.
               </p>
-              {filteredPublicDiscovery.length === 0 ? (
+              {filteredPublicDiscovery.length === 0 ? (!hasPersonalResults && (
                 <StateBlock
                   icon="film"
                   title="No movies found"
@@ -1430,10 +1444,11 @@ export function Movies() {
                 >
                   Try selecting another genre or clearing the search query.
                 </StateBlock>
-              ) : (
+              )) : (
                 <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredPublicDiscovery.map((r) => (
                     <PosterCard
+                      compactRow={resultsLayout === 'list'}
                       key={r.id}
                       to={`/movies/${encodeURIComponent(r.id)}`}
                       title={r.name}

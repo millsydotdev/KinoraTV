@@ -7,6 +7,7 @@ import { OPEN_SERIES } from '../data/openCatalogue'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, XtreamPosterCard } from '../components/Tiles'
+import { PersonalVideoResults, pickPersonalVideoResults } from '../components/PersonalVideoResults'
 import { GenreCard } from '../components/GenreCard'
 import { DemoNote, StateBlock } from '../components/ui'
 import {
@@ -563,6 +564,15 @@ export function SeriesBrowse() {
   }, [hasXtream, seriesCategories, hasDemo, openSeries.length, activeSeriesCatalogue, publicDiscoverySeries])
 
   const isFiltering = category !== 'All' || provider !== 'All' || Boolean(normalizedQuery) || Boolean(selectedGenre) || activeTab === 'a-z'
+  // Provider categories and genre tags are not part of the local or personal-server index.
+  // Do not put unclassified titles into a filtered genre or an explicitly selected provider.
+  const includePersonalResults = (activeTab === 'browse' || activeTab === 'a-z') && category === 'All' && provider === 'All' && !selectedGenre
+  const personalResults = useMemo(() => includePersonalResults ? pickPersonalVideoResults({
+    kind: 'series', local: localCatalogue.series, items: mediaServerSeries, servers: mediaServers,
+    query: normalizedQuery, sort, isKidsMode, watched: library.watched, hideWatched: false,
+  }) : [], [includePersonalResults, localCatalogue.series, mediaServerSeries, mediaServers, normalizedQuery, sort, isKidsMode, library.watched])
+  const hasPersonalResults = personalResults.length > 0
+
   const sourceName = (id: string) => store.xtreamSources.find((s) => s.id === id)?.name ?? 'Provider'
 
   return (
@@ -1086,7 +1096,7 @@ export function SeriesBrowse() {
 
       {/* Filtered Grid or Non-Browse Tab View */}
       {(activeTab !== 'my-shows' || myShowsXtream.length > 0 || myShowsDemo.length > 0 || myShowsPublicDiscovery.length > 0) && (activeTab !== 'genres' || Boolean(selectedGenre)) && (isFiltering || activeTab !== 'browse') && (
-        <div className="streaming-body" style={{ paddingTop: 20 }}>
+        <div className="streaming-body browse-results-body" style={{ paddingTop: 20 }}>
           <label className="browse-results-layout">
             <span>Results layout</span>
             <select className="input" value={resultsLayout} onChange={(event) => setResultsLayout(event.target.value)}>
@@ -1094,12 +1104,13 @@ export function SeriesBrowse() {
               <option value="list">Compact list</option>
             </select>
           </label>
+          <PersonalVideoResults key={JSON.stringify([normalizedQuery, sort, ''])} layout={resultsLayout} groups={personalResults} />
           {hasXtream ? (
             <div>
               <p className="browse-count faint">
                 Showing {Math.min(displayedXtream.length, providerLimit)} of {displayedXtream.length} series{enabledSources.length > 1 ? ` (aggregated across ${enabledSources.length} sources)` : ' from connected sources'}.
               </p>
-              {displayedXtream.length === 0 ? (
+              {displayedXtream.length === 0 ? (!hasPersonalResults && (
                 <StateBlock
                   icon="search"
                   title="No TV shows match your criteria"
@@ -1120,7 +1131,7 @@ export function SeriesBrowse() {
                 >
                   Try clearing the search query or changing category filters.
                 </StateBlock>
-              ) : (
+              )) : (
                 <div className="grid-posters" data-results-layout={resultsLayout}>
                   {displayedXtream.slice(0, providerLimit).map((show) => {
                     const routeId = `xt:${show.sourceId}:${show.id}`
@@ -1129,6 +1140,7 @@ export function SeriesBrowse() {
                     const line = [show.year, sourceLabel].filter(Boolean).join(' · ')
                     return (
                       <XtreamPosterCard
+                        compactRow={resultsLayout === 'list'}
                         key={`${show.sourceId}:${show.id}`}
                         to={`/series/${encodeURIComponent(routeId)}`}
                         title={show.name}
@@ -1158,7 +1170,7 @@ export function SeriesBrowse() {
               <p className="browse-count faint">
                 Showing {filteredDemo.length} TV shows in {hasDemo ? 'curated' : 'open'} catalogue.
               </p>
-              {filteredDemo.length === 0 ? (
+              {filteredDemo.length === 0 ? (!hasPersonalResults && (
                 <StateBlock
                   icon="series"
                   title="No TV shows found"
@@ -1179,13 +1191,14 @@ export function SeriesBrowse() {
                 >
                   Try selecting another category or resetting the search term.
                 </StateBlock>
-              ) : (
+              )) : (
                 <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredDemo.map((s) => {
                     const up = seriesNextUp(library, s)
                     const watching = up.state === 'resume' || up.state === 'next'
                     return (
                       <PosterCard
+                        compactRow={resultsLayout === 'list'}
                         key={s.id}
                         to={`/series/${s.id}`}
                         title={s.title}
@@ -1204,7 +1217,7 @@ export function SeriesBrowse() {
               <p className="browse-count faint">
                 Showing {filteredPublicDiscovery.length} public broadcast and episodic archive collections.
               </p>
-              {filteredPublicDiscovery.length === 0 ? (
+              {filteredPublicDiscovery.length === 0 ? (!hasPersonalResults && (
                 <StateBlock
                   icon="series"
                   title="No television archives found"
@@ -1225,10 +1238,11 @@ export function SeriesBrowse() {
                 >
                   Try selecting another category or resetting the search term.
                 </StateBlock>
-              ) : (
+              )) : (
                 <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredPublicDiscovery.map((r) => (
                     <PosterCard
+                      compactRow={resultsLayout === 'list'}
                       key={r.id}
                       to={`/series/${encodeURIComponent(r.id)}`}
                       title={r.name}

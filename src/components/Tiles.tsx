@@ -307,8 +307,8 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
 }
 
 /** Poster card: clean 2:3 artwork with optional caption underneath. */
-export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, line, flag, badges, year, imdbId, itemRef, navigationId, localMedia, hideCaption = false }: {
-  to: string; title: string; art?: string; posterUrl?: string; artworkKey?: string; focus?: number; line?: string; flag?: ReactNode; badges?: TechnicalFormat[]; year?: number | null; imdbId?: string | null; itemRef?: string; navigationId?: string; localMedia?: { id: string; artworkPath: string | null }; hideCaption?: boolean
+export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, line, flag, badges, year, imdbId, itemRef, navigationId, localMedia, hideCaption = false, compactRow = false }: {
+  to: string; title: string; art?: string; posterUrl?: string; artworkKey?: string; focus?: number; line?: string; flag?: ReactNode; badges?: TechnicalFormat[]; year?: number | null; imdbId?: string | null; itemRef?: string; navigationId?: string; localMedia?: { id: string; artworkPath: string | null }; hideCaption?: boolean; compactRow?: boolean
 }) {
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const isSeries = to.startsWith('/series') || (itemRef && itemRef.startsWith('series:'))
@@ -327,7 +327,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
   const effectiveArt = resolved.src || posterUrl || art || ''
   return (
     <>
-      <Link to={to} className="card card-poster" data-rail-primary data-nav-id={navigationId} aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu} {...touchProps}>
+      <Link to={to} className={compactRow ? 'card card-poster material-surface' : 'card card-poster'} data-material-surface={compactRow ? 'mediaCard' : undefined} data-rail-primary data-nav-id={navigationId} aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu} {...touchProps}>
         {flag && <span className="card-flag">{flag}</span>}
         {badges && badges.length > 0 && (
           <span className="card-poster-badges force-dark">
@@ -353,7 +353,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
           />
         )}
         {!hideCaption && (
-          <span className="card-caption material-surface" data-material-surface="mediaCard" aria-hidden="true">
+          <span className={compactRow ? 'card-caption' : 'card-caption material-surface'} data-material-surface={compactRow ? undefined : 'mediaCard'} aria-hidden="true">
             <strong title={title}>{title}</strong>
             {line && <span title={line}>{line}</span>}
           </span>
@@ -527,10 +527,10 @@ export function LocalMediaArt({
   )
 }
 
-export function XtreamPosterCard({ to, title, artworkKey, line, year, flag }: { to: string; title: string; artworkKey?: string | null; line?: string; year?: number | null; flag?: ReactNode }) {
+export function XtreamPosterCard({ to, title, artworkKey, line, year, flag, compactRow = false }: { to: string; title: string; artworkKey?: string | null; line?: string; year?: number | null; flag?: ReactNode; compactRow?: boolean }) {
   const isSeries = to.startsWith('/series')
   return (
-    <Link to={to} className="card card-poster" data-rail-primary aria-label={line ? `${title}, ${line}` : title}>
+    <Link to={to} className={compactRow ? 'card card-poster material-surface' : 'card card-poster'} data-material-surface={compactRow ? 'mediaCard' : undefined} data-rail-primary aria-label={line ? `${title}, ${line}` : title}>
       {flag && <span className="card-flag">{flag}</span>}
       <XtreamArt
         artworkKey={artworkKey}
@@ -542,7 +542,7 @@ export function XtreamPosterCard({ to, title, artworkKey, line, year, flag }: { 
         fallbackTitle={title}
         fallbackYear={year}
       />
-      <span className="card-caption material-surface" data-material-surface="mediaCard"><strong title={title}>{title}</strong>{line && <span title={line}>{line}</span>}</span>
+      <span className={compactRow ? 'card-caption' : 'card-caption material-surface'} data-material-surface={compactRow ? undefined : 'mediaCard'}><strong title={title}>{title}</strong>{line && <span title={line}>{line}</span>}</span>
     </Link>
   )
 }
