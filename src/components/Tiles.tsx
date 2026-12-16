@@ -369,18 +369,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
 }
 
 /** Provider art is fetched by Rust only when the poster nears the viewport; falls back to custom/metadata artwork when missing or preferred. */
-export function XtreamArt({
-  artworkKey,
-  alt = '',
-  className = '',
-  eager = false,
-  fallbackTitle,
-  fallbackYear,
-  fallbackIcon = 'film',
-  contentId,
-  artType,
-  autoEnrich = true,
-}: {
+interface XtreamArtProps {
   artworkKey?: string | null
   alt?: string
   className?: string
@@ -391,7 +380,27 @@ export function XtreamArt({
   contentId?: string
   artType?: ArtworkType
   autoEnrich?: boolean
-}) {
+}
+
+export function XtreamArt(props: XtreamArtProps) {
+  const episodeOwner = props.artType === 'episode-still'
+    ? JSON.stringify([props.contentId, props.artworkKey])
+    : undefined
+  return <XtreamArtwork key={episodeOwner} {...props} />
+}
+
+function XtreamArtwork({
+  artworkKey,
+  alt = '',
+  className = '',
+  eager = false,
+  fallbackTitle,
+  fallbackYear,
+  fallbackIcon = 'film',
+  contentId,
+  artType,
+  autoEnrich = true,
+}: XtreamArtProps) {
   const artRef = useRef<HTMLDivElement>(null)
   const [art, setArt] = useState('')
   const [failed, setFailed] = useState(false)
@@ -446,6 +455,10 @@ export function XtreamArt({
           : null
 
   const displaySrc = overrideSrc || (art && !failed ? art : '')
+  const isEpisodeArtPending = resolvedType === 'episode-still' && Boolean(artworkKey) && !failed && !art
+  const emptyArtLabel = isEpisodeArtPending
+    ? (alt ? `Loading artwork for ${alt}` : 'Loading episode artwork')
+    : (alt ? `${alt}, artwork unavailable` : 'Artwork unavailable')
 
   return (
     <div ref={artRef} className={`xtream-art ${isPortrait ? 'is-portrait' : 'is-landscape'} ${className}`}>
@@ -465,11 +478,14 @@ export function XtreamArt({
           }}
         />
       ) : (
-        <div className="xtream-art-fallback" role="img" aria-label={alt ? `${alt}, artwork unavailable` : 'Artwork unavailable'}>
+        <div className="xtream-art-fallback" role="img" aria-label={emptyArtLabel}>
           <div className="xtream-fallback-gradient" />
           <div className="xtream-fallback-content">
             <span className="xtream-fallback-icon"><Icon name={fallbackIcon} size={28} /></span>
             {fallbackTitle && <strong className="xtream-fallback-title">{fallbackTitle}</strong>}
+            {resolvedType === 'episode-still' && (
+              <span className="xtream-fallback-year">{isEpisodeArtPending ? 'Loading still' : 'Still unavailable'}</span>
+            )}
             {fallbackYear != null && <span className="xtream-fallback-year">{fallbackYear}</span>}
           </div>
         </div>
