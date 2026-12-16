@@ -134,6 +134,23 @@ describe('PlayerControlHub context and capability groups', () => {
     expect(host.querySelector<HTMLElement>('.pch-cal-swatch')!.style.filter).toContain('saturate(0)')
   })
 
+  it('announces the session telemetry toggle without changing its label', () => {
+    function Fixture() {
+      const [statsHudOpen, setStatsHudOpen] = useState(false)
+      return <PlayerControlHub {...baseProps('tools')} statsHudOpen={statsHudOpen}
+        onToggleStatsHud={() => setStatsHudOpen(open => !open)} />
+    }
+    act(() => root.render(<Fixture />))
+    const button = Array.from(host.querySelectorAll('button'))
+      .find(element => element.textContent?.trim() === 'Telemetry HUD (Shift+D)')!
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+    act(() => button.click())
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+    expect(button.textContent?.trim()).toBe('Telemetry HUD (Shift+D)')
+    act(() => button.click())
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('renders all 11 categories and their submenus only for a capable live setup', async () => {
     const categories: ControlHubCategoryId[] = [
       'video', 'audio', 'subtitles', 'playback', 'livetv',

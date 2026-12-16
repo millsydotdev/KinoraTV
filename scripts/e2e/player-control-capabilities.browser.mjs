@@ -748,6 +748,34 @@ try{
     await devices.getByText('Route unknown',{exact:true}).waitFor()
     await devices.getByText(/Kinora cannot read the active endpoint/i).waitFor()
     await save('device-route-unknown')
+    if(process.env.KINORA_203_TELEMETRY){
+     const candidate=process.env.KINORA_203_TELEMETRY==='candidate'
+     assert.ok(candidate||process.env.KINORA_203_TELEMETRY==='baseline')
+     const tools=await category('tools')
+     const toggle=tools.getByRole('button',{name:'Telemetry HUD (Shift+D)',exact:true})
+     const surface=p.getByRole('region',{name:'Stream Telemetry Diagnostics',exact:true})
+     await toggle.waitFor()
+     await surface.waitFor({state:'detached'})
+     assert.equal(await toggle.getAttribute('aria-pressed'),candidate?'false':null)
+     const prefs=()=>p.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
+     const before=await prefs()
+     for(let n=0;n<2;n++){
+      const time=await p.evaluate(()=>window.c19decoder.video.currentTime)
+      await hit(toggle)
+      await surface.waitFor()
+      assert.equal(await toggle.getAttribute('aria-pressed'),candidate?'true':null)
+      await surface.getByText('Frame Health',{exact:true}).waitFor()
+      await p.waitForFunction(t=>{
+       const {video,src}=window.c19decoder
+       return video.isConnected&&video.currentSrc===src&&!video.paused&&video.currentTime>t
+      },time)
+      await hit(toggle)
+      await surface.waitFor({state:'detached'})
+      assert.equal(await toggle.getAttribute('aria-pressed'),candidate?'false':null)
+     }
+     assert.equal(await prefs(),before)
+     console.log(JSON.stringify({scope:'203-telemetry',candidate,toggles:2,sameDecodedSource:true,sessionOnly:true}))
+    }
 
     const fftReceipt={mode:fftMode,claim:'none'}
     if(fftMode!=='off'){

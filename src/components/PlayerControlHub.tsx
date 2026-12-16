@@ -786,7 +786,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(-1)}>Step -1 Frame (,)</button>
                 <button type="button" className="pch-opt-btn" onClick={() => props.onFrameStep(1)}>Step +1 Frame (.)</button>
               </>}
-              <button type="button" className={`pch-opt-btn ${props.statsHudOpen ? 'is-active' : ''}`} onClick={props.onToggleStatsHud}>
+              <button type="button" className={`pch-opt-btn ${props.statsHudOpen ? 'is-active' : ''}`} aria-pressed={props.statsHudOpen} onClick={props.onToggleStatsHud}>
                 Telemetry HUD (Shift+D)
               </button>
               {props.isSyncPlayEnabled && (
