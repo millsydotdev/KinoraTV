@@ -40,12 +40,14 @@ const errors = []
 page.on('pageerror', error => errors.push(error.message))
 const report = { head, index, source, width, phases: [], failure: null }
 const downloadTitle = 'Owned QA transfer'
+const cancelScope=process.env.KINORA_090_CANCEL_SCOPE
+assert.ok(!cancelScope||['red','green'].includes(cancelScope))
 try {
   await context.route('**/*', route => {
     const u = new URL(route.request().url())
     return u.origin === origin || u.protocol === 'data:' ? route.continue() : route.abort()
   })
-  await context.addInitScript(({ downloadTitle }) => {
+  await context.addInitScript(({ downloadTitle, cancelScope }) => {
     const owner = 'Owned Transfer Tester', guest = 'Guest Transfer Tester'
     const prefs = { viewMode: 'desktop', layoutMode: 'standard', demoMode: false, refreshSchedule: 'manual' }
     const setup = { version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['films'],
@@ -69,7 +71,7 @@ try {
       kind: 'movie', extension: 'mp4', artworkUrl: null, status: 'downloading', downloadedBytes: 40, totalBytes: 100,
       speedBps: 12, etaSeconds: 5, errorMessage: null, filePath: null, createdAt: 1000, completedAt: null }
     const calls = []
-    const trace = window.qaDownloadTrace = { calls, release: null, unexpected: [] }
+    const trace = window.qaDownloadTrace = { calls, release: null, unexpected: [], settled:0, reads:[] }
     window.isTauri = true
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
     window.__TAURI_INTERNALS__ = {
@@ -79,7 +81,9 @@ try {
         switch (cmd) {
           case 'app_info': return { version: '0.6.2', os: 'linux', arch: 'x86_64', tauriVersion: '2.0.0' }
           case 'get_platform_mode': return { mode: 'desktop', isServerActive: false, activeConnections: 0, trustedDevicesCount: 0 }
-          case 'get_downloads': return [item]
+          case 'get_downloads':
+            if(cancelScope) trace.reads.push({settled:trace.settled,status:item.status,bytes:item.downloadedBytes})
+            return [item]
           case 'get_download_storage_capacity': return { status: 'unsupported' }
           case 'load_sources': return { sources: [], guides: [], mappings: [], xtreamSources: [], notice: null }
           case 'dvr_get_recordings': case 'dvr_get_rules': case 'get_local_libraries': case 'check_local_media_changes': return []
@@ -94,14 +98,25 @@ try {
             item = { ...item, status: cmd === 'pause_download' ? 'paused' : 'queued', speedBps: 0, etaSeconds: null }
             return item
           }
-          case 'open_stream': case 'start_download': case 'delete_download': case 'cancel_download':
+          case 'cancel_download':
+            if(cancelScope&&args.id===item.id&&trace.settled<2){
+              calls.push([cmd,args.id,localStorage.getItem('kinora.active_profile.v1')])
+              await new Promise(resolve=>{trace.release=resolve})
+              trace.release=null
+              trace.settled++
+              if(trace.settled===2) item={...item,status:'cancelled',downloadedBytes:0,totalBytes:0,speedBps:0,etaSeconds:null}
+              return null
+            }
+            trace.unexpected.push(cmd)
+            throw Error('Unexpected cancellation for this fixture.')
+          case 'open_stream': case 'start_download': case 'delete_download':
             trace.unexpected.push(cmd); throw Error('No media or storage mutation authorized in this projection replay.')
           case 'plugin:event|listen': return 1
           default: return null
         }
       },
     }
-  }, { downloadTitle })
+  }, { downloadTitle, cancelScope })
   await page.goto(origin + '/library', { waitUntil: 'domcontentloaded' })
   const hit = el => touch ? el.tap() : el.click()
   const exactButton = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -123,6 +138,64 @@ try {
     await page.waitForFunction(id => localStorage.getItem('kinora.active_profile.v1') === id, id)
   }
   await openDownloads()
+  if (cancelScope) {
+    const cancellation = modal.getByRole('group',{name:'Confirm cancelling download',exact:true})
+    const ownerRow = modal.locator('.download-row').filter({has:page.getByText(downloadTitle,{exact:true})})
+    const cancel = exactButton('Cancel '+downloadTitle,ownerRow)
+    const progress = ownerRow.getByRole('progressbar',{name:'Download progress for '+downloadTitle})
+    const alert = modal.getByText('Cancellation could not be confirmed. Check the download’s current status before trying again.',{exact:true})
+    const confirm = async () => {
+      await hit(cancel)
+      await cancellation.waitFor()
+      assert.ok(await exactButton('Keep download',cancellation).evaluate(el=>document.activeElement===el))
+      assert.match(await cancellation.innerText(),/discard any saved progress/)
+    }
+    await confirm()
+    await hit(exactButton('Keep download',cancellation))
+    await cancellation.waitFor({state:'hidden'})
+    assert.equal((await page.evaluate(()=>window.qaDownloadTrace.calls)).length,0)
+    assert.equal(await progress.getAttribute('aria-valuenow'),'40')
+    await confirm()
+    await hit(exactButton('Cancel and discard',cancellation))
+    await page.waitForFunction(()=>typeof window.qaDownloadTrace.release==='function')
+    await ownerRow.getByText('Cancelling',{exact:true}).waitFor()
+    assert.equal(await progress.getAttribute('aria-valuenow'),'40')
+    assert.equal(await ownerRow.getByText('Cancelled',{exact:true}).count(),0)
+    assert.equal(await alert.count(),0)
+    await shot('090-cancel-held-current-progress')
+    await page.evaluate(()=>window.qaDownloadTrace.release())
+    await page.waitForFunction(()=>window.qaDownloadTrace.reads.some(entry=>entry.settled===1&&entry.status==='downloading'))
+    await page.waitForFunction(name=>document.querySelector('button[aria-label="Cancel '+name+'"]')?.getAttribute('aria-disabled')==='false',downloadTitle)
+    assert.equal(await progress.getAttribute('aria-valuenow'),'40')
+    if(cancelScope==='green') await alert.waitFor()
+    else assert.equal(await alert.count(),0,'Stock leaves unchecked outcome silent inside Downloads.')
+    assert.equal(await ownerRow.getByText('Cancelled',{exact:true}).count(),0)
+    const first=(await page.evaluate(()=>window.qaDownloadTrace.calls))
+    assert.deepEqual(first,[['cancel_download','owned-qa-download','default']])
+    await shot('090-cancel-unconfirmed-active-row')
+    // The app has reread an active row; a new, explicit confirmation is the only retry.
+    await confirm()
+    await hit(exactButton('Cancel and discard',cancellation))
+    await page.waitForFunction(()=>typeof window.qaDownloadTrace.release==='function')
+    await page.evaluate(()=>window.qaDownloadTrace.release())
+    await ownerRow.getByText('Cancelled',{exact:true}).waitFor()
+    await page.waitForFunction(()=>window.qaDownloadTrace.reads.some(entry=>entry.settled===2&&entry.status==='cancelled'&&entry.bytes===0))
+    assert.equal(await progress.count(),0)
+    assert.equal(await alert.count(),0)
+    await shot('090-cancel-checked-current-row')
+    await closeDownloads()
+    await openTasks()
+    const task=row('Cancel download')
+    await task.getByText('Not confirmed',{exact:true}).waitFor()
+    await task.getByText('Download cancelled.',{exact:true}).waitFor()
+    const {calls,unexpected,reads}=await page.evaluate(()=>window.qaDownloadTrace)
+    assert.deepEqual(calls,[['cancel_download','owned-qa-download','default'],['cancel_download','owned-qa-download','default']])
+    assert.deepEqual(unexpected,[])
+    assert.deepEqual(errors,[])
+    report.calls=calls
+    report.phases.push({cancelScope,noMutationOnKeep:true,readback:reads.filter(read=>read.settled>0),
+      scope:'Actual mounted app and controlled native replies; no OS or physical-file mutation.'})
+  } else {
   await hit(exactButton('Pause ' + downloadTitle, modal))
   await page.waitForFunction(() => typeof window.qaDownloadTrace.release === 'function')
   await closeDownloads()
@@ -156,10 +229,11 @@ try {
   assert.deepEqual(unexpected, [])
   assert.deepEqual(errors, [])
   report.calls = calls
+  }
 } catch (error) {
   report.failure = String(error)
   throw error
 } finally {
-  await writeFile(path.join(out, 'download-task-' + width + '.json'), JSON.stringify(report, null, 2) + '\n')
+  await writeFile(path.join(out, (cancelScope?'090-cancel-readback-':'download-task-') + width + '.json'), JSON.stringify(report, null, 2) + '\n')
   await browser.close()
 }

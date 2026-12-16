@@ -261,7 +261,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       if (options.requiresItem && !result) throw new Error('Download state was not confirmed.')
       const list = !options.skipSuccessRefresh && generation === viewGeneration.current
         ? await refreshDownloads() : undefined
-      if (taskId && options.task) {
+      if (options.task) {
         const operation = options.task
         const item = list?.find((entry) => entry.id === id)
         const accepted = list !== undefined && generation === viewGeneration.current && (
@@ -271,8 +271,13 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                 : item?.status === 'queued' || item?.status === 'downloading' || item?.status === 'completed'
         )
         if (!accepted) {
-          unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
-        } else {
+          if (taskId) unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
+          if (operation === 'cancel' && generation === viewGeneration.current) {
+            setActionError(item?.status === 'completed'
+              ? completedCancelMessage
+              : 'Cancellation could not be confirmed. Check the download’s current status before trying again.')
+          }
+        } else if (taskId) {
           completeTask(taskId,
             operation === 'pause' ? 'Download paused.' : operation === 'cancel' ? 'Download cancelled.'
               : operation === 'delete' ? 'Download removed.' : item?.status === 'completed' ? 'The download has already finished.'

@@ -636,6 +636,37 @@ describe('DownloadsModal', () => {
     expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
   })
 
+  it('shows an unconfirmed Cancel inline until a deliberate action reads back confirmed cancellation', async () => {
+    const current = mockItems[0]!
+    const cancelled = { ...current, status: 'cancelled' as const, downloadedBytes: 0, totalBytes: 0 }
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce(mockItems)
+      .mockResolvedValueOnce(mockItems)
+      .mockResolvedValueOnce([cancelled, ...mockItems.slice(1)])
+    vi.mocked(nativeModule.cancelDownload).mockResolvedValue(undefined)
+    const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
+    const request = '[aria-label="Cancel Interstellar"]'
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    await click(request)
+    await click('.download-confirmation .btn-secondary')
+    expect(nativeModule.cancelDownload).not.toHaveBeenCalled()
+    await click(request)
+    await click('.download-confirmation .btn-danger')
+    expect(nativeModule.cancelDownload).toHaveBeenCalledExactlyOnceWith(current.id)
+    expect(host.querySelector('.downloads-load-error[role="alert"]')?.textContent)
+      .toContain('Cancellation could not be confirmed. Check the download’s current status before trying again.')
+    expect(host.querySelector('[aria-label="Download progress for Interstellar"]')?.getAttribute('aria-valuenow')).toBe('25')
+    expect(host.textContent).not.toContain('Cancelled')
+    await click(request)
+    await click('.download-confirmation .btn-danger')
+    expect(nativeModule.cancelDownload).toHaveBeenCalledTimes(2)
+    expect(host.querySelector('.downloads-load-error[role="alert"]')).toBeNull()
+    expect(host.textContent).toContain('Cancelled')
+    expect(host.querySelector('[aria-label="Download progress for Interstellar"]')).toBeNull()
+    expect(host.textContent).toContain('Dune: Part Two')
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+  })
+
   it('keeps Downloads open and offers Retry when the native probe confirms a missing movie', async () => {
     const completed = mockItems[1]!
     const failed = { ...completed, status: 'failed' as const, errorMessage: 'The saved download is missing or incomplete.' }
