@@ -110,6 +110,13 @@ export function Movies() {
   )
   const { prefs, library } = store
   const [params, setParams] = useSearchParams()
+  const resultsLayout = params.get('layout') === 'list' ? 'list' : 'grid'
+  const setResultsLayout = (layout: string) => {
+    const next = new URLSearchParams(params)
+    if (layout === 'list') next.set('layout', 'list')
+    else next.delete('layout')
+    setParams(next, { replace: true })
+  }
 
   const [activeTab, setActiveTab] = useState<string>('browse')
   const isCollectionsTab = activeTab === 'collections'
@@ -1281,6 +1288,13 @@ export function Movies() {
       {/* Filtered Grid or Non-Browse Tab View */}
       {!isCollectionsTab && (activeTab !== 'genres' || Boolean(selectedGenre)) && (isFiltering || activeTab !== 'browse') && (
         <div className="streaming-body" style={{ paddingTop: 20 }}>
+          <label className="browse-results-layout">
+            <span>Results layout</span>
+            <select className="input" value={resultsLayout} onChange={(event) => setResultsLayout(event.target.value)}>
+              <option value="grid">Poster grid</option>
+              <option value="list">Compact list</option>
+            </select>
+          </label>
           {hasXtream ? (
             <div>
               <p className="browse-count faint">
@@ -1308,7 +1322,7 @@ export function Movies() {
                   Try clearing the search query or changing category filters.
                 </StateBlock>
               ) : (
-                <div className="grid-posters">
+                <div className="grid-posters" data-results-layout={resultsLayout}>
                   {displayedXtream.slice(0, providerLimit).map((movie) => {
                     const routeId = `xt:${movie.sourceId}:${movie.id}`
                     const isMultiSource = movie.totalSources > 1
@@ -1375,7 +1389,7 @@ export function Movies() {
                   Try selecting another category or resetting the search term.
                 </StateBlock>
               ) : (
-                <div className="grid-posters">
+                <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredDemo.map((movie) => (
                     <PosterCard
                       key={movie.id}
@@ -1417,7 +1431,7 @@ export function Movies() {
                   Try selecting another genre or clearing the search query.
                 </StateBlock>
               ) : (
-                <div className="grid-posters">
+                <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredPublicDiscovery.map((r) => (
                     <PosterCard
                       key={r.id}

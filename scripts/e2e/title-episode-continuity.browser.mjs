@@ -876,6 +876,30 @@ async function run(w,h,demo){
    const grid=page.locator('.grid-posters a.card-poster')
    await grid.first().waitFor()
    const order=()=>grid.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('href')))
+   const checkList=async(label)=>{
+    const layout=page.getByRole('combobox',{name:'Results layout',exact:true})
+    const before=await order()
+    await layout.selectOption('list')
+    await page.waitForURL(u=>u.searchParams.get('layout')==='list')
+    const list=page.locator('.grid-posters[data-results-layout="list"]').first()
+    await list.waitFor()
+    assert.deepEqual(await order(),before,'Switching layout must preserve exact displayed item identities and order.')
+    const geometry=await list.evaluate(el=>{
+     const row=el.querySelector('a.card-poster')
+     const media=row?.querySelector('.card-media')?.getBoundingClientRect()
+     const caption=row?.querySelector('.card-caption')?.getBoundingClientRect()
+     return {width:el.getBoundingClientRect().width,rowWidth:row?.getBoundingClientRect().width,
+      mediaRight:media?.right,captionLeft:caption?.left,horizontalOverflow:document.documentElement.scrollWidth-innerWidth}
+    })
+    assert.ok(geometry.rowWidth>=geometry.width-1&&geometry.mediaRight<=geometry.captionLeft+1&&geometry.horizontalOverflow<=0)
+    await screenshot(label+'-list')
+    await layout.selectOption('grid')
+    await page.waitForURL(u=>!u.searchParams.has('layout'))
+    await page.locator('.grid-posters[data-results-layout="grid"]').first().waitFor()
+    assert.deepEqual(await order(),before)
+   }
+   await checkList('movies')
+
    await page.getByRole('combobox',{name:'Sort',exact:true}).selectOption('oldest')
    await page.waitForURL(u=>u.searchParams.get('sort')==='oldest')
    const older=await order()
@@ -918,6 +942,8 @@ async function run(w,h,demo){
    assert.equal(await btn('Browse',seriesNav).getAttribute('aria-pressed'),'true')
    await page.locator('.streaming-card-title').first().waitFor()
    await act(btn('A-Z',seriesNav))
+   await grid.first().waitFor()
+   await checkList('series')
    await page.getByPlaceholder('Search TV shows...',{exact:true}).fill('The Ninth Ward')
    const card=page.locator('.grid-posters a.card-poster[href="/series/ninth-ward"]')
    await card.waitFor()

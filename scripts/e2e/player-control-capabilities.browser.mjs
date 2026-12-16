@@ -38,7 +38,9 @@ const servedIndex = sha(Buffer.from(await entry.arrayBuffer()))
 const distIndex = sha(await readFile(path.resolve(process.env.KINORA_065_DIST_INDEX ?? 'dist/index.html')))
 assert.equal(servedIndex,distIndex,'The loopback page must serve the actual exact compiled artifact')
 const receipts = { head, reviewedSourceAnchors:anchors, sourceDiff:sha(execFileSync('git',['diff','--binary','HEAD','--','src','index.html','package*.json','vite.config.*'])), index:servedIndex, authored:{}, records:[], failures:[] }
+const b06Position = process.env.KINORA_078_POSITION === '1'
 const qualityTiming = process.env.KINORA_065_SCENE === 'd11-quality-timing'
+assert.ok(!b06Position || qualityTiming,'B06 position piggybacks the bounded authored caption scene only')
 const files = new Map()
 for (const file of (await readdir(fixture)).sort()){
   if(!/^A-(master|video|english|german)(-init|-\d+)?\.(m3u8|mp4|m4s)$/.test(file) &&
@@ -70,6 +72,8 @@ const detail='/movies/'+encodeURIComponent(routeId)
 const available = [[1440,900,'normal'],[390,844,'denied'],[1440,900,'chapter-held'],[390,844,'chapter-held'],[1440,900,'eq'],[390,844,'eq'],[1440,900,'d11-quality-timing'],[390,844,'d11-quality-timing']]
 const eqExpectation = process.env.KINORA_078_EXPECT ?? 'candidate'
 const fftMode = process.env.KINORA_078_FFT ?? 'off'
+const checkLipSync = process.env.KINORA_078_LIP_SYNC === '1'
+assert.ok(!checkLipSync||process.env.KINORA_065_SCENE==='eq','Lip sync is scoped to the measured audio graph')
 assert.ok(['candidate','old-v394'].includes(eqExpectation))
 assert.ok(['off','observe','required'].includes(fftMode))
 const testGeometry=process.env.KINORA_155_CINEMATIC_GEOMETRY
@@ -142,6 +146,7 @@ try{
      context:ctx.state,sampleRate:ctx.sampleRate,
      frequencies:filterNodes.map(n=>n.frequency.value),gains:filterNodes.map(n=>n.gain.value),
      types:filterNodes.map(n=>n.type),terminalGain:terminal instanceof GainNode?terminal.gain.value:null,
+     delayNodes:nodeChain.filter(n=>n instanceof DelayNode).map(n=>n.delayTime.value),
      videoTime:video.currentTime, audioNotMuted:!video.muted&&video.volume>0,
     }
     if(!fft||base.status!=='connected')return base
@@ -207,7 +212,7 @@ try{
     const contentType=leaf.endsWith('.m3u8')?'application/vnd.apple.mpegurl':leaf.endsWith('.vtt')?'text/vtt':'video/mp4'
     return r.fulfill({body,contentType,headers:{'cache-control':'no-store'}})
    })
-   await ctx.addInitScript(({origin,title,id,server,base,blocked,testGeometry,typeProbe,tv})=>{
+   await ctx.addInitScript(({origin,title,id,server,base,blocked,testGeometry,typeProbe,tv,b06Position})=>{
     if((testGeometry||typeProbe)&&localStorage.getItem('kinora.p155-fixture'))return
     if(testGeometry||typeProbe)localStorage.setItem('kinora.p155-fixture','1')
     const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v))
@@ -216,9 +221,10 @@ try{
     put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['films'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
     put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
     put('kinora.prefs.v2',{demoMode:false,viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',refreshSchedule:'manual',subtitles:false,soundFeedback:false,keepHistory:false,audioLanguage:'en'})
+    if(b06Position) put('kinora.feature_flags.v1',{dlnaCasting:true})
     put('kinora.media_servers.v1',[{id:server,serverType:'jellyfin',name:'Owned C19 Fixture',url:origin+base,userId:'owned-local',authToken:'',lastConnected:new Date().toISOString(),libraries:[{id:'owned-films',name:'Owned Films',kind:'movies',enabled:true}]}])
     put('kinora.media_server_items.v1',{[server]:[{id,serverId:server,serverType:'jellyfin',libraryId:'owned-films',kind:'movie',title,year:2026,durationMs:44000,width:640,height:360,streamUrl:origin+base+'/A-master.m3u8',chapters:blocked?undefined:[{title:'Opening Signal',startSec:0},{title:'Harbour Approach',startSec:12},{title:'Berth Arrival',startSec:24}]}]})
-   },{origin,title,id,server,base,blocked,testGeometry,typeProbe,tv:w===1920})
+   },{origin,title,id,server,base,blocked,testGeometry,typeProbe,tv:w===1920,b06Position})
    if(testGeometry){
     await p.goto(origin+'/settings/appearance')
     const fine=p.locator('details.appearance-customize')
@@ -316,6 +322,7 @@ try{
      const before=await dims()
      const named=visual.getByRole('button',{name:target+'p',exact:true})
      await hit(named)
+     await named.and(visual.locator('button[aria-pressed="true"]')).waitFor()
      await p.waitForFunction(({target,before})=>{
       const v=window.c19decoder.video
       return v.isConnected&&!v.paused&&v.videoHeight===target&&v.getVideoPlaybackQuality().totalVideoFrames>before.frames
@@ -328,10 +335,12 @@ try{
     const submenu=await category('subtitles')
     const add= submenu.getByRole('button',{name:'+250ms',exact:true})
     const remove= submenu.getByRole('button',{name:'-250ms',exact:true})
+    const raised=submenu.getByRole('group',{name:'Subtitle position',exact:true}).getByRole('button',{name:'Raised',exact:true})
     await hit(submenu.getByRole('button',{name:'Owned captions',exact:true}))
     await p.waitForFunction(text=>Array.from(window.c19decoder.video.textTracks).some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text===text)),cue)
     assert.equal(await add.isDisabled(),true,'engine-owned HLS captions are real but not retimed by the file tool')
     assert.equal(await remove.isDisabled(),true)
+    if(b06Position)assert.equal(await raised.isDisabled(),true,'engine-owned caption placement is not exposed as supported')
     await hit(submenu.getByRole('button',{name:'Off',exact:true}))
     const choose=p.waitForEvent('filechooser')
     await hit(submenu.getByRole('button',{name:'Load .srt / .vtt File',exact:true}))
@@ -343,10 +352,16 @@ try{
     const read=()=>p.evaluate(text=>{
      const v=window.c19decoder.video, t=[...v.textTracks].find(t=>t.label==='d11-owned-sync')
      const cue=[...(t?.cues??[])].find(c=>c.text===text)
-     return cue?{start:cue.startTime,end:cue.endTime,active:[...(t.activeCues??[])].some(c=>c.text===text),clock:v.currentTime,mode:t.mode}:null
+     return cue?{start:cue.startTime,end:cue.endTime,active:[...(t.activeCues??[])].some(c=>c.text===text),clock:v.currentTime,mode:t.mode,line:cue.line,snapToLines:cue.snapToLines,lineAlign:cue.lineAlign}:null
     },marker)
     await p.waitForFunction(()=>[...window.c19decoder.video.textTracks].some(t=>t.label==='d11-owned-sync'&&t.cues?.length&&t.mode==='showing'))
     const original=await read()
+    if(b06Position){
+     await submenu.getByRole('group',{name:'Loaded external captions',exact:true})
+      .getByText('d11-owned-sync.vtt',{exact:true}).waitFor()
+     assert.equal(await submenu.getByRole('button',{name:'Off',exact:true}).getAttribute('aria-pressed'),'false')
+     assert.equal(await submenu.getByRole('button',{name:'Owned captions',exact:true}).getAttribute('aria-pressed'),'false')
+    }
     assert.equal(original.start,6.875)
     assert.equal(original.end,8.75)
     assert.equal(await add.isEnabled(),true)
@@ -371,11 +386,87 @@ try{
     assert.equal(restored.mode,'showing')
     assert.equal(restored.active,true,'same paused media point exposes the retimed cue only when its new interval covers it')
     await save('actual-external-timing')
+    let position
+    if(b06Position){
+     const placement=resetSubmenu.getByRole('group',{name:'Subtitle position',exact:true})
+     const preview=resetSubmenu.getByTestId('pch-subtitle-sample')
+     const previewY=()=>preview.evaluate(el=>{
+      const box=el.getBoundingClientRect(),parent=el.parentElement.getBoundingClientRect()
+      return(box.top+box.height/2-parent.top)/parent.height
+     })
+     const automatic=await previewY()
+     const owner=await p.evaluateHandle(text=>{
+      const t=[...window.c19decoder.video.textTracks].find(t=>t.label==='d11-owned-sync')
+      return [...(t?.activeCues??[])].find(c=>c.text===text)
+     },marker)
+     assert.ok(await owner.evaluate(c=>c instanceof VTTCue),'real active browser cue is the placement owner')
+     await hit(placement.getByRole('button',{name:'Raised',exact:true}))
+     await p.waitForFunction(text=>[...window.c19decoder.video.textTracks].some(t=>t.label==='d11-owned-sync'&&
+      [...(t.activeCues??[])].some(c=>c.text===text&&c.line===68&&!c.snapToLines&&c.lineAlign==='center')),marker)
+     assert.ok(await owner.evaluate((cue)=>{
+      const t=[...window.c19decoder.video.textTracks].find(t=>t.label==='d11-owned-sync')
+      return [...(t?.activeCues??[])].includes(cue)
+     }), 'position changes the same showing cue without a track load or media event')
+     const shifted=await read()
+     const still=await p.evaluate(()=>{
+      const video=window.c19decoder.video
+      const stage=document.querySelector('.player')
+      const style=getComputedStyle(video)
+      return {hasArtwork:Boolean(stage.querySelector('.player-art')),paused:video.paused,
+       ready:video.readyState,width:video.videoWidth,opacity:Number(style.opacity),visibility:style.visibility}
+     })
+     assert.ok(!still.hasArtwork && still.paused && still.ready>=2 && still.width>0 &&
+       still.opacity===1 && still.visibility==='visible',JSON.stringify(still))
+     assert.deepEqual([shifted.start,shifted.end],[restored.start,restored.end],'position must not change cue timing')
+     assert.equal(shifted.clock,restored.clock,'unchanged paused decoder position')
+     const raisedMove=await p.waitForFunction(base=>{
+      const sample=document.querySelector('[data-testid="pch-subtitle-sample"]')
+      if(!sample||sample.parentElement.dataset.placement!=='raised')return false
+      const a=sample.getBoundingClientRect(),b=sample.parentElement.getBoundingClientRect()
+      const center=(a.top+a.height/2-b.top)/b.height
+      return center<base-.05 ? center : false
+     },automatic)
+     const raisedY=await raisedMove.jsonValue()
+     assert.ok(raisedY<automatic-.05,'illustrative preview rises along with actual native cue placement')
+     assert.equal(await placement.getByRole('button',{name:'Raised',exact:true}).getAttribute('aria-pressed'),'true')
+     await save('actual-caption-raised-preview')
+     await hit(placement.getByRole('button',{name:'Automatic',exact:true}))
+     await p.waitForFunction(text=>[...window.c19decoder.video.textTracks].some(t=>t.label==='d11-owned-sync'&&[...(t.activeCues??[])].some(c=>c.text===text&&c.line==='auto')),marker)
+     assert.equal(await owner.evaluate(c=>c.line), 'auto', 'Automatic restores the same browser cue position')
+     await owner.dispose()
+     const external=resetSubmenu.getByRole('group',{name:'Loaded external captions',exact:true})
+     await hit(external.getByRole('button',{name:'Remove loaded file',exact:true}))
+     await external.waitFor({state:'hidden'})
+     await p.waitForFunction(text=>{
+      const video=window.c19decoder.video
+      return ![...video.querySelectorAll('track')].some(t=>t.label==='d11-owned-sync')&&
+       ![...video.textTracks].some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text===text))
+     },marker)
+     assert.equal(await resetSubmenu.getByRole('button',{name:'Off',exact:true}).getAttribute('aria-pressed'),'true')
+     assert.equal(await resetSubmenu.getByRole('button',{name:'+250ms',exact:true}).isDisabled(),true)
+     assert.ok(await resetSubmenu.getByRole('button',{name:'Load .srt / .vtt File',exact:true})
+      .evaluate(e=>e===document.activeElement),'focus returns to Load after its neighbouring remove control leaves')
+     const removedClock=await p.evaluate(()=>window.c19decoder.video.currentTime)
+     assert.equal(removedClock,restored.clock,'removal keeps the paused decoder position')
+     const devices=await category('devices')
+     await devices.getByText('Route unknown',{exact:true}).waitFor()
+     await devices.getByText(/Receiver discovery is unavailable in this browser/i).waitFor()
+     assert.equal(await devices.getByRole('button',{name:'Open Video Cast Targets',exact:true}).count(),0)
+     await save('truthful-casting-capability')
+     await closeHub()
+     await reveal()
+     await hit(p.getByRole('button',{name:'Cast to device',exact:true}))
+     const castDialog=p.getByRole('dialog',{name:'Cast to Device',exact:true})
+     await castDialog.getByText('Casting is unavailable in this browser',{exact:true}).waitFor()
+     assert.equal(await castDialog.getByText(/Ready to cast:/).count(),0)
+     await hit(castDialog.getByRole('button',{name:'Close casting menu',exact:true}))
+     position={shifted,automatic,raisedY,still,removedClock,castInBrowser:'unavailable',activeAudioRoute:'unknown'}
+    }
     assert.equal(requests.filter(x=>x.leaf==='Items/'+id+'/PlaybackInfo').length,1)
     assert.equal(requests.filter(x=>x.leaf==='A-master.m3u8').length,1)
     assert.deepEqual(faults,[])
     assert.deepEqual(unexpected,[])
-    receipts.records.push({width:w,scenario,initial,levels,caption:{original,delayed,restored},final:await measure('retained-media'),requests})
+    receipts.records.push({width:w,scenario,initial,levels,caption:{original,delayed,restored,position},final:await measure('retained-media'),requests})
     continue
    }
    if(typeProbe){
@@ -556,6 +647,24 @@ try{
      await measure(name)
      return reading
     }
+    let lipSync
+    if(checkLipSync){
+     const delay=audio.getByRole('slider',{name:/Lip-Sync Delay/i})
+     const waitDelay=ms=>p.waitForFunction(ms=>{
+      const x=window.b06ReadEq()
+      return x.status==='connected'&&x.owners===1&&x.delayNodes.length===1&&Math.abs(x.delayNodes[0]-ms/1000)<.0001?x:null
+     },ms).then(h=>h.jsonValue())
+     // A neutral graph may be suspended until a real DSP action. The same
+     // audio source must then stay joined through DelayNode and destination.
+     await delay.press('ArrowRight')
+     const delayed=await waitDelay(25)
+     assert.equal(await delay.inputValue(),'25')
+     await delay.press('ArrowLeft')
+     const reset=await waitDelay(0)
+     assert.equal(await delay.inputValue(),'0')
+     lipSync={delayed,reset}
+     await measure('connected-lip-sync-applied-and-reset')
+    }
     for(const name of ['Vocal','Bass','Treble','Flat']){
      await hit(audio.getByRole('button',{name,exact:true}))
      const reading=await graph('hub-'+name,want[name],true)
@@ -660,7 +769,7 @@ try{
     assert.equal(requests.filter(x=>x.leaf==='A-master.m3u8').length,1)
     assert.deepEqual(unexpected,[])
     assert.deepEqual(faults,[])
-    receipts.records.push({width:w,scenario,eqExpectation,initial,comparisons,quickVocal,inlineLabels,resetUI,fftReceipt,phases,requests})
+    receipts.records.push({width:w,scenario,eqExpectation,initial,comparisons,quickVocal,inlineLabels,resetUI,fftReceipt,lipSync,phases,requests})
     continue
    }
    if(chapterHeld){

@@ -385,6 +385,70 @@
   }
 }
 
+.book-reader-fullscreen-icon { display: none; }
+
+/* A short landscape reader keeps the running book and its controls. The
+   open appearance tools may scroll independently instead of consuming the
+   entire page. Preserve the normal portrait and desktop Reader layout. */
+@media (orientation: landscape) and (max-height: 480px) {
+  .book-reader-header,
+  .book-reader-footer {
+    padding-block: 6px;
+    flex: none;
+  }
+
+  .book-reader-header .book-reader-tool-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+
+  .book-reader-settings-bar {
+    flex: none;
+    box-sizing: border-box;
+    max-block-size: 28dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-block: 8px;
+    row-gap: 8px;
+  }
+
+  .book-reader-content-wrap,
+  .book-reader-content-wrap.margins-compact,
+  .book-reader-content-wrap.margins-wide {
+    padding-block: min(12px, 3dvh);
+  }
+}
+
+/* Use a recognisable toolbar, not two stacked portrait rows, where height
+   is scarce. Text labels remain accessible and there is no overflow menu. */
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 740px) {
+  .book-reader-header {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .book-reader-title-group { flex: 1 1 auto; gap: 8px; }
+  .book-reader-author {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .book-reader-controls { flex: none; flex-wrap: nowrap; gap: 6px; }
+  .book-reader-header .book-reader-tool-btn { position: relative; inline-size: 44px; padding: 0; }
+  .book-reader-fullscreen-icon { display: block; }
+
+  .book-reader-header .book-reader-tool-btn > span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .book-reader-overlay {
     animation: none;
@@ -403,12 +467,4 @@
   max-inline-size: 100%;
   max-block-size: 64dvh;
   object-fit: contain;
-}
-
-/* The system palette supplies the Reader's separation without a backdrop filter. */
-@media (forced-colors: active) {
-  .book-reader-overlay {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
 }

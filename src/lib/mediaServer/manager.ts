@@ -10,6 +10,7 @@
 import { JellyfinAdapter } from './jellyfin'
 import { EmbyAdapter } from './emby'
 import { PlexAdapter } from './plex'
+import { MediaServerCatalogueAccessError } from './transport'
 import { inNativeShell, loadMediaServerTokensVault, saveMediaServerTokensVault } from '../native'
 import {
   transcodePresetToBitrate,
@@ -240,12 +241,14 @@ export class MediaServerManager {
     const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     const allItems: MediaServerItem[] = []
     const failedLibraryIds = new Set<string>()
+    let accessError: MediaServerCatalogueAccessError | undefined
     for (const lib of eligibleLibraries) {
       if (!ownsCatalogue()) return retired()
       try {
         const items = await adapter.getItems(lib.id, server.id)
         allItems.push(...items)
-      } catch {
+      } catch (error) {
+        if (error instanceof MediaServerCatalogueAccessError) accessError ??= error
         failedLibraryIds.add(lib.id)
       }
     }
@@ -253,14 +256,15 @@ export class MediaServerManager {
     // Removal or replacing the connection retires outstanding item results, even on a successful response.
     if (!ownsCatalogue()) return retired()
     if (failedLibraryIds.size === eligibleLibraries.length) {
-      throw new Error('Could not sync any media libraries. Cached items were kept.')
+      throw accessError ?? new Error('Could not sync any media libraries. Cached items were kept.')
     }
 
     const retainedItems = this.getCachedItems(serverId).filter((item) => failedLibraryIds.has(item.libraryId))
     const syncedItems = [...allItems, ...retainedItems]
     this.cacheServerItems(serverId, syncedItems)
     if (failedLibraryIds.size > 0) {
-      throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.`)
+      const recovery = accessError ? accessError.status === 401 ? ' Sign in again on your media server.' : ' Check permissions on your media server.' : ''
+      throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.${recovery}`)
     }
     if (!this.writeCatalogueMetadata(server, { lastConnected: new Date().toISOString() })) return retired()
 
@@ -314,7 +318,8 @@ export class MediaServerManager {
       map[serverId] = items.map((item) => this.scrubItemCredentials(item))
       localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify(map))
     } catch {
-      // Storage safety
+      // Callers must not stamp a new successful sync before the catalogue is durable.
+      throw new Error('Could not save the refreshed media catalogue. The previous catalogue was not changed. Check storage and try again.')
     }
   }
 

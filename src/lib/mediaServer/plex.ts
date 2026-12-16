@@ -13,7 +13,7 @@
  */
 
 import { APP_VERSION } from '../native'
-import { mediaServerFetch } from './transport'
+import { mediaServerFetch, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractPlexChaptersAndMarkers,
   type MediaServerConnectionTest,
@@ -112,7 +112,7 @@ export class PlexAdapter {
   async getLibraries(): Promise<MediaServerLibrary[]> {
     const url = `${this.baseUrl}/library/sections`
     const res = await mediaServerFetch(url, { headers: this.headers() })
-    if (!res.ok) throw new Error(`Failed to load Plex libraries: HTTP ${res.status}`)
+    requireMediaServerCatalogueAccess(res, `Failed to load Plex libraries: HTTP ${res.status}`)
 
     const data = await res.json()
     const directories = data.MediaContainer?.Directory || []
@@ -139,7 +139,7 @@ export class PlexAdapter {
   async getItems(libraryId: string, serverId: string): Promise<MediaServerItem[]> {
     const url = `${this.baseUrl}/library/sections/${libraryId}/all?includeMarkers=1&includeChapters=1`
     const res = await mediaServerFetch(url, { headers: this.headers() })
-    if (!res.ok) throw new Error(`Failed to load items for Plex section ${libraryId}: HTTP ${res.status}`)
+    requireMediaServerCatalogueAccess(res, `Failed to load items for Plex section ${libraryId}: HTTP ${res.status}`)
 
     const data = await res.json()
     const metadata = data?.MediaContainer?.Metadata

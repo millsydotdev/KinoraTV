@@ -378,6 +378,10 @@
   text-align: center;
 }
 
+.pch-sub-preview-stage[data-placement='raised'] {
+  padding-block: 4px 24px;
+}
+
 .pch-sub-preview-cue {
   display: inline-block;
   padding: 4px 10px;

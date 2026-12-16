@@ -495,7 +495,8 @@ export function BookReaderModal({
             aria-pressed={readerFullscreen}
             aria-label={readerFullscreen ? 'Exit fullscreen reader' : 'Enter fullscreen reader'}
           >
-            {readerFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            <Icon name={readerFullscreen ? 'minimize' : 'fullscreen'} size={16} className="book-reader-fullscreen-icon" />
+            <span>{readerFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
           </button>
           {(isPdfMode || effectiveChapters.length > 0) && (
             <button

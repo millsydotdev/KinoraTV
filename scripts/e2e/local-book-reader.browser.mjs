@@ -15,7 +15,12 @@ const baseUrl = `http://127.0.0.1:${port}`
 const tourReader=process.env.KINORA_178_READER==='1'
 const mode=process.env.KINORA_146_MODE
 const usePreview=Boolean(mode||tourReader)
-if(mode)assert(['normal','forced','reduced','app-reduced'].includes(mode))
+if(mode)assert(['normal','forced','reduced','app-reduced','combined'].includes(mode))
+const cascade=process.env.KINORA_153_READER_CASCADE==='1'
+const width=Number(process.env.KINORA_153_READER_WIDTH??1440)
+if(cascade)assert.ok([1440,390].includes(width) && mode)
+const forced=mode==='forced'||mode==='combined'
+const systemReduced=mode==='reduced'||mode==='combined'
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', ...(usePreview?['preview']:[]), '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   cwd: root,
   stdio: 'ignore',
@@ -45,16 +50,16 @@ try {
     executablePath: process.env.KINORA_CHROMIUM ?? await chromium.executablePath(),
     headless: true,
   })
-  const context=await browser.newContext({viewport:{width:1440,height:900},
-   forcedColors:mode==='forced'?'active':'none',serviceWorkers:'block'})
+  const context=await browser.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,
+   forcedColors:forced?'active':'none',serviceWorkers:'block'})
   await context.route('**/*',r=>r.request().url().startsWith(baseUrl+'/')?r.continue():r.abort())
   if(mode==='app-reduced')await context.addInitScript(()=>{
    const k='kinora.prefs.v2';localStorage.setItem(k,JSON.stringify({...JSON.parse(localStorage.getItem(k)??'{}'),reduceTransparency:true}))
   })
   const page=await context.newPage()
-  if(mode==='reduced'){
+  if(systemReduced){
    const cdp=await context.newCDPSession(page);
-   await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]})
+   await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'},...(forced?[{name:'forced-colors',value:'active'}]:[])]})
   }
   page.setDefaultTimeout(8000)
   const errors = []
@@ -158,8 +163,8 @@ try {
        glyphs:[...range.getClientRects()].map(r=>({width:r.width,height:r.height,inside:r.left>=bounds.left-1&&r.right<=bounds.right+1})),
        opened:dialog.matches('dialog:modal')};
    })
-   assert.equal(result.forced,mode==='forced')
-   if(mode==='reduced')assert.equal(result.systemReduced,true,'actual media-query emulation required')
+   assert.equal(result.forced,forced)
+   if(systemReduced)assert.equal(result.systemReduced,true,'actual media-query emulation required')
    if(mode==='app-reduced')assert.equal(result.appReduced,true)
    assert.ok(result.opened && result.glyphs.length && result.glyphs.every(r=>r.inside&&r.width>0&&r.height>0))
    assert.equal(result.inner.backdrop,'none')
@@ -175,7 +180,15 @@ try {
    assert.ok(result.contrast>=4.5,'Normal body text contrast must be at least 4.5:1')
    if(mode==='normal')assert.match(result.outer.backdrop,/^blur\([1-9]/,'Preserve ordinary backdrop; do not blur reading content')
    else if(process.env.KINORA_146_BASELINE!=='1')assert.equal(result.outer.backdrop,'none')
-   console.log(JSON.stringify({scope:'146-reader-precision',mode,result}))
+   if(cascade){
+    const before=await reader.evaluate(el=>({w:el.clientWidth,h:el.clientHeight}))
+    assert.deepEqual(before,{w:width,h:width===390?844:900},'Reader stays a full-viewport exception independent of material.')
+    const chromaticContrast=result.contrast
+    const innerTransparent=await reader.locator('.book-reader-surface').evaluate(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')
+    assert.equal(innerTransparent,false,'Precision text must retain its own solid background.')
+    assert.ok(chromaticContrast>=4.5)
+   }
+   console.log(JSON.stringify({scope:cascade?'153-reader-cascade':'146-reader-precision',mode,width,result}))
    if(process.env.KINORA_146_CAPTURE)await page.screenshot({path:process.env.KINORA_146_CAPTURE,animations:'disabled'})
   }
   if (errors.length) throw new Error(`Browser console exceptions: ${errors.join('; ')}`)

@@ -3,7 +3,7 @@ import type { ControlHubCategoryId } from '../lib/playerOverlayController'
 import type { HubStreamStatus } from './BroadcastHub'
 import type { AspectRatioMode, PictureCalibrationSettings, AbLoopPoints } from '../lib/videoGeometry'
 import { EQ_BAND_KEYS, EQ_BANDS, EQ_PRESET_LABELS, EQ_PRESETS, type EqBand, type EqBands, type EqPreset, type EqSelection } from '../lib/audioEnhancer'
-import { subtitleAppearanceSample, type SubtitleCueMode, type SubtitleCueSize, type SubtitleStyleSettings } from '../lib/subtitles'
+import { subtitleAppearanceSample, type SubtitleCueMode, type SubtitleCueSize, type SubtitleStyleSettings, type SubtitlePlacement } from '../lib/subtitles'
 import type { ChapterInfo } from '../lib/chapters'
 import type { StreamVariant } from '../data/types'
 import { timecode } from '../lib/time'
@@ -57,9 +57,13 @@ export interface PlayerControlHubProps {
   onChangeSubStyles: (next: SubtitleStyleSettings) => void
   subtitleSyncOffset: number
   canSyncSubtitleTiming?: boolean
+  subtitlePlacement?: SubtitlePlacement
+  onChangeSubtitlePlacement?: (value: SubtitlePlacement) => void
   onNudgeSubtitleSync: (deltaSec: number) => void
   onOpenSubtitleSearch: () => void
   onLoadExternalSubtitle: () => void
+  externalSubtitle?: { label: string; fileName: string | null }
+  onRemoveExternalSubtitle?: () => boolean
   // Playback, Chapters, A-B & Sleep
   playbackRate: number
   onSelectPlaybackRate: (rate: number) => void
@@ -96,6 +100,7 @@ export interface PlayerControlHubProps {
   isLiveMosaicEnabled: boolean
   onToggleMosaic: () => void
   isDlnaCastingEnabled: boolean
+  canDiscoverCastTargets?: boolean
   onOpenCast: () => void
   isSyncPlayEnabled: boolean
   onOpenSyncPlay: () => void
@@ -123,6 +128,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
   const activeCategory = (requestedCategory === 'livetv' && !props.isLive) ||
     (requestedCategory === 'recording' && !showRecording) ? null : requestedCategory
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const loadCaptionRef = useRef<HTMLButtonElement | null>(null)
   const prevCategoryRef = useRef<ControlHubCategoryId | null>(null)
 
   useEffect(() => {
@@ -172,7 +178,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
     { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'Recording' : 'Available' },
     { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', shortLabel: 'Sources', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
     { id: 'display', icon: 'fullscreen', label: 'Display, PiP & Overlay Prefs', shortLabel: 'Display', meta: props.cinemaMode ? 'Cinema' : 'Standard' },
-    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', shortLabel: 'Devices', meta: props.isDlnaCastingEnabled ? 'Casting supported' : 'Unavailable' },
+    { id: 'devices', icon: 'cast', label: 'Audio Routing & Video Casting', shortLabel: 'Devices', meta: !props.isDlnaCastingEnabled ? 'Casting off' : props.canDiscoverCastTargets ? 'Find receivers' : 'Casting unavailable' },
     { id: 'tools', icon: 'activity', label: 'Tools, Snapshot & SyncPlay', shortLabel: 'Tools', meta: props.statsHudOpen ? 'HUD on' : 'Tools available' },
     { id: 'a11y', icon: 'keyboard', label: 'Accessibility & Conflict-Free Keys', shortLabel: 'Accessibility', meta: 'Shortcuts' },
   ] satisfies CategoryDef[]).filter(({ id }) => id === 'livetv' ? props.isLive : id === 'recording' ? showRecording : true)
@@ -469,22 +475,47 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
         {/* M-03: Subtitles & Live Style Studio */}
         {activeCategory === 'subtitles' && (
           <div className="pch-section-stack" data-testid="pch-sub-subtitles">
-            <div className="pch-group-label">Tracks &amp; External Captions</div>
-            <div className="pch-grid-2">
-              {props.subtitleTracks.length > 0 ? (
-                <>
-                  <button type="button" className={`pch-opt-btn ${props.activeSubtitleTrackId < 0 ? 'is-active' : ''}`} onClick={() => props.onSelectSubtitleTrack(-1)}>Off</button>
+            {props.subtitleTracks.length > 0 ? (
+              <>
+                <div className="pch-group-label">Available tracks</div>
+                <div className="pch-grid-2" role="group" aria-label="Caption track selection">
+                  <button type="button"
+                    aria-pressed={props.activeSubtitleTrackId < 0 && !props.externalSubtitle}
+                    className={`pch-opt-btn ${props.activeSubtitleTrackId < 0 && !props.externalSubtitle ? 'is-active' : ''}`}
+                    onClick={() => props.onSelectSubtitleTrack(-1)}>Off</button>
                   {props.subtitleTracks.map((st) => (
-                    <button key={st.id} type="button" className={`pch-opt-btn ${props.activeSubtitleTrackId === st.id ? 'is-active' : ''}`} onClick={() => props.onSelectSubtitleTrack(st.id)}>{st.label}</button>
+                    <button key={st.id} type="button"
+                      aria-pressed={props.activeSubtitleTrackId === st.id && !props.externalSubtitle}
+                      className={`pch-opt-btn ${props.activeSubtitleTrackId === st.id && !props.externalSubtitle ? 'is-active' : ''}`}
+                      onClick={() => props.onSelectSubtitleTrack(st.id)}>{st.label}</button>
                   ))}
-                </>
-              ) : (
-                <button type="button" className={`pch-opt-btn ${props.subtitlesFallbackOn ? 'is-active' : ''}`} onClick={props.onToggleFallbackSubtitles}>
-                  Captions: {props.subtitlesFallbackOn ? 'On' : 'Off'}
+                </div>
+              </>
+            ) : !props.externalSubtitle && (
+              <div className="pch-row-wrap">
+                <button type="button" aria-pressed={props.subtitlesFallbackOn}
+                  className={`pch-opt-btn ${props.subtitlesFallbackOn ? 'is-active' : ''}`} onClick={props.onToggleFallbackSubtitles}>
+                  {props.hasRealStream ? 'Automatic captions' : 'Captions'}: {props.subtitlesFallbackOn ? 'On' : 'Off'}
                 </button>
-              )}
+              </div>
+            )}
+            <div className="pch-group-label">External captions</div>
+            {props.externalSubtitle && (
+              <div className="pch-card-box pch-row-wrap" role="group" aria-label="Loaded external captions">
+                <p className="pch-note" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+                  {props.externalSubtitle.fileName ? 'Loaded file: ' : 'Selected caption: '}
+                  <strong>{props.externalSubtitle.fileName ?? props.externalSubtitle.label}</strong>
+                </p>
+                {props.onRemoveExternalSubtitle && (
+                  <button type="button" className="pch-pill-btn" onClick={() => {
+                    if (props.onRemoveExternalSubtitle?.()) loadCaptionRef.current?.focus()
+                  }}>{props.externalSubtitle.fileName ? 'Remove loaded file' : 'Remove external caption'}</button>
+                )}
+              </div>
+            )}
+            <div className="pch-grid-2">
               <button type="button" className="pch-opt-btn" onClick={props.onOpenSubtitleSearch}>OpenSubtitles Search</button>
-              <button type="button" className="pch-opt-btn" onClick={props.onLoadExternalSubtitle}>Load .srt / .vtt File</button>
+              <button ref={loadCaptionRef} type="button" className="pch-opt-btn" onClick={props.onLoadExternalSubtitle}>Load .srt / .vtt File</button>
             </div>
 
             <div className="pch-group-label">Subtitle Timing Sync</div>
@@ -497,11 +528,23 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             {!props.canSyncSubtitleTiming && <p className="pch-note">Load a .srt or .vtt file to adjust timing. Stream timing is not adjustable here.</p>}
             <div className="pch-group-label">Live Subtitle Appearance Studio</div>
             <div className="pch-card-box">
-              <div className="pch-sub-preview-stage">
+              <p className="pch-note">Illustrative subtitle preview</p>
+              <div className="pch-sub-preview-stage" data-placement={props.canSyncSubtitleTiming ? props.subtitlePlacement ?? 'auto' : 'auto'}>
                 <span className="pch-sub-preview-cue" style={subtitleSample} data-testid="pch-subtitle-sample">
                   Check the northern berth manifest before tide turns.
                 </span>
               </div>
+              <div className="pch-row-wrap" role="group" aria-label="Subtitle position">
+                {(['auto','raised'] as const).map(value=>(
+                  <button key={value} type="button" className="pch-pill-btn"
+                    aria-pressed={(props.subtitlePlacement ?? 'auto')===value}
+                    disabled={!props.canSyncSubtitleTiming || !props.onChangeSubtitlePlacement}
+                    onClick={() => props.onChangeSubtitlePlacement?.(value)}>
+                    {value==='auto'?'Automatic':'Raised'}
+                  </button>
+                ))}
+              </div>
+              {!props.canSyncSubtitleTiming && <p className="pch-note">Position is adjustable for loaded subtitle files only.</p>}
               <label className="pch-slider-row">
                 <span>Font Size</span>
                 <input
@@ -721,12 +764,14 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             </div>
 
             <div className="pch-group-label">Video Casting</div>
-            {props.isDlnaCastingEnabled ? (
+            {props.isDlnaCastingEnabled && props.canDiscoverCastTargets ? (
               <button type="button" className="pch-opt-btn is-active" onClick={props.onOpenCast}>
                 Open Video Cast Targets
               </button>
             ) : (
-              <div className="pch-note">Casting to TVs is capability-gated under Settings &gt; Feature Flags.</div>
+              <div className="pch-note">{props.isDlnaCastingEnabled
+                ? 'Receiver discovery is unavailable in this browser. Open the desktop app to look for receivers.'
+                : 'Casting to TVs is off. Enable it in Settings > Feature Flags.'}</div>
             )}
           </div>
         )}

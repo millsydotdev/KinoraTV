@@ -13,7 +13,7 @@
  */
 
 import { APP_VERSION } from '../native'
-import { mediaServerFetch } from './transport'
+import { mediaServerFetch, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractTicksChapters,
   type MediaServerConnectionTest,
@@ -191,7 +191,7 @@ export class JellyfinAdapter {
   async getLibraries(): Promise<MediaServerLibrary[]> {
     const url = `${this.baseUrl}/Users/${this.userId}/Views`
     const res = await mediaServerFetch(url, { headers: this.headers() })
-    if (!res.ok) throw new Error(`Failed to load Jellyfin libraries: HTTP ${res.status}`)
+    requireMediaServerCatalogueAccess(res, `Failed to load Jellyfin libraries: HTTP ${res.status}`)
 
     const data = await res.json()
     const items = data?.Items
@@ -219,7 +219,7 @@ export class JellyfinAdapter {
   async getItems(libraryId: string, serverId: string): Promise<MediaServerItem[]> {
     const url = `${this.baseUrl}/Users/${this.userId}/Items?ParentId=${libraryId}&IncludeItemTypes=Movie,Series&Fields=Overview,MediaSources,UserData,ProviderIds,Chapters&SortBy=SortName&SortOrder=Ascending`
     const res = await mediaServerFetch(url, { headers: this.headers() })
-    if (!res.ok) throw new Error(`Failed to load items for library ${libraryId}: HTTP ${res.status}`)
+    requireMediaServerCatalogueAccess(res, `Failed to load items for library ${libraryId}: HTTP ${res.status}`)
 
     const data = await res.json()
     const items = data?.Items

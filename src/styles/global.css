@@ -2109,7 +2109,11 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
   .stream-telemetry-hud, .remote-hint-container,
   /* This Guide scrim has its own subtle radius. Keep the opt-out stronger
      than the lazy-loaded screen style without changing its normal paint. */
-  :root .category-drawer-backdrop { backdrop-filter: none; }
+  :root .category-drawer-backdrop,
+  :root .book-reader-overlay {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @media (forced-colors: active) {

@@ -102,6 +102,13 @@ export function SeriesBrowse() {
   )
   const { library } = store
   const [params, setParams] = useSearchParams()
+  const resultsLayout = params.get('layout') === 'list' ? 'list' : 'grid'
+  const setResultsLayout = (layout: string) => {
+    const next = new URLSearchParams(params)
+    if (layout === 'list') next.set('layout', 'list')
+    else next.delete('layout')
+    setParams(next, { replace: true })
+  }
 
   const [activeTab, setActiveTab] = useState<string>(() => browseReturn?.activeTab ?? 'browse')
   const [selectedGenre, setSelectedGenre] = useState<string | null>(() => params.get('genre'))
@@ -1080,6 +1087,13 @@ export function SeriesBrowse() {
       {/* Filtered Grid or Non-Browse Tab View */}
       {(activeTab !== 'my-shows' || myShowsXtream.length > 0 || myShowsDemo.length > 0 || myShowsPublicDiscovery.length > 0) && (activeTab !== 'genres' || Boolean(selectedGenre)) && (isFiltering || activeTab !== 'browse') && (
         <div className="streaming-body" style={{ paddingTop: 20 }}>
+          <label className="browse-results-layout">
+            <span>Results layout</span>
+            <select className="input" value={resultsLayout} onChange={(event) => setResultsLayout(event.target.value)}>
+              <option value="grid">Poster grid</option>
+              <option value="list">Compact list</option>
+            </select>
+          </label>
           {hasXtream ? (
             <div>
               <p className="browse-count faint">
@@ -1107,7 +1121,7 @@ export function SeriesBrowse() {
                   Try clearing the search query or changing category filters.
                 </StateBlock>
               ) : (
-                <div className="grid-posters">
+                <div className="grid-posters" data-results-layout={resultsLayout}>
                   {displayedXtream.slice(0, providerLimit).map((show) => {
                     const routeId = `xt:${show.sourceId}:${show.id}`
                     const isMultiSource = show.totalSources > 1
@@ -1166,7 +1180,7 @@ export function SeriesBrowse() {
                   Try selecting another category or resetting the search term.
                 </StateBlock>
               ) : (
-                <div className="grid-posters">
+                <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredDemo.map((s) => {
                     const up = seriesNextUp(library, s)
                     const watching = up.state === 'resume' || up.state === 'next'
@@ -1212,7 +1226,7 @@ export function SeriesBrowse() {
                   Try selecting another category or resetting the search term.
                 </StateBlock>
               ) : (
-                <div className="grid-posters">
+                <div className="grid-posters" data-results-layout={resultsLayout}>
                   {filteredPublicDiscovery.map((r) => (
                     <PosterCard
                       key={r.id}

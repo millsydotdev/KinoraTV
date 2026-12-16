@@ -142,7 +142,25 @@ export function parseSubtitleText(raw: string): SubtitleCue[] {
 }
 
 // Converts parsed cues to a WebVTT formatted blob URL with an optional offset
-export function cuesToVttBlobUrl(cues: SubtitleCue[], offsetSeconds = 0): string {
+export const RAISED_SUBTITLE_LINE = 68
+export type SubtitlePlacement = 'auto' | 'raised'
+
+/** Reposition the browser-owned cue boxes without rebuilding the showing
+ * caption track. In particular, this works on the same paused media time. */
+export function placeParsedSubtitleCues(track: TextTrack, placement: SubtitlePlacement): boolean {
+  if (typeof VTTCue !== 'function' || !track.cues?.length) return false
+  const cues = Array.from(track.cues)
+  const changed = cues.filter((cue): cue is VTTCue => cue instanceof VTTCue)
+  if (changed.length !== cues.length) return false
+  for (const cue of changed) {
+    cue.snapToLines = placement === 'auto'
+    cue.line = placement === 'raised' ? RAISED_SUBTITLE_LINE : 'auto'
+    cue.lineAlign = placement === 'raised' ? 'center' : 'start'
+  }
+  return changed.length > 0
+}
+
+export function cuesToVttBlobUrl(cues: SubtitleCue[], offsetSeconds = 0, placement: SubtitlePlacement = 'auto'): string {
   let vtt = 'WEBVTT\n\n'
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i]
@@ -150,7 +168,8 @@ export function cuesToVttBlobUrl(cues: SubtitleCue[], offsetSeconds = 0): string
     const shiftedStart = Math.max(0, cue.start + offsetSeconds)
     const shiftedEnd = Math.max(shiftedStart + 0.1, cue.end + offsetSeconds)
     vtt += `${i + 1}\n`
-    vtt += `${formatSecondsToVttTimestamp(shiftedStart)} --> ${formatSecondsToVttTimestamp(shiftedEnd)}\n`
+    const line = placement === 'raised' ? ` line:${RAISED_SUBTITLE_LINE}%,center` : ''
+    vtt += `${formatSecondsToVttTimestamp(shiftedStart)} --> ${formatSecondsToVttTimestamp(shiftedEnd)}${line}\n`
     vtt += `${cue.text}\n\n`
   }
   const blob = new Blob([vtt], { type: 'text/vtt' })

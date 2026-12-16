@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 
 const ownership = process.env.KINORA_082_READER_OWNERSHIP === '1'
+const shortReader=process.env.KINORA_207_SHORT_READER
+if(shortReader)assert.ok(!ownership && ['baseline','candidate'].includes(shortReader))
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const browserTools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const evidence = process.env.KINORA_E2E_EVIDENCE_DIR ? path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR) : null
@@ -117,17 +119,17 @@ async function run() {
       args:engine?.args.filter(arg=>arg!=='--single-process'),
       headless:true,
     })
-    if(ownership){
+    if(ownership || shortReader){
       const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
       assert.equal(sha,process.env.KINORA_E2E_EXPECTED_SHA)
       const served=await fetch('http://127.0.0.1:'+address.port+'/books')
       assert.equal(served.status,200)
       const index=Buffer.from(await served.arrayBuffer())
       assert.deepEqual(index,await readFile(path.join(root,'dist/index.html')))
-      console.log(JSON.stringify({sha,indexSha256:createHash('sha256').update(index).digest('hex'),ownership}))
+      console.log(JSON.stringify({sha,indexSha256:createHash('sha256').update(index).digest('hex'),ownership,shortReader}))
     }
     for(const [w,h,touch] of [[1440,900,false],[390,844,true]]) {
-      if(!process.env.KINORA_082_READER_WIDTH || Number(process.env.KINORA_082_READER_WIDTH)===w)await replay(browser,'http://127.0.0.1:'+address.port,w,h,touch)
+      if((!shortReader || touch) && (!process.env.KINORA_082_READER_WIDTH || Number(process.env.KINORA_082_READER_WIDTH)===w))await replay(browser,'http://127.0.0.1:'+address.port,w,h,touch)
     }
   } finally {
     try { await browser?.close() } finally { await server.close() }
@@ -335,6 +337,89 @@ async function replay(browser,origin,width,height,touch) {
     await hit(scoped('Reading flow','Continuous'))
     assert.equal((await checkedLayout()).chapterCount,2)
     await snapshot('appearance')
+    if(shortReader){
+      const originalSurface=await reader.locator('.book-reader-surface').elementHandle()
+      const originalReader=await reader.elementHandle()
+      const originalPrefs=await page.evaluate(()=>localStorage.getItem('kinora.reader_prefs.v1.default'))
+      const content=reader.locator('.book-reader-content-wrap')
+      const activeButton=scoped('Reading flow','Continuous')
+      await activeButton.focus()
+      const geometry=()=>reader.evaluate(dialog=>{
+        const el=s=>dialog.querySelector(s)
+        const box=s=>el(s).getBoundingClientRect().toJSON()
+        const style=el('.book-reader-settings-bar')
+        const scroll=getComputedStyle(style)
+        const book=el('.book-reader-content-wrap')
+        const bookStyle=getComputedStyle(book)
+        const title=box('.book-reader-title-group')
+        const tools=[...el('.book-reader-controls').querySelectorAll('button')].map(button=>{
+          const r=button.getBoundingClientRect()
+          const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+          return {width:r.width,height:r.height,x:r.x,y:r.y,right:r.right,bottom:r.bottom,hit:hit===button||button.contains(hit)}
+        })
+        return {title,tools,viewport:innerHeight,dialog:dialog.matches(':modal'),header:box('.book-reader-header'),
+          content:box('.book-reader-content-wrap'),footer:box('.book-reader-footer'),settings:box('.book-reader-settings-bar'),
+          contentInset:Number.parseFloat(bookStyle.paddingTop)+Number.parseFloat(bookStyle.paddingBottom),
+          overflow:scroll.overflowY,behavior:scroll.overscrollBehaviorY,settingsHeight:style.clientHeight,
+          settingsContents:style.scrollHeight,
+          heldFocus:dialog.contains(document.activeElement),samePath:location.pathname}
+      })
+      const portrait=await geometry()
+      await page.setViewportSize({width:667,height:375})
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+      const landscape=await geometry()
+      if(shortReader==='baseline'){
+        assert.notEqual(landscape.overflow,'auto','Old toolbar did not own a compact scroller while reader was open')
+        console.log(JSON.stringify({scope:'207-reader-short-height',shortReader,portrait,landscape}))
+        await snapshot('207-short-reader-baseline')
+        return
+      }
+      for(const [width,height] of [[667,375],[844,390],[980,440]]){
+        await page.setViewportSize({width,height})
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        const partition=await geometry()
+        assert.equal(partition.dialog,true)
+        assert.equal(partition.samePath,portrait.samePath)
+        assert.equal(partition.heldFocus,true)
+        assert.equal(partition.overflow,'auto')
+        assert.equal(partition.behavior,'contain')
+        assert.ok(partition.settings.height<=height*.28+1,JSON.stringify(partition))
+        assert.ok(partition.content.height-partition.contentInset>=90,'Actual text keeps room beside settings '+JSON.stringify(partition))
+        assert.ok(partition.settings.bottom<=partition.content.top+1 && partition.content.bottom<=partition.footer.top+1)
+        assert.ok(partition.footer.bottom<=height+1)
+        assert.equal(partition.tools.length,6,'All real reader toolbar actions remain available without a menu')
+        assert.ok(partition.tools.every(tool=>tool.width>=44&&tool.height>=44&&tool.hit),
+          'Landscape keeps every toolbar action reachable at touch size '+JSON.stringify(partition.tools))
+        if(width===667){
+          assert.ok(partition.tools.every(tool=>tool.y<partition.title.bottom&&tool.bottom>partition.title.top),
+            'Purpose-built short landscape shares one title/toolbar row')
+          assert.ok(partition.tools.every(tool=>tool.x>=partition.title.right-1),
+            'Title never sits beneath toolbar controls')
+          for(const name of ['Open Local Book','Contents (2)','Appearance','Enter fullscreen reader','Bookmark','Close reader']){
+            assert.equal(await reader.locator('.book-reader-header').getByRole('button',{name,exact:true}).count(),1)
+          }
+        }
+        assert.equal(await reader.evaluate((el,original)=>el===original,originalReader),true)
+        assert.equal(await reader.locator('.book-reader-surface').evaluate((el,original)=>el===original,originalSurface),true)
+        await activeButton.scrollIntoViewIfNeeded()
+        assert.equal(await activeButton.evaluate(el=>{
+         const r=el.getBoundingClientRect()
+         const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+         return hit===el||el.contains(hit)
+        }),true,'Reading-flow control is reachable inside the scroller')
+        await hit(activeButton)
+        assert.equal(await activeButton.getAttribute('aria-pressed'),'true')
+        assert.equal(await content.locator('.book-reader-page').count(),2)
+        await snapshot('207-short-reader-'+width)
+        console.log(JSON.stringify({scope:'207-reader-short-height',shortReader,width,partition}))
+      }
+      assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.reader_prefs.v1.default')),originalPrefs,'Viewport changes do not write a different appearance')
+      await page.setViewportSize({width:390,height:844})
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+      assert.equal((await geometry()).overflow,portrait.overflow)
+      assert.equal(await activeButton.evaluate(el=>el===document.activeElement),true,'Same real settings control retains focus after rotation')
+      assert.deepEqual(errors,[])
+    }
     await hit(button(reader,'Appearance'))
 
     // Test the real Fullscreen API through user input, not a fullscreen class or scripted request.
@@ -369,9 +454,14 @@ async function replay(browser,origin,width,height,touch) {
     assert.match(reopened.family,/monospace/i)
     assert.deepEqual(await pixels(),{size:[24,32],color:[47,104,153,255],boundedX:true,placement:true,embedded:true})
 
-    // Exercise PDF controls through the same modified Reader surface.
     await hit(button(reader,'Close reader'))
     await reader.waitFor({state:'hidden'})
+    if(shortReader){
+      console.log(JSON.stringify({scope:'207-reader-short-height',width,epubReopened:true,stillIllustrated:true,dialogClosed:true,pdfCoverage:false}))
+      return
+    }
+
+    // Exercise PDF controls through the same modified Reader surface.
     const textStream = text => {
       const payload = 'BT /F1 36 Tf 70 650 Td ('+text+') Tj ET'
       return '<< /Length '+Buffer.byteLength(payload)+' >>\nstream\n'+payload+'\nendstream'

@@ -586,6 +586,51 @@ describe('MediaServerManager', () => {
     expect(mediaServerManager.getCachedItems(testConfig.id).map((item) => item.id)).toEqual(['new-b', 'old-a'])
   })
 
+  it('does not report a successful media catalogue refresh when the cache cannot be written', async () => {
+    const lastConnected = '2026-01-01T00:00:00.000Z'
+    await mediaServerManager.saveServer({ ...testConfig, lastConnected, libraries:
+      [{ id: 'lib-a', name: 'Films A', kind: 'movies' }],
+    })
+    const old = JSON.stringify({ [testConfig.id]: [{
+      id: 'old-a', serverId: testConfig.id, serverType: 'jellyfin', libraryId: 'lib-a', kind: 'movie',
+      title: 'Cached', streamUrl: 'https://media.fixture.invalid/old',
+    }] })
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, old)
+    const setItem = localStorage.setItem.bind(localStorage)
+    const deny = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === MEDIA_SERVER_ITEMS_STORAGE_KEY) throw new DOMException('Fixture quota', 'QuotaExceededError')
+      return setItem(key, value)
+    })
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ Items: [{ Id: 'new-a', Name: 'Replacement', Type: 'Movie' }] }),
+    } as Response)
+    try {
+      await expect(mediaServerManager.syncServer(testConfig.id)).rejects.toThrow('Could not save the refreshed media catalogue')
+      expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+      expect(mediaServerManager.loadServers()[0]?.lastConnected).toBe(lastConnected)
+    } finally { deny.mockRestore() }
+    await expect(mediaServerManager.syncServer(testConfig.id)).resolves.toMatchObject({ status: 'synced' })
+    expect(mediaServerManager.getCachedItems(testConfig.id).map(item => item.id)).toEqual(['new-a'])
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).not.toBe(lastConnected)
+  })
+
+  it.each((['jellyfin', 'emby', 'plex'] as const).flatMap(serverType =>
+    ([[401, 'Sign in again'], [403, 'Check permissions']] as const).map(([status, recovery]) => ({serverType, status, recovery}))))(
+    'keeps and labels $serverType cached items after HTTP $status without exposing the provider response', async ({serverType, status, recovery}) => {
+    const lastConnected = '2026-01-01T00:00:00.000Z'
+    await mediaServerManager.saveServer({ ...testConfig, serverType, lastConnected, libraries:
+      [{ id: 'lib-a', name: 'Films A', kind: 'movies' }],
+    })
+    const old = JSON.stringify({ [testConfig.id]: [{ id:'kept', serverId:testConfig.id, libraryId:'lib-a', kind:'movie' }] })
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, old)
+    const body = vi.fn(async () => ({ raw:'do not expose this provider text' }))
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status, json: body } as unknown as Response)
+    await expect(mediaServerManager.syncServer(testConfig.id)).rejects.toThrow(recovery)
+    expect(body).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBe(lastConnected)
+  })
+
   it('preserves the complete cache and last successful sync time when every library fails', async () => {
     const lastConnected = '2026-01-01T00:00:00.000Z'
     await mediaServerManager.saveServer({

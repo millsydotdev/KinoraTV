@@ -27,12 +27,14 @@ const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), '
 const red = process.env.KINORA_239_COUNT_RED === '1'
 const refreshAudit=process.env.KINORA_239_REFRESH
 if(refreshAudit)assert.ok(!red && ['baseline','candidate'].includes(refreshAudit))
+const sourceOwner=process.env.KINORA_189_SOURCES_OWNER==='1'
+assert.ok(!sourceOwner||(!red&&!refreshAudit))
 const req = createRequire(pw)
 const { chromium } = req('playwright-core')
 const mod = process.env.KINORA_CHROMIUM ? null : req('@sparticuz/chromium')
 const binary = mod?.default ?? mod
 await mkdir(dir, { recursive: true })
-const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, refreshAudit, observations: [], failures: [] }
+const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, refreshAudit, sourceOwner, observations: [], failures: [] }
 
 
 const guards={
@@ -41,7 +43,9 @@ const guards={
 }
 if (red || process.env.KINORA_239_EXACT_HISTORIC === '1') for(const [file,hash] of Object.entries(guards))assert.equal(sha(await readFile(path.join(root,file))),hash,file)
 report.actionSources=guards
-const states=refreshAudit ? [
+const states=sourceOwner ? [
+ {name:'shared-source-owner',nativeRefresh:'files',servers:0,sample:0,on:false},
+] : refreshAudit ? [
  {name:'file-only',nativeRefresh:'files',servers:0,sample:0,on:false},
  {name:'mixed-bulk',nativeRefresh:'mixed',servers:0,sample:0,on:false},
 ] : [
@@ -89,7 +93,7 @@ try{
        id:enabled?'xt-enabled239':'xt-disabled239',name:enabled?'Owned enabled service':'Owned disabled service',addedAt:started,
        lastSuccess:null,movies:0,series:0,enabled,
       })):[]}
-     const calls=window.sourceRefresh239={refresh:[],unexpected:[]}
+     const calls=window.sourceRefresh239={refresh:[],unexpected:[],writes:[]}
      window.isTauri=true
      window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
      window.__TAURI_INTERNALS__={
@@ -107,7 +111,8 @@ try{
        if(cmd==='app_info')return {name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
        if(cmd==='get_platform_mode')return {mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
        if(cmd==='plugin:event|listen')return 1
-       if(['fetch_playlist','fetch_guide','open_stream','remove_source'].includes(cmd))calls.unexpected.push(cmd)
+       if(cmd==='save_sources')calls.writes.push(cmd)
+       if(['fetch_playlist','fetch_guide','open_stream','remove_source','remove_playlist','disconnect_xtream'].includes(cmd))calls.unexpected.push(cmd)
        return null
       }
      }
@@ -121,7 +126,8 @@ try{
     pref:localStorage.getItem('kinora.prefs.v2'),flags:localStorage.getItem('kinora.feature_flags.v1'),
    }))
    if(s.nativeRefresh){
-    await page.getByRole('button',{name:/^Owned file lineup.*Open details$/}).waitFor()
+    const opener=page.getByRole('button',{name:/^Owned file lineup.*Open details$/})
+    await opener.waitFor()
     const expectedCount=s.nativeRefresh==='mixed'?3:1
     await page.getByText('Configured sources: '+expectedCount,{exact:true}).waitFor()
     const bar=page.getByRole('region',{name:'Sources refresh controls',exact:true})
@@ -133,6 +139,79 @@ try{
      calls:window.sourceRefresh239.refresh.slice(),
      unexpected:window.sourceRefresh239.unexpected.slice(),
     }))
+    if(sourceOwner){
+     await page.getByText('Configured sources: 1',{exact:true}).waitFor()
+     let pickers=0
+     page.on('filechooser',()=>{pickers++})
+     const before=await read()
+     const initial=await facts()
+     const writeCount=()=>page.evaluate(()=>window.sourceRefresh239.writes.length)
+     const initialWrites=await writeCount()
+     const detail=page.getByRole('dialog',{name:'Owned file lineup',exact:true})
+     const confirm=page.getByRole('dialog',{name:'Remove this source?',exact:true})
+     const inspect=async (dialog,role)=>{
+      await dialog.waitFor()
+      await page.waitForFunction(()=>document.querySelectorAll('dialog:modal').length===1)
+      const sampled=await dialog.evaluate((el,role)=>{
+       const style=getComputedStyle(el), bounds=el.getBoundingClientRect()
+       return {mount:el.tagName,topLayer:el.matches(':modal'),role:el.dataset.materialSurface,
+        focus:el.contains(document.activeElement),paint:style.backgroundColor,
+        opacity:style.getPropertyValue('--material-opacity-effective').trim(),
+        roleOpacity:style.getPropertyValue('--material-'+role+'-opacity-effective').trim(),
+        backdrop:getComputedStyle(el,'::backdrop').backgroundColor,
+        scrollport:el.querySelector('.dialog-body')?.clientHeight,
+        bounds:bounds.toJSON(),inner:{width:window.innerWidth,height:window.innerHeight}}
+      },role)
+      assert.equal(sampled.mount,'DIALOG')
+      assert.equal(sampled.topLayer,true)
+      assert.equal(sampled.focus,true)
+      assert.equal(sampled.role,role)
+      assert.ok(sampled.roleOpacity && sampled.paint && sampled.scrollport>0)
+      assert.equal(sampled.opacity,sampled.roleOpacity)
+      assert.notEqual(sampled.backdrop,'rgba(0, 0, 0, 0)')
+      assert.ok(sampled.bounds.left>=-1 && sampled.bounds.top>=-1 &&
+       sampled.bounds.right<=sampled.inner.width+1 && sampled.bounds.bottom<=sampled.inner.height+1)
+      const surface=await opener.evaluate(el=>el.getBoundingClientRect().width)
+      assert.ok(surface>0,'Underlying route remains laid out')
+      if(!touch)for(const key of ['Tab','Shift+Tab','Tab']){
+       await page.keyboard.press(key)
+       assert.ok(await dialog.evaluate(el=>el.contains(document.activeElement)||document.activeElement===document.body),
+        'A source overlay may not pass focus to the underneath route')
+      }
+      return sampled
+     }
+     await opener.focus()
+     await hit(opener)
+     const sheet=await inspect(detail,'drawer')
+     const actions=detail.getByRole('group',{name:'Playlist actions',exact:true})
+     await actions.getByRole('button',{name:'Choose the file again',exact:true}).waitFor()
+     assert.equal(await actions.getByRole('button',{name:'Refresh now',exact:true}).count(),0)
+     await detail.getByText('Playback not tested.',{exact:true}).waitFor()
+     await snap('189-drawer')
+     if(touch) await hit(detail.getByRole('button',{name:'Close',exact:true}))
+     else await page.keyboard.press('Escape')
+     await detail.waitFor({state:'hidden'})
+     assert.ok(await opener.evaluate(el=>el===document.activeElement),'Source sheet returns to the actual row')
+     await hit(opener)
+     await detail.waitFor()
+     await hit(actions.getByRole('button',{name:'Remove',exact:true}))
+     await detail.waitFor({state:'hidden'})
+     const decision=await inspect(confirm,'dialog')
+     await snap('189-confirmation')
+     await hit(confirm.getByRole('button',{name:'Keep it',exact:true}))
+     await confirm.waitFor({state:'hidden'})
+     assert.ok(await opener.evaluate(el=>el===document.activeElement),'Non-destructive decision returns to the actual row')
+     assert.equal(await opener.count(),1,'Cancel retains the configured item')
+     assert.equal(pickers,0)
+     assert.equal(await writeCount(),initialWrites)
+     assert.deepEqual(await read(),before)
+     assert.deepEqual(await facts(),initial)
+     assert.deepEqual(initial.unexpected,[])
+     assert.deepEqual(blocked.filter(r=>r.type!=='image'),[])
+     assert.deepEqual(errors,[])
+     report.observations.push({width,state:s.name,sheet,decision,sourceRetained:true,noSourceWrites:true,pickers})
+     continue
+    }
     if(s.nativeRefresh==='files'){
      if(refreshAudit==='baseline'){
       await hit(refresh)
@@ -230,7 +309,7 @@ try{
   }finally{await ctx.close(); await browser.close()}
  }
 }finally{
- await writeFile(path.join(dir,'receipt-239-'+(refreshAudit?'bulk-refresh-'+refreshAudit:'configured-count-'+(red?'red':'green'))+'.json'),JSON.stringify(report,null,2)+'\n')
+ await writeFile(path.join(dir,'receipt-'+(sourceOwner?'189-source-role-owner':'239-'+(refreshAudit?'bulk-refresh-'+refreshAudit:'configured-count-'+(red?'red':'green')))+'.json'),JSON.stringify(report,null,2)+'\n')
 }
 console.log(JSON.stringify(report))
 assert.deepEqual(report.failures,[])

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { Icon, type IconName } from './Icon'
 import { inNativeShell, loadCachedArtwork, loadChannelLogo, loadProgrammeArtwork } from '../lib/native'
@@ -537,26 +537,30 @@ export function ProgrammeArt({
 
 export function ChannelMark({ channel, size = 40 }: { channel: Channel; size?: number }) {
   const mark = useRef<HTMLSpanElement>(null)
-  const [logo, setLogo] = useState<string | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [loaded, setLoaded] = useState<{ key: string; src: string | null } | null>(null)
+  const [failed, setFailed] = useState<{ key: string; src: string } | null>(null)
+  const [failedCustom, setFailedCustom] = useState<{ key: string; src: string } | null>(null)
+  const custom = useMemo(() =>
+    getCustomArtwork(channel.id, 'channel-logo') || (channel.tvgId ? getCustomArtwork(channel.tvgId, 'channel-logo') : undefined),
+  [channel.id, channel.tvgId, revision])
+  const customSrc = custom?.dataUrl || null
+  const key = JSON.stringify([channel.id, channel.tvgId, channel.logoUrl, custom?.id, custom?.updatedAt])
+  const useCustom = Boolean(customSrc && !(failedCustom?.key === key && failedCustom.src === customSrc))
+  const dataSource = channel.logoUrl?.startsWith('data:') ? channel.logoUrl : null
+  const source = dataSource || (loaded?.key === key ? loaded.src : null)
+  const logo = useCustom ? customSrc : source
   useEffect(() => {
+    const update = () => setRevision((previous) => previous + 1)
+    window.addEventListener('kinora:custom-artwork-changed', update)
+    return () => window.removeEventListener('kinora:custom-artwork-changed', update)
+  }, [])
+  useEffect(() => {
+    if (useCustom || dataSource) return
     let active = true
-    setFailed(false)
-    const custom = getCustomArtwork(channel.id, 'channel-logo') || (channel.tvgId ? getCustomArtwork(channel.tvgId, 'channel-logo') : undefined)
-    if (custom?.dataUrl) {
-      setLogo(custom.dataUrl)
-      return () => { active = false }
-    }
-    if (channel.logoUrl && channel.logoUrl.startsWith('data:')) {
-      setLogo(channel.logoUrl)
-      return () => { active = false }
-    }
     const load = () => {
       void loadChannelLogo(channel.logoUrl, channel.id, channel.tvgId).then((data) => {
-        if (active) {
-          if (data) setLogo(data)
-          else if (!inNativeShell() && channel.logoUrl) setLogo(channel.logoUrl)
-        }
+        if (active) setLoaded({ key, src: data || (!inNativeShell() ? channel.logoUrl : null) })
       })
     }
     if (typeof IntersectionObserver === 'undefined' || !mark.current) load()
@@ -568,11 +572,14 @@ export function ChannelMark({ channel, size = 40 }: { channel: Channel; size?: n
       return () => { active = false; observer.disconnect() }
     }
     return () => { active = false }
-  }, [channel.id, channel.logoUrl, channel.tvgId])
+  }, [key, useCustom, dataSource, channel.id, channel.logoUrl, channel.tvgId])
   return (
     <span ref={mark} className="channel-mark" style={{ width: size, background: channel.mark.tone, fontSize: size * (channel.mark.text.length > 2 ? 0.3 : 0.36) }} aria-hidden="true">
-      {logo && !failed
-        ? <img src={logo} alt="" loading="lazy" onError={() => setFailed(true)} />
+      {logo && !(failed?.key === key && failed.src === logo)
+        ? <img key={logo} src={logo} alt="" loading="lazy" onError={() => {
+          if (useCustom) setFailedCustom({ key, src: logo })
+          else setFailed({ key, src: logo })
+        }} />
         : channel.mark.text}
     </span>
   )

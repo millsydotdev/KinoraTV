@@ -70,3 +70,27 @@
   .genre-format-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .genre-format-controls .btn { white-space: normal; }
 }
+
+/* The alternate browsing view preserves exact media links, artwork and metadata. */
+.browse-results-layout {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  margin-block-end: 0.75rem;
+}
+.browse-results-layout select { width: auto; min-height: 44px; }
+.grid-posters[data-results-layout='list'] { grid-template-columns: minmax(0, 1fr); gap: 0.625rem; }
+.grid-posters[data-results-layout='list'] > .card-poster {
+  display: grid;
+  grid-template-columns: clamp(3.25rem, 12vw, 4.5rem) minmax(0, 1fr);
+  align-items: center;
+}
+.grid-posters[data-results-layout='list'] .card-poster > .card-media { min-width: 0; width: 100%; }
+.grid-posters[data-results-layout='list'] .card-poster > .card-caption {
+  position: static;
+  min-width: 0;
+  text-align: start;
+}
+.grid-posters[data-results-layout='list'] .card-caption strong { white-space: normal; overflow-wrap: anywhere; }

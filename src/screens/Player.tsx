@@ -45,6 +45,8 @@ import { useFeatureFlag } from '../lib/featureFlags'
 import {
   parseSubtitleText,
   cuesToVttBlobUrl,
+  type SubtitlePlacement,
+  placeParsedSubtitleCues,
   DEFAULT_SUBTITLE_STYLES,
   subtitleCueEdges,
   type SubtitleStyleSettings,
@@ -441,6 +443,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   // Subtitle synchronization, styling and external loader
   const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(readStoredSubtitleStyles)
   const [externalSubTitle, setExternalSubTitle] = useState<string | null>(null)
+  const [externalSubFileName, setExternalSubFileName] = useState<string | null>(null)
   const externalSubTrackRef = useRef<HTMLTrackElement | null>(null)
   const externalSubBlobUrlRef = useRef<string | null>(null)
   const subFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -1278,32 +1281,49 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
   // The shared video element survives navigation, so its identity alone is insufficient.
   const externalSubtitleScope = JSON.stringify([profileId, item?.ref ?? null])
+  const [placedCaption, setPlacedCaption] = useState<{scope:string; value:SubtitlePlacement} | null>(null)
+  const subtitlePlacement = placedCaption?.scope === externalSubtitleScope ? placedCaption.value : 'auto'
+  const subtitlePlacementRef = useRef<SubtitlePlacement>(subtitlePlacement)
+  subtitlePlacementRef.current = subtitlePlacement
   const liveExternalSubtitleScope = useRef<string | null>(null)
   const localSubtitleDelayRef = useRef(subDelaySecs)
   const activeCaptionMediaRef = useRef(activeStream?.ref)
   const localSubtitleRequest = useRef<{ scope: string; mediaRef: string; video: HTMLVideoElement; automaticKey?: string } | null>(null)
   const localSubtitlePickerScope = useRef<string | null>(null)
+  const skipAutomaticSidecarScope = useRef<string | null>(null)
 
-  const canSyncSubtitleTiming = externalSubTitle !== null && activeStream?.ref === item?.ref && parsedCuesRef.current.length > 0
-  const updateSubtitleSync = useCallback((next: number, remember = true) => {
+  const hasOwnedExternalSubtitle = externalSubTitle !== null && !!item?.ref && activeStream?.ref === item.ref &&
+    liveExternalSubtitleScope.current === externalSubtitleScope && externalSubTrackRef.current?.isConnected === true &&
+    externalSubTrackRef.current.parentElement === videoRef.current
+  const canSyncSubtitleTiming = hasOwnedExternalSubtitle && parsedCuesRef.current.length > 0
+  const applyParsedCaptionView = useCallback((offset: number, placement: SubtitlePlacement) => {
     const track = externalSubTrackRef.current
     if (!track?.isConnected || track.parentElement !== videoRef.current ||
         liveExternalSubtitleScope.current !== externalSubtitleScope || activeStream?.ref !== item?.ref ||
         parsedCuesRef.current.length === 0) {
+      return false
+    }
+    const nextBlobUrl = cuesToVttBlobUrl(parsedCuesRef.current, offset, placement)
+    if (externalSubBlobUrlRef.current) URL.revokeObjectURL(externalSubBlobUrlRef.current)
+    externalSubBlobUrlRef.current = nextBlobUrl
+    // Timing rebuilds the VTT. Keep pending completions fenced to the exact
+    // newly selected track and apply the same placement to its new cue objects.
+    track.addEventListener('load', () => {
+      if (externalSubTrackRef.current === track && track.src === nextBlobUrl) {
+        placeParsedSubtitleCues(track.track, placement)
+      }
+    }, { once: true })
+    track.src = nextBlobUrl
+    return true
+  }, [activeStream?.ref, externalSubtitleScope, item?.ref, videoRef])
+
+  const updateSubtitleSync = useCallback((next: number, remember = true) => {
+    const clamped = Math.max(-10, Math.min(10, Math.round(next * 1000) / 1000))
+    if (!applyParsedCaptionView(clamped, subtitlePlacementRef.current)) {
       toast('Subtitle timing requires a loaded .srt or .vtt file.')
       return
     }
-    const clamped = Math.max(-10, Math.min(10, Math.round(next * 1000) / 1000))
     saveOffsets(audioDelayMs, clamped, remember)
-
-    {
-      const nextBlobUrl = cuesToVttBlobUrl(parsedCuesRef.current, clamped)
-      if (externalSubBlobUrlRef.current) {
-        URL.revokeObjectURL(externalSubBlobUrlRef.current)
-      }
-      externalSubBlobUrlRef.current = nextBlobUrl
-      track.src = nextBlobUrl
-    }
 
     const ms = Math.round(clamped * 1000)
     const sign = ms > 0 ? `+${ms}ms` : ms < 0 ? `${ms}ms` : '0ms (Synced)'
@@ -1316,7 +1336,14 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       setSubNudgeNotice(null)
       subNudgeTimerRef.current = null
     }, 1800)
-  }, [activeStream?.ref, audioDelayMs, externalSubtitleScope, item?.ref, saveOffsets, toast, videoRef])
+  }, [applyParsedCaptionView, audioDelayMs, saveOffsets, toast])
+  const changeSubtitlePlacement = (value: SubtitlePlacement) => {
+    const track = externalSubTrackRef.current
+    if (!canSyncSubtitleTiming || !track?.isConnected || track.parentElement !== videoRef.current ||
+        liveExternalSubtitleScope.current !== externalSubtitleScope || !placeParsedSubtitleCues(track.track, value)) return
+    subtitlePlacementRef.current = value
+    setPlacedCaption({scope: externalSubtitleScope, value})
+  }
   const nudgeSubtitleSync = useCallback((deltaSec: number) => {
     updateSubtitleSync(subDelaySecs + deltaSec)
   }, [subDelaySecs, updateSubtitleSync])
@@ -1324,6 +1351,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const clearExternalSubtitleTrack = useCallback(() => {
     localSubtitleRequest.current = null
     if (externalSubTrackRef.current) {
+      externalSubTrackRef.current.track.mode = 'disabled'
       externalSubTrackRef.current.remove()
       externalSubTrackRef.current = null
     }
@@ -1333,14 +1361,26 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     }
     parsedCuesRef.current = []
     setExternalSubTitle(null)
+    setExternalSubFileName(null)
   }, [])
+
+  const removeOwnedExternalSubtitle = () => {
+    if (!hasOwnedExternalSubtitle) return false
+    // Removing the current file must not make a default sidecar replace it.
+    // Do not clear an existing stream track or change captions for other items.
+    skipAutomaticSidecarScope.current = externalSubtitleScope
+    clearExternalSubtitleTrack()
+    return true
+  }
 
   // Invalidate pending local work in the same commit that changes the owner.
   // Do not reset captions for a fallback attempt of the same profile and media.
   useLayoutEffect(() => {
     liveExternalSubtitleScope.current = externalSubtitleScope
+    setPlacedCaption(current => current?.scope === externalSubtitleScope ? current : null)
     return () => {
       liveExternalSubtitleScope.current = null
+      skipAutomaticSidecarScope.current = null
       localSubtitlePickerScope.current = null
       clearExternalSubtitleTrack()
     }
@@ -1392,7 +1432,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       }
       clearExternalSubtitleTrack()
       parsedCuesRef.current = cues
-      const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current)
+      const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current, subtitlePlacementRef.current)
       externalSubBlobUrlRef.current = blobUrl
       const track = document.createElement('track')
       track.kind = 'subtitles'
@@ -1403,6 +1443,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       request.video.appendChild(track)
       externalSubTrackRef.current = track
       setExternalSubTitle(track.label)
+      setExternalSubFileName(file.name)
       store.setPref('subtitles', true)
       toast(`Loaded subtitles: ${track.label}`)
     }
@@ -1448,7 +1489,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       if (!ownsLocalSubtitleRead(request)) return
       const cues = parseSubtitleText(text)
       if (cues.length > 0) {
-        const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current)
+        const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current, subtitlePlacementRef.current)
         handleApplyExternalSubtitle(blobUrl, sub.label, silent)
         parsedCuesRef.current = cues
       } else {
@@ -1463,14 +1504,15 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   }, [activeStream?.ref, item?.ref, handleApplyExternalSubtitle, ownsLocalSubtitleRead, startLocalSubtitleRead])
 
   useEffect(() => {
-    if (!hasRealStream || !prefs.subtitles || localSubtitles.length === 0 || externalSubTitle !== null) return
+    if (!hasRealStream || !prefs.subtitles || localSubtitles.length === 0 || externalSubTitle !== null ||
+        skipAutomaticSidecarScope.current === externalSubtitleScope) return
     const prefLang = prefs.subtitleLanguage?.toLowerCase().slice(0, 2) ?? ''
     const match = localSubtitles.find((s) => s.lang && prefLang && s.lang.toLowerCase().startsWith(prefLang))
       ?? localSubtitles[0]
     if (match) {
       void activateLocalSidecarSubtitle(match, true)
     }
-  }, [hasRealStream, prefs.subtitles, prefs.subtitleLanguage, localSubtitles, externalSubTitle, activateLocalSidecarSubtitle])
+  }, [hasRealStream, prefs.subtitles, prefs.subtitleLanguage, localSubtitles, externalSubTitle, externalSubtitleScope, activateLocalSidecarSubtitle])
 
   // Channel stepping
   const channelList = store.channels
@@ -2285,6 +2327,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           : 'failed'
 
   const isHubExpanded = overlay.hubLevel !== 'hidden' && overlay.hubLevel !== 'compact'
+  const shownVideo = videoRef.current
+  const hasVisibleFrame = hasRealStream && activeStream?.ref === item.ref && Boolean(
+    shownVideo && shownVideo.readyState >= 2 && shownVideo.videoWidth > 0 &&
+    (playback.state.status === 'playing' || playback.state.status === 'paused' ||
+      playback.state.status === 'buffering' || playback.state.status === 'ended'),
+  )
 
   return (
     <div
@@ -2299,8 +2347,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       onPointerCancel={handlePointerUp}
       onWheel={handleWheel}
     >
-      {/* Background artwork when video has not yet rendered or playing demo */}
-      {(!hasRealStream || playback.state.status !== 'playing') && (
+      {/* The fallback belongs to not-yet-decoded media. Never cover a current
+          paused/retained frame or its native subtitle cues with the poster. */}
+      {!hasVisibleFrame && (
         item.kind === 'channel' ? (
           (prefs.guideArt && (programme?.art || programme?.icon)) ? (
             <ProgrammeArt programme={programme} channel={channelItem} focus={item.focus} eager className="player-art" />
@@ -3689,8 +3738,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               }
               onSelectSubtitleTrack={(id) => {
                 if (hasRealStream) {
+                  // Select a single caption source, as in the main Player menu.
+                  skipAutomaticSidecarScope.current = externalSubtitleScope
+                  clearExternalSubtitleTrack()
                   playback.setSubtitleTrack(id)
-                  if (id < 0) clearExternalSubtitleTrack()
                   store.setPref('subtitles', id >= 0)
                 } else {
                   if (id < 0) {
@@ -3702,7 +3753,14 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 }
               }}
               subtitlesFallbackOn={prefs.subtitles}
-              onToggleFallbackSubtitles={() => store.setPref('subtitles', !prefs.subtitles)}
+              onToggleFallbackSubtitles={() => {
+                if (!prefs.subtitles) skipAutomaticSidecarScope.current = null
+                store.setPref('subtitles', !prefs.subtitles)
+              }}
+              externalSubtitle={hasOwnedExternalSubtitle && externalSubTitle !== null
+                ? { label: externalSubTitle, fileName: externalSubFileName }
+                : undefined}
+              onRemoveExternalSubtitle={removeOwnedExternalSubtitle}
               subStyles={subStyles}
               subtitleAppearanceMode={prefs.subtitleStyle}
               subtitleAppearanceSize={prefs.subtitleSize}
@@ -3715,6 +3773,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               }}
               subtitleSyncOffset={subDelaySecs}
               canSyncSubtitleTiming={canSyncSubtitleTiming}
+              subtitlePlacement={subtitlePlacement}
+              onChangeSubtitlePlacement={changeSubtitlePlacement}
               onNudgeSubtitleSync={(delta) => nudgeSubtitleSync(delta)}
               onOpenSubtitleSearch={() => setSubtitleSearchOpen(true)}
               onLoadExternalSubtitle={() => {
@@ -3785,6 +3845,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               isLiveMosaicEnabled={isLiveMosaicEnabled}
               onToggleMosaic={() => setMosaicOpen((o) => !o)}
               isDlnaCastingEnabled={isDlnaCastingEnabled}
+              canDiscoverCastTargets={isTauri()}
               onOpenCast={() => setCastOpen(true)}
               isSyncPlayEnabled={isSyncPlayEnabled}
               onOpenSyncPlay={() => setSyncPlayOpen(true)}

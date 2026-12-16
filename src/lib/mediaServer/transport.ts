@@ -8,6 +8,21 @@
 
 import { inNativeShell, mediaServerRequest } from '../native'
 
+/** Catalogue access failures carry a bounded status, never server text or request URLs. */
+export class MediaServerCatalogueAccessError extends Error {
+  constructor(readonly status: 401 | 403) {
+    super(status === 401
+      ? 'Media server sign-in required. Sign in again on your media server. Cached items were kept.'
+      : 'Media server library access denied. Check permissions on your media server. Cached items were kept.')
+  }
+}
+
+export function requireMediaServerCatalogueAccess(response: MediaServerHttpResponse, failure: string): void {
+  if (response.ok) return
+  if (response.status === 401 || response.status === 403) throw new MediaServerCatalogueAccessError(response.status)
+  throw new Error(failure)
+}
+
 export interface MediaServerHttpResponse {
   ok: boolean
   status: number

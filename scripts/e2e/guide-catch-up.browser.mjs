@@ -159,7 +159,14 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo }) {
+  if(channelWideLogo){
+    window.channel266ImageErrors=[]
+    document.addEventListener('error',event=>{
+      if(event.target instanceof HTMLImageElement && event.target.closest('.guide-channel-tune .channel-mark'))
+        window.channel266ImageErrors.push(event.target.currentSrc)
+    },true)
+  }
   const boot = fixtureClock
   const day = (offset) => {
     const date = new Date(boot)
@@ -184,7 +191,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
-    group: sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
+    group: sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
     streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
     catchup: badges && i === 2 ? 'none' : 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
@@ -635,6 +642,44 @@ async function checkGuideArtwork({page,touch,capture}) {
  await restore(identity)
  assert.deepEqual(await read(),{})
  await assertGuide(baselineLogo.src,baselineProgram.src,'both-artworks-restored')
+ if(process.env.KINORA_266_CHANNEL_ROLE){
+  const geometry=async()=>logo.evaluate(async img=>{
+   await img.decode()
+   const frame=img.parentElement.getBoundingClientRect(), image=img.getBoundingClientRect()
+   const ratio=img.naturalWidth/img.naturalHeight
+   return {frame:[frame.width,frame.height],image:[image.width,image.height],ratio,fit:getComputedStyle(img).objectFit,
+    src:img.currentSrc,ownedLabel:img.parentElement.getAttribute('aria-hidden')}
+  })
+  const wide=await geometry()
+  assert.equal(wide.ratio,3)
+  assert.ok(Math.abs(wide.frame[0]-wide.frame[1])<1)
+  assert.equal(wide.fit,'contain')
+  assert.equal(wide.ownedLabel,'true')
+  assert.ok(wide.image[0]>0&&wide.image[0]<wide.frame[0]&&wide.image[1]<wide.frame[1])
+  const damaged='data:image/png;base64,YnJva2Vu'
+  await page.evaluate(({station,record,damaged})=>{
+   localStorage.setItem('kinora.custom_artwork.v1',JSON.stringify({[station]:{...record,dataUrl:damaged}}))
+   window.dispatchEvent(new CustomEvent('kinora:custom-artwork-changed'))
+  },{station,record:saved[station],damaged})
+  await guide()
+  await page.waitForFunction(wanted=>window.channel266ImageErrors.includes(wanted),damaged)
+  if(process.env.KINORA_266_CHANNEL_ROLE==='baseline'){
+   const marker=page.locator('.guide-channel-tune').filter({hasText:targetName}).locator('.channel-mark')
+   await marker.waitFor()
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.guide-channel-tune'))
+    .find(row=>row.textContent.includes('Fixture Replay Station 000'))?.querySelector('.channel-mark')?.textContent.trim().length>0)
+   assert.equal(await logo.count(),0)
+  }else{
+   await logo.waitFor()
+   await page.waitForFunction(wanted=>Array.from(document.querySelectorAll('.guide-channel-tune'))
+    .find(row=>row.textContent.includes('Fixture Replay Station 000'))?.querySelector('.channel-mark img')?.currentSrc===wanted,wide.src)
+   assert.deepEqual(await geometry(),wide)
+  }
+  assert.equal((await read())[station].dataUrl,damaged,'Failure fallback does not remove the explicit assignment.')
+  assert.deepEqual((await receipt(page)).admissions,[])
+  await capture('266-wide-channel-role-and-custom-recovery')
+  return {station,identity,independentRestore:true,manualProgrammeTarget:true,role:wide,mode:process.env.KINORA_266_CHANNEL_ROLE}
+ }
  return {station,identity,independentRestore:true,manualProgrammeTarget:true}
 }
 
@@ -2795,7 +2840,8 @@ try {
         if (scene === playerHubFocusScene && process.env.KINORA_D11_LIVE === '1') {
           await context.addInitScript(installBrowserFullscreenIpc)
         }
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry })
+        const channelWideLogo=process.env.KINORA_266_CHANNEL_ROLE?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAA8CAIAAABATAfQAAAAsElEQVR4nO3SQRFAUABAQQ2kMgrooYpGQrjLIsGb78zObISd7nMdmreDj7mWfWiS45/kIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUF6k+MB7adUNWRPraUAAAAASUVORK5CYII=':undefined
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))

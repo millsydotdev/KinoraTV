@@ -133,7 +133,7 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
 
           {activeMedia && (
             <div className="cast-ready-media">
-              Ready to cast: <strong style={{ color: 'var(--text)' }}>{activeMedia.title}</strong>
+              Selected media: <strong style={{ color: 'var(--text)' }}>{activeMedia.title}</strong>
             </div>
           )}
 
