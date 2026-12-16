@@ -822,7 +822,7 @@ function Shell() {
       // View mode toggle: Ctrl+Shift+T or Cmd+Shift+T
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 't' || e.key === 'T')) {
         e.preventDefault()
-        setViewMode()
+        if (!hasOpenOverlay()) setViewMode()
         return
       }
 

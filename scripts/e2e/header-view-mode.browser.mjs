@@ -61,7 +61,32 @@ try {
       await checkLayout('tv','tv')
       assert.match(await toggle.getAttribute('aria-label'), /Switch to Desktop Mode/)
       if (touch) await action(toggle)
-      else await page.keyboard.press('Control+Shift+T')
+      else {
+        const bell = before.getByRole('button',{name:/^Notifications and reminders,/})
+        await bell.press('Enter')
+        const center = page.getByRole('dialog',{name:'Notification Center',exact:true})
+        const close = center.getByRole('button',{name:'Close notification center',exact:true})
+        await close.waitFor()
+        assert.equal(await close.evaluate(button=>button===document.activeElement),true)
+        const prefsBefore = await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
+        await page.keyboard.press('Control+Shift+T')
+        if(process.env.KINORA_204_VIEW_BASELINE==='1'){
+          await checkLayout(desktop,'desktop')
+          assert.notEqual(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),prefsBefore)
+          console.log(JSON.stringify({sha,width,modalLayoutShortcutLeak:true}))
+          continue
+        }
+        await page.evaluate(async()=>{
+          for(let frame=0;frame<4;frame++) await new Promise(requestAnimationFrame)
+        })
+        assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),prefsBefore)
+        await checkLayout('tv','tv')
+        assert.equal(await close.evaluate(button=>button===document.activeElement),true)
+        await page.keyboard.press('Escape')
+        await center.waitFor({state:'hidden'})
+        assert.equal(await bell.evaluate(button=>button===document.activeElement),true)
+        await page.keyboard.press('Control+Shift+T')
+      }
       const red=process.env.KINORA_164_BASELINE==='1'
       await checkLayout(red?'standard':desktop,'desktop')
       if (!red) assert.equal((await preference()).desktopLayoutMode,desktop)
