@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { clock } from '../lib/time'
 import { loadXtreamArtwork } from '../lib/native'
 import { cleanChannelTitle } from '../state/playlists'
 import { Icon, type IconName } from './Icon'
-import { Art, ChannelMark, ProgressBar, ProgrammeArt } from './ui'
+import { Art, ChannelMark, ProgressBar, ProgrammeArt, type RenderedArtwork } from './ui'
 import { StoreContext, useStore } from '../state/store'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useToast } from './Toast'
@@ -20,6 +20,7 @@ import { useArtwork } from '../lib/useArtwork'
 import { toCustomArtworkType } from '../lib/artworkResolver'
 import { loadMetadataConfig } from '../data/metadataProviders'
 import { resolve } from '../data/refs'
+import { getCustomArtwork } from '../state/customArtwork'
 
 export function useCardContextMenu(to: string, title: string, itemRef?: string) {
   const store = useStore()
@@ -573,6 +574,34 @@ export interface EpisodeCardProps {
   onOpenDetails?: () => void
 }
 
+function EpisodeCardStill({ id, title, descriptionId, episodeSources, seriesBackdropUrl }: {
+  id: string
+  title: string
+  descriptionId: string
+  episodeSources: string[]
+  seriesBackdropUrl?: string
+}) {
+  const [rendered, setRendered] = useState<RenderedArtwork>({ status: 'loading' })
+  const custom = getCustomArtwork(id, 'episode-still')?.dataUrl
+  const hasEpisodeSource = Boolean(custom || episodeSources.length)
+  const isSeriesBackdrop = rendered.status === 'loaded' &&
+    rendered.sourceUrl === seriesBackdropUrl && rendered.sourceUrl !== custom
+  const isUnavailable = !hasEpisodeSource || rendered.status === 'unavailable' || isSeriesBackdrop
+  const candidates = seriesBackdropUrl ? [...episodeSources, seriesBackdropUrl] : episodeSources
+  return (
+    <>
+      <Art src={candidates[0] ?? ''} alt={title} contentId={id}
+        artworkType="episode-still" candidateSrcs={candidates}
+        className="card-media episode-card-art" fallbackIcon="series"
+        onArtworkState={setRendered} />
+      {isUnavailable
+        ? <span id={descriptionId} className="episode-fallback-tag"
+            title={isSeriesBackdrop ? 'Deliberate series artwork fallback' : undefined}>Still unavailable</span>
+        : <span id={descriptionId} hidden />}
+    </>
+  )
+}
+
 /**
  * Dedicated 16:9 landscape episode card with genuine still, season/episode badge,
  * progress bar, play affordance, details trigger, and deliberate series fallback.
@@ -615,10 +644,17 @@ export function EpisodeCard({
   // exact alias as the explicitly labelled series fallback, not a verified still.
   const episodeCandidates = [resolvedEp.src, ...(resolvedEp.candidateSrcs ?? [])]
     .filter((src): src is string => Boolean(src && src !== seriesBackdropUrl))
-  const resolvedStill = episodeCandidates[0]
-
-  const isFallback = !resolvedStill && !artworkKey && Boolean(seriesBackdropUrl)
-  const displayStill = resolvedStill || seriesBackdropUrl || ''
+  const stillDescriptionId = useId()
+  const stillDescription = artworkKey ? undefined : stillDescriptionId
+  const episodeArt = artworkKey ? (
+    <XtreamArt artworkKey={artworkKey} alt={episodeTitle} contentId={ref}
+      artType="episode-still" autoEnrich={false} className="card-media episode-card-art"
+      fallbackTitle={episodeTitle} fallbackIcon="series" />
+  ) : (
+    <EpisodeCardStill key={JSON.stringify([ref, episodeCandidates, seriesBackdropUrl])}
+      id={ref} title={episodeTitle} descriptionId={stillDescriptionId}
+      episodeSources={episodeCandidates} seriesBackdropUrl={seriesBackdropUrl} />
+  )
   const epCode = `S${String(seasonNumber).padStart(2, '0')} E${String(episodeNumber).padStart(2, '0')}`
 
   return (
@@ -629,37 +665,9 @@ export function EpisodeCard({
         {...touchProps}
       >
         <div className="episode-still-container">
-          {playable ? <Link to={to} className="episode-still" data-rail-primary aria-label={`Play ${epCode}, ${episodeTitle}`}>
-            {artworkKey ? (
-              <XtreamArt
-                artworkKey={artworkKey}
-                alt={episodeTitle}
-                contentId={ref}
-                artType="episode-still"
-                autoEnrich={false}
-                className="card-media episode-card-art"
-                fallbackTitle={`Episode ${episodeNumber}`}
-                fallbackIcon="series"
-              />
-            ) : (
-              <Art
-                src={displayStill}
-                alt={episodeTitle}
-                contentId={ref}
-                artworkType="episode-still"
-                candidateSrcs={episodeCandidates}
-                className="card-media episode-card-art"
-                fallbackIcon="series"
-              />
-            )}
-
+          {playable ? <Link to={to} className="episode-still" data-rail-primary aria-label={`Play ${epCode}, ${episodeTitle}`} aria-describedby={stillDescription}>
+            {episodeArt}
             <span className="episode-still-badge">{epCode}</span>
-
-            {isFallback && (
-              <span className="episode-fallback-tag" title="Deliberate series artwork fallback">
-                Still unavailable
-              </span>
-            )}
 
             <span className="episode-still-play" aria-hidden="true">
               <span className="episode-play-circle">
@@ -670,14 +678,9 @@ export function EpisodeCard({
             {progress != null && (
               <ProgressBar value={progress} label={`${Math.round(progress * 100)}% watched`} />
             )}
-          </Link> : <button type="button" className="episode-still" data-rail-primary onClick={onOpenDetails} disabled={!onOpenDetails} aria-label={`View details for ${epCode}, ${episodeTitle}`}>
-            {artworkKey ? (
-              <XtreamArt artworkKey={artworkKey} alt={episodeTitle} contentId={ref} artType="episode-still" autoEnrich={false} className="card-media episode-card-art" fallbackTitle={`Episode ${episodeNumber}`} fallbackIcon="series" />
-            ) : (
-            <Art src={displayStill} alt={episodeTitle} contentId={ref} artworkType="episode-still" candidateSrcs={episodeCandidates} className="card-media episode-card-art" fallbackIcon="series" />
-            )}
+          </Link> : <button type="button" className="episode-still" data-rail-primary onClick={onOpenDetails} disabled={!onOpenDetails} aria-label={`View details for ${epCode}, ${episodeTitle}`} aria-describedby={stillDescription}>
+            {episodeArt}
             <span className="episode-still-badge">{epCode}</span>
-            {isFallback && <span className="episode-fallback-tag" title="Deliberate series artwork fallback">Still unavailable</span>}
             {progress != null && <ProgressBar value={progress} label={`${Math.round(progress * 100)}% simulated progress`} />}
           </button>}
         </div>

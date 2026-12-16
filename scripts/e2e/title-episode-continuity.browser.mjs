@@ -24,6 +24,13 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
+const c16Mode=process.env.KINORA_231_STILL
+if(c16Mode){
+ assert(['red','green'].includes(c16Mode)&&surface==='curated')
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.match(process.env.KINORA_231_PRODUCT_DELTA??'',/^[0-9a-f]{64}$/)
+ assert.equal(diffSha,process.env.KINORA_231_PRODUCT_DELTA)
+}
 assert(['b03-local-extras','b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results','b03-server-browse','b03-hero-actions'].includes(surface))
 const localExtras=surface==='b03-local-extras'
 const heroProof=surface==='b03-hero-actions'
@@ -118,7 +125,7 @@ if(surface==='s071-dock'){
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -137,7 +144,10 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    items:{[r.id]:{resourceId:r.id,addedAt:1,enabled:true,isFavourite:false}},customResources:{[r.id]:r}})
  }
  if(demo){
-  put('kinora.metadata_cache.v1',{'movie:glasshouse':{id:'fixture-271-cast',tmdbId:0,title:'Glasshouse',cast:['Authored Cast Entry'],director:'Authored Director Entry',genres:[]}})
+  put('kinora.metadata_cache.v1',{
+   'movie:glasshouse':{id:'fixture-271-cast',tmdbId:0,title:'Glasshouse',cast:['Authored Cast Entry'],director:'Authored Director Entry',genres:[]},
+   ...(c16Mode?{'series:ninth-ward':{id:'fixture-c16-exact-series',tmdbId:0,title:'The Ninth Ward',seasons:[],backdropUrl:'/art/ninth-ward.jpg'}}:{}),
+  })
   return
  }
  const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:'mixed',autoScan:false,scanIntervalHours:24}
@@ -372,9 +382,26 @@ async function run(w,h,demo){
  const viewport=rotateDock?{width:390,height:844}:{width:w,height:h}
  const context=await browser.newContext({viewport,hasTouch:touch,acceptDownloads:surface==='collection-manual',reducedMotion:'reduce',serviceWorkers:'block'})
  const errors=[], served=[], trailerRequests=[], heroTransfers=[]
+ let c16Response='held', c16Corrupt=0, releaseC16, markC16Requested
+ const c16BlockedMedia=[]
+ const c16Gate=new Promise(resolve=>releaseC16=()=>{c16Response='failed';resolve()})
+ const c16Requested=new Promise(resolve=>markC16Requested=resolve)
  try{
   await context.route('**/*',async r=>{
    const raw=r.request().url(),u=new URL(raw)
+   if(c16Mode&&r.request().resourceType()==='media'){
+    c16BlockedMedia.push(u.pathname)
+    return r.abort()
+   }
+   if(c16Mode&&u.origin===base&&u.pathname==='/art/ninth-ward-2.jpg'&&c16Response!=='normal'){
+    markC16Requested()
+    if(c16Response==='held')await c16Gate
+    c16Corrupt++
+    return r.fulfill({status:200,contentType:'image/jpeg',headers:{'Cache-Control':'no-store'},body:'intentionally corrupt episode still bytes'})
+   }
+   if(c16Mode&&u.origin===base&&u.pathname==='/art/ninth-ward.jpg'&&c16Response==='all-invalid'){
+    return r.fulfill({status:404,contentType:'text/plain',headers:{'Cache-Control':'no-store'},body:'authored unavailable series backdrop'})
+   }
    if(raw.startsWith('data:')||raw.startsWith('blob:'+base+'/'))return r.continue()
    if(surface==='s071-dock'&&raw===audioHandle){
     const [,first,last]=r.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)||[]
@@ -408,7 +435,7 @@ async function run(w,h,demo){
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
   if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -434,6 +461,94 @@ async function run(w,h,demo){
    },{ref,target})
    return frame.jsonValue()
   }
+
+  if(c16Mode) {
+   assert.equal(demo,true)
+   await page.goto(base+'/series/ninth-ward?season=2',{waitUntil:'domcontentloaded'})
+   await heading('The Ninth Ward').waitFor()
+   const group=page.locator('.episode-item')
+   const target=group.filter({has:heading('Return Fare')})
+   const sibling=group.filter({has:heading('Signal Failure')})
+   const alias=group.filter({has:heading('Overtime')})
+   const card=within=>within.locator('.episode-still')
+   const tag=within=>within.locator('.episode-fallback-tag')
+   const related=page.locator('.detail-more a[href="/series/fathom"]')
+   const decoded=async(scope,p)=>{
+    await scope.scrollIntoViewIfNeeded()
+    const img=scope.locator('img').first()
+    const handle=await img.elementHandle()
+    const info=await page.waitForFunction(({el,p})=>{
+      const actual=el.currentSrc||el.src
+      return el.complete&&el.naturalWidth>100&&el.naturalHeight>100&&new URL(actual).pathname===p
+        ? {width:el.naturalWidth,height:el.naturalHeight,src:new URL(actual).pathname}:false
+    },{el:handle,p})
+    return info.jsonValue()
+   }
+   await target.waitFor()
+   await card(target).scrollIntoViewIfNeeded()
+   await card(target).locator('.episode-card-art img').waitFor({state:'attached'})
+   await c16Requested
+   await decoded(card(sibling),'/art/ninth-ward-3.jpg')
+   assert.equal(await tag(target).count(),0,'A held exact candidate is not a failure')
+   assert.equal(await tag(sibling).count(),0,'A distinct loaded sibling is not the fallback')
+   const rating=page.getByRole('img',{name:'Source rating: 15',exact:true})
+   await rating.waitFor()
+   assert.equal((await rating.innerText()).trim(),'15')
+   assert.equal(await page.locator('[aria-label*="BBFC" i],[aria-label*="MPA" i],img[src*="/ratings/"]').count(),0)
+   const loadedRelated=await decoded(related,'/art/fathom.jpg')
+   await widthCheck()
+   releaseC16()
+   if(c16Mode==='red'){
+    await card(target).locator('.art-fallback').waitFor()
+    assert.equal(await tag(target).count(),0,'Old generic placeholder has no Still unavailable state')
+    assert.equal(await card(target).locator('img').count(),0)
+   }else{
+    await tag(target).waitFor()
+    assert.equal(await tag(target).innerText(),'Still unavailable')
+    assert.equal(await tag(target).getAttribute('title'),'Deliberate series artwork fallback')
+    assert.equal(await card(target).getAttribute('aria-describedby'),await tag(target).getAttribute('id'))
+    await decoded(card(target),'/art/ninth-ward.jpg')
+    await tag(alias).waitFor()
+    await decoded(card(alias),'/art/ninth-ward.jpg')
+    assert.equal(await tag(sibling).count(),0)
+   }
+   await screenshot('231-held-then-failed')
+   const opener=btn('View details for Return Fare')
+   await act(opener)
+   const panel=page.getByRole('dialog',{name:'S02 E01: Return Fare',exact:true})
+   await panel.getByText('Episode-specific still unavailable (series backdrop shown)',{exact:true}).waitFor()
+   await decoded(panel.locator('.episode-detail-hero-media'),'/art/ninth-ward.jpg')
+   if(touch)await btn('Close episode details',panel).tap()
+   else await page.keyboard.press('Escape')
+   await panel.waitFor({state:'hidden'})
+   if(!touch) assert.equal(await opener.evaluate(el=>document.activeElement===el),true)
+
+   if(c16Mode==='green'){
+    c16Response='all-invalid'
+    await page.reload({waitUntil:'domcontentloaded'})
+    await card(target).scrollIntoViewIfNeeded()
+    await card(target).locator('.art-fallback').waitFor()
+    await tag(target).waitFor()
+    assert.equal(await tag(target).getAttribute('title'),null,'Do not claim a backdrop that also failed')
+    assert.equal(await card(target).locator('img').count(),0)
+    assert.equal(await tag(sibling).count(),0)
+   }
+   c16Response='normal'
+   await page.reload({waitUntil:'domcontentloaded'})
+   await card(target).scrollIntoViewIfNeeded()
+   const recovered=await decoded(card(target),'/art/ninth-ward-2.jpg')
+   assert.equal(await tag(target).count(),0,'Recovered exact still must not retain the old fallback label')
+   assert.notDeepEqual(recovered.src,loadedRelated.src)
+   assert.equal(await tag(sibling).count(),0)
+   await widthCheck()
+   await screenshot('231-recovered-exact-still')
+   assert.equal(c16BlockedMedia.length,0)
+   assert.ok(c16Corrupt>0,'Must exercise an actual corrupt image response')
+   assert.deepEqual(errors,[])
+   return {w,scope:'C16 actual episode fallback and neutral rating control',mode:c16Mode,actualCorruptResponse:c16Corrupt>0,
+    recovered,loadedRelated,qualifiedRating:'Source rating: 15 (not an official classification)',externalMedia:false}
+  }
+
   if(serverBrowse){
    const evidence=[]
    const snapshot=()=>page.evaluate(()=>['kinora.media_servers.v1','kinora.media_server_items.v1'].map(k=>localStorage.getItem(k)))
@@ -1890,7 +2005,7 @@ async function run(w,h,demo){
     if(out)await page.screenshot({path:path.join(out,'failed.png'),animations:'disabled'}).catch(()=>{})
   }
   throw err
- }finally{await context.close()}
+ }finally{if(c16Mode&&c16Response==='held')releaseC16();await context.close()}
  }finally{await browser.close()}
 }
  for(const [w,h] of (surface==='s071-dock'?[[1440,900],[844,390]]:[[1440,900],[390,844]]).filter(([w])=>cases===0||cases===w)){

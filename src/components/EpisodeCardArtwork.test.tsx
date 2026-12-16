@@ -58,6 +58,35 @@ describe('EpisodeCard artwork identity and fallback', () => {
     expect(host.textContent).toContain('Still unavailable')
   })
 
+  it('tries the exact series backdrop only after a failed still, and resets the fallback for a different episode', async () => {
+    const still = 'https://images.example.test/fixture-still-corrupt.jpg'
+    const backdrop = 'https://images.example.test/fixture-series-backdrop.jpg'
+    const image = () => host.querySelector<HTMLImageElement>('.episode-card-art img')!
+    await renderCard(7, still)
+    expect(image().getAttribute('src')).toBe(still)
+    expect(host.querySelector('.episode-fallback-tag')).toBeNull()
+
+    await act(async () => image().dispatchEvent(new Event('error')))
+    const fallback = image()
+    expect(fallback.getAttribute('src')).toBe(backdrop)
+    expect(host.querySelector('.episode-fallback-tag')).toBeNull()
+    Object.defineProperties(fallback, {
+      naturalWidth: { value: 640 },
+      naturalHeight: { value: 360 },
+      complete: { value: true },
+    })
+    await act(async () => fallback.dispatchEvent(new Event('load')))
+    expect(host.querySelector('.episode-fallback-tag')?.textContent).toBe('Still unavailable')
+    expect(host.querySelector('.episode-fallback-tag')?.getAttribute('title')).toBe('Deliberate series artwork fallback')
+
+    await renderCard(8, 'https://images.example.test/fixture-other-episode.jpg')
+    expect(host.querySelector('.episode-fallback-tag')).toBeNull()
+    await act(async () => image().dispatchEvent(new Event('error')))
+    await act(async () => image().dispatchEvent(new Event('error')))
+    expect(host.querySelector('.episode-fallback-tag')?.textContent).toBe('Still unavailable')
+    expect(host.querySelector('.episode-fallback-tag')?.hasAttribute('title')).toBe(false)
+  })
+
   it('uses the exact episode still and the series backdrop when that episode has no still', async () => {
     artworkEngine.registerRecord({
       id: 'episode:still:fixture-series:2:1',
