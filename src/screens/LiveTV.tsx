@@ -172,6 +172,13 @@ export function LiveTV() {
   }
 
   function moveWithinTools(event: KeyboardEvent<HTMLDivElement>) {
+    if (openMenu !== 'tools') return
+    if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      // Let the browser move relative to the focused item before removing it.
+      // Shift+Tab can land on the opener in the same wrapper, so blur alone is not enough.
+      requestAnimationFrame(() => setOpenMenu((menu) => menu === 'tools' ? null : menu))
+      return
+    }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')]
     const current = items.findIndex(item => item === document.activeElement)
@@ -190,9 +197,8 @@ export function LiveTV() {
   useEffect(() => {
     if (!openMenu) return
     const onPointerDown = (e: PointerEvent) => {
-      if (utilityBarRef.current && !utilityBarRef.current.contains(e.target as Node)) {
-        setOpenMenu(null)
-      }
+      const owner = openMenu === 'tools' ? toolsMenuRef.current : utilityBarRef.current
+      if (owner && !owner.contains(e.target as Node)) setOpenMenu(null)
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       // The global keyboard mapper sees Alt+Left as directional focus
@@ -1943,7 +1949,7 @@ export function LiveTV() {
               )}
             </div>
 
-            <div className="live-popover-wrap" ref={toolsMenuRef} data-guide-utility-owner={openMenu === 'tools' ? 'tools' : undefined} data-preserve-route-focus={openMenu === 'tools' ? true : undefined}>
+            <div className="live-popover-wrap" ref={toolsMenuRef} onKeyDown={moveWithinTools} data-guide-utility-owner={openMenu === 'tools' ? 'tools' : undefined} data-preserve-route-focus={openMenu === 'tools' ? true : undefined}>
               <button
                 type="button"
                 className={`now-btn live-toolbar-extra${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
@@ -1962,7 +1968,6 @@ export function LiveTV() {
               {openMenu === 'tools' && (
                 <div id="guide-tools-menu" className="live-popover guide-side-popover live-popover-menu material-surface"
                   data-side={popoverSide} style={popoverStyle} data-material-surface="menu" role="menu" aria-label="Live TV tools menu"
-                  onKeyDown={moveWithinTools}
                   onBlurCapture={(event) => {
                     const next = event.relatedTarget
                     if (next instanceof Node && !toolsMenuRef.current?.contains(next)) setOpenMenu((menu) => menu === 'tools' ? null : menu)
@@ -1974,6 +1979,7 @@ export function LiveTV() {
                       <button
                         type="button"
                         role="menuitem"
+                        tabIndex={-1}
                         className="live-menu-item"
                         onClick={() => {
                           liveToolsTriggerRef.current?.focus({ preventScroll: true })
@@ -1988,6 +1994,7 @@ export function LiveTV() {
                     )}
                     <Link
                       role="menuitem"
+                      tabIndex={-1}
                       className="live-menu-item"
                       to="/live/now-next"
                       state={{ returnTo: `/live?${params.toString()}` }}
@@ -2001,6 +2008,7 @@ export function LiveTV() {
                     </Link>
                     <Link
                       role="menuitem"
+                      tabIndex={-1}
                       className="live-menu-item"
                       to="/live/whats-on"
                       state={{ returnTo: `/live?${params.toString()}` }}
@@ -2016,6 +2024,7 @@ export function LiveTV() {
                       <button
                         type="button"
                         role="menuitem"
+                        tabIndex={-1}
                         className="live-menu-item"
                         onClick={() => {
                           liveToolsTriggerRef.current?.focus({ preventScroll: true })
@@ -2032,6 +2041,7 @@ export function LiveTV() {
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex={-1}
                       className="live-menu-item"
                       onClick={() => {
                         liveToolsTriggerRef.current?.focus({ preventScroll: true })
@@ -2051,6 +2061,7 @@ export function LiveTV() {
                       <button
                         type="button"
                         role="menuitem"
+                        tabIndex={-1}
                         className="live-menu-item"
                         onClick={() => {
                           liveToolsTriggerRef.current?.focus({ preventScroll: true })
@@ -2066,6 +2077,7 @@ export function LiveTV() {
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex={-1}
                       className="live-menu-item"
                       onClick={() => {
                         liveToolsTriggerRef.current?.focus({ preventScroll: true })
@@ -2080,6 +2092,7 @@ export function LiveTV() {
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex={-1}
                       className={`live-menu-item${manageMode ? ' is-active' : ''}`}
                       onClick={() => {
                         liveToolsTriggerRef.current?.focus({ preventScroll: true })

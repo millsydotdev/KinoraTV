@@ -2250,6 +2250,75 @@ async function checkGuideCategoryKeys({ page, hit, capture }) {
   const start = await decoder(480)
   assert.deepEqual(await trace(), ['A', 'B'])
 
+  const toolsTabMode = process.env.KINORA_C14_TOOLS_TAB
+  if (toolsTabMode) {
+    assert.ok(['red', 'green'].includes(toolsTabMode))
+    const opener = page.getByRole('button', { name: 'Live TV tools', exact: true })
+    const menu = page.getByRole('menu', { name: 'Live TV tools menu', exact: true })
+    const items = menu.getByRole('menuitem')
+    const search = page.getByRole('searchbox', { name: 'Filter channels or programmes' })
+    const focus = () => page.evaluate(() => ({
+      inside: Boolean(document.activeElement?.closest('#guide-tools-menu')),
+      label: document.activeElement?.getAttribute('aria-label'),
+    }))
+    const itemFocused = (item) => item.evaluate((el) => el === document.activeElement)
+    const keyboardOpen = async () => {
+      await opener.press('Enter')
+      await menu.waitFor()
+      assert.ok(await itemFocused(items.first()), 'trusted Enter focuses the first actual menuitem')
+    }
+    await keyboardOpen()
+    await page.keyboard.press('End')
+    assert.ok(await itemFocused(items.last()), 'End focuses the last menuitem')
+    await page.keyboard.press('ArrowDown')
+    assert.ok(await itemFocused(items.first()), 'ArrowDown wraps from the last menuitem')
+    await page.keyboard.press('Tab')
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const tab = { ...(await focus()), shown: await menu.isVisible() }
+    if (toolsTabMode === 'red') {
+      assert.ok(tab.inside && tab.shown, 'stock Tab wrongly walks through the dropdown')
+      await page.keyboard.press('Escape')
+    } else {
+      assert.ok(!tab.inside && !tab.shown, 'candidate Tab exits and closes the dropdown')
+    }
+    await keyboardOpen()
+    await page.keyboard.press('Shift+Tab')
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const reverse = { ...(await focus()), shown: await menu.isVisible() }
+    assert.equal(reverse.inside, false)
+    assert.equal(reverse.label, 'Live TV tools')
+    if (toolsTabMode === 'red') {
+      assert.equal(reverse.shown, true, 'stock Shift+Tab leaves its dropdown behind')
+      await page.keyboard.press('Escape')
+    } else {
+      assert.equal(reverse.shown, false, 'candidate Shift+Tab closes the dropdown')
+    }
+    await keyboardOpen()
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+    assert.ok(await itemFocused(opener), 'Escape restores the real Tools opener')
+    await hit(opener)
+    await menu.waitFor()
+    await hit(search)
+    const pointerAway = { ...(await focus()), shown: await menu.isVisible() }
+    if (toolsTabMode === 'red') {
+      assert.ok(pointerAway.shown, 'stock only dismisses outside the whole toolbar')
+      await page.keyboard.press('Escape')
+      assert.ok(await itemFocused(opener), 'stock Escape steals focus from the sibling search')
+    } else {
+      assert.equal(pointerAway.shown, false, 'candidate dismisses on a sibling toolbar pointer interaction')
+      assert.ok(await itemFocused(search), 'candidate preserves sibling search focus')
+      await page.keyboard.press('k')
+      assert.equal(await search.inputValue(), 'k', 'candidate sibling search accepts actual typing')
+    }
+    const end = await decoder(480, start)
+    assert.equal(end.src, start.src)
+    assert.deepEqual(await trace(), ['A', 'B'])
+    assert.equal(new URL(page.url()).searchParams.get('channel'), routeOwner(1))
+    await capture('guide-tools-menu-tab-ownership')
+    return { toolsTabMode, tab, reverse, pointerAway, start, end, admissions: await trace() }
+  }
+
   if (overviewScope) {
     const scroller = page.locator('.guide-scroll')
     const overview = page.getByRole('group',{name:'Full-day guide navigation',exact:true})
