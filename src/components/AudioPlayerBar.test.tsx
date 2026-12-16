@@ -1117,6 +1117,61 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(localStorage.getItem('kinora.audio_eq_preset.v1.profile-beta')).toBe('Spoken Word')
   })
 
+  it('retains podcast progress until the current decoder owns the saved seek position', async () => {
+    const track: AudioTrackState = {
+      ...sampleTrack, id: 'episode-range-pending', streamUrl: 'https://podcast.example.test/pending.wav', mediaType: 'podcast',
+    }
+    podcastProgress.get.mockReturnValue({ positionMs: 12500, isFinished: false })
+    await act(async () => root.render(<AudioPlayerBar track={track} profileId="scope-podcast" isPlaying volume={0.8}
+      onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+    await settle()
+    const audio = host.querySelector('audio')!
+    const emit = (name: string) => act(async () => { audio.dispatchEvent(new Event(name)) })
+    const range = (start: number, end: number) => Object.defineProperty(audio, 'seekable', {
+      value: { length: 1, start: () => start, end: () => end }, configurable: true,
+    })
+    Object.defineProperty(audio, 'duration', { value: 30, configurable: true })
+    range(0, 4)
+    await emit('loadedmetadata')
+    expect(audio.currentTime).toBe(0)
+    audio.currentTime = 1.75
+    await emit('timeupdate')
+    await emit('pause')
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    range(0, 30)
+    await emit('progress')
+    expect(audio.currentTime).toBe(12.5)
+    audio.currentTime = 13
+    await emit('timeupdate')
+    expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 13000, false, 'scope-podcast')
+  })
+
+  it('honours an explicit seek in the current range instead of a still-pending podcast resume', async () => {
+    const track: AudioTrackState = {
+      ...sampleTrack, id: 'episode-range-override', streamUrl: 'https://podcast.example.test/override.wav', mediaType: 'podcast',
+    }
+    podcastProgress.get.mockReturnValue({ positionMs: 12500, isFinished: false })
+    await act(async () => root.render(<AudioPlayerBar track={track} profileId="scope-podcast" isPlaying volume={0.8}
+      onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+    await settle()
+    const audio = host.querySelector('audio')!
+    Object.defineProperty(audio, 'duration', { value: 30, configurable: true })
+    Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => 5 }, configurable: true })
+    await act(async () => { audio.dispatchEvent(new Event('loadedmetadata')) })
+    const seek = host.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')!
+    expect(seek).toBeTruthy()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(seek, '4')
+      seek.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(audio.currentTime).toBe(4)
+    expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 4000, false, 'scope-podcast')
+    Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => 30 }, configurable: true })
+    await act(async () => { audio.dispatchEvent(new Event('progress')) })
+    expect(audio.currentTime).toBe(4)
+  })
+
   it('resumes an in-progress podcast after audio metadata loads', async () => {
     const podcastTrack: AudioTrackState = {
       id: 'ep-resume-fixture',
@@ -1146,6 +1201,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     const audio = document.querySelector('audio')!
     Object.defineProperty(audio, 'duration', { value: 600, configurable: true })
+    Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => audio.duration }, configurable: true })
     await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
 
     expect(podcastProgress.get).toHaveBeenCalledWith('ep-resume-fixture', expect.any(String))
@@ -1170,6 +1226,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     const audio = host.querySelector('audio')!
     const emit = (name: string) => act(async () => { audio.dispatchEvent(new Event(name)) })
     Object.defineProperty(audio, 'duration', { value: 15.0065, configurable: true })
+    Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => audio.duration }, configurable: true })
     await emit('loadedmetadata')
     expect(podcastProgress.get).toHaveBeenLastCalledWith(track.id, 'profile-listener')
     expect(audio.currentTime).toBe(12.267)

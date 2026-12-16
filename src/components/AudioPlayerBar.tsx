@@ -376,14 +376,23 @@ export function AudioPlayerBar({
   const restorePodcastPosition = (el: HTMLAudioElement) => {
     if (!track || !podcastResumeKey || resumedTrackIdRef.current === podcastResumeKey ||
         !isCurrentPodcastSource(el)) return
-    resumedTrackIdRef.current = podcastResumeKey
     const saved = getEpisodePlaybackProgress(progressTrackId(track), profileId)
     const target = (saved?.positionMs ?? 0) / 1000
     // Natural completion, not proximity to the end, decides whether to start over.
-    if (saved && !saved.isFinished && Number.isFinite(target) && target > 2 &&
-        (!Number.isFinite(el.duration) || el.duration <= 0 || target < el.duration)) {
+    if (!saved || saved.isFinished || !Number.isFinite(target) || target <= 2 ||
+        (Number.isFinite(el.duration) && el.duration > 0 && target >= el.duration)) {
+      resumedTrackIdRef.current = podcastResumeKey
+      return
+    }
+    // Some decoders report metadata before the saved offset is actually seekable.
+    // Do not start saving progress until the current source can honour that saved position.
+    if (!readCompactSeekOwner(el, target)) return
+    try {
       el.currentTime = target
+      resumedTrackIdRef.current = podcastResumeKey
       setCurrentTime(target)
+    } catch {
+      // A seekable range can move while assigning currentTime. Keep the previous checkpoint.
     }
   }
   const savePausedPodcastPosition = (el: HTMLAudioElement) => {
@@ -397,6 +406,7 @@ export function AudioPlayerBar({
   const commitAudioSeek = (element: HTMLAudioElement, position: number) => {
     element.currentTime = position
     setCurrentTime(position)
+    if (podcastResumeKey && isCurrentPodcastSource(element)) resumedTrackIdRef.current = podcastResumeKey
     if (track?.mediaType === 'podcast' || track?.mediaType === 'audiobook') {
       saveEpisodePlaybackProgress(progressTrackId(track), Math.round(position * 1000), false, profileId)
     }
@@ -1295,7 +1305,10 @@ export function AudioPlayerBar({
       <aside ref={barRef} className={`audio-player-bar material-surface${phone ? " audio-player-quiet" : ""}`} data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
           ref={audioRef}
-          onProgress={(event) => refreshCompactSeek(event.currentTarget)}
+          onProgress={(event) => {
+            refreshCompactSeek(event.currentTarget)
+            restorePodcastPosition(event.currentTarget)
+          }}
           onEmptied={() => setCompactSeekOwner(null)}
           onWaiting={() => {
             setConfirmedAudio(null)
@@ -1358,7 +1371,7 @@ export function AudioPlayerBar({
               const nowSec = audioRef.current.currentTime
               setCurrentTime(nowSec)
               const canSaveProgress = (podcastResumeKey && resumedTrackIdRef.current === podcastResumeKey &&
-                isCurrentPodcastSource(audioRef.current)) ||
+                isCurrentPodcastSource(audioRef.current) && !audioRef.current.seeking) ||
                 (track.mediaType === 'audiobook' && resumedTrackIdRef.current === audiobookResumeKey)
               if (canSaveProgress && nowSec > 0 && !audioRef.current.ended) {
                 const nowMs = Date.now()

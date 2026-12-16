@@ -414,7 +414,7 @@
 .setup-tv-copy { max-width: 780px; }
 .setup-tv-copy > .setup-version { margin: 0 0 18px 16px; padding: 6px 17px; gap: 12px; font-size: 1rem; }
 .setup-tv-copy > .setup-version > span { color: var(--text-2); }
-.setup-tv-copy > .setup-version > .setup-version-brand { color: var(--accent); }
+.setup-tv-copy > .setup-version > .setup-version-brand { color: var(--accent-text); }
 .setup-tv-copy h1, .setup-tv-copy p, .setup-tv-privacy { margin-left: 16px; }
 .setup-tv-copy h1 { max-width: 760px; font-size: clamp(2.8rem, 4vw, 4.5rem); letter-spacing: -.015em; }
 .setup-tv-copy p { max-width: 650px; margin-top: 14px; margin-bottom: 0; margin-left: 18px; font-size: clamp(1.08rem, 1.55vw, 1.5rem); line-height: 1.3; }

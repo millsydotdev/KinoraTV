@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // After npm run build, run with the local browser tooling used by guided-tour.browser.mjs.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -18,6 +18,13 @@ const bin = chromiumModule?.default ?? chromiumModule
 const port = Number(process.env.KINORA_E2E_PORT ?? 4191)
 const origin = `http://127.0.0.1:${port}`
 const evidence = process.env.KINORA_E2E_EVIDENCE_DIR
+const welcomeProbe = process.env.KINORA_191_WELCOME
+const welcomeText = process.env.KINORA_191_TEXT ?? 'standard'
+assert.ok(!welcomeProbe || ['baseline','verify'].includes(welcomeProbe))
+assert.ok(['standard','large'].includes(welcomeText))
+const revision = welcomeProbe ? execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim() : undefined
+if (welcomeProbe) assert.equal(revision, process.env.KINORA_E2E_EXPECTED_SHA)
+
 
 assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Run npm run build first')
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] })
@@ -29,15 +36,16 @@ try {
     await delay(125)
   }
   browser = await chromium.launch({ args: bin?.args, executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath(), headless: true })
-  for (const [width, height, mode] of [[320, 640, 'desktop'], [375, 812, 'desktop'], [568, 320, 'desktop'], [780, 966, 'desktop'], [834, 1112, 'desktop'], [1920, 1080, 'tv'], [3840, 2160, 'tv']]) {
+  if (welcomeProbe) assert.deepEqual(Buffer.from(await (await fetch(origin+'/setup')).arrayBuffer()), readFileSync(path.join(root,'dist/index.html')))
+  for (const [width, height, mode] of welcomeProbe ? [[1920,1080,'tv']] : [[320, 640, 'desktop'], [375, 812, 'desktop'], [568, 320, 'desktop'], [780, 966, 'desktop'], [834, 1112, 'desktop'], [1920, 1080, 'tv'], [3840, 2160, 'tv']]) {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', serviceWorkers: 'block' })
     page.setDefaultTimeout(8000)
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await page.addInitScript((viewMode) => {
-      if (!localStorage.getItem('kinora.prefs.v2')) localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode, textSize: 'large' }))
-    }, mode)
+    await page.addInitScript(({viewMode,textSize}) => {
+      if (!localStorage.getItem('kinora.prefs.v2')) localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode, textSize }))
+    }, {viewMode:mode,textSize:welcomeProbe ? welcomeText : 'large'})
     const assertWidth = async (surface) => {
       await page.evaluate(() => document.fonts.ready)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${surface} horizontal overflow at ${width}px`)
@@ -49,13 +57,71 @@ try {
     if (mode === 'tv' && width === 1920) {
       const actions = page.locator('.setup-tv-actions > *')
       assert.equal(await actions.count(), 5, 'TV Welcome must retain its five ordered actions')
+
+      if (welcomeProbe) {
+        const proof = await page.locator('.setup--tv').evaluate(async (screen) => {
+          const badge=screen.querySelector('.setup-tv-copy .setup-version')
+          const brand=badge.querySelector('.setup-version-brand')
+          const style=getComputedStyle(screen,'::before')
+          const artUrl=style.backgroundImage.match(/url\(["']?([^"')]+)["']?\)/)?.[1]
+          const art = new Image()
+          art.src=artUrl
+          await art.decode()
+          const rgb = token => token.match(/[\d.]+/g).slice(0,3).map(Number)
+          const foreground = getComputedStyle(brand).color
+          const background = getComputedStyle(badge).backgroundColor
+          const luminance = token => rgb(token).map(channel=>channel/255)
+            .map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+            .reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0)
+          const [a,b]=[luminance(foreground),luminance(background)].sort((x,y)=>y-x)
+          const buttons=[...screen.querySelector('.setup-tv-actions').children]
+          return {
+            art: new URL(artUrl,location.href).pathname, image:[art.naturalWidth,art.naturalHeight],
+            foreground,background, contrast:(a+.05)/(b+.05), brandSize:parseFloat(getComputedStyle(brand).fontSize),
+            scrollAtStart:window.scrollY, pageHeight:document.documentElement.scrollHeight,
+            actions:buttons.map(el=>{
+              const {x,y,width,height}=el.getBoundingClientRect()
+              return {label:el.querySelector('strong').textContent,x,y,width,height,
+                hit:el.contains(document.elementFromPoint(x+width/2,y+height/2))}
+            }),
+          }
+        })
+        if (evidence) {
+          mkdirSync(evidence,{recursive:true})
+          await page.screenshot({path:path.join(evidence,'191-tv1080-'+welcomeText+'-'+welcomeProbe+'.png'),animations:'disabled'})
+        }
+        console.log(JSON.stringify({revision,welcomeProbe,welcomeText,proof}))
+        assert.equal(proof.art,'/onboarding/low-orbit.jpg')
+        assert.ok(proof.image.every(px=>px>500))
+        assert.deepEqual(proof.actions.map(a=>a.label),['Easy Setup','Advanced Setup','Restore a backup','Explore sample content','Set up later'])
+        assert.equal(proof.scrollAtStart,0)
+        if (welcomeText==='standard') assert.ok(proof.actions.every(a=>a.hit && a.x>=0 && a.y>=0 && a.x+a.width<=1920 && a.y+a.height<=1080 && a.height>=44),'All normal-size actions must be usable initially without scrolling')
+        assert.ok(proof.brandSize<24)
+        if (welcomeProbe==='baseline') assert.ok(proof.contrast<4.5,'Expected readable-ink defect was not reproduced')
+        else assert.ok(proof.contrast>=4.5,'Brand badge must meet normal text contrast')
+      }
+      const [firstAction, secondAction] = await actions.evaluateAll(elements => elements.slice(0, 2).map(el => {
+        const { x, y } = el.getBoundingClientRect()
+        return { x, y }
+      }))
+      const vertical = Math.abs(secondAction.y-firstAction.y)>Math.abs(secondAction.x-firstAction.x)
+      const nextKey = vertical ? 'ArrowDown' : 'ArrowRight'
+      const previousKey = vertical ? 'ArrowUp' : 'ArrowLeft'
       await actions.first().focus()
       for (let target = 1; target < 5; target += 1) {
-        await page.keyboard.press('ArrowRight')
-        assert.equal(await actions.nth(target).evaluate((element) => element === document.activeElement), true, `Right should focus TV action ${target + 1}`)
+        await page.keyboard.press(nextKey)
+        assert.equal(await actions.nth(target).evaluate((element) => element === document.activeElement), true, `${nextKey} should focus TV action ${target + 1}`)
       }
-      await page.keyboard.press('ArrowRight')
-      assert.equal(await actions.nth(4).evaluate((element) => element === document.activeElement), true, 'The last TV action must be a finite navigation edge')
+
+      if (welcomeProbe) {
+        assert.equal(await actions.nth(4).evaluate(el=>el.matches(':focus-visible')),true)
+        await page.keyboard.press(previousKey)
+        assert.equal(await actions.nth(3).evaluate(el=>el===document.activeElement&&el.matches(':focus-visible')),true)
+        console.log(JSON.stringify({revision,welcomeProbe,welcomeText,actualActionDirection:nextKey,allFiveReached:true,reverseFocus:true}))
+        assert.deepEqual(errors,[])
+        await page.close()
+        continue
+      }
     }
     if (mode === 'desktop' && width === 780) {
       const welcome = page.locator('.setup--welcome')
