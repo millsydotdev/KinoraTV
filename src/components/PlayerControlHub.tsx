@@ -184,6 +184,12 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
   const eqAreaPoints = `34,74 ${eqSvgPoints} 322,74`
   const subtitleMode = props.subtitleAppearanceMode ?? 'shadow'
   const subtitleSample = subtitleAppearanceSample(props.subStyles, subtitleMode, props.subtitleAppearanceSize ?? 'medium')
+  const pictureLooks = [
+    ['Standard', 1, 1, 1],
+    ['Vivid', 1.06, 1.16, 1.25],
+    ['Cinema', 0.96, 1.08, 0.92],
+    ['Monochrome', 1, 1.15, 0],
+  ] as const
   const calFilter = `brightness(${props.pictureSettings.brightness}) contrast(${props.pictureSettings.contrast}) saturate(${props.pictureSettings.saturation})`
 
   return (
@@ -243,6 +249,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
               <button
                 type="button"
                 className={`pch-opt-btn ${props.activeQualityId === -1 ? 'is-active' : ''}`}
+                aria-pressed={props.activeQualityId === -1}
                 onClick={() => props.onSelectQuality(-1)}
               >
                 Auto ({props.qualityLabel})
@@ -252,6 +259,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                   key={lvl.id}
                   type="button"
                   className={`pch-opt-btn tnum ${props.activeQualityId === lvl.id ? 'is-active' : ''}`}
+                  aria-pressed={props.activeQualityId === lvl.id}
                   onClick={() => props.onSelectQuality(lvl.id)}
                 >
                   {lvl.label}
@@ -266,6 +274,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                   key={mode}
                   type="button"
                   className={`pch-opt-btn ${props.aspectRatio === mode ? 'is-active' : ''}`}
+                  aria-pressed={props.aspectRatio === mode}
                   onClick={() => props.onSelectAspectRatio(mode)}
                 >
                   {mode === 'auto' ? 'Auto' : mode === 'fill' ? 'Fill / Zoom' : mode === 'smart-stretch' ? 'Smart Stretch' : mode}
@@ -324,10 +333,17 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 <span className="tnum">{Math.round(props.pictureSettings.saturation * 100)}%</span>
               </label>
               <div className="pch-row-wrap">
-                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 1, contrast: 1, saturation: 1 })}>Standard</button>
-                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 1.06, contrast: 1.16, saturation: 1.25 })}>Vivid</button>
-                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 0.96, contrast: 1.08, saturation: 0.92 })}>Cinema</button>
-                <button type="button" className="pch-pill-btn" onClick={() => props.onChangePictureSettings({ ...props.pictureSettings, brightness: 1, contrast: 1.15, saturation: 0 })}>Monochrome</button>
+                {pictureLooks.map(([label, brightness, contrast, saturation]) => {
+                  const active = props.pictureSettings.brightness === brightness &&
+                    props.pictureSettings.contrast === contrast && props.pictureSettings.saturation === saturation
+                  return (
+                    <button key={label} type="button" className={`pch-pill-btn${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => props.onChangePictureSettings({ brightness, contrast, saturation })}>
+                      {label}
+                    </button>
+                  )
+                })}
               </div>
             </div>
           </div>
@@ -345,6 +361,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                       key={t.id}
                       type="button"
                       className={`pch-opt-btn ${props.activeAudioTrackId === t.id ? 'is-active' : ''}`}
+                      aria-pressed={props.activeAudioTrackId === t.id}
                       onClick={() => props.onSelectAudioTrack(t.id)}
                     >
                       {t.label}

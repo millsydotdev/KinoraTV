@@ -19,6 +19,12 @@ const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromiu
 const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
+const guideCascade = process.env.KINORA_153_GUIDE_CASCADE
+if (guideCascade) {
+  assert.ok(['baseline', 'candidate'].includes(guideCascade))
+  assert.equal(onlyScene, 'guide-long-group-062')
+  assert.notEqual(process.env.KINORA_156_DENSITY, '1', 'Replay the two Appearance audits separately')
+}
 const guideBadgeScene = 'guide-catchup-badges-063'
 const guideRecordingBadgeScene = 'guide-dvr-markers-063'
 const sportsCatalogueScene = 'sports-scheduled-content-274'
@@ -1217,6 +1223,73 @@ async function checkSpacingDensity({ page, touch, hit, capture }) {
   return {viewport,layout,report}
 }
 
+async function checkGuideMaterialCascade({ page, touch, hit, capture }) {
+  const trigger = page.getByRole('button', { name: 'Open Category Drawer', exact: true })
+  const drawer = page.getByRole('dialog', { name: 'Channel Categories and Bouquets' })
+  const search = drawer.getByRole('textbox', { name: 'Search categories and bouquets' })
+  const prefs = () => page.evaluate(() => Object.fromEntries(
+    ['kinora.prefs.v2', 'kinora.active_profile.v1'].map(key => [key, localStorage.getItem(key)])))
+  const initial = await prefs()
+  const route = page.url()
+  // Give the actual invoker a keyboard owner; touch does not consistently focus buttons.
+  await trigger.focus()
+  await hit(trigger)
+  await search.waitFor()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search categories and bouquets')
+  const cdp = await page.context().newCDPSession(page)
+  const readings = {}
+  try {
+    const cases = [
+      ['normal', false, false],
+      ['transparency', false, true],
+      ['forced-colours', true, false],
+      ['combined', true, true],
+      ['restored', false, false],
+    ]
+    for (const [label, forced, reduced] of cases) {
+      await cdp.send('Emulation.setEmulatedMedia', { features: [
+        { name: 'forced-colors', value: forced ? 'active' : 'none' },
+        { name: 'prefers-reduced-transparency', value: reduced ? 'reduce' : 'no-preference' },
+      ] })
+      assert.deepEqual(await page.evaluate(() => ({
+        forced: matchMedia('(forced-colors: active)').matches,
+        reduced: matchMedia('(prefers-reduced-transparency: reduce)').matches,
+      })), { forced, reduced }, label + ' browser media state')
+      readings[label] = await drawer.evaluate(panel => {
+        const style = getComputedStyle(panel.closest('.category-drawer-backdrop'))
+        const bounds = panel.getBoundingClientRect()
+        return {
+          filter: style.backdropFilter, scrim: style.backgroundColor, display: style.display,
+          panel: [bounds.x, bounds.y, bounds.width, bounds.height],
+          focus: document.activeElement?.getAttribute('aria-label'),
+          selected: [...panel.querySelectorAll('button[aria-pressed="true"]')].map(el => el.textContent?.trim()),
+        }
+      })
+      const actual = readings[label]
+      const expectedFilter = guideCascade === 'candidate' && (forced || reduced) ? 'none' : 'blur(3px)'
+      assert.equal(actual.filter, expectedFilter, label + ' Guide Categories scrim computed filter')
+      assert.equal(actual.display, 'flex', label + ' scrim remains visible')
+      assert.ok(actual.panel[2] > 0 && actual.panel[3] > 0)
+      assert.equal(actual.focus, 'Search categories and bouquets')
+      assert.equal(actual.selected.length, 1, label + ' only the chosen category is pressed')
+      assert.deepEqual(actual.panel, readings.normal.panel, label + ' same drawer geometry')
+      assert.deepEqual(actual.selected, readings.normal.selected, label + ' same selected category')
+      if (!forced) assert.equal(actual.scrim, readings.normal.scrim, label + ' preserves the current theme scrim')
+      if (label === 'normal' || label === 'combined') await capture('cascade-' + label)
+    }
+  } finally {
+    await cdp.detach()
+  }
+  if (touch) await hit(drawer.getByRole('button', { name: 'Close categories drawer' }))
+  else await page.keyboard.press('Escape')
+  await drawer.waitFor({ state: 'hidden' })
+  assert.equal(await trigger.evaluate(el => el === document.activeElement), true, 'focus returns to live Guide invoker')
+  assert.equal(page.url(), route)
+  assert.deepEqual(await prefs(), initial, 'OS media changes never rewrite app preferences')
+  assert.deepEqual((await receipt(page)).admissions, [], 'changing appearance does not start a transport')
+  return { guideCascade, readings, restoredFocus: true, noPreferenceWrites: true }
+}
+
 async function checkGuideLongGroup({ page, touch, hit, capture }) {
   const viewport = page.viewportSize()
   const rail = page.getByRole('group', { name: 'Channel category', exact: true })
@@ -2172,6 +2245,51 @@ async function checkSettingsContinuity({page,touch,hit,capture}) {
  await broadcast.getByTestId('bh-level-mini-grid').waitFor()
  await broadcast.locator('.bh-ch-name').filter({hasText:/^Fixture Replay Station 001$/}).waitFor()
  await measure('Mini Guide retains preview B and decoder A','fullscreen')
+
+ // Keep the selected Guide programme before entering the mutually exclusive
+ // Control Hub. The exact configured decoder must continue through both.
+ await hit(broadcast.getByRole('button',{name:'Close Broadcast Hub',exact:true}))
+ const controlTrigger=page.getByTestId('player-control-hub-btn')
+ const control=page.getByTestId('player-control-hub')
+ const pictureCategory=control.getByTestId('pch-cat-video')
+ const picture=control.getByTestId('pch-sub-video')
+ const focused=l=>l.evaluate(el=>el===document.activeElement)
+ const actualPicture=()=>video.evaluate(v=>({ aspect:getComputedStyle(v).aspectRatio, filter:getComputedStyle(v).filter }))
+ const baselinePicture=await actualPicture()
+ await hit(controlTrigger)
+ const first=control.getByRole('button',{name:'Close Playback Control Hub',exact:true})
+ await first.waitFor()
+ await page.waitForFunction(el=>el===document.activeElement,await first.elementHandle())
+ await hit(pictureCategory)
+ const back=control.getByTestId('pch-back-btn')
+ await back.waitFor()
+ await page.waitForFunction(el=>el===document.activeElement,await back.elementHandle())
+ const ratio=picture.getByRole('button',{name:'4:3',exact:true})
+ const mono=picture.getByRole('button',{name:'Monochrome',exact:true})
+ const standard=picture.getByRole('button',{name:'Standard',exact:true})
+ await hit(ratio)
+ await hit(mono)
+ assert.equal(await ratio.getAttribute('aria-pressed'),'true')
+ assert.equal(await mono.getAttribute('aria-pressed'),'true')
+ assert.equal(await standard.getAttribute('aria-pressed'),'false')
+ const adjustedPicture=await actualPicture()
+ assert.equal(adjustedPicture.aspect,'4 / 3')
+ assert.match(adjustedPicture.filter,/contrast\(1\.15\).*saturate\(0\)/)
+ assert.notDeepEqual(adjustedPicture,baselinePicture)
+ await capture('C20-actual-video-calibration')
+ await measure('Picture calibration and scaling without decoder replacement','fullscreen')
+ await hit(back)
+ await pictureCategory.waitFor()
+ await page.waitForFunction(el=>el===document.activeElement,await pictureCategory.elementHandle())
+ await hit(first)
+ await control.waitFor({state:'hidden'})
+ assert.equal(await focused(controlTrigger),true,'close returns to the exact dock Controls trigger')
+ await hit(page.getByTestId('dock-hub-btn'))
+ await broadcast.getByTestId('bh-level-now-next').waitFor()
+ // Opening a new hub begins at the watching channel; explicit preview
+ // should still send B to the full Guide without tuning it.
+ await hit(broadcast.getByRole('button',{name:'Preview next channel',exact:true}))
+ await broadcast.locator('.bh-ch-name').filter({hasText:/^Fixture Replay Station 001$/}).waitFor()
  await hit(full)
  await page.waitForURL(u=>u.pathname==='/live' && u.searchParams.get('fromPlayer')==='1' &&
    u.searchParams.get('channel')===channelA && u.searchParams.get('focusChannel')===channelB)
@@ -2197,6 +2315,7 @@ async function checkSettingsContinuity({page,touch,hit,capture}) {
  }
  const classic = await appearance()
  await measure('arrived in Appearance with dock A','docked')
+ assert.deepEqual(await actualPicture(),adjustedPicture,'dock retains the current calibrated video')
  const saved = () => page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
  const material = value => page.waitForFunction(value=>document.documentElement.dataset.materialStyle===value,value)
  const baseline = await saved()
@@ -2231,6 +2350,17 @@ async function checkSettingsContinuity({page,touch,hit,capture}) {
  await measure('reopened committed Appearance','docked')
  await expand()
  await measure('expanded exact A player','fullscreen')
+ assert.deepEqual(await actualPicture(),adjustedPicture,'same session returns with its picture settings')
+ await hit(controlTrigger)
+ await hit(pictureCategory)
+ assert.equal(await mono.getAttribute('aria-pressed'),'true')
+ assert.equal(await ratio.getAttribute('aria-pressed'),'true')
+ await hit(standard)
+ await hit(picture.getByRole('button',{name:'Auto',exact:true}))
+ assert.deepEqual(await actualPicture(),baselinePicture,'restoring defaults updates the same video')
+ await hit(first)
+ await control.waitFor({state:'hidden'})
+ await measure('media remains active after restoring picture defaults','fullscreen')
  await material('solid')
  assert.equal(await saved(),committed)
  const events=await page.evaluate(()=>window.c20ObservedMediaEvents)
@@ -2240,7 +2370,7 @@ async function checkSettingsContinuity({page,touch,hit,capture}) {
  assert.ok(requests.some(r=>/^A-video-.*\.m4s$/.test(r.name)&&r.method==='GET'))
  assert.ok(!requests.some(r=>r.name.startsWith('B-')))
  await capture('C20-live-return')
- return {continuity:phases, requests, events, admissions:await exactAdmission(), baselinePrefs:sha(baseline), committedPrefs:sha(committed)}
+ return {continuity:phases, picture:{baseline:baselinePicture, adjusted:adjustedPicture,restored:await actualPicture()}, requests, events, admissions:await exactAdmission(), baselinePrefs:sha(baseline), committedPrefs:sha(committed)}
 }
 
 async function checkTrackAttempt({page,touch,hit,capture}) {
@@ -2400,6 +2530,13 @@ try {
         if (spacingAudit) {
           const run = await checkSpacingDensity({page,touch,hit,capture})
           assert.deepEqual(faults, [], 'page error during density replay')
+          report.runs.push({scene,width,height,...run})
+          continue
+        }
+        if (guideCascade) {
+          assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+          const run = await checkGuideMaterialCascade({page,touch,hit,capture})
+          assert.deepEqual(faults, [], 'page error during Guide material cascade replay')
           report.runs.push({scene,width,height,...run})
           continue
         }

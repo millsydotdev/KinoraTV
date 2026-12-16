@@ -212,9 +212,9 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     native.openStream.mockReturnValueOnce(new Promise((resolve) => { finishReplacement = resolve }))
     await render(replacement, true)
     await settle()
-    expect(status()?.textContent).toBe('Connecting')
+    expect(status()?.textContent).toBe('Resolving')
     await emit('playing') // A late event as the old source is being replaced must not confirm the new source.
-    expect(status()?.textContent).toBe('Connecting')
+    expect(status()?.textContent).toBe('Resolving')
     expect(status()?.hasAttribute('data-playing')).toBe(false)
     await act(async () => { finishReplacement({ url: 'kstream://localhost/audio-handle-2', session: 43, format: 'direct' }) })
     await settle()
@@ -796,7 +796,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
     const audio = host.querySelector('audio')!
     await act(async () => { audio.dispatchEvent(new Event('waiting')); audio.dispatchEvent(new Event('stalled')) })
-    expect(host.querySelector('[role="status"]')?.textContent).toBe('Connecting to audio stream…')
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Resolving audio source…')
     await act(async () => { resolve({ url: 'kstream://localhost/audio-owned', session: 53, format: 'direct' }) })
     await settle()
     await act(async () => { audio.dispatchEvent(new Event('waiting')) })
@@ -929,9 +929,15 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     })
     await settle()
 
-    await act(async () => document.querySelector('audio')?.dispatchEvent(new Event('ended')))
+    const audio = host.querySelector('audio')!
+    await act(async () => audio.dispatchEvent(new Event('ended')))
+    expect(onTogglePlay).not.toHaveBeenCalled()
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    Object.defineProperty(audio, 'ended', { value: true, configurable: true })
+    await act(async () => audio.dispatchEvent(new Event('ended')))
 
     expect(onTogglePlay).toHaveBeenCalledOnce()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Audio playback ended.')
     expect(podcastProgress.save).toHaveBeenCalledWith(mediaType === 'audiobook' ? `audiobook:${track.id}` : track.id, 0, true, 'default')
   })
 
@@ -1117,6 +1123,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     })
     expect(audio.currentTime).toBe(30)
 
+    Object.defineProperty(audio, 'ended', { value: true, configurable: true })
     await act(async () => {
       audio.dispatchEvent(new Event('ended'))
     })
@@ -1371,6 +1378,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await act(async () => audio.dispatchEvent(new Event('timeupdate')))
     expect(podcastProgress.save).toHaveBeenCalledWith('audiobook:shared-item-id', 597000, false, 'profile-reader')
 
+    Object.defineProperty(audio, 'ended', { value: true, configurable: true })
     await act(async () => audio.dispatchEvent(new Event('ended')))
     expect(podcastProgress.save).toHaveBeenLastCalledWith('audiobook:shared-item-id', 0, true, 'profile-reader')
   })
@@ -1395,6 +1403,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     const audio = document.querySelector('audio')!
     audio.currentTime = 270
+    Object.defineProperty(audio, 'ended', { value: true, configurable: true })
     await act(async () => audio.dispatchEvent(new Event('ended')))
 
     const progressId = mediaType === 'audiobook' ? 'audiobook:repeat-progress-fixture' : 'repeat-progress-fixture'

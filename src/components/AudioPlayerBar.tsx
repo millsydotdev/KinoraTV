@@ -179,7 +179,7 @@ export function AudioPlayerBar({
   const [error, setError] = useState<string | null>(null)
   const [confirmedAudio, setConfirmedAudio] = useState<AudioTrackState | null>(null)
   const [retryAttempt, setRetryAttempt] = useState(0)
-  const [playbackPhase, setPlaybackPhase] = useState<'connecting' | 'buffering' | null>(null)
+  const [playbackPhase, setPlaybackPhase] = useState<'resolving' | 'connecting' | 'buffering' | 'ended' | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
   const queueDrawerId = useId()
   const queueDrawerRef = useRef<HTMLDivElement>(null)
@@ -886,6 +886,7 @@ export function AudioPlayerBar({
         const localTrack = currentTrack.mediaType === 'music' && /^la_[A-Za-z0-9]{1,32}$/.test(currentTrack.id)
           && src === `${kstreamOrigin()}/local/${currentTrack.id}/stream`
         if (native && !localTrack && !isKstreamUrl(src) && !src.startsWith('blob:')) {
+          setPlaybackPhase('resolving')
           const opened = await openStream(src)
           if (!active) {
             if (opened && opened.session > 0) closeStream(opened.session).catch(() => {})
@@ -899,6 +900,7 @@ export function AudioPlayerBar({
         }
 
         if (!active || !audioRef.current) return
+        setPlaybackPhase('connecting')
         const el = audioRef.current
         el.volume = volumeRef.current
 
@@ -1145,8 +1147,8 @@ export function AudioPlayerBar({
 
   const status = error ? 'Unavailable'
     : playbackConfirmed ? 'Playing'
-    : !isPlaying ? 'Paused'
-    : playbackPhase === 'buffering' ? 'Buffering' : 'Connecting'
+    : !isPlaying ? playbackPhase === 'ended' ? 'Ended' : 'Paused'
+    : playbackPhase === 'buffering' ? 'Buffering' : playbackPhase === 'resolving' ? 'Resolving' : 'Connecting'
   const spokenTrack = track.mediaType === 'podcast' || track.mediaType === 'audiobook'
   const embeddedSpokenQueue = !phone && nowPlayingExpanded && spokenTrack
   const spokenSeekable = !spokenTrack || !!audioRef.current?.seekable?.length
@@ -1335,6 +1337,11 @@ export function AudioPlayerBar({
             restorePodcastPosition(event.currentTarget)
           }}
           onEmptied={() => setCompactSeekOwner(null)}
+          onSeeking={(event) => {
+            if (isCurrentAudioSource(event.currentTarget) && !event.currentTarget.ended) {
+              setPlaybackPhase(phase => phase === 'ended' ? null : phase)
+            }
+          }}
           onWaiting={(event) => reportAudioBuffering(event.currentTarget)}
           onStalled={(event) => reportAudioBuffering(event.currentTarget)}
           onPlaying={(event) => {
@@ -1369,7 +1376,7 @@ export function AudioPlayerBar({
           onPause={(event) => {
             const el = event.currentTarget
             const ready = sourceReadyRef.current
-            if (!el.paused || !ready || ready.element !== el || ready.profileId !== profileId ||
+            if (el.ended || !el.paused || !ready || ready.element !== el || ready.profileId !== profileId ||
                 ready.id !== track.id || ready.streamUrl !== track.streamUrl) return
 
             const started = startedAudioRef.current
@@ -1424,10 +1431,10 @@ export function AudioPlayerBar({
             restorePodcastPosition(event.currentTarget)
           }}
           onEnded={(event) => {
-            if (podcastResumeKey && !isCurrentPodcastSource(event.currentTarget)) return
+            if (!isCurrentAudioSource(event.currentTarget) || !event.currentTarget.ended) return
             startedAudioRef.current = null
             setConfirmedAudio(null)
-            if (repeatMode === 'one' && audioRef.current) {
+            if (playIntentRef.current && repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0
               setCurrentTime(0)
               if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
@@ -1439,10 +1446,12 @@ export function AudioPlayerBar({
             if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
               saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
             }
-            if (queue.length > 0 && onPlayNext) {
+            if (playIntentRef.current && queue.length > 0 && onPlayNext) {
               onPlayNext()
-            } else if (playIntentRef.current) {
-              togglePlayRef.current()
+            } else {
+              setLoading(false)
+              setPlaybackPhase('ended')
+              clearPlaybackIntent()
             }
           }}
         />
@@ -1730,7 +1739,7 @@ export function AudioPlayerBar({
         {!error && playbackPhase && (
           <div className="audio-player-status-row">
             <span className="faint" role="status">
-              {playbackPhase === 'buffering' ? 'Buffering audio…' : 'Connecting to audio stream…'}
+              {playbackPhase === 'buffering' ? 'Buffering audio…' : playbackPhase === 'resolving' ? 'Resolving audio source…' : playbackPhase === 'ended' ? 'Audio playback ended.' : 'Connecting to audio stream…'}
             </span>
           </div>
         )}

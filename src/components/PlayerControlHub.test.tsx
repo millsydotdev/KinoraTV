@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PICTURE_SETTINGS, DEFAULT_AB_LOOP } from '../lib/videoGeometry'
@@ -112,6 +112,27 @@ describe('PlayerControlHub context and capability groups', () => {
       onFrameStep: vi.fn(),
     }
   }
+
+  it('exposes the video mode and picture look actually selected by the user', () => {
+    function Fixture() {
+      const [aspectRatio, onSelectAspectRatio] = useState<PlayerControlHubProps['aspectRatio']>('auto')
+      const [pictureSettings, onChangePictureSettings] = useState(DEFAULT_PICTURE_SETTINGS)
+      return <PlayerControlHub {...baseProps('video')} {...{aspectRatio,onSelectAspectRatio,pictureSettings,onChangePictureSettings}} />
+    }
+    act(() => root.render(<Fixture />))
+    const button = (name: string) => Array.from(host.querySelectorAll('button')).find(el => el.textContent?.trim() === name)!
+    expect(button('Auto (1080p)').getAttribute('aria-pressed')).toBe('true')
+    expect(button('720p').getAttribute('aria-pressed')).toBe('false')
+    expect(button('Auto').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Standard').getAttribute('aria-pressed')).toBe('true')
+    act(() => button('4:3').click())
+    act(() => button('Monochrome').click())
+    expect(button('4:3').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Auto').getAttribute('aria-pressed')).toBe('false')
+    expect(button('Monochrome').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Standard').getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelector<HTMLElement>('.pch-cal-swatch')!.style.filter).toContain('saturate(0)')
+  })
 
   it('renders all 11 categories and their submenus only for a capable live setup', async () => {
     const categories: ControlHubCategoryId[] = [

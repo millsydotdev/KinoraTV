@@ -79,7 +79,9 @@ try{
   write('kinora.personalMediaLibrary.v1',{version:1,customResources:{[station.id]:source},lastUpdated:1,items:{[station.id]:{
    resourceId:station.id,addedAt:1,enabled:true,isFavourite:false,customResource:source,
   }}})
-  const trace={opens:[],closed:[],events:[],unexpected:[]}
+  let refuseNetwork
+  const pendingNetwork=new Promise(resolve=>{refuseNetwork=resolve})
+  const trace={opens:[],closed:[],events:[],unexpected:[],refuseNetwork}
   window.audio249=trace
   for(const name of ['waiting','stalled','playing','pause','error','ended'])document.addEventListener(name,event=>{
    const a=event.target
@@ -97,12 +99,15 @@ try{
      case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[],notice:null}
      case 'get_local_libraries':case 'get_downloads':case 'dvr_get_recordings':case 'dvr_get_rules':return[]
      case 'open_stream':{
-      if(args.url!==station.address||trace.opens.length>=3)return deny()
+      if(args.url!==station.address||trace.opens.length>=6)return deny()
       const attempt=trace.opens.length+1, session=24900+attempt
-      trace.opens.push({attempt,session:attempt===1?null:session})
-      if(attempt===1)throw {code:'http-status',message:'Audio source answered with HTTP 403. QA-NOT-FOR-DISPLAY'}
+      trace.opens.push({attempt,session:attempt<=4?null:session})
+      if(attempt===1){await pendingNetwork;throw {code:'network',message:'QA-NOT-FOR-DISPLAY'}}
+      if(attempt===2)throw {code:'timeout',message:'QA-NOT-FOR-DISPLAY'}
+      if(attempt===3)throw {code:'unsupported-stream',message:'QA-NOT-FOR-DISPLAY'}
+      if(attempt===4)throw {code:'http-status',message:'Audio source answered with HTTP 403. QA-NOT-FOR-DISPLAY'}
       active.add(session)
-      return {url:attempt===2?bad:good,session,format:'direct'}
+      return {url:attempt===5?bad:good,session,format:'direct'}
      }
      case 'close_stream':
       if(!active.has(args.session))return deny()
@@ -124,13 +129,28 @@ try{
  const recents=page.getByRole('region',{name:'Recently played radio stations',exact:true})
  const bar=page.getByRole('complementary',{name:'Audio Playback Bar'})
  const alert=bar.getByRole('alert')
- const trace=()=>page.evaluate(()=>window.audio249)
+ const trace=()=>page.evaluate(()=>{const {refuseNetwork,...evidence}=window.audio249;return evidence})
  const shot=async name=>{if(out)await page.screenshot({path:path.join(out,`audio-${name}-${width}.png`),animations:'disabled'})}
  await page.goto(base+'/radio?station='+station.id)
  const detail=page.getByRole('dialog',{name:station.name,exact:true})
  await hit(button('Play Stream',detail))
  await page.keyboard.press('Escape')
  await detail.waitFor({state:'hidden'})
+ await bar.getByRole('status').filter({hasText:'Resolving audio source'}).waitFor()
+ assert.equal(responses.length,0,'Source resolution must not admit a decoder.')
+ await shot('resolving')
+ await page.evaluate(()=>window.audio249.refuseNetwork())
+ await alert.filter({hasText:'Could not reach the audio source'}).waitFor()
+ assert.equal(responses.length,0,'A network refusal must not admit a decoder.')
+ await shot('network')
+ for(const [copy,label] of [['The audio source took too long to respond','timeout'],['This kind of audio stream isn’t supported','unsupported-transport']]){
+  await hit(button('Play audio',bar))
+  await alert.filter({hasText:copy}).waitFor()
+  assert.equal(responses.length,0,'A refused source must not admit a decoder.')
+  assert.doesNotMatch(await page.locator('body').innerText(),/QA-NOT-FOR-DISPLAY/)
+  await shot(label)
+ }
+ await hit(button('Play audio',bar))
  await alert.filter({hasText:'requires sign-in or permission'}).waitFor()
  assert.doesNotMatch(await page.locator('body').innerText(),/QA-NOT-FOR-DISPLAY/)
  await recents.waitFor({state:'hidden'})
@@ -138,10 +158,10 @@ try{
  await shot('auth')
  await hit(button('Play audio',bar))
  await alert.filter({hasText:'audio format or source isn’t supported'}).waitFor()
- await page.waitForFunction(()=>window.audio249.closed.includes(24902))
+ await page.waitForFunction(()=>window.audio249.closed.includes(24905))
  const error=(await trace()).events.find(e=>e.name==='error'&&e.url===bad)
  assert.ok(error?.trusted&&error.code===4,'A real decoder must reject the invalid audio file.')
- assert.deepEqual((await trace()).closed,[24902],'Failed handle must close before another Play.')
+ assert.deepEqual((await trace()).closed,[24905],'Failed handle must close before another Play.')
  await recents.waitFor({state:'hidden'})
  await shot('invalid-format')
  await hit(button('Play audio',bar))
@@ -161,21 +181,24 @@ try{
  await hit(button('Pause audio',bar))
  await page.waitForFunction(()=>document.querySelector('.audio-player-bar audio')?.paused===true)
  await selected.getByText('Now playing:',{exact:true}).waitFor({state:'hidden'})
- assert.deepEqual((await trace()).closed,[24902],'Pause must not retire the usable session.')
+ assert.equal(await bar.getByRole('status').filter({hasText:'Audio playback ended.'}).count(),0,'Ordinary pause is not natural completion.')
+ assert.deepEqual((await trace()).closed,[24905],'Pause must not retire the usable session.')
  await hit(button('Play audio',bar))
  await page.waitForFunction(t=>{const a=document.querySelector('.audio-player-bar audio');return a&&!a.paused&&a.currentTime>t+.25},decoded.time)
  await selected.getByText('Now playing:',{exact:true}).waitFor()
  await shot('recovered')
  await page.waitForFunction(good=>window.audio249.events.some(e=>e.name==='ended'&&e.url===good&&e.trusted),good,{timeout:16000})
  await button('Play audio',bar).waitFor()
+ await bar.getByRole('status').filter({hasText:'Audio playback ended.'}).waitFor()
+ await shot('ended')
  await selected.getByText('Now playing:',{exact:true}).waitFor({state:'hidden'})
  const final=await trace()
- assert.equal(final.opens.length,3,'Resume after pause must reuse the original healthy session.')
+ assert.equal(final.opens.length,6,'Resume after pause must reuse the original healthy session.')
  assert.deepEqual(final.unexpected,[])
  assert.deepEqual(faults,[])
  assert.deepEqual(unexpectedNetwork,[])
  const receipt={revision,productDelta,compiled,width,touch,decoded,realTrustedError:error,opened:final.opens,closedBeforeRetry:final.closed,
-  validEnded:final.events.some(e=>e.name==='ended'&&e.url===good&&e.trusted),bytesSha:sha(wav),typedAuthFixture:true,realProvider:false,nativeDecoder:false}
+  announcedNaturalEnd:true,validEnded:final.events.some(e=>e.name==='ended'&&e.url===good&&e.trusted),bytesSha:sha(wav),typedAuthFixture:true,typedNetworkFixture:true,typedTimeoutFixture:true,typedUnsupportedTransportFixture:true,realProvider:false,nativeDecoder:false}
  if(out)writeFileSync(path.join(out,`audio-recovery-${width}.json`),JSON.stringify(receipt,null,2)+'\n')
  console.log(JSON.stringify(receipt))
  }finally{releaseAudio();await context.close()}

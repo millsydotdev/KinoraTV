@@ -66,10 +66,10 @@
 .player-heading-title { display: flex; align-items: center; gap: 12px; }
 .player-heading-identity { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .player-heading-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.player-heading h1 { font-weight: 750; font-size: 1.375rem; line-height: 1.15; letter-spacing: -0.015em; }
+.player-heading h1 { font-weight: calc(var(--type-weight-heading, 650) + 100); font-size: calc(1.375rem * var(--type-scale-heading, 1)); line-height: 1.15; letter-spacing: -0.015em; }
 .player-heading-year { font-size: 0.9rem; font-weight: 600; color: var(--text-2); }
-.player-heading-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.875rem; }
-.player-heading p { display: flex; align-items: center; gap: 10px; font-size: 0.875rem; }
+.player-heading p { display: flex; align-items: center; gap: 10px; font-size: inherit; }
+.player-heading .player-heading-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: calc(0.875rem * var(--type-scale-supporting, 1)); }
 .player-status {
   display: inline-flex;
   align-items: center;
@@ -1279,8 +1279,9 @@
 }
 
 .player-heading h1 {
-  font-size: 1.1rem;
-  font-weight: 750;
+  font-size: calc(1.1rem * var(--type-scale-heading, 1));
+  min-width: 0;
+  max-width: 100%;
   letter-spacing: -0.015em;
   white-space: nowrap;
   overflow: hidden;
@@ -1731,19 +1732,26 @@
   }
 }
 
-/* Channel and programme names need more room than the window actions on
-   narrow portrait screens. Keep actions on their own short row. */
+/* Long media names need more room than window actions on narrow portrait
+   screens. Keep the full heading name in the DOM and bound its visible height. */
 @media (max-width: 640px) and (orientation: portrait) {
-  .player-top.is-broadcast-header {
+  .player-top {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
-  .player-top.is-broadcast-header .player-header-capsule {
+  .player-top .player-header-capsule {
     max-width: 100%;
   }
-  .player-top.is-broadcast-header .player-top-actions {
+  .player-top .player-top-actions {
     justify-self: end;
+  }
+  .player-heading h1 {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
   .player-top.is-broadcast-header .player-heading-subtext {
     flex-basis: 100%;

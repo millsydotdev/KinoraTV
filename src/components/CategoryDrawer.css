@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   background: rgb(var(--scrim) / 0.45);
-  backdrop-filter: blur(var(--glass-blur-scrim-soft));
+  backdrop-filter: blur(3px);
   z-index: var(--z-modal, 200);
   display: flex;
   animation: fadeIn 0.15s ease-out;
@@ -197,7 +197,6 @@
 
 /* Route switcher, not another screen: a focused side panel with a bounded list
    and a permanent management action. Match Guide control sizes and tokens. */
-.category-drawer-backdrop { backdrop-filter: blur(3px); }
 .category-drawer-panel {
   width: min(368px, 90vw);
   max-width: none;

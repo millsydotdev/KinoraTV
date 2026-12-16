@@ -1147,9 +1147,6 @@
   :root { --material-opacity-effective-global: 100%; --material-blur-effective-global: 0px; --glass-surface: var(--glass-fallback); --glass-raised: var(--surface-elevated); --glass-sidebar: var(--sidebar-bg); --glass-blur: 0px; --glass-saturation: 1; --glass-blur-structural: 0px; --glass-blur-floating-soft: 0px; --glass-blur-floating: 0px; --glass-blur-interactive: 0px; --glass-blur-modal: 0px; --glass-blur-scrim-soft: 0px; --glass-blur-scrim: 0px; --glass-blur-scrim-strong: 0px; --glass-blur-scrim-focus: 0px; --glass-blur-cinema-soft: 0px; --glass-blur-cinema: 0px; --glass-blur-optical: 0px; }
   .material-surface { --material-opacity-effective: 100% !important; --material-blur-effective: 0px !important; background-color: var(--surface-2) !important; background-image: none !important; }
   .force-dark { --glass-surface: rgb(var(--bg-rgb)); --glass-raised: rgb(var(--bg-rgb)); }
-  .sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .ds-modal-dialog, .ds-tooltip {
-    backdrop-filter: none;
-  }
 }
 
 :root[data-transparency='reduced'] {
@@ -2109,7 +2106,10 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
   .sidebar, .search-pill-form, .header-search-popover, dialog.dialog[open], dialog.sheet[open], .toast,
   .ds-modal-dialog, .ds-dropdown-menu, .ds-tooltip, .broadcast-hub, .pch-root, .recovery-card,
   .audio-player-bar, .quick-channel-drawer, .player-dock, .player-drawer, .player-status,
-  .stream-telemetry-hud, .remote-hint-container { backdrop-filter: none; }
+  .stream-telemetry-hud, .remote-hint-container,
+  /* This Guide scrim has its own subtle radius. Keep the opt-out stronger
+     than the lazy-loaded screen style without changing its normal paint. */
+  :root .category-drawer-backdrop { backdrop-filter: none; }
 }
 
 @media (forced-colors: active) {

@@ -51,7 +51,9 @@ const cue = 'C19 owned northern berth'
 files.set('A-caption.m3u8',Buffer.from('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:44\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:44.0,\nA-caption.vtt\n#EXT-X-ENDLIST\n'))
 files.set('A-caption.vtt',Buffer.from('WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:02.000 --> 00:00:42.000\n'+cue+'\n'))
 for(const [name,bytes] of files)receipts.authored[name]=sha(bytes)
-const title='Owned C19 Chapter Signal'
+const typeProbe=process.env.KINORA_154_PLAYER_TYPE
+assert.ok(!typeProbe||['baseline','candidate'].includes(typeProbe))
+const title=typeProbe?'The northern expedition · 航海者の記録 · البحث عن الضوء في البحر · A multilingual field journal':'Owned C19 Chapter Signal'
 const id='c19-motion'
 const server='owned-c19'
 const base='/__kinora065'
@@ -66,9 +68,10 @@ assert.ok(['off','observe','required'].includes(fftMode))
 const testGeometry=process.env.KINORA_155_CINEMATIC_GEOMETRY
 assert.ok(!testGeometry||['baseline','candidate'].includes(testGeometry))
 const geometryScenes=[[1440,900,'refined'],[1440,900,'rounded'],[390,844,'refined'],[390,844,'rounded'],[844,390,'refined'],[844,390,'rounded'],[1920,1080,'refined'],[1920,1080,'rounded']]
-const proofScenes = (testGeometry?geometryScenes:available).filter(([w,,s])=>{
+const typeScenes=[[1440,900,'base'],[1440,900,'large-roles'],[390,844,'base'],[390,844,'large-roles'],[1920,1080,'large-roles']]
+const proofScenes = (typeProbe?typeScenes:testGeometry?geometryScenes:available).filter(([w,,s])=>{
   if(process.env.KINORA_065_WIDTH&&w!==Number(process.env.KINORA_065_WIDTH))return false
-  if(testGeometry)return !process.env.KINORA_065_SCENE||s===process.env.KINORA_065_SCENE
+  if(testGeometry||typeProbe)return !process.env.KINORA_065_SCENE||s===process.env.KINORA_065_SCENE
   return process.env.KINORA_065_SCENE ? s===process.env.KINORA_065_SCENE : (s!=='eq'&&(s!=='chapter-held'||w===1440))
 })
 const holdExpectation = process.env.KINORA_065_CHAPTER_EXPECT ?? 'currently-unavailable'
@@ -197,9 +200,9 @@ try{
     const contentType=leaf.endsWith('.m3u8')?'application/vnd.apple.mpegurl':leaf.endsWith('.vtt')?'text/vtt':'video/mp4'
     return r.fulfill({body,contentType,headers:{'cache-control':'no-store'}})
    })
-   await ctx.addInitScript(({origin,title,id,server,base,blocked,testGeometry,tv})=>{
-    if(testGeometry&&localStorage.getItem('kinora.p155-fixture'))return
-    if(testGeometry)localStorage.setItem('kinora.p155-fixture','1')
+   await ctx.addInitScript(({origin,title,id,server,base,blocked,testGeometry,typeProbe,tv})=>{
+    if((testGeometry||typeProbe)&&localStorage.getItem('kinora.p155-fixture'))return
+    if(testGeometry||typeProbe)localStorage.setItem('kinora.p155-fixture','1')
     const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v))
     const version='0.6.2'
     localStorage.setItem('kinora.version.v1',version)
@@ -208,7 +211,7 @@ try{
     put('kinora.prefs.v2',{demoMode:false,viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',refreshSchedule:'manual',subtitles:false,soundFeedback:false,keepHistory:false,audioLanguage:'en'})
     put('kinora.media_servers.v1',[{id:server,serverType:'jellyfin',name:'Owned C19 Fixture',url:origin+base,userId:'owned-local',authToken:'',lastConnected:new Date().toISOString(),libraries:[{id:'owned-films',name:'Owned Films',kind:'movies',enabled:true}]}])
     put('kinora.media_server_items.v1',{[server]:[{id,serverId:server,serverType:'jellyfin',libraryId:'owned-films',kind:'movie',title,year:2026,durationMs:44000,width:640,height:360,streamUrl:origin+base+'/A-master.m3u8',chapters:blocked?undefined:[{title:'Opening Signal',startSec:0},{title:'Harbour Approach',startSec:12},{title:'Berth Arrival',startSec:24}]}]})
-   },{origin,title,id,server,base,blocked,testGeometry,tv:w===1920})
+   },{origin,title,id,server,base,blocked,testGeometry,typeProbe,tv:w===1920})
    if(testGeometry){
     await p.goto(origin+'/settings/appearance')
     const fine=p.locator('details.appearance-customize')
@@ -223,6 +226,22 @@ try{
     }
     if(scenario==='rounded')await p.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').geometry?.preset==='rounded')
     assert.equal(await select.inputValue(),scenario)
+   }
+   if(typeProbe&&scenario==='large-roles'){
+    await p.goto(origin+'/settings/appearance')
+    const fine=p.locator('details.appearance-customize')
+    const summary=fine.locator(':scope > summary[data-tour="appearance-fine-tune"]')
+    await summary.waitFor()
+    if(!await fine.evaluate(el=>el.open))await hit(summary)
+    const typography=fine.locator('details.appearance-foundation-advanced').filter({has:p.getByText('Typography details',{exact:true})})
+    if(!await typography.evaluate(el=>el.open))await hit(typography.locator(':scope > summary'))
+    for(const label of ['Heading scale','Supporting text scale','Text line height'])await typography.getByRole('slider',{name:label,exact:true}).press('End')
+    await typography.getByRole('combobox',{name:'Font weight',exact:true}).selectOption('strong')
+    await hit(p.getByRole('button',{name:'Apply changes',exact:true}))
+    await p.waitForFunction(()=>{
+     const saved=JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').typography
+     return saved?.headingScale===130&&saved.supportingScale===150&&saved.weight==='strong'&&Math.abs(saved.lineHeight-1.8)<.001
+    })
    }
    await p.goto(origin+detail,{waitUntil:'domcontentloaded'})
    await p.getByRole('heading',{name:title,exact:true}).waitFor()
@@ -279,6 +298,51 @@ try{
     for(const name of ['seeking','seeked','ratechange','play','pause','emptied','enterpictureinpicture','leavepictureinpicture']) video.addEventListener(name,()=>x.events.push(name))
    })
    const initial=await measure('advance-owned-source')
+   if(typeProbe){
+    await reveal()
+    const name=p.getByRole('heading',{name:title,exact:true})
+    await name.waitFor()
+    const paint=await name.evaluate(el=>{
+     const frame=el.closest('.player-header-capsule'), supporting=frame.querySelector('.player-heading-sub')
+     const css=getComputedStyle(el), root=getComputedStyle(document.documentElement), rect=el.getBoundingClientRect()
+     const normalizedFont=parseFloat(css.fontSize)/parseFloat(root.fontSize)
+     const bounds=frame.getBoundingClientRect(), actions=frame.closest('.player-top').querySelector('.player-top-actions')?.getBoundingClientRect()
+     return {normalizedFont,usedWeight:Number(css.fontWeight),lineHeight:parseFloat(css.lineHeight),fontSize:parseFloat(css.fontSize),
+      headingToken:Number(root.getPropertyValue('--type-scale-heading')),weightToken:Number(root.getPropertyValue('--type-weight-heading')),
+      supportingToken:Number(root.getPropertyValue('--type-scale-supporting')),
+      supportingFont:supporting?parseFloat(getComputedStyle(supporting).fontSize)/parseFloat(root.fontSize):null,
+      name:el.textContent, height:rect.height, width:rect.width, rect:rect.toJSON(),
+      viewportWidth:innerWidth, pageWidth:document.documentElement.scrollWidth, frame:bounds.toJSON(),
+      actions:actions?.toJSON()??null,
+      lineClamp:css.webkitLineClamp, wrap:css.overflowWrap, independentLineToken:Number(root.getPropertyValue('--type-line-body'))}
+    })
+    phases.push({label:'154-type',paint})
+    assert.equal(paint.name,title)
+    if(scenario==='large-roles'){
+     assert.equal(paint.headingToken,1.3);assert.equal(paint.supportingToken,1.5);assert.equal(paint.independentLineToken,1.8)
+     if(typeProbe==='baseline')assert.ok(Math.abs(paint.normalizedFont-1.1)<.02,'baseline ignores the real Heading scale')
+    }
+    if(typeProbe==='candidate'){
+     assert.ok(Math.abs(paint.normalizedFont-1.1*paint.headingToken)<.02)
+     assert.equal(paint.usedWeight,paint.weightToken+100)
+     if(paint.supportingFont!==null)assert.ok(Math.abs(paint.supportingFont-.875*paint.supportingToken)<.02)
+     assert.ok(paint.width>40&&paint.frame.x>=0&&paint.frame.right<=w+.5&&paint.pageWidth<=w)
+     assert.ok(paint.lineHeight>paint.fontSize)
+     if(touch){
+      assert.equal(paint.lineClamp,'2');assert.equal(paint.wrap,'anywhere')
+      assert.ok(paint.height>=paint.lineHeight*1.8&&paint.height<=paint.lineHeight*2+.5)
+      if(paint.actions&&paint.actions.width>0)assert.ok(paint.actions.y>=paint.frame.bottom-.5)
+     }
+    }
+    await save('154-active-player-type')
+    await p.waitForFunction(t=>window.c19decoder.video.currentTime>t+.3&&!window.c19decoder.video.paused,initial.t)
+    const final=await measure('154-same-decoder')
+    assert.ok(final.frames>=initial.frames&&!final.events.includes('emptied'))
+    assert.deepEqual(faults,[])
+    assert.deepEqual(unexpected,[])
+    receipts.records.push({width:w,scenario,paint,initial,final})
+    continue
+   }
    if(testGeometry){
     await reveal()
     const primary=dock.locator('.dock-hero-play')
@@ -665,7 +729,7 @@ try{
   }finally{releaseManifest();await browser.close()}
  }
 }finally{
- await writeFile(path.join(out,testGeometry?'155-cinematic-geometry.json':proofScenes.some(([, ,scene])=>scene==='eq')?'078-b06-eq-actual-controls.json':'065-c19-actual-controls.json'),JSON.stringify(receipts,null,2)+'\n')
+ await writeFile(path.join(out,typeProbe?'154-player-typography.json':testGeometry?'155-cinematic-geometry.json':proofScenes.some(([, ,scene])=>scene==='eq')?'078-b06-eq-actual-controls.json':'065-c19-actual-controls.json'),JSON.stringify(receipts,null,2)+'\n')
 }
 assert.deepEqual(receipts.failures,[])
 console.log(JSON.stringify(receipts))

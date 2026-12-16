@@ -44,7 +44,7 @@ export interface AudioNowPlayingModalProps {
   onClose: () => void
   track: AudioTrackState
   isPlaying: boolean
-  playbackStatus?: 'Connecting' | 'Buffering' | 'Playing' | 'Paused' | 'Unavailable'
+  playbackStatus?: 'Connecting' | 'Buffering' | 'Resolving' | 'Playing' | 'Paused' | 'Ended' | 'Unavailable'
   volume: number
   onTogglePlay: () => void
   onVolumeChange: (vol: number) => void
