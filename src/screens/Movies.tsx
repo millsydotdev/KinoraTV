@@ -9,6 +9,7 @@ import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, XtreamPosterCard } from '../components/Tiles'
 import { PersonalVideoResults, pickPersonalVideoResults } from '../components/PersonalVideoResults'
+import { PersonalServerCatalogue } from '../components/PersonalServerCatalogue'
 import { GenreCard } from '../components/GenreCard'
 import { Art, DemoNote, StateBlock } from '../components/ui'
 import { AgeRatingBadge } from '../components/AgeRatingBadge'
@@ -100,6 +101,13 @@ const sorts = {
 type SortKey = keyof typeof sorts
 
 export function Movies() {
+  const [params] = useSearchParams()
+  const owner = params.get('mediaServer')
+  if (owner !== null) return <PersonalServerCatalogue kind="movie" owner={owner} />
+  return <MoviesLanding />
+}
+
+function MoviesLanding() {
   const store = useStore()
   const toast = useToast()
   const navigate = useNavigate()
@@ -1089,7 +1097,7 @@ export function Movies() {
               <StreamingRail
                 title={`Personal Media Servers (${mediaServers.length})`}
                 iconName="sources"
-                onSeeAll={() => navigate('/sources')}
+                onSeeAll={() => navigate('/movies?mediaServer=')}
               >
                 {mediaServerMovies.slice(0, 24).map((m) => {
                   const srvName = mediaServers.find((s) => s.id === m.serverId)?.name ?? m.serverType.toUpperCase()

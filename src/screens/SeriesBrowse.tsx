@@ -8,6 +8,7 @@ import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, XtreamPosterCard } from '../components/Tiles'
 import { PersonalVideoResults, pickPersonalVideoResults } from '../components/PersonalVideoResults'
+import { PersonalServerCatalogue } from '../components/PersonalServerCatalogue'
 import { GenreCard } from '../components/GenreCard'
 import { DemoNote, StateBlock } from '../components/ui'
 import {
@@ -86,6 +87,13 @@ function matchingSeriesLinks(root: HTMLElement, href: string, rail: string | nul
 }
 
 export function SeriesBrowse() {
+  const [params] = useSearchParams()
+  const owner = params.get('mediaServer')
+  if (owner !== null) return <PersonalServerCatalogue kind="series" owner={owner} />
+  return <SeriesBrowseLanding />
+}
+
+function SeriesBrowseLanding() {
   const store = useStore()
   const navigate = useNavigate()
   const location = useLocation()
@@ -969,7 +977,7 @@ export function SeriesBrowse() {
               <StreamingRail
                 title={`Personal Media Servers (${mediaServers.length})`}
                 iconName="sources"
-                onSeeAll={() => navigate('/sources')}
+                onSeeAll={() => navigate('/series?mediaServer=')}
               >
                 {mediaServerSeries.slice(0, 24).map((s) => {
                   const srvName = mediaServers.find((srv) => srv.id === s.serverId)?.name ?? s.serverType.toUpperCase()
