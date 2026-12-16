@@ -2880,6 +2880,19 @@ function ReadOnlyProgrammePanel({ programme, now, timeFormat, readiness, onRetry
   )
 }
 
+function revealInProgrammeDetails(element: HTMLElement, fallback = element) {
+  const owner = element.closest<HTMLElement>('.dialog-body')
+  if (!owner) return
+  const inset = 8
+  const top = owner.getBoundingClientRect().top + owner.clientTop + inset
+  const bottom = top + owner.clientHeight - inset * 2
+  const whole = element.getBoundingClientRect()
+  const target = whole.height <= bottom - top ? whole : fallback.getBoundingClientRect()
+  // Scroll only the Programme Details body, not the Guide timeline or page.
+  if (target.bottom > bottom) owner.scrollTop += target.bottom - bottom
+  else if (target.top < top) owner.scrollTop += target.top - top
+}
+
 export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, isSelection, onTune, onClear, onSelect }: {
   programme: Programme; channel?: Channel; now: number; hasActiveStreamSession: boolean; isSelection: boolean
   onTune: (c: Channel) => void; onClear: () => void; onSelect: (p: Programme) => void
@@ -2970,8 +2983,12 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const showingScheduleReview = scheduleReview === dvrIdentity && overlaps.length > 0
   const scheduleButtonRef = useRef<HTMLButtonElement>(null)
   const scheduleReviewRef = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (showingScheduleReview) scheduleReviewRef.current?.focus({ preventScroll: true })
+  const scheduleReviewActionsRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const review = scheduleReviewRef.current
+    if (!showingScheduleReview || !review) return
+    review.focus({ preventScroll: true })
+    revealInProgrammeDetails(review, scheduleReviewActionsRef.current ?? review)
   }, [showingScheduleReview])
   const scheduleProgramme = () => {
     if (!channel || !canRecord || existingRec || onNow || ended) return
@@ -3223,10 +3240,15 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
               </ul>
               <p>Your provider’s simultaneous recording limit is unknown. Scheduling does not change your existing recordings.</p>
               {dvrActionError && <p className="guide-overlap-error" role="alert">{dvrActionError}</p>}
-              <div className="guide-overlap-actions">
+              <div className="guide-overlap-actions" ref={scheduleReviewActionsRef}>
                 <button type="button" className="btn btn-ghost" disabled={dvrBusy} onClick={() => {
                   setScheduleReview(null)
-                  requestAnimationFrame(() => scheduleButtonRef.current?.focus({ preventScroll: true }))
+                  requestAnimationFrame(() => {
+                    const trigger = scheduleButtonRef.current
+                    if (!trigger) return
+                    trigger.focus({ preventScroll: true })
+                    revealInProgrammeDetails(trigger)
+                  })
                 }}>
                   Back without scheduling
                 </button>
