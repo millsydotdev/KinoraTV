@@ -176,6 +176,7 @@ const SUBTITLE_STYLE_CHOICES = [
 ] as const
 const SUBTITLE_OPACITY_DEPENDENCY = 'Only applies to the Boxed subtitle style.'
 const SUBTITLE_LANGUAGE_DEPENDENCY = 'Used when a stream offers subtitles in this language.'
+const AUDIO_LANGUAGE_DEPENDENCY = 'Chosen when a stream offers more than one.'
 const INTERFACE_LEVEL_DEPENDENCY = 'Requires Interface sounds to be on and browser audio to be available.'
 const INTERFACE_LEVEL_UNAVAILABLE = 'Interface sounds are unavailable in this session.'
 
@@ -197,7 +198,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Navigation', section: 'appearance', rowId: 'set-navigation-customization', keywords: 'sidebar navigation order reorder favourite favorite hide show density compact comfortable destinations' },
   { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
   { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
-  { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume' },
+  { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume', defaultValue: defaultPrefs.audioLanguage, dependency: AUDIO_LANGUAGE_DEPENDENCY },
   { label: 'Interface sound level', section: 'audio', rowId: 'set-interface-sound-level', keywords: 'ui cues navigation chime channel tune favourites feedback volume', description: 'Set interface cue volume independently of the media player.', defaultValue: String(defaultPrefs.interfaceSoundLevel) + '%', dependency: INTERFACE_LEVEL_DEPENDENCY },
   { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
   { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption font text color colour white yellow cyan green' },
@@ -1889,7 +1890,7 @@ function Section({ id }: { id: string }) {
     case 'audio':
       return (
         <Group title="Sound">
-          <Row title="Preferred language" hint="Chosen when a stream offers more than one." htmlFor="audio-lang">
+          <Row title="Preferred language" hint={AUDIO_LANGUAGE_DEPENDENCY} htmlFor="audio-lang">
             <select id="audio-lang" className="select" value={prefs.audioLanguage} onChange={(e) => setPref('audioLanguage', e.target.value)}>
               {['English', 'French', 'German', 'Spanish', 'Welsh', 'Original language'].map((l) => <option key={l}>{l}</option>)}
             </select>

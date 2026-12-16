@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { access, mkdir, readFile } from 'node:fs/promises'
@@ -15,10 +16,14 @@ const castAvailability=process.env.KINORA_202_CAST_AVAILABILITY
 assert.ok(!castAvailability||['baseline','candidate'].includes(castAvailability))
 const soundMetadata=process.env.KINORA_202_SOUND_METADATA
 assert.ok(!soundMetadata||['baseline','candidate'].includes(soundMetadata))
-assert.ok([safeDataSearch,staleAnchor,soundMetadata,castAvailability].filter(Boolean).length<=1,'Use one opt-in per run')
-const revision=(safeDataSearch||staleAnchor||soundMetadata||castAvailability)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
+const audioLanguage=process.env.KINORA_202_AUDIO_LANGUAGE
+assert.ok(!audioLanguage||['baseline','candidate'].includes(audioLanguage))
+assert.ok([safeDataSearch,staleAnchor,soundMetadata,castAvailability,audioLanguage].filter(Boolean).length<=1,'Use one opt-in per run')
+const revision=(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
 const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
-if(safeDataSearch||staleAnchor||soundMetadata||castAvailability)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+const audioDelta=audioLanguage?createHash('sha256').update(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html'],{cwd:root})).digest('hex'):null
+if(audioLanguage)assert.equal(audioDelta,process.env.KINORA_202_AUDIO_PRODUCT_DELTA)
+if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
@@ -31,7 +36,7 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
-  if(safeDataSearch||staleAnchor||soundMetadata||castAvailability)assert.deepEqual(Buffer.from(await (await fetch(origin+'/settings/data')).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
+  if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage)assert.deepEqual(Buffer.from(await (await fetch(origin+(audioLanguage?'/settings/appearance':'/settings/data'))).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
   browser = await chromium.launch({ headless: true, args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
   for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
     const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
@@ -234,6 +239,53 @@ try {
         assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),before)
         assert.deepEqual(errors,[])
         console.log(JSON.stringify({revision,width,height,soundMetadata,disabledBy:touch?'no authored AudioContext capability':'master off',exactOwner:true,searchDoesNotWrite:true}))
+        continue
+      }
+      if(audioLanguage){
+        const address=origin+'/settings/appearance'
+        const state=()=>page.evaluate(()=>({
+          prefs:JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}'),
+          guest:localStorage.getItem('kinora.prefs.v2.guest'),
+          library:localStorage.getItem('kinora.library.v2'),
+        }))
+        const go=async()=>{
+          await page.goto(address,{waitUntil:'domcontentloaded'})
+          const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
+          await input.waitFor()
+          const before=await state()
+          await input.fill('Preferred audio language')
+          const option=page.getByRole('listbox',{name:'Matching settings'}).getByRole('option',{name:'Preferred audio language',exact:true})
+          await option.waitFor()
+          assert.equal(await option.getAttribute('aria-description'),audioLanguage==='candidate'?'Default: English. Chosen when a stream offers more than one.':null)
+          if(touch)await option.tap()
+          else {
+            const id=await option.getAttribute('id')
+            await input.press('ArrowDown')
+            assert.equal(await input.getAttribute('aria-activedescendant'),id)
+            await input.press('Enter')
+          }
+          await page.waitForURL(u=>u.pathname==='/settings/audio'&&u.searchParams.get('highlight')==='set-preferred-language')
+          await page.waitForFunction(()=>document.activeElement?.id==='set-preferred-language')
+          assert.deepEqual(await state(),before)
+          return before
+        }
+        const before=await go()
+        const language=page.locator('#set-preferred-language').getByRole('combobox',{name:'Preferred language',exact:true})
+        assert.equal(await language.inputValue(),'English')
+        await language.selectOption('Welsh')
+        await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').audioLanguage==='Welsh')
+        const after=await state()
+        assert.equal(after.prefs.audioLanguage,'Welsh')
+        const {audioLanguage:_before,...beforeOther}=before.prefs
+        const {audioLanguage:_after,...afterOther}=after.prefs
+        // First persistence may materialize default prefs; if so compare the keys that were previously present.
+        for(const key of Object.keys(beforeOther))assert.deepEqual(afterOther[key],beforeOther[key])
+        assert.equal(after.guest,before.guest)
+        assert.equal(after.library,before.library)
+        assert.deepEqual(await go(),after)
+        assert.equal(await language.inputValue(),'Welsh')
+        assert.deepEqual(errors,[])
+        console.log(JSON.stringify({revision,width,height,audioLanguage,audioDelta,exactOwner:true,searchReadOnly:true,explicitSelectionPersisted:true}))
         continue
       }
       const destinations = [
