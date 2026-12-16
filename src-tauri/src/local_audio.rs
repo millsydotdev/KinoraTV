@@ -19,6 +19,7 @@ pub(super) struct FoundTrack {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
     pub bytes: u64,
     pub duration_secs: u64,
     pub format: &'static str,
@@ -136,6 +137,7 @@ fn track(root: &Path, path: PathBuf) -> Option<FoundTrack> {
         artist: tags.artist.or(artist),
         album: tags.album.or(album),
         track_number: tags.track_number.or(track_number),
+        disc_number: tags.disc_number,
         bytes,
         duration_secs,
         format: if is_flac { "flac" } else { "wav" },
@@ -148,6 +150,25 @@ struct FlacTags {
     artist: Option<String>,
     album: Option<String>,
     track_number: Option<u32>,
+    disc_number: Option<u32>,
+}
+
+fn flac_disc_number(raw: &str) -> Option<u32> {
+    fn bounded_number(raw: &str) -> Option<u32> {
+        let raw = raw.trim();
+        if raw.is_empty() || raw.len() > 3 || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        raw.parse().ok().filter(|n| (1..=999).contains(n))
+    }
+    match raw.split_once('/') {
+        Some((index, total)) => {
+            let index = bounded_number(index)?;
+            let total = bounded_number(total)?;
+            (index <= total).then_some(index)
+        }
+        None => bounded_number(raw),
+    }
 }
 
 fn flac_comment_tags(mut bytes: &[u8]) -> Option<FlacTags> {
@@ -185,6 +206,8 @@ fn flac_comment_tags(mut bytes: &[u8]) -> Option<FlacTags> {
         } else if key.eq_ignore_ascii_case("TRACKNUMBER") && tags.track_number.is_none() {
             let value = value.split_once('/').map_or(value, |(number, _)| number);
             tags.track_number = value.trim().parse().ok().filter(|n| (1..=999).contains(n));
+        } else if key.eq_ignore_ascii_case("DISCNUMBER") && tags.disc_number.is_none() {
+            tags.disc_number = flac_disc_number(value);
         }
     }
     Some(tags)
@@ -350,6 +373,9 @@ mod tests {
             "ARTIST=Embedded artist",
             "ALBUM=An album",
             "TRACKNUMBER=2/14",
+            "DISCNUMBER=3/2",
+            "dIsCnUmBeR= 2 / 02 ",
+            "DISCNUMBER=1",
             "TITLE=Duplicate",
         ];
         comment.extend((pairs.len() as u32).to_le_bytes());
@@ -364,6 +390,7 @@ mod tests {
         assert_eq!(tags.artist.as_deref(), Some("Embedded artist"));
         assert_eq!(tags.album.as_deref(), Some("An album"));
         assert_eq!(tags.track_number, Some(2));
+        assert_eq!(tags.disc_number, Some(2));
         let mut broken = bytes.clone();
         broken[45] = 255; // Impossible metadata length for this file.
         assert!(flac_metadata(Cursor::new(&broken), broken.len() as u64).is_none());
@@ -377,6 +404,28 @@ mod tests {
         let (_, tags) =
             flac_metadata(Cursor::new(&truncated_tags), truncated_tags.len() as u64).unwrap();
         assert!(tags.title.is_none());
+    }
+
+    #[test]
+    fn flac_disc_tag_requires_bounded_decimal_position_and_valid_fraction() {
+        for (value, expected) in [
+            ("1", Some(1)),
+            ("002/010", Some(2)),
+            (" 2 / 02 ", Some(2)),
+            ("999", Some(999)),
+            ("", None),
+            ("0", None),
+            ("1000", None),
+            ("+2", None),
+            ("02/no", None),
+            ("2/", None),
+            ("2/0", None),
+            ("3/2", None),
+            ("1/1000", None),
+            ("1/2/3", None),
+        ] {
+            assert_eq!(flac_disc_number(value), expected, "{value}");
+        }
     }
 
     #[test]
@@ -405,6 +454,7 @@ mod tests {
         assert_eq!(track.artist.as_deref(), Some("Artist"));
         assert_eq!(track.album.as_deref(), Some("Album"));
         assert_eq!(track.track_number, Some(2));
+        assert_eq!(track.disc_number, None);
         assert_eq!(track.duration_secs, 1);
         assert_eq!(track.bytes, 16044);
         assert!(track.path.ends_with("02 - Track.WAV"));

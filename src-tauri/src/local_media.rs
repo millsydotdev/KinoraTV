@@ -142,6 +142,8 @@ pub struct LocalMusicTrack {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub track_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc_number: Option<u32>,
     pub file_size_bytes: u64,
     pub duration_secs: u64,
     #[serde(default = "legacy_music_format")]
@@ -521,6 +523,7 @@ impl LocalMediaEngine {
                             artist: track.artist,
                             album: track.album,
                             track_number: track.track_number,
+                            disc_number: track.disc_number,
                             file_size_bytes: track.bytes,
                             duration_secs: track.duration_secs,
                             format: track.format.into(),
@@ -563,6 +566,7 @@ impl LocalMediaEngine {
                         (
                             &a.artist,
                             &a.album,
+                            a.disc_number.unwrap_or(u32::MAX),
                             a.track_number.unwrap_or(u32::MAX),
                             &a.title,
                             &a.id,
@@ -570,6 +574,7 @@ impl LocalMediaEngine {
                             .cmp(&(
                                 &b.artist,
                                 &b.album,
+                                b.disc_number.unwrap_or(u32::MAX),
                                 b.track_number.unwrap_or(u32::MAX),
                                 &b.title,
                                 &b.id,
@@ -1929,7 +1934,12 @@ mod tests {
         wave.resize(16044, 0);
         fs::write(album.join("01 - Fixture.wav"), &wave).unwrap();
         fs::write(album.join("Fake.wav"), b"not sound").unwrap();
-        let flac = local_audio::flac_header(&[0; 8]);
+        let mut comment = vec![0; 4];
+        let tag = b"DISCNUMBER=2/2";
+        comment.extend(1u32.to_le_bytes());
+        comment.extend((tag.len() as u32).to_le_bytes());
+        comment.extend(tag);
+        let flac = local_audio::flac_header(&comment);
         fs::write(album.join("02 - Lossless.FLAC"), &flac).unwrap();
         fs::write(album.join("Fake.flac"), &wave).unwrap();
         let engine = LocalMediaEngine::new(Some(app_data.clone()));
@@ -1968,6 +1978,21 @@ mod tests {
             .find(|track| track.format == "flac")
             .unwrap();
         assert_eq!(flac_entry.title, "Lossless");
+        assert_eq!(flac_entry.disc_number, Some(2));
+        let untagged = cat
+            .music
+            .iter()
+            .find(|track| track.format == "wav")
+            .unwrap();
+        assert_eq!(untagged.disc_number, None);
+        let legacy = serde_json::to_value(untagged).unwrap();
+        assert!(legacy.get("discNumber").is_none());
+        assert_eq!(
+            serde_json::from_value::<LocalMusicTrack>(legacy)
+                .unwrap()
+                .disc_number,
+            None
+        );
         let flac_url = format!("/local/{}/stream", flac_entry.id);
         let response = saved.serve("GET", &flac_url, None, &["bytes=0-43"]).await;
         assert_eq!(response.status, 206);

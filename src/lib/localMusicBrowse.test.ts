@@ -52,6 +52,25 @@ describe('local music browsing', () => {
     expect(localAlbumSourceLabels(albums.slice(0, 1), [{ id: 'one', name: 'Collection' }]).size).toBe(0)
   })
 
+  it('orders the real discs inside an owned album without treating untagged tracks as disc one', () => {
+    const tracks = [
+      song('a-d2-track-one', { discNumber: 2, trackNumber: 1 }),
+      song('old-unknown-disc', { trackNumber: 1 }),
+      song('y-d1-track-two', { discNumber: 1, trackNumber: 2 }),
+      song('d1-unpositioned', { discNumber: 1 }),
+      song('b-d2-track-two', { discNumber: 2, trackNumber: 2 }),
+      song('z-d1-track-one', { discNumber: 1, trackNumber: 1 }),
+      song('sibling-release', { libraryId: 'two', discNumber: 1, trackNumber: 1 }),
+    ]
+    const { albums } = groupLocalMusic(tracks)
+    expect(albums).toHaveLength(2)
+    const exact = albums.find(album => album.libraryId === 'one')!
+    expect(orderAlbumTracks(exact.tracks).map(track => track.id)).toEqual([
+      'z-d1-track-one', 'y-d1-track-two', 'd1-unpositioned', 'a-d2-track-one', 'b-d2-track-two', 'old-unknown-disc',
+    ])
+    expect(exact.tracks.find(track => track.id === 'old-unknown-disc')?.discNumber).toBeUndefined()
+  })
+
   it('sorts known positions first and keeps unnumbered tracks in title order', () => {
     expect(orderAlbumTracks([song('z'), song('first', { trackNumber: 1 }), song('a')]).map(track => track.id)).toEqual(['first', 'a', 'z'])
   })

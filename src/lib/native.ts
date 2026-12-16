@@ -3047,6 +3047,7 @@ export interface LocalMusicTrack {
   artist: string | null
   album: string | null
   trackNumber: number | null
+  discNumber?: number | null
   durationSecs: number
   format?: 'wav' | 'flac'
   streamUrl: string
@@ -3219,6 +3220,7 @@ export async function getLocalMediaCatalogue(options?: { requireReceipt?: boolea
           artist: isText(track.artist, 200) ? track.artist : null,
           album: isText(track.album, 200) ? track.album : null,
           trackNumber: isCount(track.trackNumber, 999) && track.trackNumber > 0 ? track.trackNumber : null,
+          discNumber: isCount(track.discNumber, 999) && track.discNumber > 0 ? track.discNumber : null,
           durationSecs: track.durationSecs, format: track.format === 'flac' ? 'flac' : 'wav', streamUrl: `${origin}/local/${track.id}/stream`,
         }]
       })

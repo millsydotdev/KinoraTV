@@ -74,6 +74,7 @@ export function localAlbumSourceLabels(albums: readonly Album[], libraries: read
 
 export function orderAlbumTracks(tracks: readonly LocalMusicTrack[]) {
   return [...tracks].sort((a, b) =>
+    (a.discNumber ?? Infinity) - (b.discNumber ?? Infinity) ||
     (a.trackNumber ?? Infinity) - (b.trackNumber ?? Infinity) || compare(a.title, b.title),
   )
 }

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, getArtworkFailure, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, getLocalMediaCatalogue, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -15,6 +15,20 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   shell.inside = undefined
   shell.invoke.mockReset()
+})
+
+it('admits only bounded checked local music disc numbers without dropping legacy tracks', async () => {
+  shell.inside = true
+  const data = [1, 2, 999, undefined, null, 0, 1000, -1, 1.5, '2', '2/2']
+  shell.invoke.mockResolvedValueOnce({ movies: [], series: [], music: data.map((discNumber, i) => ({
+    id: 'la_discTest' + i, libraryId: 'music-tags', title: 'Local track ' + i,
+    discNumber, trackNumber: 1, durationSecs: 15, format: 'flac',
+  })) })
+  const catalogue = await getLocalMediaCatalogue({ requireReceipt: true })
+  expect(catalogue.music?.map(track => track.discNumber)).toEqual(
+    [1, 2, 999, null, null, null, null, null, null, null, null],
+  )
+  expect(catalogue.music?.every(track => track.trackNumber === 1 && track.format === 'flac')).toBe(true)
 })
 
 const valid = { name: 'Kinora', version: '0.1.0', profile: 'release', os: 'linux', arch: 'x86_64', tauriVersion: '2.12.5' }
