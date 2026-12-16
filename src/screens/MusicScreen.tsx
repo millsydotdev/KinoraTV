@@ -8,17 +8,23 @@ import { groupLocalMusic, localAlbumSourceLabels, orderAlbumTracks } from '../li
 import { localMusicFavouriteRef } from '../lib/localMusicFavourites'
 import { inNativeShell, type LocalLibrary, type LocalMusicTrack } from '../lib/native'
 import { LocalMusicPlaylists } from './LocalMusicPlaylists'
+import { LocalSmartMusicPlaylists } from './LocalSmartMusicPlaylists'
 import { Icon } from '../components/Icon'
 import './LocalMusic.css'
 
 export function MusicScreen() {
   const store = useStore()
-  const { catalogue, libraries, loading, catalogueStatus, librariesStatus, refreshCatalogue } = useLocalMedia()
+  const { catalogue, libraries = [], loading, catalogueStatus, librariesStatus, scanning = {}, refreshCatalogue } = useLocalMedia()
   const filterId = useId()
   const [searchParams, setSearchParams] = useSearchParams()
   const folderId = searchParams.get('folder')
   const folder = folderId ? libraries.find((entry) => entry.id === folderId && entry.mediaType === 'music') : null
   const tracks = store.isKidsMode ? [] : (catalogue.music ?? []).filter((track) => !folderId || track.libraryId === folderId)
+  const [smartPlaylistOwner, setSmartPlaylistOwner] = useState<string | null>(null)
+  const showSmartPlaylists = !folderId && smartPlaylistOwner === store.activeProfile.id
+  const smartChecking = librariesStatus === 'checking' || catalogueStatus === 'checking' ||
+    libraries.some(library => library.mediaType === 'music' && scanning[library.id])
+  const smartReady = !smartChecking && librariesStatus === 'ready' && catalogueStatus === 'ready'
   const openedTrackRequest = useRef<string | null>(null)
   const [folderPlaybackNotice, setFolderPlaybackNotice] = useState<{ folderId: string; message: string } | null>(null)
   const requestedTrackId = searchParams.get('play')
@@ -85,13 +91,20 @@ export function MusicScreen() {
             onClick={() => { if (catalogueStatus !== 'checking') void refreshCatalogue() }}>
             Refresh music catalogue
           </button>
+          {!folderId && <button type="button" className="btn btn-secondary btn-small" aria-expanded={showSmartPlaylists}
+            aria-controls={showSmartPlaylists ? filterId + '-smart' : undefined}
+            onClick={() => setSmartPlaylistOwner(showSmartPlaylists ? null : store.activeProfile.id)}>Smart playlists</button>}
         </div>
         {folderPlaybackNotice && folderPlaybackNotice.folderId === folderId && <p role="status">{folderPlaybackNotice.message}</p>}
         {catalogueStatus === 'checking' && <p role="status">Checking the music catalogue…</p>}
         {catalogueStatus === 'unavailable' && <p role="status">
           Could not load the music catalogue.{tracks.length > 0 ? ' Showing the last checked tracks.' : ''} Use Refresh music catalogue to try again.
         </p>}
-        {(catalogueStatus === 'ready' || tracks.length > 0) && (tracks.length > 0 || !folderId ? (
+        {showSmartPlaylists ? <div id={filterId + '-smart'}>
+          <LocalSmartMusicPlaylists key={store.activeProfile.id} profileId={store.activeProfile.id} tracks={tracks}
+            libraries={libraries} ready={smartReady} checking={smartChecking}
+            onPlay={sequence => store.mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))} />
+        </div> : (catalogueStatus === 'ready' || tracks.length > 0) && (tracks.length > 0 || !folderId ? (
           <LocalMusicBrowser key={JSON.stringify([store.activeProfile.id, folderId])} tracks={tracks} allFolders={!folderId}
             libraries={libraries} catalogueLoading={loading || catalogueStatus === 'checking'} catalogueUnavailable={catalogueStatus === 'unavailable'} />
         ) : <p>No local music tracks indexed in this folder.</p>)}
