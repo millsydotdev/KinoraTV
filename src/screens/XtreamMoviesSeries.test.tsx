@@ -365,6 +365,43 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(playLink?.getAttribute('href')).toBe(`/watch/${encodeURIComponent('movie:xt:src-1:101')}`)
   })
 
+  it.each([
+    { label: 'definitely missing credentials', enabled: true, connected: false, connectionUnknown: false, canPlay: false,
+      status: 'Credentials are not loaded for this source. Reconnect in Sources to play this movie.' },
+    { label: 'unknown credentials', enabled: true, connected: false, connectionUnknown: true, canPlay: true,
+      status: 'Credential status is unknown. Playback has not been checked.' },
+    { label: 'disabled source even if credentials are loaded', enabled: false, connected: true, connectionUnknown: false, canPlay: false,
+      status: 'This source is disabled. Enable it in Sources to play this movie.' },
+  ])('keeps cached movie detail honest with $label', async ({ enabled, connected, connectionUnknown, canPlay, status }) => {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/movies/xt:src-1:101']}>
+        <ToastProvider>
+          <StoreProvider initialXtreamSources={[{
+            id: 'src-1', name: 'Starlight Provider', addedAt: 1, lastSuccess: 1, movies: 3, series: 2,
+            liveChannels: 0, connected, connectionUnknown, server: null, enabled,
+          }]} initialXtreamCatalogue={sampleCatalogue}>
+            <Routes><Route path="/movies/:id" element={<MovieDetail />} /></Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    ))
+    expect(host.querySelector('h1')?.textContent).toBe('Alpha Horizon')
+    expect(host.textContent).toContain(status)
+    expect(host.textContent).toContain(canPlay ? sampleVodDetails.plot : sampleCatalogue.movies[0].plot)
+    const primary = host.querySelector('.title-actions-primary a')
+    if (canPlay) {
+      expect(primary?.getAttribute('href')).toBe('/watch/'+encodeURIComponent('movie:xt:src-1:101'))
+      expect(primary?.textContent).toContain('Play Movie')
+      expect(mockNative.loadXtreamVodDetails).toHaveBeenCalledExactlyOnceWith('src-1', '101')
+    } else {
+      expect(primary?.getAttribute('href')).toBe('/sources')
+      expect(primary?.textContent).toContain('Manage Sources')
+      expect(host.querySelector('a[href^="/watch/"]')).toBeNull()
+      expect(host.textContent).not.toContain('Loading additional movie details')
+      expect(mockNative.loadXtreamVodDetails).not.toHaveBeenCalled()
+    }
+  })
+
   it('keeps catalogue details visible and offers retry when provider movie details fail', async () => {
     let rejectDetails!: (reason: Error) => void
     mockNative.loadXtreamVodDetails.mockImplementationOnce(() => new Promise<XtreamMovieDetails>((_resolve, reject) => {
@@ -863,6 +900,7 @@ describe('Phase 3: Movies and Series Experience', () => {
           artworkKey: 'xtream:vod:999',
           year: 2024,
         },
+        { ...sampleCatalogue.movies[0], id: 'duplicate-104', name: 'Alpha Horizon [720p]' },
         { ...sampleCatalogue.movies[0], id: 'disabled-103', sourceId: 'src-3', name: 'Alpha Horizon [4K UHD]' },
       ],
     }
@@ -914,7 +952,10 @@ describe('Phase 3: Movies and Series Experience', () => {
     })
 
     expect(host.textContent).toContain('Alpha Horizon')
-    expect(host.textContent).toContain('Available across 2 server sources')
+    expect(host.textContent).toContain('Catalogue versions (3) · Playback not checked')
+    expect(Array.from(host.querySelectorAll<HTMLAnchorElement>('.detail-variants a'))
+      .map((link) => decodeURIComponent(link.getAttribute('href') ?? '')).sort())
+      .toEqual(['/movies/xt:src-1:duplicate-104', '/movies/xt:src-2:999'])
     expect(host.textContent).toContain('Primary Source')
     expect(host.textContent).not.toContain('Primary Source - HD')
     expect(host.textContent).toContain('Switch to Mirror Source - 4K')

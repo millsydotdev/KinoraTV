@@ -744,7 +744,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
             <div className="detail-variants" style={{ marginTop: 20 }}>
               <p style={{ fontSize: '0.85rem', color: 'rgb(var(--fg-muted-rgb))', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Icon name="hardDrive" size={14} />
-                <span>Available across {variants.length} server sources:</span>
+                <span>Catalogue versions ({variants.length}) · Playback not checked</span>
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {variants.map((v) => {

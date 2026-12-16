@@ -543,14 +543,17 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const isPairedServer = movie.sourceId === 'kinora-server'
   const source = store.xtreamSources.find((item) => item.id === movie.sourceId)
   const isProviderDisabled = !isPairedServer && source?.enabled === false
+  const needsProviderCredentials = !isPairedServer && source?.connected === false && source.connectionUnknown !== true
+  const canTryProvider = !isProviderDisabled && !needsProviderCredentials
+  const showConnectionUnknown = !isPairedServer && canTryProvider && source?.connectionUnknown === true
   const [details, setDetails] = useState<XtreamMovieDetails | null>(null)
-  const [detailsLoading, setDetailsLoading] = useState(!isPairedServer)
+  const [detailsLoading, setDetailsLoading] = useState(!isPairedServer && canTryProvider)
   const [detailsError, setDetailsError] = useState(false)
   const [detailsRetry, setDetailsRetry] = useState(0)
   const [collecting, setCollecting] = useState(false)
 
   useEffect(() => {
-    if (isPairedServer || isProviderDisabled) return // use locally available metadata
+    if (isPairedServer || !canTryProvider) return // use locally available metadata
     let active = true
     setDetailsLoading(true)
     setDetailsError(false)
@@ -565,7 +568,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
         if (active) setDetailsLoading(false)
       })
     return () => { active = false }
-  }, [isPairedServer, isProviderDisabled, movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
+  }, [isPairedServer, canTryProvider, movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
 
   const ref = `movie:xt:${movie.sourceId}:${movie.id}`
   const inWatchlist = store.library.watchlist.includes(ref)
@@ -606,7 +609,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
       <header className="detail-hero">
         <XtreamArt
           artworkKey={isProviderDisabled ? null : effectiveArtwork}
-          autoEnrich={!isProviderDisabled}
+          autoEnrich={canTryProvider}
           alt={movie.name}
           fallbackTitle={movie.name}
           fallbackYear={movie.year}
@@ -649,7 +652,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
           )}
           <div className="title-actions">
             <div className="title-actions-primary">
-              {isProviderDisabled ? (
+              {!canTryProvider ? (
                 <Link to="/sources" className="btn btn-primary">
                   <Icon name="sources" size={18} />
                   <span>Manage Sources</span>
@@ -706,11 +709,13 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
             </div>
           </div>
           {isProviderDisabled && <p role="status">This source is disabled. Enable it in Sources to play this movie.</p>}
+          {!isProviderDisabled && needsProviderCredentials && <p role="status">Credentials are not loaded for this source. Reconnect in Sources to play this movie.</p>}
+          {showConnectionUnknown && <p role="status">Credential status is unknown. Playback has not been checked.</p>}
           {variants.length > 1 && (
             <div className="detail-variants" style={{ marginTop: 20 }}>
               <p style={{ fontSize: '0.85rem', color: 'rgb(var(--fg-muted-rgb))', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Icon name="hardDrive" size={14} />
-                <span>Available across {variants.length} server sources:</span>
+                <span>Catalogue versions ({variants.length}) · Playback not checked</span>
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {variants.map((v) => {
@@ -744,8 +749,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
       </header>
 
       <div className="detail-body">
-        {!isProviderDisabled && detailsLoading && <p className="faint" role="status">Loading additional movie details...</p>}
-        {!isProviderDisabled && detailsError && (
+        {canTryProvider && detailsLoading && <p className="faint" role="status">Loading additional movie details...</p>}
+        {canTryProvider && detailsError && (
           <StateBlock
             icon="warning"
             title="Could not load additional movie details"
