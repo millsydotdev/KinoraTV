@@ -219,6 +219,22 @@ export function BroadcastHub({
   const baseGridStart = Math.floor(now / (30 * 60000)) * (30 * 60000)
   const gridStart = baseGridStart + gridOffsetHours * 3600000
   const gridSpanMs = 120 * 60000
+  const gridEnd = gridStart + gridSpanMs
+  const firstGridDay = startOfDay(gridStart)
+  const lastGridDay = startOfDay(gridEnd - 1)
+
+  function gridSchedule(channel: Channel) {
+    const entries = scheduleFor(channel, firstGridDay)
+    if (firstGridDay === lastGridDay) {
+      return entries.filter(p => p.stop > gridStart && p.start < gridEnd)
+    }
+    // A listing spanning midnight can appear in both local-day reads.
+    const unique = new Map<string, Programme>()
+    for (const programme of [...entries, ...scheduleFor(channel, lastGridDay)]) {
+      if (programme.stop > gridStart && programme.start < gridEnd) unique.set(programme.id, programme)
+    }
+    return [...unique.values()].sort((a, b) => a.start - b.start)
+  }
   const nowLinePct = ((now - gridStart) / gridSpanMs) * 100
   const showNowLine = nowLinePct >= 0 && nowLinePct <= 100
   const gridChannels = useMemo(() => {
@@ -802,9 +818,7 @@ export function BroadcastHub({
                       <div className="bh-grid-now-line" style={{ left: `calc(154px + (100% - 154px) * ${nowLinePct / 100})` }} />
                     )}
                     {gridChannels.map((ch) => {
-                      const slots = scheduleFor(ch, startOfDay(gridStart)).filter(
-                        (p) => p.stop > gridStart && p.start < gridStart + gridSpanMs,
-                      )
+                      const slots = gridSchedule(ch)
                       return (
                         <div key={ch.id} className={`bh-grid-row${ch.id === activeChannel.id && actuallyPlaying ? ' is-watching' : ''}`}>
                           <button

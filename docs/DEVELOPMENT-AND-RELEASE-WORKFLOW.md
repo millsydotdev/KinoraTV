@@ -177,15 +177,9 @@ npm run ci
 
 ### Developer Staging Workflow
 
-Developers promote features through this verified pipeline:
+Prepare a local checkout using the [contributor walkthrough](../CONTRIBUTING.md#credential-free-local-checkout-and-staging-preparation). Run the ordinary quality gate and the unsigned staging build for the approved candidate. This confirms local results only.
 
-1. **Feature Branch:** Create a branch from `staging` (e.g. `git checkout -b feature/playback-cache`).
-2. **Local Gate Verification:** Ensure `npm run test:gate` and `npm run tauri:build:staging -- --no-sign` succeed.
-3. **Pull Request:** Open PR targeting the `staging` branch. CI runs the automated quality gate.
-4. **Integration & Deployment:** Merge into `staging` (`git merge --ff-only feature/playback-cache && git push origin staging`).
-5. **Automated Staging Release:** `.github/workflows/staging.yml` builds packages across all 4 platforms and publishes to the `staging-latest` pre-release channel.
-6. **QA Validation:** Test the built staging packages in an isolated environment (`io.github.millsydotdev.kinora.staging`).
-7. **Production Release:** Once approved, fast-forward merge `staging` into `main`, tag the release (`git tag -a v0.6.0 -m "Release v0.6.0"`), and push to trigger `.github/workflows/release.yml`.
+Use the approved pull request procedure when remote integration is separately authorized. A staging tag or push can publish a prerelease; it is not a harmless test. The checked-in [staging workflow](../.github/workflows/staging.yml) defines four build targets and a dispatch input that defaults to a dry run. Exact hosted results, environment permissions and installed package acceptance are separate evidence. See [Staging](../STAGING.md#6-staging-build-identification-and-verification).
 
 ### Staging Verification Procedure
 
@@ -205,33 +199,13 @@ Developers promote features through this verified pipeline:
 
 ### Production Release Procedure
 
-1. Confirm all quality gates pass on `main`: `npm run test:gate`.
-2. Check release readiness checklist in `docs/RELEASE-READINESS.md`.
-3. Create git tag matching authoritative version:
-
-   ```bash
-   git tag -a v0.6.0 -m "Release v0.6.0"
-   git push origin v0.6.0
-   ```
-
-4. GitHub Actions `release.yml` triggers automatically:
-   - Rejects tags that do not match `package.json` or point to a commit on `main`.
-   - Waits for CI and security workflows to pass on the tagged commit and blocks while Dependabot PRs remain open.
-   - Builds native artifacts across Linux (x86_64 .rpm, .deb, .AppImage), Windows (.exe, .msi), and macOS (arm64, x64 .dmg).
-   - Generates cryptographic SHA-256 checksums (`SHA256SUMS.txt`).
-   - Produces signed `latest.json` updater manifest using Minisign key.
-   - Publishes the release assets only after every desktop build and verification succeeds.
-
-Android is validated in CI by building a universal debug APK for all four Android ABIs. Android release signing and store publication remain separate because they require owner-managed signing credentials.
+1. Record the exact candidate SHA and the intended release version. Review [release readiness](RELEASE-READINESS.md), the [protected promotion audit](release/PROTECTED-PROMOTION-WORKFLOW-AUDIT.md) and the [release owner-approval boundary](../RELEASE.md#5-production-release-approval). Keep the candidate and previous known-compatible signed artifacts, checksums, manifest and recovery evidence distinct. Local checks do not establish live protection, publication or rollback readiness.
+2. If separately authorized, use the protected pull request. Verify the effective branch and environment rules read-only and require the actual candidate's checks and review. Do not push or force-push directly to `main`, create or move tags, change automation switches, sign, or dispatch publication as part of this preflight.
+3. Inspect the [release workflow](../.github/workflows/release.yml) against the approved candidate: it verifies local packages, SHA-256 coverage, signed updater payloads and the manifest before upload; uploads artifacts first; checks remote reachability; writes the updater manifest last. A successful reachability check is not a readback hash. Before authorizing publication, require proof that downloaded candidate bytes match the verified checksums, and take the correct stop path if the target already exists. The current in-place upload can replace artifacts that an existing same-tag manifest still references, so do not treat it as a safe retry or as proof that prior assets are preserved. Container and store publication are separate approval scopes.
 
 ### Rollback Procedures
 
-- **Desktop Application Rollback**:
-  If a critical bug is discovered in a production release:
-  1. Re-publish the previous stable release manifest `latest.json` pointing to the prior version binaries.
-  2. If an emergency patch is required, bump patch version (e.g. `0.6.1`), cherry-pick the fix, run `npm run test:gate`, and push the new release tag.
-- **Client Data Safety**:
-  Kinora stores are append-only or versioned; reverting an application version will not delete existing sources, as `Store::read` retains backwards-compatible files.
+Hold publication or updates through the approved route if integrity, compatibility or a hosted readback is uncertain. Preserve the previous verified package, signatures, checksum manifest, updater manifest and release references without overwriting or retagging. Validate the proposed recovery on a disposable profile with backup, restart and actual data readback before seeking fresh approval. Do not publish an older manifest, assume downgrade compatibility or claim a rollback succeeded from a checked-in procedure. Use the [canonical rollback requirements](../RELEASE.md#6-rollback-procedures).
 
 ---
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { channels as demoChannels, scheduleFor } from '../data/channels'
 import { BroadcastHub } from './BroadcastHub'
-import type { Programme } from '../data/types'
+import type { Channel, Programme } from '../data/types'
 import type { BroadcastHubLevel } from '../lib/playerOverlayController'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -265,6 +265,28 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     })
     expect(host.querySelector('.bh-grid-now-line')).not.toBeNull()
     expect(host.querySelectorAll('.bh-grid-row').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('merges the two local days in a midnight Mini Guide window without a duplicate', async () => {
+    const channel = demoChannels[0]!
+    const at = (day: number, hour: number, min: number) => new Date(2026, 0, day, hour, min).getTime()
+    const opening = { id: 'carry', channelId: channel.id, title: 'Over Midnight', start: at(1, 23, 40), stop: at(2, 0, 10), desc: '', category: '', episode: '' }
+    const later = { ...opening, id: 'later', title: 'On the Following Day', start: at(2, 0, 20), stop: at(2, 0, 50) }
+    const outside = { ...later, id: 'outside', title: 'Beyond Grid Window', start: at(2, 1, 30), stop: at(2, 2, 30) }
+    const schedule = vi.fn((_ch: Channel, day: number) => day === at(1, 0, 0) ? [opening] : [opening, later, outside])
+    const tune = vi.fn()
+    await act(async () => root.render(<BroadcastHub
+      level="mini-grid" activeChannel={channel} channels={[channel]} recentChannelIds={[]} favouriteIds={[]}
+      now={at(1, 23, 45)} timeFormat="24h"
+      programmeAt={() => opening} nextProgramme={() => later} scheduleFor={schedule}
+      onTuneChannel={tune} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()} onSetLevel={vi.fn()} onClose={vi.fn()}
+    />))
+    const slots = Array.from(host.querySelectorAll<HTMLButtonElement>('.bh-grid-slot:not(.is-empty)'))
+    expect(slots.map(slot => slot.textContent)).toEqual(['Over Midnight', 'On the Following Day'])
+    expect(slots[0]?.style.width).toBe('25%')
+    expect(slots[1]?.style.width).toBe('25%')
+    expect(Number.parseFloat(slots[1]?.style.left ?? '')).toBeCloseTo(100 * 50 / 120)
+    expect(tune).not.toHaveBeenCalled()
   })
 
   it('keeps Mini Guide programme widths proportional to their durations', async () => {

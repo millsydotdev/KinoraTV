@@ -31,7 +31,11 @@ export function Dialog({ open, onClose, title, children, footer, variant = 'dial
       aria-labelledby={titleId}
       aria-describedby={describedBy}
       data-input-scope={inputScope}
-      onClose={onClose}
+      onClose={(event) => {
+        // Native close is queued. If a new open already owns this element,
+        // the old event must not dismiss it or restore stale focus.
+        if (open && !event.currentTarget.open) onClose()
+      }}
       onClick={(e) => {
         if (e.target === ref.current) onClose()
       }}

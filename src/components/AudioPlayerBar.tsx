@@ -24,7 +24,21 @@ function audioOpenRefusal(error: unknown): string | undefined {
   if (!(error instanceof IngestError)) return undefined
   if (error.code === 'blocked') return 'This stream address is not allowed. Try a different audio link.'
   if (error.code === 'unsupported-stream') return 'This kind of audio stream isn’t supported. Try a direct audio link.'
+  if (error.code === 'timeout') return 'The audio source took too long to respond. Try again.'
+  if (error.code === 'network') return 'Could not reach the audio source. Check your connection and try again.'
+  if (error.code === 'http-status' && /\bHTTP (?:401|403)\b/.test(error.message)) {
+    return 'This audio source requires sign-in or permission. Check the connected source.'
+  }
   return undefined
+}
+
+function audioDecodeRefusal(error: MediaError): string {
+  // Expose only the standard code, not platform messages containing stream addresses.
+  switch (error.code) {
+    case 3: return 'The audio decoder could not read this stream.'
+    case 4: return 'This audio format or source isn’t supported.'
+    default: return 'Unable to connect to audio stream.'
+  }
 }
 
 const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
@@ -368,10 +382,17 @@ export function AudioPlayerBar({
     saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
   }
 
-  const isCurrentPodcastSource = (el: HTMLAudioElement) => {
+  const isCurrentAudioSource = (el: HTMLAudioElement) => {
     const ready = sourceReadyRef.current
-    return Boolean(track && podcastResumeKey && ready && ready.element === el &&
+    return Boolean(track && ready && ready.element === el &&
       ready.profileId === profileId && ready.id === track.id && ready.streamUrl === track.streamUrl)
+  }
+  const isCurrentPodcastSource = (el: HTMLAudioElement) => Boolean(podcastResumeKey && isCurrentAudioSource(el))
+  const reportAudioBuffering = (el: HTMLAudioElement) => {
+    if (!playIntentRef.current || !isCurrentAudioSource(el) || el.error) return
+    setConfirmedAudio(null)
+    setLoading(true)
+    setPlaybackPhase('buffering')
   }
   const restorePodcastPosition = (el: HTMLAudioElement) => {
     if (!track || !podcastResumeKey || resumedTrackIdRef.current === podcastResumeKey ||
@@ -926,7 +947,9 @@ export function AudioPlayerBar({
             if (!playIntentRef.current) el.pause()
             if (active) setLoading(false)
           } catch {
-            if (active) handlePlayFailure()
+            if (active && sourceReadyRef.current?.element === el) {
+              handlePlayFailure(el.error ? audioDecodeRefusal(el.error) : undefined)
+            }
           }
         } else {
           el.pause()
@@ -1027,7 +1050,9 @@ export function AudioPlayerBar({
       if (el.paused) {
         el.play().catch(() => {
           // A replaced track or newer transport intent owns any subsequent errors.
-          if (active) handlePlayFailure()
+          if (active && sourceReadyRef.current?.element === el) {
+            handlePlayFailure(el.error ? audioDecodeRefusal(el.error) : undefined)
+          }
         })
       }
     } else {
@@ -1310,16 +1335,8 @@ export function AudioPlayerBar({
             restorePodcastPosition(event.currentTarget)
           }}
           onEmptied={() => setCompactSeekOwner(null)}
-          onWaiting={() => {
-            setConfirmedAudio(null)
-            setLoading(true)
-            setPlaybackPhase('buffering')
-          }}
-          onStalled={() => {
-            setConfirmedAudio(null)
-            setLoading(true)
-            setPlaybackPhase('buffering')
-          }}
+          onWaiting={(event) => reportAudioBuffering(event.currentTarget)}
+          onStalled={(event) => reportAudioBuffering(event.currentTarget)}
           onPlaying={(event) => {
             const ready = sourceReadyRef.current
             if (!ready || ready.element !== event.currentTarget || ready.profileId !== profileId ||
@@ -1334,17 +1351,20 @@ export function AudioPlayerBar({
             refreshCompactSeek(event.currentTarget)
             event.currentTarget.playbackRate = isOnDemandAudio ? playbackRate : 1
           }}
-          onError={() => {
+          onError={(event) => {
+            const el = event.currentTarget
+            // DASH owns its own safe decoder and manifest errors. A cancelled or retired decoder
+            // must not paint an error over a different track, nor close that track's native handle.
+            if (dashPlaybackRef.current || !isCurrentAudioSource(el) || !el.error || el.error.code === 1) return
             setCompactSeekOwner(null)
-            // DASH owns its own safe decoder and manifest error messages.
-            if (dashPlaybackRef.current) return
             startedAudioRef.current = null
             setConfirmedAudio(null)
             sourceReadyRef.current = null
             setLoading(false)
             setPlaybackPhase(null)
-            setError('Unable to connect to audio stream.')
+            setError(audioDecodeRefusal(el.error))
             clearPlaybackIntent()
+            releaseActiveSession()
           }}
           onPause={(event) => {
             const el = event.currentTarget

@@ -257,6 +257,34 @@ describe('a new user', () => {
     expect(document.querySelector('.setup-tv-action-region')!.compareDocumentPosition(document.querySelector('.setup-tv-interests')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('lets both TV sample doorways explain and cancel before selecting the actual title', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'tv', demoMode: false }))
+    await mount('/setup')
+    const before = [localStorage.getItem('kinora.onboarding.v2'), localStorage.getItem('kinora.prefs.v2')]
+    for (const doorway of ['Sample preview', 'Explore sample content']) {
+      await click(doorway)
+      const chooser = document.querySelector('dialog[open]')
+      expect(chooser?.textContent).toContain('Choosing a sample sets setup aside')
+      expect([...chooser!.querySelectorAll('.setup-preview-sample strong')].map(item => item.textContent))
+        .toEqual(['Glasshouse', 'The Ninth Ward', 'Low Orbit'])
+      expect([localStorage.getItem('kinora.onboarding.v2'), localStorage.getItem('kinora.prefs.v2')]).toEqual(before)
+      await click('Back to setup')
+      expect(document.querySelector('dialog[open]')).toBeNull()
+      expect(document.querySelector('.setup--tv')).not.toBeNull()
+      expect([localStorage.getItem('kinora.onboarding.v2'), localStorage.getItem('kinora.prefs.v2')]).toEqual(before)
+    }
+    await click('Explore sample content')
+    const reopened = document.querySelector<HTMLDialogElement>('dialog[open]')!
+    // A browser can dispatch the previous native close after the same dialog reopens.
+    await act(async () => reopened.dispatchEvent(new Event('close')))
+    expect(reopened.open).toBe(true)
+    await click('The Ninth Ward')
+    expect(text()).toContain('Sample series route')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('deferred')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').demoMode).toBe(true)
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+  })
+
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
     await mount('/setup')
     await click('TV')

@@ -19,11 +19,13 @@ const port = Number(process.env.KINORA_E2E_PORT ?? 4191)
 const origin = `http://127.0.0.1:${port}`
 const evidence = process.env.KINORA_E2E_EVIDENCE_DIR
 const welcomeProbe = process.env.KINORA_191_WELCOME
+const tvSamples = process.env.KINORA_168_TV_SAMPLES === '1'
+assert.ok(!welcomeProbe || !tvSamples)
 const welcomeText = process.env.KINORA_191_TEXT ?? 'standard'
 assert.ok(!welcomeProbe || ['baseline','verify'].includes(welcomeProbe))
 assert.ok(['standard','large'].includes(welcomeText))
-const revision = welcomeProbe ? execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim() : undefined
-if (welcomeProbe) assert.equal(revision, process.env.KINORA_E2E_EXPECTED_SHA)
+const revision = welcomeProbe || tvSamples ? execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim() : undefined
+if (welcomeProbe || tvSamples) assert.equal(revision, process.env.KINORA_E2E_EXPECTED_SHA)
 
 
 assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Run npm run build first')
@@ -35,17 +37,18 @@ try {
     if (await fetch(origin).then((response) => response.ok, () => false)) break
     await delay(125)
   }
-  browser = await chromium.launch({ args: bin?.args, executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath(), headless: true })
-  if (welcomeProbe) assert.deepEqual(Buffer.from(await (await fetch(origin+'/setup')).arrayBuffer()), readFileSync(path.join(root,'dist/index.html')))
-  for (const [width, height, mode] of welcomeProbe ? [[1920,1080,'tv']] : [[320, 640, 'desktop'], [375, 812, 'desktop'], [568, 320, 'desktop'], [780, 966, 'desktop'], [834, 1112, 'desktop'], [1920, 1080, 'tv'], [3840, 2160, 'tv']]) {
-    const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', serviceWorkers: 'block' })
+  browser = await chromium.launch({ args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath(), headless: true })
+  if (welcomeProbe || tvSamples) assert.deepEqual(Buffer.from(await (await fetch(origin+'/setup')).arrayBuffer()), readFileSync(path.join(root,'dist/index.html')))
+  for (const [width, height, mode] of tvSamples ? [[1920,1080,'tv'],[390,844,'tv']] : welcomeProbe ? [[1920,1080,'tv']] : [[320, 640, 'desktop'], [375, 812, 'desktop'], [568, 320, 'desktop'], [780, 966, 'desktop'], [834, 1112, 'desktop'], [1920, 1080, 'tv'], [3840, 2160, 'tv']]) {
+    const touchSample = tvSamples && width === 390
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch:touchSample, reducedMotion: 'reduce', serviceWorkers: 'block' })
     page.setDefaultTimeout(8000)
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
     await page.addInitScript(({viewMode,textSize}) => {
       if (!localStorage.getItem('kinora.prefs.v2')) localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode, textSize }))
-    }, {viewMode:mode,textSize:welcomeProbe ? welcomeText : 'large'})
+    }, {viewMode:mode,textSize:tvSamples ? 'standard' : welcomeProbe ? welcomeText : 'large'})
     const assertWidth = async (surface) => {
       await page.evaluate(() => document.fonts.ready)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${surface} horizontal overflow at ${width}px`)
@@ -54,6 +57,56 @@ try {
     await page.goto(`${origin}/setup`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('heading', { level: 1, name: mode === 'tv' ? 'Your personal media center, your way' : 'Welcome to Kinora' }).waitFor()
     await assertWidth('Welcome')
+    if (tvSamples) {
+      const tv=page.locator('.setup-tv-welcome')
+      const chooser=page.getByRole('dialog',{name:'Explore sample content',exact:true})
+      const activate=button=>touchSample?button.tap():button.press('Enter')
+      const snapshot=()=>page.evaluate(()=>({
+        setup:localStorage.getItem('kinora.onboarding.v2'),
+        preferences:localStorage.getItem('kinora.prefs.v2'),
+        sources:Object.entries(localStorage).filter(([key])=>/playlist|xmltv|media.?source|library/i.test(key)).sort(),
+      }))
+      const before=await snapshot()
+      const artworkEntry=tv.getByRole('button',{name:'Sample preview',exact:true})
+      const mainEntry=tv.getByRole('button',{name:/^Explore sample content/})
+      if(touchSample) assert.equal(await artworkEntry.count(),0,'The compact layout intentionally offers one sample doorway')
+      for(const entry of touchSample ? [mainEntry,mainEntry] : [artworkEntry,mainEntry]){
+        await activate(entry)
+        await chooser.waitFor()
+        assert.equal(await chooser.evaluate(node=>node.matches(':modal')),true)
+        assert.equal(new URL(page.url()).pathname,'/setup')
+        assert.deepEqual(await snapshot(),before)
+        await chooser.getByText('Choosing a sample sets setup aside. You can return to setup in Settings.',{exact:true}).waitFor()
+        assert.deepEqual(await chooser.locator('.setup-preview-sample strong').allTextContents(),['Glasshouse','The Ninth Ward','Low Orbit'])
+        if(touchSample) await activate(chooser.getByRole('button',{name:'Back to setup',exact:true}))
+        else await page.keyboard.press('Escape')
+        await chooser.waitFor({state:'hidden'})
+        // Native dialog close updates focus before React retires its contents.
+        await page.locator('dialog .setup-preview-samples').waitFor({state:'detached'})
+        assert.deepEqual(await snapshot(),before)
+        if(!touchSample) assert.equal(await entry.evaluate(node=>node===document.activeElement),true)
+      }
+      await activate(tv.getByRole('button',{name:/^Explore sample content/}))
+      await chooser.waitFor()
+      if(evidence) {
+        mkdirSync(evidence,{recursive:true})
+        await page.screenshot({path:path.join(evidence,'168-tv-'+width+'-chooser.png'),animations:'disabled'})
+      }
+      const choice=chooser.locator('button.setup-preview-sample').nth(1)
+      assert.equal(await choice.locator('strong').textContent(),'The Ninth Ward')
+      await activate(choice)
+      await page.waitForURL(u=>u.pathname==='/series/ninth-ward')
+      await page.getByRole('heading',{name:'The Ninth Ward',exact:true}).waitFor()
+      const after=await snapshot()
+      assert.equal(JSON.parse(after.setup).status,'deferred')
+      assert.equal(JSON.parse(after.preferences).demoMode,true)
+      assert.deepEqual(after.sources,before.sources)
+      assert.equal(await page.locator('video,audio').evaluateAll(nodes=>nodes.some(n=>!n.paused)),false)
+      assert.deepEqual(errors,[])
+      console.log(JSON.stringify({revision,width,height,input:touchSample?'touch':'keyboard',cancelPaths:2,selected:new URL(page.url()).pathname,setup:'deferred',sourcesUnchanged:true,mediaStarted:false}))
+      await page.close()
+      continue
+    }
     if (mode === 'tv' && width === 1920) {
       const actions = page.locator('.setup-tv-actions > *')
       assert.equal(await actions.count(), 5, 'TV Welcome must retain its five ordered actions')

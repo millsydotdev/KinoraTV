@@ -180,6 +180,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
     await act(async () => { audio.dispatchEvent(new Event('playing')) })
     expect(report).toHaveBeenLastCalledWith(sampleTrack, true)
+    Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true })
     await act(async () => { audio.dispatchEvent(new Event('error')) })
     expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
   })
@@ -223,6 +224,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await emit('pause')
     expect(status()?.textContent).toBe('Paused')
     expect(transport()?.getAttribute('aria-label')).toBe('Play')
+    Object.defineProperty(host.querySelector('audio')!, 'error', { value: { code: 2 }, configurable: true })
     await emit('error')
     expect(status()?.textContent).toBe('Unavailable')
   })
@@ -425,6 +427,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       audio.playbackRate = 1.5
       await emit('timeupdate')
       expect(setPositionState).toHaveBeenLastCalledWith({ duration: 60, position: 4, playbackRate: 1.5 })
+      Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true })
       await emit('error')
       expect(setPositionState).toHaveBeenLastCalledWith()
       const afterError = setPositionState.mock.calls.length
@@ -738,12 +741,16 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await settle()
 
     await act(async () => {
-      document.querySelector('audio')?.dispatchEvent(new Event('error'))
+      const audio = document.querySelector('audio')!
+      Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true })
+      audio.dispatchEvent(new Event('error'))
     })
 
     const alert = document.querySelector('[role="alert"]')!
     expect(alert.textContent).toContain('Unable to connect to audio stream.')
     expect(onTogglePlay).toHaveBeenCalledTimes(1)
+    expect(native.closeStream).toHaveBeenCalledOnce()
+    expect(native.closeStream).toHaveBeenCalledWith(42)
     expect(alert.closest('.audio-player-controls')).toBeNull()
     expect(alert.parentElement?.classList.contains('audio-player-status-row')).toBe(true)
 
@@ -751,6 +758,49 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       document.querySelector<HTMLButtonElement>('[aria-label="Dismiss audio playback error"]')?.click()
     })
     expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it.each([
+    [3, 'The audio decoder could not read this stream.'],
+    [4, 'This audio format or source isn’t supported.'],
+  ] as const)('reports a decoder-specific failure, closes its native session and can retry (%s)', async (code, message) => {
+    native.openStream.mockResolvedValueOnce({ url: 'kstream://localhost/audio-first', session: 51, format: 'direct' })
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-retry', session: 52, format: 'direct' })
+    function Harness() {
+      const [isPlaying, setIsPlaying] = useState(true)
+      return <AudioPlayerBar track={sampleTrack} isPlaying={isPlaying} volume={0.8}
+        onTogglePlay={() => setIsPlaying((playing) => !playing)} onStop={() => {}} onVolumeChange={() => {}} />
+    }
+    await act(async () => root.render(<Harness />))
+    await settle()
+    const audio = host.querySelector('audio')!
+    Object.defineProperty(audio, 'error', { value: { code, message: 'private fixture path must not display' }, configurable: true })
+    await act(async () => { audio.dispatchEvent(new Event('error')); audio.dispatchEvent(new Event('stalled')) })
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(message)
+    expect(host.textContent).not.toContain('private fixture path')
+    expect(host.querySelector('[role="status"]')?.textContent ?? '').not.toContain('Buffering audio')
+    expect(native.closeStream.mock.calls).toEqual([[51]])
+
+    Reflect.deleteProperty(audio, 'error')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click() })
+    await settle()
+    expect(audio.getAttribute('src')).toBe('kstream://localhost/audio-retry')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(native.closeStream.mock.calls).toEqual([[51]])
+  })
+
+  it('does not report buffering while a new stream is still opening', async () => {
+    let resolve!: (value: { url: string; session: number; format: 'direct' }) => void
+    native.openStream.mockReturnValueOnce(new Promise((done) => { resolve = done }))
+    await act(async () => root.render(<AudioPlayerBar track={sampleTrack} isPlaying volume={0.8}
+      onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+    const audio = host.querySelector('audio')!
+    await act(async () => { audio.dispatchEvent(new Event('waiting')); audio.dispatchEvent(new Event('stalled')) })
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Connecting to audio stream…')
+    await act(async () => { resolve({ url: 'kstream://localhost/audio-owned', session: 53, format: 'direct' }) })
+    await settle()
+    await act(async () => { audio.dispatchEvent(new Event('waiting')) })
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Buffering audio…')
   })
 
   it('plays native DASH only after the guarded audio engine initializes and cancels it on a direct switch', async () => {
@@ -834,9 +884,11 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
   it.each([
     ['blocked', 'This stream address is not allowed. Try a different audio link.'],
     ['unsupported-stream', 'This kind of audio stream isn’t supported. Try a direct audio link.'],
+    ['timeout', 'The audio source took too long to respond. Try again.'],
+    ['http-status', 'This audio source requires sign-in or permission. Check the connected source.'],
   ] as const)('shows a private-safe message for a typed native audio refusal: %s', async (code, expected) => {
     const privateDetail = 'synthetic-private-provider-and-token'
-    native.openStream.mockRejectedValueOnce(new IngestError(code, privateDetail))
+    native.openStream.mockRejectedValueOnce(new IngestError(code, code === 'http-status' ? `Provider answered with HTTP 403: ${privateDetail}` : privateDetail))
     const toggle = vi.fn()
     await act(async () => root.render(<AudioPlayerBar track={sampleTrack} isPlaying
       volume={0.8} onTogglePlay={toggle} onStop={() => {}} onVolumeChange={() => {}} />))

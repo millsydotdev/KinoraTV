@@ -4241,7 +4241,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 focusChannel: guideChannel.id,
                 fromPlayer: '1',
               })
-              if (selectedProgramme) params.set('programme', selectedProgramme.id)
+              if (selectedProgramme) {
+                params.set('programme', selectedProgramme.id)
+                // The Mini Guide can select a listing across local midnight.
+                const guideDay = Math.round((startOfDay(selectedProgramme.start) - startOfDay(now)) / 86_400_000)
+                if (guideDay !== 0) params.set('guideDay', String(guideDay))
+              }
               if (query?.trim()) params.set('q', query.trim())
               navigate(`/live?${params.toString()}`)
             }}

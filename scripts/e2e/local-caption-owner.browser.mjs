@@ -25,7 +25,9 @@ const hubMode = process.env.KINORA_147_HUB === '1'
 const revealMode = hubMode && process.env.KINORA_147_REVEAL === '1'
 const reducedReveal = revealMode && process.env.KINORA_147_TRANSITION_REDUCED === '1'
 const inactivityMode = process.env.KINORA_158_ACTIVATION
-if (inactivityMode) assert.ok(['Enter', 'Space', 'keep', 'timeout'].includes(inactivityMode))
+if (inactivityMode) assert.ok(['Enter', 'Space', 'keep', 'timeout', 'incidental'].includes(inactivityMode))
+const incidental = inactivityMode === 'incidental'
+const normalInactivityMotion = incidental && process.env.KINORA_158_MOTION === 'normal'
 const focusMode = process.env.KINORA_155_FOCUS === '1'
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 assert.ok(clips.every((c) => c.length > 30000))
@@ -140,7 +142,7 @@ let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(), args: binary?.args, headless: true })
   for (const [w, h] of sizes) for (const scene of scenes) {
-    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, forcedColors: hubMode && process.env.KINORA_147_FORCED === '1' ? 'active' : 'none', reducedMotion: hubMode && !reducedReveal ? 'no-preference' : 'reduce', serviceWorkers: 'block' })
+    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 600, forcedColors: hubMode && process.env.KINORA_147_FORCED === '1' ? 'active' : 'none', reducedMotion: (hubMode && !reducedReveal) || normalInactivityMotion ? 'no-preference' : 'reduce', serviceWorkers: 'block' })
     const page = await context.newPage()
     if (inactivityMode) await page.clock.install()
     page.setDefaultTimeout(11000)
@@ -206,7 +208,11 @@ try {
       return { time: video.currentTime, frames: video.getVideoPlaybackQuality().totalVideoFrames, sameVideo: window.kinora079Video === video, tracks }
     }, options)).jsonValue()
     try {
-      await page.goto(origin + (focusMode ? '/series/ninth-ward' : '/series/' + encodeURIComponent('local-series:' + seriesId)), { waitUntil: 'domcontentloaded' })
+      const documentResponse = await page.goto(origin + (focusMode ? '/series/ninth-ward' : '/series/' + encodeURIComponent('local-series:' + seriesId)), { waitUntil: 'domcontentloaded' })
+      if (incidental || inactivityMode === 'timeout') {
+        assert.equal(documentResponse?.status(), 200)
+        assert.equal(sha(await documentResponse.body()), report.indexSha256, 'Serve the exact locally built preview')
+      }
       await page.getByRole('heading', { name: focusMode ? 'The Ninth Ward' : seriesTitle, exact: true }).waitFor()
       if (focusMode) {
         const open = async (episodeId) => {
@@ -339,31 +345,127 @@ try {
         const prompt=page.getByRole('dialog',{name:'Are you still watching?',exact:true})
         const stop=prompt.getByRole('button',{name:'Stop playback',exact:true})
         const keep=prompt.getByRole('button',{name:'Confirm still watching and continue playback',exact:true})
+        // Advance only the browser test scheduler across the real three-hour
+        // limit. Production timing and the open prompt's real video are unchanged.
         await page.clock.fastForward(3*60*60*1000+500)
         await prompt.waitFor()
         assert.ok(await keep.evaluate(e=>e===document.activeElement))
+        if (incidental) {
+          await page.keyboard.press('Shift+Tab')
+          assert.ok(await stop.evaluate(e=>e===document.activeElement), 'Shift+Tab wraps from Keep to Stop')
+          await page.keyboard.press('Tab')
+          assert.ok(await keep.evaluate(e=>e===document.activeElement), 'Tab wraps from Stop to Keep')
+        }
         await page.keyboard.press('Tab')
         // Incidental input must not auto-confirm a prompt.
         assert.ok(await stop.evaluate(e=>e===document.activeElement))
         const counter=prompt.locator('.inactivity-countdown-badge')
         const before=parseInt(await counter.innerText(),10)
+        let dialogMotion, input, during, afterInput
+        if (incidental) {
+          dialogMotion = await prompt.evaluate(e => ({
+            animation: getComputedStyle(e).animationName,
+            duration: getComputedStyle(e).animationDuration,
+            systemReduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+          }))
+          assert.equal(dialogMotion.systemReduced, !normalInactivityMotion)
+          assert.equal(dialogMotion.duration, normalInactivityMotion ? '0.25s' : '0s')
+          assert.ok(before === 60 || before === 59, 'Unmodified 60-second grace period')
+          const copy = prompt.locator('#inactivity-desc')
+          if (w < 600) {
+            await copy.tap()
+            // A passive tap may legitimately clear focus; the next two Tabs
+            // must stay within the dialog rather than reaching player controls.
+            assert.equal(await prompt.isVisible(), true, 'Passive touch must not acknowledge the prompt')
+            await page.keyboard.press('Tab')
+            assert.ok(await keep.evaluate(e=>e===document.activeElement))
+            await page.keyboard.press('Tab')
+            assert.ok(await stop.evaluate(e=>e===document.activeElement))
+            input = 'passive touch, keyboard containment'
+          } else {
+            await page.mouse.move(5, 5)
+            await copy.hover()
+            assert.equal(await prompt.isVisible(), true, 'Pointer motion must not acknowledge the prompt')
+            assert.ok(await stop.evaluate(e=>e===document.activeElement), 'Pointer motion must not steal Stop focus')
+            input = 'pointer movement and hover'
+          }
+          // Refresh the sample at the open-prompt boundary, then require
+          // another advancing sample before deciding to Keep watching.
+          during = await sample({identity:true,last:a.time})
+          afterInput = await sample({identity:true,last:during.time})
+          assert.ok(afterInput.frames > during.frames && afterInput.sameVideo)
+          assert.equal(await prompt.isVisible(), true)
+        }
+        const beforeTick = parseInt(await counter.innerText(), 10)
         await page.clock.runFor(1000)
-        assert.equal(parseInt(await counter.innerText(),10),before-1)
+        assert.equal(parseInt(await counter.innerText(),10),beforeTick-1)
         assert.ok(await stop.evaluate(e=>e===document.activeElement))
-        if(mode==='keep'){
+        if(mode==='keep' || incidental){
           await page.keyboard.press('Shift+Tab')
           assert.ok(await keep.evaluate(e=>e===document.activeElement))
           await page.keyboard.press('Enter')
         } else if (mode === 'timeout') {
-          // Advance one application countdown tick at a time without 60 seconds
-          // of unrelated animation callbacks or reaching the authored clip's EOF.
-          for (let second = 0; second < before; second++) await page.clock.fastForward(1000)
-          await page.getByText('Playback paused due to inactivity',{exact:true}).waitFor()
+          const noticeText = 'Playback paused due to inactivity'
+          const notice = page.locator('.ds-toast-stack').getByText(noticeText,{exact:true})
+          const trace = {scope:'158-timeout-scheduler', w, h, before, beforeTick, samples:[]}
+          ;(report.inactivityTimeoutTraces ??= []).push(trace)
+          const readState = async (advancedMs) => page.evaluate(({ advancedMs, noticeText }) => {
+            const video = window.kinora079Video
+            const prompt = document.getElementById('inactivity-title')?.closest('[role="dialog"]')
+            const countdown = prompt?.querySelector('.inactivity-countdown-badge')
+            const notice = [...document.querySelectorAll('.ds-toast-stack .kinora-notice-message')]
+              .find(el => el.textContent?.trim() === noticeText)
+            const history = JSON.parse(localStorage.getItem('kinora.notifications.v1') ?? '[]')
+            return { advancedMs, now: Date.now(), countdown: countdown ? Number.parseInt(countdown.textContent, 10) : null,
+              promptVisible: Boolean(prompt?.getClientRects().length),
+              videoTime: video?.currentTime, decodedFrames: video?.getVideoPlaybackQuality().totalVideoFrames,
+              paused: video?.paused, ended: video?.ended, readyState: video?.readyState,
+              sameSource: Boolean(video?.isConnected && video.currentSrc === window.kinora079InitialSource),
+              noticeInDOM: Boolean(notice), noticeHistoryCount: history.filter(item => item.message === noticeText).length }
+          }, { advancedMs, noticeText })
+          let last = await readState(0)
+          trace.samples.push(last)
+          assert.equal(last.paused, false)
+          assert.ok(last.countdown > 0 && last.promptVisible)
+          // runFor executes each due callback in time order. fastForward moves
+          // overdue callbacks to the destination and may coalesce interval ticks.
+          const remaining = last.countdown
+          for (let second = 1; second <= remaining + 1; second++) {
+            await page.clock.runFor(1000)
+            last = await readState(second * 1000)
+            trace.samples.push(last)
+            if (!last.promptVisible || last.paused) break
+          }
+          // Browser media events and React's commit can finish after the
+          // scheduled callbacks. Do not advance virtual time past the toast.
+          try {
+            await page.waitForFunction(() => {
+              const video = window.kinora079Video
+              return video?.isConnected && video.currentSrc === window.kinora079InitialSource && video.paused && !video.ended
+            }, undefined, { timeout: 3000 })
+            await notice.waitFor({state:'visible',timeout:3000})
+          } finally {
+            trace.settled = await readState(last.advancedMs)
+          }
+          assert.equal(trace.settled.noticeHistoryCount, 1, 'Retain exactly one truthful inactivity notice')
+          assert.equal(trace.settled.promptVisible, false, 'Timeout resolves the prompt')
+          assert.ok(trace.settled.decodedFrames > a.frames && trace.settled.sameSource, 'Do not substitute EOF or a different media owner')
         } else await page.keyboard.press(mode)
         await prompt.waitFor({state:'hidden'})
-        if(mode==='keep'){
-          const still=await sample({identity:true,last:a.time})
-          assert.ok(still.frames>a.frames)
+        if(mode==='keep' || incidental){
+          const last = afterInput ?? a
+          const still=await sample({identity:true,last:last.time})
+          assert.ok(still.frames>last.frames && still.sameVideo)
+          if (incidental) {
+            const expectedVideo = clipUrls[episodeIds[0]]
+            assert.deepEqual(receipts.filter(r=>r.endsWith('.webm')), [expectedVideo], 'Keep must not readmit the player source')
+            assert.deepEqual(faults, [])
+            report.records.push({scope:'158-inactivity-incidental-input', w, h, input, dialogMotion,
+              scheduler:'Only browser time advanced across the real 3-hour threshold; 60-second grace unchanged',
+              before, beforeTick, afterTick:beforeTick-1, frames:[a.frames,during.frames,afterInput.frames,still.frames],
+              sameVideo:still.sameVideo, receipts})
+            continue
+          }
         }else await page.waitForFunction(()=>{
           const v=window.kinora079Video
           return v?.isConnected&&v.currentSrc===window.kinora079InitialSource&&v.paused&&!v.ended
