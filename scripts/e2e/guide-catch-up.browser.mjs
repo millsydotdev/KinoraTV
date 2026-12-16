@@ -47,6 +47,9 @@ const miniMidnightScene = 'mini-guide-midnight-077'
 const playerHubFocusScene = 'player-hub-focus-066'
 const guideLongGroupScene = 'guide-long-group-062'
 const guideUnusedDatesScene = 'guide-unused-dates-062'
+const timeDraftMode = process.env.KINORA_062_TIME_DRAFT ?? 'green'
+assert.ok(['red','green'].includes(timeDraftMode))
+const guideTimeDraftScenes = ['time-custom-062', 'time-custom-spring-062']
 const spacingAudit = process.env.KINORA_156_DENSITY === '1'
 if (spacingAudit) assert.equal(onlyScene, guideLongGroupScene)
 const longGuideGroup = 'Regional Premium · Cinema · Documentary · International · Children’s Learning and Education · Local Culture · Live Events and Regional Public Service · Community Specials and Simulcasts · International Satellite and Terrestrial Backup'
@@ -58,8 +61,11 @@ const timeCases = {
   'time-inspected': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1', expectedDay: 0 },
   'time-spring': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
+  'time-custom-062': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1', expectedDay: -1 },
+  'time-custom-spring-062': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
-const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
+const scenes = onlyScene === 'time-draft-062' ? guideTimeDraftScenes :
+  onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089', ...guideTimeDraftScenes].includes(scene)) :
   [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, playerHubChannelOwnershipScene, guideBadgeScene, guideUnusedDatesScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
     (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== playerHubChannelOwnershipScene && scene !== guideBadgeScene && scene !== guideUnusedDatesScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene || onlyScene === interfaceLevelScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
@@ -194,10 +200,11 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
   const noOwnerDates = scene === 'guide-unused-dates-062'
+  const customTime = scene === 'time-custom-062' || scene === 'time-custom-spring-062'
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
   const routeTune = scene === 'interface-sound-level-220' || scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'player-hub-channel-owner-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
-  const stations = Array.from({ length: (scene === 'guide-residency' || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || customTime || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: noOwnerDates && i===2 ? null : 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: noOwnerDates && i===2 ? 'No XMLTV Owner' : sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
@@ -277,11 +284,12 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
   }))
   // This scene checks preference reload; its fixture may seed only a fresh profile.
-  if ((!spacingAudit || !sessionStorage.getItem('kinora.p156-spaces-boot')) && (!['broadcast-hub-layout-077','interface-sound-level-220'].includes(scene) || !localStorage.getItem('kinora.prefs.v2'))) localStorage.setItem('kinora.prefs.v2', JSON.stringify({
+  if ((!customTime || !localStorage.getItem('kinora.prefs.v2')) && (!spacingAudit || !sessionStorage.getItem('kinora.p156-spaces-boot')) && (!['broadcast-hub-layout-077','interface-sound-level-220'].includes(scene) || !localStorage.getItem('kinora.prefs.v2'))) localStorage.setItem('kinora.prefs.v2', JSON.stringify({
     demoMode: false, viewMode: scene === 'interface-feedback-burst-220' || ((sportsCatalogue || guideRecordingBadges || scene === 'broadcast-hub-layout-077') && fixtureView === 'tv') ? 'tv' : 'desktop',
     layoutMode: 'standard', refreshSchedule: 'manual',
     ...(guideRoleOpacity ? { material: {preset:'smoked',surfaces:{channelDrawer:{opacity:guideRoleOpacity},drawer:{opacity:.72}}} } : {}),
     ...(scene === 'artwork-232' ? { guideArt: true } : {}),
+    ...(customTime ? { timeFormat:'12h', guidePrimeTimeHour:20, contextualGuidance:false, soundFeedback:false } : {}),
     ...(reminderCue ? { reminderAlerts:true, soundFeedback:reminderCue!=='master-off',interfaceSoundLevel:50,
       interfaceSoundCategories:{ reminder:reminderCue==='off'?0:40 } } : {}),
     ...(continuity ? { reduceTransparency: false, contextualGuidance: false, soundFeedback: false } : {}),
@@ -290,7 +298,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     sessionStorage.setItem('kinora.p156-spaces-boot', '1')
     localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({ versions:[version],features:[],pendingVersions:[],deferredVersions:[] }))
   }
-  if(continuity || scene === 'artwork-232') localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
+  if(continuity || customTime || scene === 'artwork-232') localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
     versions:[version],features:[],pendingVersions:[],deferredVersions:[],
   }))
   localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
@@ -2652,6 +2660,125 @@ async function checkGuideResidency({ page, hit, capture, scene }) {
   return { red: false, initial, final }
 }
 
+async function checkCustomGuideTime({ page, touch, hit, capture, scene }) {
+  const red = timeDraftMode === 'red'
+  const spring = scene === 'time-custom-spring-062'
+  const targetDay = spring ? 0 : -1
+  const trace = []
+  const savedPrime = () => page.evaluate(() => JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').guidePrimeTimeHour)
+  const trigger = page.getByRole('button',{ name:'Time jump and timeline zoom',exact:true })
+  const menu = page.getByRole('region',{ name:'Timeline controls',exact:true })
+  const custom = menu.getByRole('combobox',{ name:'Custom hour',exact:true })
+  const jump = menu.getByRole('button',{ name:'Jump',exact:true })
+  const shown = () => Number(new URL(page.url()).searchParams.get('guideDay') ?? 0)
+  const ticks = async (iso, day=targetDay) => {
+    assert.equal(shown(),day)
+    const ready = await page.waitForFunction(({iso,day}) => {
+      const first=new Date()
+      first.setHours(0,0,0,0); first.setDate(first.getDate()+day)
+      const last=new Date(first); last.setDate(last.getDate()+1)
+      const scroller=document.querySelector('.guide-scroll'), inner=scroller?.querySelector('.guide-inner')
+      if (!scroller || !inner) return null
+      const c=parseFloat(getComputedStyle(scroller).getPropertyValue('--col-w'))
+      const ppm=(inner.clientWidth-c)/((last-first)/60000)
+      const max=scroller.scrollWidth-scroller.clientWidth
+      if (!(ppm>0 && max>0)) return null
+      const want=Math.max(0,Math.min(max,((Date.parse(iso)-first)/60000-30)*ppm))
+      return Math.abs(scroller.scrollLeft-want)<=3 && {left:scroller.scrollLeft,want,elapsedHours:(last-first)/3600000}
+    },{iso,day},{timeout:5500})
+    const data=await ready.jsonValue()
+    assert.equal(data.elapsedHours,spring?23:24)
+    return data
+  }
+  const open = async () => { await hit(trigger); await menu.waitFor() }
+  const jumpBy = target => touch ? hit(target) : target.press('Enter')
+  const escaped = async () => {
+    await page.keyboard.press('Escape')
+    await menu.waitFor({state:'hidden'})
+    assert.ok(await trigger.evaluate(el=>document.activeElement===el))
+  }
+  assert.equal(shown(),targetDay)
+  assert.equal(await savedPrime(),20)
+  await open()
+  assert.equal(await custom.inputValue(),'20')
+  if (!red) {
+    await menu.getByRole('button',{name:'Prime Time (8:00 pm)',exact:true}).waitFor()
+    await menu.getByRole('button',{name:'Tomorrow Prime Time (8:00 pm)',exact:true}).waitFor()
+    await menu.getByRole('button',{name:'Late Night (11:00 pm)',exact:true}).waitFor()
+  }
+  if (spring) {
+    const before=await ticks('2026-03-29T00:20:00Z')
+    await custom.selectOption('1')
+    assert.equal(await custom.inputValue(),'1')
+    if(red) {
+      assert.ok(await jump.isEnabled(),'RED needs actionable skipped local hour in the old product')
+      await jumpBy(jump)
+      await menu.waitFor({state:'hidden'})
+      const at=await ticks('2026-03-29T01:00:00Z') // 02:00 London; requested 01:00 never occurs
+      await page.getByText('Jumped to 01:00',{exact:true}).waitFor()
+      assert.equal(await savedPrime(),1)
+      trace.push({oldClaim:"01:00 did not exist",before,at})
+    } else {
+      const notice=menu.getByText('This local hour is skipped by a clock change. Choose another hour.',{exact:true})
+      await notice.waitFor()
+      assert.ok(await jump.isDisabled())
+      const still=await ticks('2026-03-29T00:20:00Z')
+      assert.equal(still.left,before.left)
+      assert.equal(await savedPrime(),20)
+      await capture('spring-missing-hour-cannot-jump')
+      await custom.selectOption('3')
+      await jumpBy(jump)
+      await menu.waitFor({state:'hidden'})
+      const at=await ticks('2026-03-29T02:00:00Z') // real 03:00 London
+      await page.getByText('Jumped to 3:00 am',{exact:true}).waitFor()
+      assert.equal(await savedPrime(),20)
+      trace.push({before,still,at})
+    }
+    await capture('spring-current-guide-viewport')
+  } else {
+    await custom.selectOption('16')
+    assert.equal(await custom.inputValue(),'16')
+    if (red) await page.waitForFunction(() => JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').guidePrimeTimeHour === 16)
+    else {
+      assert.equal(await savedPrime(),20)
+      await menu.getByRole('button',{name:'Prime Time (8:00 pm)',exact:true}).waitFor()
+    }
+    await capture('hour-selected-before-deliberate-jump')
+    await escaped()
+    assert.equal(await savedPrime(), red ? 16 : 20)
+    await open()
+    assert.equal(await custom.inputValue(),red?'16':'20')
+    await custom.selectOption('16')
+    await jumpBy(jump)
+    await menu.waitFor({state:'hidden'})
+    const measured=await ticks('2026-12-11T16:00:00Z')
+    await page.getByText(red?'Jumped to 16:00':'Jumped to 4:00 pm',{exact:true}).waitFor()
+    assert.equal(await savedPrime(),red?16:20)
+    trace.push({measured,prime:await savedPrime()})
+    await capture('one-time-hour-arrival')
+    const targetOrigin=new URL(page.url()).origin
+    await page.goto(targetOrigin+'/settings/epg')
+    const setting=page.getByRole('combobox',{name:'Prime time jump hour',exact:true})
+    await setting.waitFor()
+    assert.equal((await setting.innerText()).trim(),red?'16:00':'20:00')
+    if (!red) {
+      await hit(setting)
+      await hit(page.getByRole('listbox',{name:'Prime time jump hour',exact:true}).getByRole('option',{name:'18:00',exact:true}))
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').guidePrimeTimeHour === 18)
+      await hit(page.getByRole('link',{name:'Manage in Live TV',exact:true}))
+      await page.waitForURL(url=>url.pathname==='/live')
+      await open()
+      assert.equal(await custom.inputValue(),'18')
+      await jumpBy(menu.getByRole('button',{name:'Prime Time (6:00 pm)',exact:true}))
+      await menu.waitFor({state:'hidden'})
+      trace.push({savedSetting:await ticks('2026-12-12T18:00:00Z',0)})
+      await capture('only-settings-can-change-prime-time')
+    }
+  }
+  assert.deepEqual((await receipt(page)).admissions,[],'custom/prime time interaction must not tune or record')
+  return { red, trace }
+}
+
 async function checkTime({ page, touch, hit, capture, scene }) {
   const expectedDay = timeCases[scene].expectedDay
   const trigger = page.getByRole('button', { name: 'Time jump and timeline zoom' })
@@ -3088,7 +3215,7 @@ try {
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
-        if (spacingAudit || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        if (spacingAudit || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
         if (scene !== 'tour-target' && scene !== sportsCatalogueScene && scene !== interfaceLevelScene) {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
@@ -3112,7 +3239,7 @@ try {
           report.runs.push({scene,width,height,...run})
           continue
         }
-        const check = scene === guideUnusedDatesScene ? checkGuideNoOwnerDates : scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
+        const check = guideTimeDraftScenes.includes(scene) ? checkCustomGuideTime : scene === guideUnusedDatesScene ? checkGuideNoOwnerDates : scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
         const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? (miniRetry ? checkMinimizedRetry : checkPlayerHubFocus) : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === playerHubChannelOwnershipScene ? checkPlayerHubChannelOwnership : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene, malformedRequested, releaseMalformed, assetAttempts })

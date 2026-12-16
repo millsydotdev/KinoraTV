@@ -153,6 +153,16 @@ function RecordingsView() {
   const nativeDvr = isTauri()
   const isCheckingDvr = nativeDvr && store.dvrAvailability === 'checking'
   const cannotReadDvr = nativeDvr && store.dvrAvailability === 'unavailable'
+  const scheduleChangePending = (id: string) => store.recordingScheduleChangeIds.has(id)
+  const latestDeleteTarget = deleteTarget ? recordings.find(rec => rec.id === deleteTarget.id) : undefined
+  const deleteConsentChanged = Boolean(deleteTarget && (!latestDeleteTarget
+    || latestDeleteTarget.status !== deleteTarget.status
+    || latestDeleteTarget.createdAt !== deleteTarget.createdAt
+    || latestDeleteTarget.channelId !== deleteTarget.channelId
+    || latestDeleteTarget.programmeId !== deleteTarget.programmeId
+    || latestDeleteTarget.startTime !== deleteTarget.startTime
+    || latestDeleteTarget.filePath !== deleteTarget.filePath))
+  const pendingDeleteTargetChange = deleteTarget ? scheduleChangePending(deleteTarget.id) : false
   const linkedAuthority = linkedDiagnosticId === null || (nativeDvr && store.dvrAvailability === 'available')
   const diagnosticRecording = diagnosticId !== null && linkedAuthority ? recordings.find(rec => rec.id === diagnosticId) : undefined
   const diagnosticTarget = diagnosticRecording?.status === 'failed' ? diagnosticRecording : undefined
@@ -199,7 +209,7 @@ function RecordingsView() {
   }, [ruleModalOpen, deleteTarget, diagnosticId, dismissDiagnostics])
 
   const executeDelete = async (rec: Recording) => {
-    if (deleteLock.current) return
+    if (deleteLock.current || deleteConsentChanged || pendingDeleteTargetChange || isCheckingDvr || cannotReadDvr) return
     deleteLock.current = true
     setDeletingRecordingId(rec.id)
     setDeleteFailure(null)
@@ -303,7 +313,7 @@ function RecordingsView() {
   }
 
   const handleCancel = async (rec: Recording) => {
-    if (cancellingRecordingId) return
+    if (cancellingRecordingId || scheduleChangePending(rec.id)) return
     setCancellingRecordingId(rec.id)
     const task = startTask('Cancel scheduled recording', 'Waiting for the recorder…', undefined, 'profile')
     try {
@@ -334,7 +344,7 @@ function RecordingsView() {
   }
 
   const handleDelete = (rec: Recording) => {
-    setDeleteTarget(rec)
+    if (!cannotReadDvr && !scheduleChangePending(rec.id)) setDeleteTarget(rec)
   }
 
   const openRuleForm = (rule: SeriesRule | null, opener: HTMLButtonElement) => {
@@ -748,7 +758,7 @@ function RecordingsView() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
-                    disabled={cannotReadDvr || Boolean(cancellingRecordingId)}
+                    disabled={cannotReadDvr || Boolean(cancellingRecordingId) || scheduleChangePending(rec.id)}
                     aria-busy={cancellingRecordingId === rec.id}
                     onClick={() => handleCancel(rec)}
                   >
@@ -770,7 +780,7 @@ function RecordingsView() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
-                  disabled={cannotReadDvr}
+                  disabled={cannotReadDvr || scheduleChangePending(rec.id)}
                   onClick={() => handleDelete(rec)}
                   aria-label={`Delete ${rec.title}`}
                 >
@@ -947,8 +957,17 @@ function RecordingsView() {
             <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
               {deleteTarget.status === 'recording'
                 ? 'Deleting this active recording will try to stop the capture and permanently remove its saved files.'
-                : 'This will remove the file from your local storage. This action cannot be undone.'}
+                : deleteTarget.filePath
+                  ? 'This will remove the file from your local storage. This action cannot be undone.'
+                  : 'This will remove the entry from your DVR list. This action cannot be undone.'}
             </p>
+            {!deletingRecordingId && (deleteConsentChanged && !isCheckingDvr && !cannotReadDvr ? (
+              <p role="alert">This recording changed. Close this dialog and review the current recording before deleting it.</p>
+            ) : cannotReadDvr ? (
+              <p role="alert">The current DVR status could not be checked. Close this dialog and refresh Recordings before trying again.</p>
+            ) : isCheckingDvr || pendingDeleteTargetChange ? (
+              <p role="status">{isCheckingDvr ? 'Checking the recording’s current status…' : 'A change to this recording is still pending.'}</p>
+            ) : null)}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn btn-secondary" disabled={Boolean(deletingRecordingId)} onClick={dismissDelete} data-autofocus="true">
                 Cancel
@@ -956,7 +975,7 @@ function RecordingsView() {
               <button
                 type="button"
                 className="btn btn-danger"
-                disabled={Boolean(deletingRecordingId)}
+                disabled={Boolean(deletingRecordingId) || deleteConsentChanged || pendingDeleteTargetChange || isCheckingDvr || cannotReadDvr}
                 aria-busy={deletingRecordingId === deleteTarget.id}
                 onClick={() => executeDelete(deleteTarget)}
               >

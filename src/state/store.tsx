@@ -2463,6 +2463,21 @@ function useStoreValue(
     }).catch(() => {})
   }, [seriesRules, channels, days.size, guide, refreshDvrState])
 
+  const activeScheduleChanges = useRef(new Set<string>())
+  const [recordingScheduleChangeIds, setRecordingScheduleChangeIds] = useState<ReadonlySet<string>>(() => new Set())
+  const withRecordingScheduleChange = useCallback(async <T,>(recordingId: string, mutate: () => Promise<T>): Promise<T> => {
+    const active = activeScheduleChanges.current
+    if (active.has(recordingId)) throw new Error('A change to this recording is already pending.')
+    active.add(recordingId)
+    setRecordingScheduleChangeIds(new Set(active))
+    try {
+      return await mutate()
+    } finally {
+      active.delete(recordingId)
+      setRecordingScheduleChangeIds(new Set(active))
+    }
+  }, [])
+
   const dvrActions = useMemo(() => ({
     refreshDvrState,
     startRecording: async (
@@ -2496,15 +2511,15 @@ function useStoreValue(
       await refreshDvrState()
       return rec
     },
-    cancelRecording: async (recordingId: string) => {
+    cancelRecording: (recordingId: string) => withRecordingScheduleChange(recordingId, async () => {
       const rec = await dvrCancelRecording(recordingId)
       await refreshDvrState()
       return rec
-    },
-    deleteRecording: async (recordingId: string, deleteFiles = true) => {
+    }),
+    deleteRecording: (recordingId: string, deleteFiles = true) => withRecordingScheduleChange(recordingId, async () => {
       await dvrDeleteRecording(recordingId, deleteFiles)
       return refreshDvrState()
-    },
+    }),
     protectRecording: async (recordingId: string, isProtected: boolean) => {
       const rec = await dvrProtectRecording(recordingId, isProtected)
       await refreshDvrState()
@@ -2537,7 +2552,7 @@ function useStoreValue(
       }
       return legacy
     },
-  }), [refreshDvrState, recordings, clientSync, findChannel])
+  }), [refreshDvrState, recordings, clientSync, findChannel, withRecordingScheduleChange])
 
   const effectiveLibrary = useMemo(
     () =>
@@ -2642,6 +2657,7 @@ function useStoreValue(
     dvrConfig,
     dvrAvailability,
     dvrStorageInfo,
+    recordingScheduleChangeIds,
     ...dvrActions,
     /** The channel catalogue every screen shows: playlist channels, synced server channels, the sample set, or nothing. */
     channels,

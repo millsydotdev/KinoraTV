@@ -64,6 +64,7 @@ function storeWith(recordings: Recording[]) {
     dvrStorageInfo: null,
     dvrConfig: null,
     findChannel: vi.fn(),
+    recordingScheduleChangeIds: new Set<string>(),
     cancelRecording: vi.fn(),
     deleteRecording: vi.fn(),
     refreshDvrState: vi.fn(),

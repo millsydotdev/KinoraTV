@@ -405,7 +405,10 @@ export function LiveTV() {
   const restoredProgrammeRef = useRef<string | null>(null)
   const dismissedProgrammeRef = useRef<string | null>(null)
 
-  const customJumpHour = prefs.guidePrimeTimeHour
+  const primeTimeHour = prefs.guidePrimeTimeHour
+  const [customJumpDraft, setCustomJumpDraft] = useState<{ profileId: string; day: number; hour: number } | null>(null)
+  const customJumpHour = customJumpDraft?.profileId === profileId && customJumpDraft.day === dayStart
+    ? customJumpDraft.hour : primeTimeHour
   const pendingScrollTargetRef = useRef<number | null>(null)
   const [epgSearchOpen, setEpgSearchOpen] = useState(false)
   const [epgSearchQuery, setEpgSearchQuery] = useState('')
@@ -1444,6 +1447,13 @@ export function LiveTV() {
     if (event?.detail === 0) timeTriggerRef.current?.focus({ preventScroll: true })
   }
 
+  const customJumpInstant = openMenu === 'time' ? new Date(localTimeOnDay(dayStart, customJumpHour)) : null
+  const customHourExists = customJumpInstant?.getHours() === customJumpHour && customJumpInstant?.getMinutes() === 0
+  function wallHourLabel(hour: number) {
+    if (prefs.timeFormat === '24h') return String(hour).padStart(2, '0') + ':00'
+    return (hour % 12 || 12) + ':00 ' + (hour < 12 ? 'am' : 'pm')
+  }
+
   // Time jumps and zoom live beside search; date selection moves here when the overview is hidden.
   const guideActions = view === 'guide' && (
     <div className="guide-actions">
@@ -1469,7 +1479,10 @@ export function LiveTV() {
           aria-expanded={openMenu === 'time'}
           aria-controls={openMenu === 'time' ? 'guide-time-controls' : undefined}
           aria-label="Time jump and timeline zoom"
-          onClick={() => setOpenMenu((m) => (m === 'time' ? null : 'time'))}
+          onClick={() => {
+            setCustomJumpDraft(null)
+            setOpenMenu((m) => (m === 'time' ? null : 'time'))
+          }}
         >
           <Icon name="guide" size={14} />
           <span>Time</span>
@@ -1512,11 +1525,11 @@ export function LiveTV() {
                   type="button"
                   className="live-popover-chip"
                   onClick={(event) => {
-                    jumpToDayTime(dayOffset, customJumpHour)
+                    jumpToDayTime(dayOffset, primeTimeHour)
                     closeTimeMenu(event)
                   }}
                 >
-                  Prime Time ({String(customJumpHour).padStart(2, '0')}:00)
+                  Prime Time ({gridClock(localTimeOnDay(dayStart, primeTimeHour))})
                 </button>
                 <button
                   type="button"
@@ -1526,17 +1539,17 @@ export function LiveTV() {
                     closeTimeMenu(event)
                   }}
                 >
-                  Late Night (11 PM)
+                  Late Night ({gridClock(localTimeOnDay(dayStart, 23))})
                 </button>
                 <button
                   type="button"
                   className="live-popover-chip live-popover-chip-wide"
                   onClick={(event) => {
-                    jumpToDayTime(1, customJumpHour)
+                    jumpToDayTime(1, primeTimeHour)
                     closeTimeMenu(event)
                   }}
                 >
-                  Tomorrow Prime Time ({String(customJumpHour).padStart(2, '0')}:00)
+                  Tomorrow Prime Time ({guideDetailClock(localTimeOnDay(addDays(startOfDay(now), 1), primeTimeHour), prefs.timeFormat)})
                 </button>
               </div>
             </div>
@@ -1548,24 +1561,29 @@ export function LiveTV() {
                   id="custom-jump-hour"
                   className="live-filter-select"
                   value={customJumpHour}
-                  onChange={(e) => store.setPref('guidePrimeTimeHour', Number(e.target.value))}
+                  aria-describedby={!customHourExists ? 'guide-jump-unavailable' : undefined}
+                  onChange={(e) => setCustomJumpDraft({ profileId, day: dayStart, hour: Number(e.target.value) })}
                 >
                   {Array.from({ length: 24 }, (_, i) => (
-                    <option key={i} value={i}>{String(i).padStart(2, '0')}:00</option>
+                    <option key={i} value={i}>{wallHourLabel(i)}</option>
                   ))}
                 </select>
                 <button
                   type="button"
                   className="btn btn-secondary btn-small live-popover-jump"
+                  disabled={!customHourExists}
                   onClick={(event) => {
-                    jumpToDayTime(dayOffset, customJumpHour)
+                    if (!customHourExists || !customJumpInstant) return
+                    const instant = customJumpInstant.getTime()
+                    scrollToTime(instant, true)
                     closeTimeMenu(event)
-                    toast(`Jumped to ${String(customJumpHour).padStart(2, '0')}:00`)
+                    toast(`Jumped to ${gridClock(instant)}`)
                   }}
                 >
                   Jump
                 </button>
               </div>
+              {!customHourExists && <p className="faint" role="status" id="guide-jump-unavailable">This local hour is skipped by a clock change. Choose another hour.</p>}
             </div>
 
             <div className="live-popover-section">

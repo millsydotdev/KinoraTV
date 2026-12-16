@@ -21,15 +21,17 @@ const wanted = Number(process.env.KINORA_092_WIDTH ?? 0)
 const sizes = [[1440,900],[390,844]].filter(([w]) => wanted === 0 || wanted === w)
 assert.ok(sizes.length)
 const red = process.env.KINORA_092_OBSERVE_OLD_DIALOG_FOCUS === '1'
-const taskMode = process.env.KINORA_089_RECORDING_EVIDENCE === '1'
-if (taskMode) assert.ok(!red && process.env.KINORA_E2E_EXPECTED_SHA, 'Require the exact candidate in recording-task mode')
+const consentMode = process.env.KINORA_RECORDING_CONSENT ?? ''
+assert.ok(['', 'red', 'green'].includes(consentMode), 'Unknown Recordings consent mode')
+const taskMode = process.env.KINORA_089_RECORDING_EVIDENCE === '1' || Boolean(consentMode)
+if (taskMode) assert.ok(!red && process.env.KINORA_E2E_EXPECTED_SHA, 'Require the exact source in recording evidence mode')
 const out = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/recording-dialog-focus'))
 await mkdir(out, { recursive: true })
 const head = execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
 if (process.env.KINORA_E2E_EXPECTED_SHA) assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const receipt = {
-  head, red, taskMode, builtIndexSha256: digest(await readFile(path.join(root, 'dist', 'index.html'))),
+  head, red, taskMode, consentMode, builtIndexSha256: digest(await readFile(path.join(root, 'dist', 'index.html'))),
   sourceDiffSha256: digest(execFileSync('git', ['-C',root,'diff','--binary','HEAD','--','src','index.html','package*.json','vite.config.*'])),
   locale: 'en-US', timezone: 'Europe/London', runs: [], failures: [],
 }
@@ -44,7 +46,7 @@ const times = {
   evening: '2026-10-25T18:45:00.000Z',
 }
 
-function seed({ times, taskMode }) {
+function seed({ times, taskMode, consentMode }) {
   if (localStorage.getItem('kinora.test.092.clock') !== 'yes') {
     localStorage.setItem('kinora.test.092.clock','yes')
     localStorage.setItem('kinora.version.v1','0.6.2')
@@ -84,6 +86,12 @@ function seed({ times, taskMode }) {
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
   const trace = window.kinora092 = { reads:0, unexpected:[], calls:[], refused: 0, releaseCancel:null }
   let refuseRead = false
+  trace.deletedStatus = null
+  trace.promoteEvening = () => {
+    recordings = recordings.map(item => item.id === 'rec-clock-evening'
+      ? { ...item, status: 'recording', durationSecs: 12, fileSizeBytes: 1024, filePath: '/owned-disposable-recordings/evening/playlist.m3u8' }
+      : item)
+  }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow:{label:'main'}, currentWebview:{label:'main',windowLabel:'main'} },
     transformCallback:()=>0, convertFileSrc:(value)=>value,
@@ -115,8 +123,9 @@ function seed({ times, taskMode }) {
       }
       if (taskMode && command === 'dvr_delete_recording' && args.recordingId === 'rec-clock-evening' && args.deleteFiles === true) {
         trace.calls.push({ command, id: args.recordingId, actor: localStorage.getItem('kinora.active_profile.v1') })
+        trace.deletedStatus = recordings.find(item => item.id === args.recordingId)?.status ?? null
         recordings = recordings.filter(item => item.id !== args.recordingId)
-        refuseRead = true
+        refuseRead = !consentMode
         return null
       }
       if (/^dvr_(start|stop|schedule|cancel|delete|set|save)|^open_/.test(command)) {
@@ -139,8 +148,10 @@ try {
     const errors=[]
     p.on('pageerror', e => errors.push(e.message))
     await context.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort())
-    await context.addInitScript(seed,{times,taskMode})
-    await p.clock.setFixedTime(new Date('2026-10-24T12:00:00Z'))
+    await context.addInitScript(seed,{times,taskMode,consentMode})
+    const clock = new Date('2026-10-24T12:00:00Z')
+    if (consentMode) await p.clock.install({time:clock})
+    else await p.clock.setFixedTime(clock)
     const observe={w,h,phases:[]}
     const hit = (element) => touch ? element.tap() : element.press('Enter')
     const card = (name) => p.getByTestId('recording-card-rec-clock-' + name)
@@ -198,6 +209,19 @@ try {
         await capture('private-cancellation-pending')
         await switchTo('Owned Recorder Tester', 'Guest Recorder Tester', 'qa_rec_guest')
         await trigger.waitFor({ state: 'hidden' })
+        if (consentMode) {
+          const sameDelete = card('earlier').getByRole('button', { name: 'Delete Owned Repeated Hour Earlier', exact: true })
+          const otherDelete = card('evening').getByRole('button', { name: 'Delete Owned Evening Schedule', exact: true })
+          await sameDelete.waitFor()
+          assert.equal(await sameDelete.isEnabled(), consentMode === 'red',
+            'The same shared recording can be offered for deletion while the prior actor’s cancellation is still held')
+          assert.ok(await otherDelete.isEnabled(), 'An independent recording must stay actionable')
+          assert.deepEqual(await p.evaluate(() => window.kinora092.calls), [
+            { command: 'dvr_cancel_recording', id: 'rec-clock-earlier', actor: 'default' },
+          ])
+          observe.phases.push('Checked per-recording reservation after a real profile switch; no private task in Guest')
+          await capture('guest-held-cancel-same-target')
+        }
         await p.evaluate(() => window.kinora092.releaseCancel())
         await card('earlier').getByText('cancelled', { exact: true }).waitFor()
         assert.equal(await trigger.count(), 0)
@@ -208,8 +232,68 @@ try {
         await cancellation.getByText('Scheduled recording cancelled.', { exact: true }).waitFor()
         await hit(trigger)
         const deletion = dialog('Confirm Delete Recording')
-        await hit(card('evening').getByRole('button', { name: 'Delete Owned Evening Schedule', exact: true }))
-        await hit(deletion.getByRole('button', { name: 'Delete Permanently', exact: true }))
+        const deleteEvening = card('evening').getByRole('button', { name: 'Delete Owned Evening Schedule', exact: true })
+        await hit(deleteEvening)
+        const confirm = deletion.getByRole('button', { name: 'Delete Permanently', exact: true })
+        if (consentMode) {
+          await deletion.waitFor()
+          const cancel = deletion.getByRole('button', { name: 'Cancel', exact: true })
+          assert.ok(await focused(cancel), 'Safe initial focus')
+          assert.ok(await confirm.isEnabled(), 'Held operation on the other recorder no longer affects current authority')
+          assert.doesNotMatch(await deletion.innerText(), /stop the capture/, 'Scheduled consent must not be mistaken for active consent')
+          const before = await p.evaluate(() => window.kinora092.reads)
+          await p.evaluate(() => window.kinora092.promoteEvening())
+          await p.clock.fastForward(15_001)
+          // The app's own 15s visible poll must publish the new native-shaped
+          // recording. Do not modify Store, route or React state to stage it.
+          await p.waitForFunction(before => window.kinora092.reads > before, before)
+          await card('evening').getByText('recording', { exact: true }).waitFor()
+          await p.getByRole('button', {name: 'Refresh recordings', exact: true}).waitFor()
+          assert.ok(await deletion.isVisible(), 'The original actual consent remains the modal under verification')
+          await capture('old-consent-after-recorder-starts')
+          if (consentMode === 'green') {
+            const stale = deletion.getByRole('alert')
+            await stale.waitFor()
+            assert.equal(await stale.innerText(), 'This recording changed. Close this dialog and review the current recording before deleting it.')
+            assert.ok(await confirm.isDisabled(), 'The old consent must not stop the new active capture')
+            await cancel.press('Tab')
+            assert.ok(await focused(cancel), 'Disabled destructive path is not in keyboard traversal')
+            assert.equal(await p.evaluate(() => window.kinora092.calls.filter(call => call.command === 'dvr_delete_recording').length), 0)
+            await hit(cancel)
+            await deletion.waitFor({state:'detached'})
+            // Pointer/touch is not required to restore the same Safari-style opener;
+            // keyboard and real focus return are checked in the keyboard viewport.
+            if (!touch) assert.ok(await focused(deleteEvening), 'Dismiss stale consent returns the exact opener')
+            await hit(deleteEvening)
+            await deletion.getByText(/try to stop the capture and permanently remove its saved files/).waitFor()
+            assert.ok(await confirm.isEnabled(), 'Fresh explicit active-capture consent is available')
+            await capture('fresh-active-capture-consent')
+            observe.phases.push('Confirmed active status makes the old scheduled consent invalid; fresh active consent required')
+          } else {
+            assert.ok(await confirm.isEnabled(), 'RED requires a genuinely actionable stale Delete on the old product')
+            assert.doesNotMatch(await deletion.innerText(), /stop the capture/, 'Old confirm still describes outdated scope')
+            observe.phases.push('Baseline stale scheduled consent still admits Delete when actual DVR read shows recording')
+          }
+          await hit(confirm)
+          await deletion.waitFor({state:'hidden'})
+          await card('evening').waitFor({state:'hidden'})
+          await card('later').waitFor()
+          await card('earlier').getByText('cancelled', {exact:true}).waitFor()
+          await openTasks()
+          await task('Delete recording').getByText('Recording removed.', {exact:true}).waitFor()
+          const trace = await p.evaluate(() => window.kinora092)
+          assert.deepEqual(trace.calls, [
+            { command: 'dvr_cancel_recording', id: 'rec-clock-earlier', actor: 'default' },
+            { command: 'dvr_delete_recording', id: 'rec-clock-evening', actor: 'default' },
+          ])
+          assert.equal(trace.refused,0)
+          assert.equal(trace.deletedStatus, 'recording', 'Verify the exact recorder status when the command was admitted')
+          assert.deepEqual(trace.unexpected,[])
+          assert.deepEqual(errors,[])
+          receipt.runs.push({...observe, calls:trace.calls, statusRead:trace.reads})
+          continue
+        }
+        await hit(confirm)
         await deletion.waitFor({ state: 'hidden' })
         await openTasks()
         await task('Delete recording').getByText('Not confirmed', { exact: true }).waitFor()
@@ -275,7 +359,7 @@ try {
   }
 } finally {
   await browser?.close()
-  await writeFile(path.join(out,taskMode ? 'receipt-089-recording-tasks.json' : 'receipt-092-recording-dialogs.json'),JSON.stringify(receipt,null,2)+'\n')
+  await writeFile(path.join(out,consentMode ? 'receipt-recording-consent.json' : taskMode ? 'receipt-089-recording-tasks.json' : 'receipt-092-recording-dialogs.json'),JSON.stringify(receipt,null,2)+'\n')
 }
 assert.deepEqual(receipt.failures,[],'Review the exact Recordings focus ownership evidence')
 console.log('Recording dialogs: '+receipt.runs.length+' real app viewport cases; '+out)
