@@ -37,6 +37,7 @@ const guideBadgeScene = 'guide-catchup-badges-063'
 const guideRecordingBadgeScene = 'guide-dvr-markers-063'
 const sportsCatalogueScene = 'sports-scheduled-content-274'
 const guideRouteTuneScene = 'guide-route-tune-107'
+const playerHubChannelOwnershipScene = 'player-hub-channel-owner-107'
 const interfaceLevelScene = 'interface-sound-level-220'
 const interfaceFavouriteScene = 'interface-guide-favourite-220'
 const interfaceBurstScene = 'interface-feedback-burst-220'
@@ -59,8 +60,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, guideUnusedDatesScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== guideUnusedDatesScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+  [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, playerHubChannelOwnershipScene, guideBadgeScene, guideUnusedDatesScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== playerHubChannelOwnershipScene && scene !== guideBadgeScene && scene !== guideUnusedDatesScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene || onlyScene === interfaceLevelScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -97,7 +98,7 @@ const videoRoute = '/__guide_qa/owned-replay.webm'
 const mediaRequests = []
 const tuneBRoute = '/__guide_qa/owned-alternate.webm'
 let tuneBMovie
-if (scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
+if (scenes.some(scene => scene === guideRouteTuneScene || scene === playerHubChannelOwnershipScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
   const clip = path.join(output, 'owned-alternate.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=480x270:rate=24',
@@ -108,7 +109,7 @@ if (scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategor
   report.alternateFixtureMediaSha256 = sha(tuneBMovie)
 }
 let movie
-if (scenes.includes(interfaceLevelScene) || scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(hubConfigScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
+if (scenes.includes(interfaceLevelScene) || scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(hubConfigScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === playerHubChannelOwnershipScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -195,7 +196,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const noOwnerDates = scene === 'guide-unused-dates-062'
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
-  const routeTune = scene === 'interface-sound-level-220' || scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
+  const routeTune = scene === 'interface-sound-level-220' || scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'player-hub-channel-owner-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
   const stations = Array.from({ length: (scene === 'guide-residency' || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: noOwnerDates && i===2 ? null : 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
@@ -1270,6 +1271,83 @@ async function checkGuideRouteTune({ page, hit, capture }) {
   assert.equal(await station(1).getAttribute('aria-current'), 'true')
   await capture('alternate-category-decoder-and-route-agree')
   return { firstA, firstB, finalB, admissions: (await receipt(page)).admissions }
+}
+
+async function checkPlayerHubChannelOwnership({page,touch,hit,capture}) {
+  const name=i=>'Fixture Replay Station 00'+i
+  const ref=i=>'channel:pl-replay-owned~replay-'+i
+  const exactRoute=i=>page.waitForURL(u=>decodeURIComponent(u.pathname)==='/watch/'+ref(i))
+  const decoder=width=>page.waitForFunction(width=>{
+    const video=document.querySelector('.pip-dock-container video')
+    return video?.videoWidth===width&&video.readyState>=2&&!video.paused&&!video.ended&&video.currentTime>.35 &&
+      video.getVideoPlaybackQuality().totalVideoFrames>3 ? video : null
+  },width).then(h=>h.asElement())
+  const owners=async()=> (await receipt(page)).admissions.map(x=>x.owner)
+  await hit(page.locator('.guide-channel-tune').filter({hasText:name(0)}))
+  const videoA=await decoder(640)
+  const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+  if(touch)await dock.tap({position:{x:10,y:10}})
+  else await dock.hover()
+  await page.waitForFunction(()=>{
+    const e=document.querySelector('.pip-dock-container.is-docked .pip-dock-overlay')
+    return e&&getComputedStyle(e).pointerEvents==='auto'&&Number(getComputedStyle(e).opacity)>.95
+  })
+  await hit(dock.getByRole('button',{name:'Expand to full player',exact:true}))
+  await exactRoute(0)
+  const control=page.getByTestId('player-control-hub')
+  const opener=page.getByTestId('player-control-hub-btn')
+  const picture=control.getByTestId('pch-cat-video')
+  const back=control.getByTestId('pch-back-btn')
+  const localFocus=loc=>loc.evaluate(el=>el===document.activeElement)
+  const measureA=()=>videoA.evaluate(v=>({ connected:v.isConnected, ownsNode:document.querySelector('.pip-dock-container video')===v,
+    width:v.videoWidth,now:v.currentTime,src:v.currentSrc,frames:v.getVideoPlaybackQuality().totalVideoFrames, paused:v.paused, ended:v.ended }))
+  await hit(opener)
+  await hit(picture)
+  await back.waitFor()
+  await page.waitForFunction(el=>el===document.activeElement,await back.elementHandle())
+  const initial=await measureA()
+  assert.equal(initial.ownsNode,true)
+  assert.equal(initial.paused,false)
+  assert.deepEqual(await owners(),['A'])
+  await capture('player-hub-before-viewer-input')
+
+  await page.keyboard.press('PageUp')
+
+  const focus=[]
+  for(const key of ['PageDown','[',']','q']){
+    await page.keyboard.press(key)
+    assert.equal(decodeURIComponent(new URL(page.url()).pathname),'/watch/'+ref(0),key)
+    assert.equal(await localFocus(back),true,key)
+    focus.push(key)
+  }
+  // Secondary exact event-source check, not physical remote or controller evidence.
+  const semantic=await page.evaluate(()=>['channelUp','channelDown','recall'].map(action=>{
+    const event=new CustomEvent('kinora:input-action',{detail:{action,source:'remote'},cancelable:true})
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }))
+  assert.deepEqual(semantic,[true,true,true])
+  await page.waitForFunction(({v,initial})=>v===document.querySelector('.pip-dock-container video')&&v.currentSrc===initial.src&&
+    !v.paused&&!v.ended&&v.currentTime>initial.now+.35&&v.getVideoPlaybackQuality().totalVideoFrames>initial.frames,
+  {v:videoA,initial})
+  assert.equal(decodeURIComponent(new URL(page.url()).pathname),'/watch/'+ref(0))
+  assert.deepEqual(await owners(),['A'])
+  const during=await measureA()
+  await capture('same-advancing-live-player-under-control-hub')
+  await page.keyboard.press('Escape')
+  await picture.waitFor()
+  await page.waitForFunction(el=>el===document.activeElement,await picture.elementHandle())
+  assert.deepEqual(await owners(),['A'])
+  await page.keyboard.press('Escape')
+  await control.waitFor({state:'hidden'})
+  await page.waitForFunction(el=>el===document.activeElement,await opener.elementHandle())
+  await page.keyboard.press(']')
+  await exactRoute(1)
+  const videoB=await decoder(480)
+  assert.deepEqual(await owners(),['A','B'])
+  const switched=await videoB.evaluate(v=>({width:v.videoWidth,time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames}))
+  await capture('normal-single-retune-after-two-layer-close')
+  return {initial,during,focus,semantic,switched,owners:await owners()}
 }
 
 async function checkSpacingDensity({ page, touch, hit, capture }) {
@@ -3037,7 +3115,7 @@ try {
         const check = scene === guideUnusedDatesScene ? checkGuideNoOwnerDates : scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? (miniRetry ? checkMinimizedRetry : checkPlayerHubFocus) : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene, malformedRequested, releaseMalformed, assetAttempts })
+        const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? (miniRetry ? checkMinimizedRetry : checkPlayerHubFocus) : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === playerHubChannelOwnershipScene ? checkPlayerHubChannelOwnership : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene, malformedRequested, releaseMalformed, assetAttempts })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

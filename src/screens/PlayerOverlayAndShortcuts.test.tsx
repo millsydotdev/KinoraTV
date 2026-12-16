@@ -223,6 +223,46 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     expect(document.activeElement).toBe(trigger)
   })
 
+  it('keeps channel shortcuts at the focused Control Hub and resumes ordinary stepping after it closes', async () => {
+    await mountPlayer('/watch/channel%3Anorthlight-one')
+    const title = () => host.querySelector('.player-heading-line')?.textContent
+    const original = title()
+    expect(original).toBeTruthy()
+    const hub = () => host.querySelector('[data-testid="player-control-hub"]')
+    const opener = host.querySelector<HTMLButtonElement>('[data-testid="player-control-hub-btn"]')!
+    await act(async () => { opener.focus(); opener.click() })
+    const category = host.querySelector<HTMLButtonElement>('[data-testid="pch-cat-video"]')!
+    await act(async () => category.click())
+    const local = host.querySelector<HTMLButtonElement>('[data-testid="pch-back-btn"]')!
+    expect(document.activeElement).toBe(local)
+    for (const key of ['PageUp', 'PageDown', '[', ']', 'q']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => { local.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(true)
+      expect(title()).toBe(original)
+      expect(document.activeElement).toBe(local)
+    }
+    for (const action of ['channelUp', 'channelDown', 'recall']) {
+      const event = new CustomEvent('kinora:input-action', {
+        detail: { action, source: 'remote' }, cancelable: true,
+      })
+      await act(async () => { window.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(true)
+      expect(title()).toBe(original)
+      expect(document.activeElement).toBe(local)
+    }
+    const escape = () => act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await escape()
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="pch-cat-video"]'))
+    await escape()
+    expect(document.activeElement).toBe(opener)
+    expect(hub()).toBeNull()
+    await act(async () => { opener.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true, cancelable: true })) })
+    expect(title()).not.toBe(original)
+  })
+
   it('opens the progressive BroadcastHub on Live TV, previews without tuning, renders live dual-track timeline, and unwinds via Escape', async () => {
     await mountPlayer('/watch/channel%3Anorthlight-one')
 

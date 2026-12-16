@@ -1612,6 +1612,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     return unbind
   }, [playback, seek, pos, channelItem, stepChannel, leave])
 
+  // The focused Control Hub owns channel surfing keys until it closes. Its
+  // local controls and explicitly chosen tune actions keep their usual input.
+  const controlHubOwnsChannelInput = (target: EventTarget | null = document.activeElement) => {
+    const focused = target instanceof Node ? target : document.activeElement
+    return overlayRef.current.drawer === 'controls' && Boolean(focused && playerDrawerRef.current?.contains(focused))
+  }
+
   // Keyboard navigation
   useEffect(() => {
     if (isRestricted || !item) return
@@ -1621,6 +1628,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       if (e.ctrlKey || e.metaKey) return
       // Yield keyboard control while full modal overlays are active
       if (mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
+      if (channelItem && !e.altKey && controlHubOwnsChannelInput(e.target) &&
+          (e.key === 'PageUp' || e.key === 'PageDown' ||
+           (!e.shiftKey && (e.key === '[' || e.key === ']' || e.key.toLowerCase() === 'q')))) {
+        e.preventDefault()
+        return
+      }
 
       showControls()
       const t = e.target as HTMLElement | null
@@ -1831,6 +1844,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       const source = custom.detail?.source
       if (!action) return
       if (mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
+      if (channelItem && controlHubOwnsChannelInput() &&
+          (action === 'channelUp' || action === 'channelDown' || action === 'recall')) {
+        // Also prevent the global dispatcher from tuning the dock as fallback.
+        ev.preventDefault()
+        return
+      }
 
       showControls()
 
