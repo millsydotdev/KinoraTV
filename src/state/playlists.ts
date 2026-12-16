@@ -332,8 +332,23 @@ export async function runImport(
   return { ok: false, error: DESKTOP_ONLY }
 }
 
+type PlaylistLineupInput = Pick<PlaylistSource, 'id' | 'name' | 'origin' | 'channels'>
+
+/** Only ordered lineup data, not refresh state or URL configuration. Channel lists are replaced on a successful import. */
+export function selectPlaylistLineup(
+  previous: readonly PlaylistLineupInput[],
+  sources: readonly PlaylistLineupInput[],
+): readonly PlaylistLineupInput[] {
+  if (previous.length === sources.length && sources.every((source, index) => {
+    const item = previous[index]!
+    return source.id === item.id && source.name === item.name
+      && source.origin === item.origin && source.channels === item.channels
+  })) return previous
+  return sources.map(({ id, name, origin, channels }) => ({ id, name, origin, channels }))
+}
+
 /** Playlist channels when any playlist source exists, otherwise the demonstration catalogue. Never both. */
-export function activeChannels(sources: PlaylistSource[], demo: Channel[]): Channel[] {
+export function activeChannels(sources: readonly Pick<PlaylistSource, 'channels'>[], demo: Channel[]): Channel[] {
   return sources.length > 0 ? sources.flatMap((s) => s.channels) : demo
 }
 

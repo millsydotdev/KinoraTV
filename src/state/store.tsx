@@ -29,7 +29,7 @@ import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '.
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
 import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
 import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
-import { activeChannels, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, removeSource, restoreSource, runImport, toSaved, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
+import { activeChannels, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, removeSource, restoreSource, runImport, selectPlaylistLineup, toSaved, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary } from './mediaLibrary'
@@ -1184,7 +1184,12 @@ function useStoreValue(
       return { ...current, favourites }
     }) ? 'saved' : 'storage'
   }
-  const playlistChannels = useMemo(() => activeChannels(playlists, demoActive ? demoChannels : []), [playlists, demoActive])
+  // Refreshing/failed status stays live, without rebuilding the 10k-channel
+  // indices and Guide inputs while the immutable source channel arrays are unchanged.
+  const [previousPlaylistLineup, setPlaylistLineup] = useState(() => selectPlaylistLineup([], playlists))
+  const playlistLineup = selectPlaylistLineup(previousPlaylistLineup, playlists)
+  if (playlistLineup !== previousPlaylistLineup) setPlaylistLineup(playlistLineup)
+  const playlistChannels = useMemo(() => activeChannels(playlistLineup, demoActive ? demoChannels : []), [playlistLineup, demoActive])
   const allChannels = useMemo(() => [...playlistChannels, ...xtreamChannels], [playlistChannels, xtreamChannels])
   const allChannelsById = useMemo(() => new Map(allChannels.map((c) => [c.id, c])), [allChannels])
 
@@ -1435,9 +1440,9 @@ function useStoreValue(
   )
 
   const allSources = useMemo(() => [
-    ...playlists.map((p) => ({ id: p.id, name: p.name, origin: p.origin })),
+    ...playlistLineup.map((p) => ({ id: p.id, name: p.name, origin: p.origin })),
     ...xtreamSources.map((x) => ({ id: x.id, name: x.name, origin: 'xtream' })),
-  ], [playlists, xtreamSources])
+  ], [playlistLineup, xtreamSources])
 
   const clientChannels = useMemo<Channel[]>(() => {
     if (clientSync.status !== 'connected' || clientSync.channels.length === 0) return []

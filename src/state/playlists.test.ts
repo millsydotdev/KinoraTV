@@ -4,7 +4,7 @@ import { resolve } from '../data/refs'
 import { IngestError, type PlaylistChannel, type PlaylistReport } from '../lib/native'
 import {
   DESKTOP_ONLY, UNCATEGORISED, activeChannels, addressLabel, channelGroups, checkPlaylistUrl, createPlaylistImportOwners, createSource, defaultName, fileLabel,
-  filterChannels, readForPreview, removeSource, restoreSource, runImport, splitCategories, statusText, statusTone, toChannels, toSaved, unavailableReason, userMessage,
+  filterChannels, readForPreview, removeSource, restoreSource, runImport, selectPlaylistLineup, splitCategories, statusText, statusTone, toChannels, toSaved, unavailableReason, userMessage,
   type PlaylistSource,
 } from './playlists'
 
@@ -31,6 +31,35 @@ function deferred<T>() {
   const promise = new Promise<T>((resolve, reject) => { settle = { resolve, reject } })
   return { promise, ...settle }
 }
+
+describe('lineup identity across source transactions', () => {
+  it('retains lineup while status changes, but replaces it when equal-size payload or ownership changes', async () => {
+    const a = urlSource('a', report([entry()]))
+    const b = urlSource('b', report([entry({ key: 'tvg:two', tvgId: 'two.uk' })]))
+    const h = holder([a, b])
+    const ready = selectPlaylistLineup([], h.get())
+    const attempted = deferred<PlaylistReport>()
+    const pending = runImport(h.update, a.id, 1, () => attempted.promise)
+    expect(h.get()[0]?.status).toBe('importing')
+    expect(selectPlaylistLineup(ready, h.get())).toBe(ready)
+    attempted.reject(new Error('fixture failure'))
+    await expect(pending).resolves.toMatchObject({ ok: false })
+    expect(h.get()[0]?.status).toBe('failed')
+    expect(selectPlaylistLineup(ready, h.get())).toBe(ready)
+
+    const newUrl = 'https://fixture.example/same-channel-new-stream'
+    await expect(runImport(h.update, a.id, 2, async () => report([entry({ streamUrl: newUrl })]))).resolves.toMatchObject({ ok: true })
+    const refreshed = selectPlaylistLineup(ready, h.get())
+    expect(refreshed).not.toBe(ready)
+    expect(activeChannels(refreshed, demoChannels).map(c => c.sourceId)).toEqual(['a', 'b'])
+    expect(activeChannels(refreshed, demoChannels)[0]?.streamUrl).toBe(newUrl)
+    expect(selectPlaylistLineup(refreshed, [h.get()[1]!, h.get()[0]!])).not.toBe(refreshed)
+    expect(selectPlaylistLineup(refreshed, [{ ...h.get()[0]!, name: 'New label' }, h.get()[1]!])).not.toBe(refreshed)
+    const removed = selectPlaylistLineup(refreshed, removeSource(h.get(), a.id))
+    expect(activeChannels(removed, demoChannels).map(c => c.sourceId)).toEqual(['b'])
+    expect(activeChannels(selectPlaylistLineup(removed, []), demoChannels)).toBe(demoChannels)
+  })
+})
 
 describe('importing a playlist source', () => {
   it('adds a URL source with real counts, a redacted label and its channels', () => {
