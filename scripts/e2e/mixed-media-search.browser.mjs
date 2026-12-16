@@ -3,6 +3,8 @@
 // Disposable browser fixture, real imported TXT and PCM. Local & podcast native leaves are fixture-controlled.
 import { subscribePodcastThroughSources } from './fixtures/podcast-source-navigation.mjs'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 import path from 'node:path'
@@ -17,6 +19,18 @@ const version=JSON.parse(readFileSync('package.json','utf8')).version
 const only=Number(process.env.KINORA_E2E_WIDTH||0)
 assert.ok([0,1440,390].includes(only))
 const lyricsMode=process.env.KINORA_158_LYRICS_MODE
+const discoveryMode=process.env.KINORA_263_AUDIO_BOOKS==='1'
+if(discoveryMode){
+ const sha=data=>createHash('sha256').update(data).digest('hex')
+ assert.ok([1440,390].includes(only))
+ const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
+ assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
+ const delta=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
+ assert.equal(delta,process.env.KINORA_263_AUDIO_BOOKS_DELTA??sha(''))
+ const response=await fetch(preview+'/discover',{redirect:'error'})
+ assert.equal(response.status,200)
+ assert.equal(sha(Buffer.from(await response.arrayBuffer())),sha(readFileSync(path.join(process.env.KINORA_APP_DIST??'dist','index.html'))))
+}
 const fixtureDuration=lyricsMode?45:12
 const token='AuditGem'
 const episode='AuditGem Audio Dispatch',track='AuditGem River Sessions',book='AuditGem Field Book',directory='AuditGem Publisher Directory'
@@ -179,6 +193,57 @@ async function scenario(width){
     await p.goto(ui+'/podcasts')
     await subscribePodcastThroughSources(p,action,feed)
     await p.getByRole('button',{name:'Play '+episode,exact:true}).waitFor()
+    if(discoveryMode){
+      const decoder=src=>p.waitForFunction(src=>{
+        const a=document.querySelector('aside.audio-player-bar audio')
+        return a?.currentSrc===src && !a.paused && a.currentTime>.35 && a.webkitAudioDecodedByteCount>0
+      },src)
+      const cards=p.locator('[data-rail-id="discover-owned-media"]')
+      const item=prefix=>cards.getByRole('link',{name:new RegExp('^'+prefix+',')})
+      const filter=name=>p.getByRole('tab',{name,exact:true})
+      await p.goto(ui+'/discover',{waitUntil:'domcontentloaded'})
+      await action(filter('Audio'))
+      await item(track).waitFor()
+      await item(episode).waitFor()
+      assert.equal(await item(book).count(),0)
+      assert.equal(await item(directory).count(),0)
+      assert.equal(await item(track).getAttribute('href'),'/music?play=la_auditgem')
+      assert.match(await item(episode).getAttribute('href'),/^\/podcasts\?play=/)
+      assert.deepEqual(mediaRequests,[],'Browsing audio cards must not tune a decoder')
+      await action(item(episode))
+      await p.waitForURL(url=>url.pathname==='/podcasts')
+      await decoder(pod)
+      assert.deepEqual(await p.evaluate(()=>window.__mixed241.requests),[enclosure])
+      await p.goBack()
+      await item(track).waitFor()
+      assert.equal(await filter('Audio').getAttribute('aria-selected'),'true')
+      await action(item(track))
+      await p.waitForURL(url=>url.pathname==='/music')
+      await decoder(local)
+      assert.ok(mediaRequests.some(([url,method])=>url===local&&method==='GET'))
+      await action(p.getByRole('complementary',{name:'Audio Playback Bar',exact:true}).getByRole('button',{name:'Pause audio',exact:true}))
+      await p.waitForFunction(()=>document.querySelector('aside.audio-player-bar audio')?.paused===true)
+      await p.goBack()
+      await item(track).waitFor()
+      await action(filter('Books'))
+      await item(book).waitFor()
+      assert.equal(await item(track).count(),0)
+      assert.equal(await item(directory).count(),0)
+      assert.match(await item(book).getAttribute('href'),/^\/books\?open=/)
+      const beforeBooks=mediaRequests.length
+      await action(item(book))
+      await p.waitForURL(url=>url.pathname==='/books')
+      reader=p.getByRole('dialog',{name:/^Reading: .*AuditGem Field Book/})
+      await reader.getByText(marker,{exact:true}).waitFor()
+      await action(reader.getByRole('button',{name:'Close reader',exact:true}))
+      await reader.waitFor({state:'hidden'})
+      await p.goBack()
+      await item(book).waitFor()
+      assert.equal(await filter('Books').getAttribute('aria-selected'),'true')
+      assert.equal(mediaRequests.length,beforeBooks,'Reading must not admit an audio transport')
+      console.log(JSON.stringify({width,discoverAudioAndBooks:true,exactPodcastDecoded:true,exactLocalTrackDecoded:true,actualSavedBookReopened:true,typeAndBackStateRetained:true,directoriesNeverTuned:true}))
+      return
+    }
     const groups={episodes:'Episodes',audio:'Music',books:'Books',resources:'Media Resources'}
     const titles={episodes:episode,audio:track,books:book,resources:directory}
     const result=(group,title=titles[group])=>p.locator('section[aria-labelledby="group-'+group+'"] a[data-result]').filter({hasText:title})
@@ -243,6 +308,6 @@ async function scenario(width){
     assert.ok(mediaRequests.some(([url,method])=>url===pod&&method==='GET'))
     assert.ok(mediaRequests.some(([url,method])=>url===local&&method==='GET'))
     console.log(JSON.stringify({width,mixedTypes:Object.keys(groups),actualReopenedText:true,exactPodcastDecoded:true,exactLocalTrackDecoded:true,artistAndAlbumTerms:true,directoryDidNotStartATransport:true}))
-  }finally{await b.close()}
+  }finally{try{await context.unrouteAll({behavior:'wait'});await context.close()}finally{await b.close()}}
 }
 for(const width of [1440,390])if(!only||width===only)await scenario(width)

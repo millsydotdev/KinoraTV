@@ -15,6 +15,13 @@ import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
 import { localMovieRef, localSeriesRef } from '../data/refs'
 import { useLocalMedia } from '../state/localMedia'
 import { useStore } from '../state/store'
+import { Art } from '../components/ui'
+import { audioCatalogue } from '../lib/audioCatalogue'
+import { loadFeedAudiobooks, type FeedAudiobook } from '../lib/audiobookFeed'
+import { isExternalItemKidSafe } from '../lib/kidsMode'
+import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { loadBookshelf } from '../state/bookshelf'
+
 import { PageHeader } from '../components/PageHeader'
 import { GenreCard, GenreHeroBanner } from '../components/GenreCard'
 import { ContentRail } from '../components/ContentRail'
@@ -36,7 +43,8 @@ const MEDIA_FILTERS: Record<GenreBrowseFormat, { label: string; icon: IconName }
 
 export function DiscoverScreen() {
   const [params, setParams] = useSearchParams()
-  const { demoTitles, isKidsMode } = useStore()
+  const { demoTitles, isKidsMode, activeProfile, mediaLibrary } = useStore()
+  const profileId = activeProfile?.id ?? 'default'
   const { catalogue: localCatalogue } = useLocalMedia()
   const { isGenreVisible, getEffectiveGenreName } = useGenreCustomizations()
   const { countsByGenre, getEntriesForGenre, allEntries } = useGenreCatalogue()
@@ -110,6 +118,43 @@ export function DiscoverScreen() {
     return [...local, ...other]
   }, [activeMediaType, allEntries, demoTitles, isKidsMode, localCatalogue.movies, localCatalogue.series])
 
+  const ownedEntries: Array<{ id: string; title: string; detail: string; to: string; art?: string; icon: IconName }> = []
+  if (!normalizedQuery && !demoTitles && activeMediaType === 'audio') {
+    const recordings = (['music', 'audiobook'] as const).flatMap((kind) =>
+      audioCatalogue([], mediaLibrary?.mySources ?? [], kind, isKidsMode, localCatalogue.music).map(({ track, routeId, localFile }) => ({
+        id: `${kind}:${routeId}`, title: track.name, detail: localFile ? 'Local music' : kind === 'music' ? 'Saved music' : 'Saved audiobook',
+        art: track.artworkUrl, icon: kind === 'music' ? 'music' as const : 'book' as const,
+        to: `/${kind === 'music' ? 'music' : 'audiobooks'}?play=${encodeURIComponent(routeId)}`,
+      })),
+    )
+    let audiobooks: FeedAudiobook[] = []
+    if (!isKidsMode) {
+      try { audiobooks = loadFeedAudiobooks(localStorage, profileId) } catch { /* Unreadable shelf is not a Discovery hit. */ }
+    }
+    for (const book of audiobooks) {
+      if (!book.chapters.length) continue
+      recordings.push({ id: `audiobook-feed:${book.id}`, title: book.title, detail: 'Saved audiobook',
+        art: book.artworkUrl, icon: 'book', to: `/audiobooks?book=${encodeURIComponent(book.id)}` })
+    }
+    const episodes = new Map<string, (typeof ownedEntries)[number]>()
+    for (const sub of getPodcastSubscriptions(profileId)) {
+      for (const ep of getPodcastEpisodes(sub.id, profileId)) {
+        if (!ep.audioUrl || (isKidsMode && !isExternalItemKidSafe(ep.title, null, ep.description))) continue
+        episodes.set(ep.id, { id: `podcast:${ep.id}`, title: ep.title, detail: sub.title, art: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
+          icon: 'podcast', to: `/podcasts?play=${encodeURIComponent(ep.id)}` })
+      }
+    }
+    ownedEntries.push(...recordings.slice(0, episodes.size ? 5 : 10))
+    ownedEntries.push(...[...episodes.values()].slice(0, 10 - ownedEntries.length))
+  } else if (!normalizedQuery && !demoTitles && activeMediaType === 'books') {
+    for (const book of loadBookshelf(profileId)) {
+      if (!book.hasCachedFile || (isKidsMode && !isExternalItemKidSafe(book.title, null, book.author))) continue
+      ownedEntries.push({ id: `book:${book.id}`, title: book.title, detail: [book.author, book.format.toUpperCase()].filter(Boolean).join(' · '),
+        icon: 'book', art: book.shelfCover, to: `/books?open=${encodeURIComponent(book.id)}` })
+      if (ownedEntries.length === 10) break
+    }
+  }
+
   return (
     <div className="streaming-page discover-screen">
       <PageHeader title="Discover" />
@@ -143,6 +188,28 @@ export function DiscoverScreen() {
               </Link>
             }
           />
+        )}
+
+        {ownedEntries.length > 0 && (
+          <ContentRail id="discover-owned-media"
+            icon={activeMediaType === 'books' ? 'book' : 'audio'}
+            title={activeMediaType === 'books' ? 'From your Bookshelf' : 'From your audio library'}
+            sub={activeMediaType === 'books' ? 'Open an available saved book' : 'Play indexed music, saved audio or podcast episodes'}
+            layout="poster"
+          >
+            {ownedEntries.map((item) => (
+              <Link key={item.id} to={item.to} data-rail-primary
+                className={`card card-poster discover-owned-card${activeMediaType === 'audio' ? ' discover-owned-audio' : ''}`}
+                aria-label={`${item.title}, ${item.detail}`}>
+                <Art src={item.art ?? ''} alt="" contentId={item.id} fallbackIcon={item.icon}
+                  fitMode={activeMediaType === 'books' ? 'poster' : 'cover'} className="card-media" />
+                <span className="card-caption material-surface" data-material-surface="mediaCard" aria-hidden="true">
+                  <strong title={item.title}>{item.title}</strong>
+                  <span title={item.detail}>{item.detail}</span>
+                </span>
+              </Link>
+            ))}
+          </ContentRail>
         )}
 
         {/* Browse by Parent Genre Grid */}
