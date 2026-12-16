@@ -14,7 +14,7 @@ const {chromium}=await import(pathToFileURL(path.join(tools,'playwright-core/ind
 const binary=process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(tools,'@sparticuz/chromium/build/index.js')))).default
 const base=new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
 assert.equal(new URL(base).hostname,'127.0.0.1')
-if(process.env.CASE==='home-density-receipt'){
+if(['home-density-receipt','home-rail-receipt'].includes(process.env.CASE)){
  const hash=b=>createHash('sha256').update(b).digest('hex')
  assert.equal(execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.KINORA_E2E_EXPECTED_SHA)
  const served=await fetch(base+'/')
@@ -22,7 +22,9 @@ if(process.env.CASE==='home-density-receipt'){
  assert.equal(hash(Buffer.from(await served.arrayBuffer())),hash(await readFile(path.join(root,'dist/index.html'))))
 }
 const b=await chromium.launch({args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath(),headless:true})
-const cases=[[1440,900,false,'home-density-receipt'],[390,844,true,'home-density-receipt'],[1440,900,false,'legacy'],[390,844,true,'legacy'],[1440,900,false,'mixed'],[390,844,true,'mixed'],[1440,900,false,'sidebar'],[1440,900,false,'flyout-tab'],[1024,768,false,'flyout-tab']]
+const railCase=process.env.CASE==='home-rail-receipt'
+const old=process.env.KINORA_098_RAIL_RED==='1'
+const cases=railCase?[[1440,900,false,'home-rail-receipt'],[390,844,true,'home-rail-receipt']]:[[1440,900,false,'home-density-receipt'],[390,844,true,'home-density-receipt'],[1440,900,false,'legacy'],[390,844,true,'legacy'],[1440,900,false,'mixed'],[390,844,true,'mixed'],[1440,900,false,'sidebar'],[1440,900,false,'flyout-tab'],[1024,768,false,'flyout-tab']]
 try{
  for(const [width,height,touch,scenario] of cases){
   if(process.env.CASE && scenario!==process.env.CASE)continue
@@ -42,6 +44,13 @@ try{
     const actual=[{id:'recently-added',title:'Recently Added',visible:true,order:1},{id:'trending-popular',title:'Movies',visible:false,order:3}]
     localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,homeSectionsConfig:scenario==='mixed'?[null,...actual]:actual}))
     if(scenario==='legacy')localStorage.setItem('kinora.home_sections.v1.default','{"rails":[]}')
+    if(scenario==='home-rail-receipt'){
+     localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,cardDensity:'spacious',hiddenItems:['owned-home-unrelated'],
+       homeSectionsConfig:[{id:'cultural-vault',title:'Archive Sources',visible:false,order:2},{id:'explore-genres',title:'Explore Genres',visible:true,order:1}]}))
+     localStorage.setItem('kinora.home_sections.v1.default',JSON.stringify([
+       {id:'cultural-vault',title:'Archive Sources',visible:true,order:1},{id:'explore-genres',title:'Explore Genres',visible:true,order:2}]))
+     localStorage.setItem('kinora.userPreferences.v1.qa-098-guest',JSON.stringify({version:1,cardDensity:'compact',hiddenItems:['owned-guest']}))
+    }
     if(scenario==='sidebar')localStorage.setItem('kinora.sidebar.sections.v2','null')
     window.row039Seed=['kinora.home_sections.v1.default','kinora.userPreferences.v1.default','kinora.sidebar.sections.v2'].map(k=>localStorage.getItem(k))
    },{scenario})
@@ -56,7 +65,122 @@ try{
    const err=p.getByRole('heading',{name:'Something went wrong',exact:true})
    await p.getByRole('button',{name:'Personalise Home',exact:true}).waitFor()
    assert.equal(await err.count(),0)
-   if(scenario==='home-density-receipt'){
+   if(scenario==='home-rail-receipt'){
+    const owner='kinora.userPreferences.v1.default'
+    const legacy='kinora.home_sections.v1.default'
+    const guest='kinora.userPreferences.v1.qa-098-guest'
+    const bytes=()=>p.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[owner,legacy,guest])
+    const open=p.getByRole('button',{name:'Personalise Home',exact:true})
+    const dialog=p.getByRole('dialog',{name:'Personalise Home Screen',exact:true})
+    const archive=p.locator('section[data-rail-id="cultural-vault"]')
+    const genre=p.locator('section[data-rail-id="explore-genres"]')
+    const hide=dialog.getByRole('button',{name:'Hide Archive Sources',exact:true})
+    const show=dialog.getByRole('button',{name:'Show Archive Sources',exact:true})
+    const move=dialog.getByRole('button',{name:'Move Explore Genres up',exact:true})
+    const reset=dialog.getByRole('button',{name:'Reset Default',exact:true})
+    const close=()=>click(dialog.getByRole('button',{name:'Done',exact:true}))
+    const order=()=>p.locator('section[data-rail-id="cultural-vault"], section[data-rail-id="explore-genres"]')
+      .evaluateAll(rails=>rails.map(rail=>rail.getAttribute('data-rail-id')))
+    const writeGate=value=>p.evaluate(value=>{window.proof098Refuses=value},value)
+    const shot=async name=>{
+     if(process.env.KINORA_E2E_EVIDENCE_DIR)
+      await p.screenshot({path:path.join(process.env.KINORA_E2E_EVIDENCE_DIR,`098-rail-${width}-${name}.png`),animations:'disabled'})
+    }
+    const error=dialog.getByText('Save failed',{exact:true})
+    await archive.waitFor()
+    await genre.waitFor()
+    assert.deepEqual(await order(),['cultural-vault','explore-genres'])
+    const before=await bytes()
+    await p.evaluate(k=>{
+      const original=Storage.prototype.setItem
+      window.proof098Refuses=true
+      Storage.prototype.setItem=function(key,value){
+        if(this===localStorage&&key===k&&window.proof098Refuses)throw new DOMException('Authored profile write refusal','QuotaExceededError')
+        return original.call(this,key,value)
+      }
+    },owner)
+    await click(open)
+    await click(hide)
+    if(old){
+      await show.waitFor()
+      await close()
+      await archive.waitFor({state:'detached'})
+      const after=await bytes()
+      assert.equal(after[0],before[0])
+      assert.notEqual(after[1],before[1])
+      assert.equal(after[2],before[2])
+      await shot('old-rail-changed-despite-canonical-refusal')
+      assert.deepEqual(pageErrors,[])
+      console.log(JSON.stringify({scenario,width,old:true,canonicalKept:true,legacyMutated:true,archiveLost:true}))
+      continue
+    }
+
+    await error.waitFor()
+    await hide.waitFor()
+    assert.deepEqual(await bytes(),before)
+    await close()
+    await archive.waitFor()
+    assert.deepEqual(await order(),['cultural-vault','explore-genres'])
+    await shot('refused-write-real-archive-retained')
+    await click(open)
+    await writeGate(false)
+    await click(hide)
+    await show.waitFor()
+    await close()
+    await archive.waitFor({state:'detached'})
+    const hidden=await bytes()
+    assert.equal(JSON.parse(hidden[0]).homeSectionsCommitted,true)
+    assert.deepEqual(JSON.parse(hidden[0]).hiddenItems,['owned-home-unrelated'])
+    assert.deepEqual(hidden.slice(1),before.slice(1))
+    await p.reload()
+    await open.waitFor()
+    await genre.waitFor()
+    assert.equal(await archive.count(),0)
+    await click(open)
+    await show.waitFor()
+    await click(show)
+    await hide.waitFor()
+    const shown=await bytes()
+    await p.evaluate(k=>{
+      const original=Storage.prototype.setItem
+      Storage.prototype.setItem=function(key,value){
+        if(this===localStorage&&key===k&&window.proof098Refuses)throw new DOMException('Authored profile write refusal','QuotaExceededError')
+        return original.call(this,key,value)
+      }
+    },owner)
+    await writeGate(true)
+    await click(move)
+    await error.waitFor()
+    assert.deepEqual(await bytes(),shown)
+    await close()
+    await archive.waitFor()
+    assert.deepEqual(await order(),['cultural-vault','explore-genres'])
+    await click(open)
+    await writeGate(false)
+    await click(move)
+    await close()
+    await archive.waitFor()
+    assert.deepEqual(await order(),['explore-genres','cultural-vault'])
+    const reordered=await bytes()
+    await click(open)
+    await writeGate(true)
+    await click(reset)
+    await error.waitFor()
+    assert.deepEqual(await bytes(),reordered)
+    assert.equal(await dialog.getByRole('button',{name:/^Spacious/}).getAttribute('aria-pressed'),'true')
+    await writeGate(false)
+    await click(reset)
+    await close()
+    await p.locator('.home-density-comfortable').waitFor()
+    await p.reload()
+    await p.locator('.home-density-comfortable').waitFor()
+    await archive.waitFor()
+    assert.deepEqual(await order(),['explore-genres','cultural-vault'])
+    const final=await bytes()
+    assert.deepEqual(final.slice(1),before.slice(1))
+    assert.deepEqual(JSON.parse(final[0]).hiddenItems,['owned-home-unrelated'])
+    await shot('real-home-after-checked-reset-and-reload')
+   }else if(scenario==='home-density-receipt'){
     const owner='kinora.userPreferences.v1.default'
     const open=p.getByRole('button',{name:'Personalise Home',exact:true})
     await click(open)

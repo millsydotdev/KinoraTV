@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
-import { DEFAULT_HOME_SECTIONS, loadUserPreferences, normalizeHomeSections, type HomeSectionSetting } from '../state/userPreferences'
+import { DEFAULT_HOME_SECTIONS } from '../state/userPreferences'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
 import { useReorderFocus } from '../lib/useReorderFocus'
@@ -17,44 +17,24 @@ export function HomeCustomizeModal({ open, onClose }: HomeCustomizeModalProps) {
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   if (!open) return null
-  return <HomeCustomizeEditor key={profileId} profileId={profileId} onClose={onClose} />
+  return <HomeCustomizeEditor key={profileId} onClose={onClose} />
 }
 
-function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClose: () => void }) {
+function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
   const store = useStore()
-  const profileKey = `kinora.home_sections.v1.${profileId}`
   const userPrefs = store.userPreferences
-  const [storageErrorProfile, setStorageErrorProfile] = useState<string | null>(null)
-
-  const currentSections = (() => {
-    try {
-      const raw = localStorage.getItem(profileKey)
-      const parsed = raw ? normalizeHomeSections(JSON.parse(raw)) : undefined
-      if (parsed) {
-        const missing = DEFAULT_HOME_SECTIONS.filter((def) => !parsed.some((p) => p.id === def.id))
-        if (missing.length > 0) {
-          return [...parsed, ...missing]
-        }
-        return parsed
-      }
-    } catch {}
-    return loadUserPreferences(profileId).homeSectionsConfig
-  })()
+  const [failed, setFailed] = useState(false)
+  const saved = userPrefs?.preferences.homeSectionsConfig ?? DEFAULT_HOME_SECTIONS
+  const sections = [
+    ...[...saved].sort((a, b) => a.order - b.order),
+    ...DEFAULT_HOME_SECTIONS.filter(def => !saved.some(item => item.id === def.id)),
+  ].map((section, index) => ({ ...section, order: index + 1 }))
   const currentDensity = userPrefs?.preferences.cardDensity ?? 'comfortable'
-
-  const [sections, setSections] = useState<HomeSectionSetting[]>(currentSections)
   const { list: railList, rememberFocus } = useReorderFocus()
 
   const handleToggle = (id: string) => {
-    const next = sections.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
-    setSections(next)
-    userPrefs?.setHomeSectionsConfig(next)
-    try {
-      localStorage.setItem(profileKey, JSON.stringify(next))
-      setStorageErrorProfile(null)
-    } catch {
-      setStorageErrorProfile(profileId)
-    }
+    const next = sections.map(s => s.id === id ? { ...s, visible: !s.visible } : s)
+    setFailed(!userPrefs?.setHomeSectionsConfig(next))
   }
 
   const handleMove = (index: number, direction: 'up' | 'down') => {
@@ -68,29 +48,13 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
 
     // Update order property
     const reordered = next.map((s, idx) => ({ ...s, order: idx + 1 }))
-    rememberFocus(targetIndex, direction)
-    setSections(reordered)
-    userPrefs?.setHomeSectionsConfig(reordered)
-    try {
-      localStorage.setItem(profileKey, JSON.stringify(reordered))
-      setStorageErrorProfile(null)
-    } catch {
-      setStorageErrorProfile(profileId)
-    }
+    const accepted = userPrefs?.setHomeSectionsConfig(reordered) === true
+    if (accepted) rememberFocus(targetIndex, direction)
+    setFailed(!accepted)
   }
 
   const handleReset = () => {
-    if (!userPrefs?.setCardDensity('comfortable', DEFAULT_HOME_SECTIONS)) {
-      setStorageErrorProfile(profileId)
-      return
-    }
-    setSections(DEFAULT_HOME_SECTIONS)
-    try {
-      localStorage.removeItem(profileKey)
-      setStorageErrorProfile(null)
-    } catch {
-      setStorageErrorProfile(profileId)
-    }
+    setFailed(!userPrefs?.setCardDensity('comfortable', DEFAULT_HOME_SECTIONS))
   }
 
   return (
@@ -112,7 +76,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
                 className={`density-btn ${currentDensity === d.id ? 'is-active' : ''}`}
                 aria-pressed={currentDensity === d.id}
                 onClick={() => {
-                  setStorageErrorProfile(userPrefs?.setCardDensity(d.id) ? null : profileId)
+                  setFailed(!userPrefs?.setCardDensity(d.id))
                 }}
               >
                 <strong>{d.label}</strong>
@@ -174,7 +138,7 @@ function HomeCustomizeEditor({ profileId, onClose }: { profileId: string; onClos
         </section>
       </div>
       <div className="dialog-actions">
-        <SaveIndicator status={storageErrorProfile === profileId ? 'error' : userPrefs?.saveState ?? 'idle'} />
+        <SaveIndicator status={failed ? 'error' : userPrefs?.saveState ?? 'idle'} />
         <button type="button" className="btn btn-primary" onClick={onClose}>
           Done
         </button>

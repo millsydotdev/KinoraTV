@@ -6,7 +6,7 @@ import { HomeCustomizeModal } from './HomeCustomizeModal'
 import { ToastProvider } from './Toast'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { StoreProvider } from '../state/store'
-import { normalizeHomeSections } from '../state/userPreferences'
+import { loadUserPreferences, normalizeHomeSections } from '../state/userPreferences'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -56,7 +56,7 @@ describe('Home customization persistence feedback', () => {
       expect(host.querySelector('button[aria-label="Hide Movies"]')).not.toBeNull()
       await press('button[aria-label="Hide Explore Genres"]')
 
-      const read = (id: string) => JSON.parse(localStorage.getItem(`kinora.home_sections.v1.${id}`) ?? '[]') as { id: string; visible: boolean }[]
+      const read = (id: string) => loadUserPreferences(id).homeSectionsConfig
       expect(read('default').find((section) => section.id === 'trending-popular')?.visible).toBe(false)
       expect(read('guest').find((section) => section.id === 'trending-popular')?.visible).toBe(true)
       expect(read('guest').find((section) => section.id === 'explore-genres')?.visible).toBe(false)
@@ -86,31 +86,71 @@ describe('Home customization persistence feedback', () => {
     }
   })
 
-  it('shows a save failure when the section layout cannot be written', async () => {
+  it('keeps an old saved layout through refused toggle, move and reset, then commits each explicit retry', async () => {
+    const name = 'kinora.userPreferences.v1.default'
+    const legacyName = 'kinora.home_sections.v1.default'
+    const legacy = [{ id: 'continue-watching', title: 'Continue Watching', visible: true, order: 1 },
+      { id: 'explore-genres', title: 'Explore Genres', visible: false, order: 2 }]
+    const original = JSON.stringify({ version: 1, cardDensity: 'spacious', hiddenItems: ['owned-title'] })
+    localStorage.setItem(name, original)
+    const legacyBytes = JSON.stringify(legacy)
+    localStorage.setItem(legacyName, legacyBytes)
+    expect(loadUserPreferences().homeSectionsConfig).toEqual(legacy)
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
     const nativeSetItem = localStorage.setItem.bind(localStorage)
-    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (key.startsWith('kinora.home_sections.v1.')) throw new Error('Storage unavailable')
+    let refuse = true
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === name && refuse) throw new Error('Storage unavailable')
       nativeSetItem(key, value)
     })
+    const control = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+    const density = () => host.querySelector('.density-btn.is-active strong')?.textContent
+    const rails = () => [...host.querySelectorAll('.customize-rail-title')].map(el => el.textContent)
+    const press = (button: HTMLButtonElement) => act(async () => { button.click() })
     try {
       await act(async () => {
-        root.render(
-          <ProfileProvider>
-            <StoreProvider>
-              <ToastProvider><HomeCustomizeModal open onClose={() => {}} /></ToastProvider>
-            </StoreProvider>
-          </ProfileProvider>,
-        )
+        root.render(<ProfileProvider><StoreProvider><ToastProvider><HomeCustomizeModal open onClose={() => {}} /></ToastProvider></StoreProvider></ProfileProvider>)
       })
-
-      await act(async () => {
-        host.querySelector<HTMLButtonElement>('button[aria-label="Hide Continue Watching"]')!.click()
-      })
-
+      const before = rails()
+      await press(control('Hide Continue Watching')!)
       expect(host.querySelector('[role="status"]')?.textContent).toContain('Save failed')
-      expect(setItem).toHaveBeenCalled()
+      expect(control('Hide Continue Watching')).not.toBeNull()
+      expect(localStorage.getItem(name)).toBe(original)
+      expect(localStorage.getItem(legacyName)).toBe(legacyBytes)
+
+      refuse = false
+      await press(control('Hide Continue Watching')!)
+      expect(control('Show Continue Watching')).not.toBeNull()
+      expect(loadUserPreferences().homeSectionsCommitted).toBe(true)
+      expect(loadUserPreferences().hiddenItems).toEqual(['owned-title'])
+      expect(loadUserPreferences().homeSectionsConfig[0]?.visible).toBe(false)
+      const toggled = localStorage.getItem(name)
+      const move = control('Move Explore Genres up')!
+      move.focus()
+      refuse = true
+      await press(move)
+      expect(rails()).toEqual(before)
+      expect(document.activeElement).toBe(move)
+      expect(localStorage.getItem(name)).toBe(toggled)
+
+      refuse = false
+      await press(move)
+      expect(rails().slice(0, 2)).toEqual(['Explore Genres', 'Continue Watching'])
+      expect(document.activeElement).toBe(control('Move Explore Genres down'))
+      const moved = localStorage.getItem(name)
+      const reset = [...host.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === 'Reset Default')!
+      refuse = true
+      await press(reset)
+      expect(localStorage.getItem(name)).toBe(moved)
+      expect(density()).toBe('Spacious')
+      expect(control('Show Continue Watching')).not.toBeNull()
+      refuse = false
+      await press(reset)
+      expect(density()).toBe('Comfortable')
+      expect(control('Hide Continue Watching')).not.toBeNull()
+      expect(loadUserPreferences().homeSectionsConfig[0]?.id).toBe('continue-watching')
+      expect(localStorage.getItem(legacyName)).toBe(legacyBytes)
     } finally {
       await act(async () => { root.unmount() })
       host.remove()

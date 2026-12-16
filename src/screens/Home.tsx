@@ -723,8 +723,7 @@ export function Home() {
   const providerTitlesPresent = providerCatalogue.movies.length > 0 || providerCatalogue.series.length > 0
 
   const [customizeOpen, setCustomizeOpen] = useState(false)
-  const { isKidsMode, activeProfile } = useProfiles()
-  const profileId = activeProfile?.id ?? 'default'
+  const { isKidsMode } = useProfiles()
 
   const guideDay = startOfDay(now)
   useEffect(() => {
@@ -733,14 +732,8 @@ export function Home() {
     requestGuideDay(addDays(guideDay, 1), ids)
   }, [requestGuideDay, guideDay, channels])
 
-  const homeSections = useMemo(() => {
-    try {
-      const raw = localStorage.getItem(`kinora.home_sections.v1.${profileId}`)
-      const legacy = raw ? normalizeHomeSections(JSON.parse(raw)) : undefined
-      if (legacy) return legacy
-    } catch {}
-    return normalizeHomeSections(userPreferences?.preferences.homeSectionsConfig) ?? DEFAULT_HOME_SECTIONS
-  }, [profileId, userPreferences?.preferences.homeSectionsConfig])
+  const homeSections = useMemo(() => normalizeHomeSections(userPreferences?.preferences.homeSectionsConfig) ??
+    DEFAULT_HOME_SECTIONS, [userPreferences?.preferences.homeSectionsConfig])
 
   const cardDensity = userPreferences?.preferences.cardDensity ?? 'comfortable'
   const isTvMode = store.prefs.viewMode === 'tv' || userPreferences?.preferences.viewMode === 'tv'

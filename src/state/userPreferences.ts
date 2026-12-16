@@ -28,6 +28,8 @@ export interface UserPreferencesData {
   dislikeFeedback: Record<string, DislikeFeedback>
   hiddenItems: string[]
   homeSectionsConfig: HomeSectionSetting[]
+  /** A checked profile edit supersedes the old separate Home-only key. */
+  homeSectionsCommitted?: true
   cardDensity: 'compact' | 'comfortable' | 'spacious'
   channelSortOrder: 'number' | 'name' | 'epg'
   lastActiveScreen: string
@@ -84,6 +86,15 @@ export const initialUserPreferences: UserPreferencesData = {
   liveTvGroupingMode: 'provider',
 }
 
+function readLegacyHomeSections(profileId: string): HomeSectionSetting[] | undefined {
+  try {
+    const raw = localStorage.getItem(`kinora.home_sections.v1.${profileId}`)
+    return raw ? normalizeHomeSections(JSON.parse(raw)) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function loadUserPreferences(profileId = 'default'): UserPreferencesData {
   try {
     const key = profileId ? `kinora.userPreferences.v1.${profileId}` : STORAGE_KEY
@@ -109,7 +120,9 @@ export function loadUserPreferences(profileId = 'default'): UserPreferencesData 
           ratings,
           dislikeFeedback,
           hiddenItems: Array.isArray(parsed.hiddenItems) ? parsed.hiddenItems : [],
-          homeSectionsConfig: normalizeHomeSections(parsed.homeSectionsConfig) ?? DEFAULT_HOME_SECTIONS,
+          homeSectionsConfig: (parsed.homeSectionsCommitted === true ? undefined : readLegacyHomeSections(profileId)) ??
+            normalizeHomeSections(parsed.homeSectionsConfig) ?? DEFAULT_HOME_SECTIONS,
+          ...(parsed.homeSectionsCommitted === true && { homeSectionsCommitted: true as const }),
           cardDensity: parsed.cardDensity ?? 'comfortable',
           channelSortOrder: parsed.channelSortOrder ?? 'epg',
           lastActiveScreen: parsed.lastActiveScreen ?? '/',
@@ -122,11 +135,13 @@ export function loadUserPreferences(profileId = 'default'): UserPreferencesData 
   } catch {
     // Fallback on corrupt or unavailable storage
   }
-  return initialUserPreferences
+  const legacySections = readLegacyHomeSections(profileId)
+  return legacySections ? { ...initialUserPreferences, homeSectionsConfig: legacySections } : initialUserPreferences
 }
 
 export function useUserPreferencesStore(profileId = 'default') {
   const [data, setData] = useState<UserPreferencesData>(() => loadUserPreferences(profileId))
+  const [loadedProfile, setLoadedProfile] = useState(profileId)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
   const savedTimer = useRef<number | undefined>(undefined)
@@ -142,6 +157,7 @@ export function useUserPreferencesStore(profileId = 'default') {
 
   useEffect(() => {
     setData(loadUserPreferences(profileId))
+    setLoadedProfile(profileId)
     setSaveState('idle')
     return cancelSavedTimer
   }, [profileId, cancelSavedTimer])
@@ -246,36 +262,37 @@ export function useUserPreferencesStore(profileId = 'default') {
     [data.hiddenItems],
   )
 
+  const commitHomeSettings = useCallback((patch: Partial<Pick<UserPreferencesData,
+    'cardDensity' | 'homeSectionsConfig' | 'homeSectionsCommitted'>>): boolean => {
+    if (loadedProfile !== profileId) return false
+    const next = { ...data, ...patch }
+    cancelSavedTimer()
+    try {
+      localStorage.setItem(`kinora.userPreferences.v1.${profileId}`, JSON.stringify(next))
+    } catch {
+      setSaveState('error')
+      return false
+    }
+    if (profileId === 'default') {
+      // Compatibility alias isn't the authoritative Home write.
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)) } catch {}
+    }
+    setData(next)
+    publishSaved()
+    return true
+  }, [data, loadedProfile, profileId, cancelSavedTimer, publishSaved])
+
   const setHomeSectionsConfig = useCallback(
-    (config: HomeSectionSetting[]) => {
-      setData((prev) => {
-        const next = { ...prev, homeSectionsConfig: config }
-        persist(next)
-        return next
-      })
-    },
-    [persist],
+    (config: HomeSectionSetting[]): boolean => commitHomeSettings({ homeSectionsConfig: config, homeSectionsCommitted: true }),
+    [commitHomeSettings],
   )
 
   const setCardDensity = useCallback(
-    (density: UserPreferencesData['cardDensity'], resetSections?: HomeSectionSetting[]): boolean => {
-      const next = { ...data, cardDensity: density, ...(resetSections && { homeSectionsConfig: resetSections }) }
-      cancelSavedTimer()
-      try {
-        localStorage.setItem(`kinora.userPreferences.v1.${profileId}`, JSON.stringify(next))
-      } catch {
-        setSaveState('error')
-        return false
-      }
-      if (profileId === 'default') {
-        // The canonical profile write already succeeded; the legacy mirror is not authoritative.
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)) } catch {}
-      }
-      setData(next)
-      publishSaved()
-      return true
-    },
-    [data, profileId, cancelSavedTimer, publishSaved],
+    (density: UserPreferencesData['cardDensity'], resetSections?: HomeSectionSetting[]): boolean => commitHomeSettings({
+      cardDensity: density,
+      ...(resetSections && { homeSectionsConfig: resetSections, homeSectionsCommitted: true as const }),
+    }),
+    [commitHomeSettings],
   )
 
   const setChannelSortOrder = useCallback(
@@ -348,8 +365,8 @@ export function useUserPreferencesStore(profileId = 'default') {
   )
 
   return {
-    preferences: data,
-    saveState,
+    preferences: loadedProfile === profileId ? data : initialUserPreferences,
+    saveState: loadedProfile === profileId ? saveState : 'idle' as const,
     restorePreferences,
     refreshRestoredPreferences,
     setRating,
