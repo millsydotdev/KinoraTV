@@ -575,6 +575,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const inFav = store.library.favourites.includes(ref)
   const watched = store.library.watched.includes(ref)
   const progress = progressOf(store.library, ref)
+  const savedPosition = store.library.progress[ref]?.pos ?? 0
+  const canResume = Number.isFinite(savedPosition) && savedPosition > 0
 
   const runtimeMins = details?.durationSecs ? Math.round(details.durationSecs / 60) : null
   const durationText = runtimeMins ? runtimeLabel(runtimeMins) : null
@@ -660,7 +662,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
               ) : (
                 <Link to={`/watch/${encodeURIComponent(ref)}`} className="btn btn-primary">
                   <Icon name="play" size={18} />
-                  <span>Play Movie</span>
+                  <span>{canResume ? 'Resume Movie' : 'Play Movie'}</span>
                 </Link>
               )}
               <button
