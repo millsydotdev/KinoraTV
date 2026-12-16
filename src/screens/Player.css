@@ -1337,7 +1337,9 @@
   width: min(1160px, 100%);
   margin: 0 auto;
   padding: 11px 16px 12px;
-  border-radius: 22px;
+  /* The video overlay keeps its optical outset while following the chosen Player geometry. */
+  --player-dock-radius: calc(var(--geometry-radius-player-dock, 18px) + 4px);
+  border-radius: var(--player-dock-radius);
   background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
   backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
   -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
@@ -1427,7 +1429,7 @@
   position: relative;
   width: 44px;
   height: 44px;
-  border-radius: 14px;
+  border-radius: clamp(0px, calc(var(--player-dock-radius, 22px) - 4px), 14px);
   background: var(--accent);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: var(--accent-ink, #ffffff);
@@ -1697,7 +1699,7 @@
   }
   .player-dock {
     padding: 10px 12px;
-    border-radius: 18px;
+    --player-dock-radius: var(--geometry-radius-player-dock, 18px);
     gap: 8px;
   }
   .live-status-action {
@@ -1756,6 +1758,9 @@
 
 /* Dedicated Mobile Landscape Presentation (short viewports) */
 @media (max-height: 500px) and (max-width: 960px) {
+  .player-drawer-tabs {
+    padding: 2px 10px;
+  }
   .player-top {
     padding: 8px 14px 4px;
   }
@@ -1765,7 +1770,7 @@
   }
   .player-dock {
     padding: 6px 10px;
-    border-radius: 16px;
+    --player-dock-radius: max(0px, calc(var(--geometry-radius-player-dock, 18px) - 2px));
     gap: 5px;
     min-width: 0;
   }
@@ -1808,23 +1813,24 @@
 }
 
 /* Dedicated 10ft Television / Leanback Presentation */
-:root[data-tv='true'] .player-dock {
+:root[data-mode='tv'] .player-dock {
   padding: 14px 20px;
-  border-radius: 24px;
+  --player-dock-radius: calc(var(--geometry-radius-player-dock, 18px) + 6px);
 }
 
-:root[data-tv='true'] .dock-hero-play {
+:root[data-mode='tv'] .dock-hero-play {
   width: 52px;
   height: 52px;
 }
 
-:root[data-tv='true'] .dock-pill-btn,
-:root[data-tv='true'] .dock-icon-btn {
+:root[data-mode='tv'] .dock-pill-btn,
+:root[data-mode='tv'] .dock-icon-btn {
   min-height: 42px;
   height: 42px;
 }
 
 @media (hover: none) and (pointer: coarse), (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
+  .player-dock .dock-hero-play,
   .player .player-head-btn,
   .player-dock .dock-icon-btn,
   .player-dock .menu > .icon-btn {
@@ -1856,7 +1862,7 @@
   }
 }
 
-:root[data-tv='true'] .player-dock .dock-seg-btn {
+:root[data-mode='tv'] .player-dock .dock-seg-btn {
   height: 44px;
   min-width: 44px;
   min-height: 44px;

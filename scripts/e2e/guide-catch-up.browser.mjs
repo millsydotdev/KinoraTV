@@ -21,6 +21,7 @@ const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const guideBadgeScene = 'guide-catchup-badges-063'
 const guideRouteTuneScene = 'guide-route-tune-107'
+const interfaceFavouriteScene = 'interface-guide-favourite-220'
 const interfaceBurstScene = 'interface-feedback-burst-220'
 const guideCategoryKeysScene = 'guide-category-keys-107'
 const miniMidnightScene = 'mini-guide-midnight-077'
@@ -37,9 +38,9 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [playerHubFocusScene, miniMidnightScene, interfaceBurstScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
-const sizes = [[1440, 900], ...(onlyScene === interfaceBurstScene ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+  [playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+const sizes = [[1440, 900], ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
@@ -86,7 +87,7 @@ if (scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategor
   report.alternateFixtureMediaSha256 = sha(tuneBMovie)
 }
 let movie
-if (scenes.includes(playerHubFocusScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
+if (scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -163,7 +164,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const mixed = scene === 'guide-mixed-080'
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
-  const routeTune = scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
+  const routeTune = scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
   const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
@@ -734,6 +735,49 @@ function instrumentInterfaceFeedback() {
       return osc
     }
   }
+}
+
+async function checkInterfaceFavourite({ page, hit, capture }) {
+  const owner = 'channel:pl-replay-owned~replay-0'
+  const add = page.getByRole('button',{name:'Add Fixture Replay Station 000 to favourites',exact:true})
+  const remove = page.getByRole('button',{name:'Remove Fixture Replay Station 000 from favourites',exact:true})
+  const persisted = expected => page.waitForFunction(({owner,expected}) =>
+    Boolean(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').favourites?.includes(owner)) === expected,{owner,expected})
+  const audio = () => page.evaluate(() => window.interfaceFeedbackEvidence.tones)
+  const decoder = async previous => (await page.waitForFunction(previous => {
+    const v = document.querySelector('video.pip-video-element')
+    if (!v || v.paused || v.ended || v.readyState < 2 || v.videoWidth !== 640 || v.currentTime < 0.45) return
+    const frames = v.getVideoPlaybackQuality().totalVideoFrames
+    if (previous && (v !== window.kinora220FavouriteVideo || v.currentTime <= previous.time + 0.35 || frames <= previous.frames)) return
+    window.kinora220FavouriteVideo = v
+    return {time:v.currentTime,frames,muted:v.muted,volume:v.volume,source:v.currentSrc}
+  },previous)).jsonValue()
+  await hit(page.locator('.guide-channel-tune').filter({hasText:'Fixture Replay Station 000'}))
+  const before = await decoder(null)
+  await page.waitForFunction(() => window.interfaceFeedbackEvidence.tones.some(tone => tone.kind==='sine' && tone.ended))
+  assert.equal(await add.getAttribute('aria-pressed'),'false')
+  await persisted(false)
+  await page.evaluate(() => { window.interfaceFeedbackEvidence.tones.length=0 })
+  // Listen only. The real browser activation and product store own the action.
+  await add.evaluate(el => el.addEventListener('click', event => { window.kinora220FavouriteTrusted=event.isTrusted },{once:true}))
+  await add.press('Enter')
+  assert.equal(await page.evaluate(()=>window.kinora220FavouriteTrusted),true)
+  await persisted(true)
+  assert.equal(await remove.getAttribute('aria-pressed'),'true')
+  await page.waitForFunction(() => window.interfaceFeedbackEvidence.tones.filter(tone=>tone.ended).length===2)
+  const tones = await audio()
+  assert.deepEqual(tones.map(tone=>tone.kind),['sine','sine'])
+  assert.ok(Math.abs(tones[1].start-tones[0].start-0.07)<0.002,'the original two-note cue is intentional')
+  const during = await decoder(before)
+  await capture('direct-add-keeps-playing')
+  await hit(remove)
+  await persisted(false)
+  assert.equal(await add.getAttribute('aria-pressed'),'false')
+  const after = await decoder(during)
+  assert.deepEqual(await audio(),tones,'removal is silent')
+  assert.deepEqual([after.source,after.muted,after.volume],[before.source,before.muted,before.volume])
+  assert.deepEqual((await receipt(page)).admissions.map(({owner})=>owner),['A'])
+  return {before,during,after,tones,addPersisted:true,removePersisted:true}
 }
 
 async function checkInterfaceFeedbackBurst({ page, hit, capture }) {
@@ -1845,19 +1889,19 @@ try {
         })
         const fixtureClock = Date.parse(scene === miniMidnightScene ? '2026-12-12T23:45:00Z' : timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z')
         await page.clock.setFixedTime(new Date(fixtureClock))
-        if (scene === interfaceBurstScene) await context.addInitScript(instrumentInterfaceFeedback)
+        if (scene === interfaceBurstScene || scene === interfaceFavouriteScene) await context.addInitScript(instrumentInterfaceFeedback)
         await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === 'tour-target' ? '/help' : timeCases[scene]?.startRoute ?? '/live'))
-        if (scene === interfaceBurstScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        if (scene === interfaceBurstScene || scene === interfaceFavouriteScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
         if (scene !== 'tour-target') {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
+        const run = await (scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

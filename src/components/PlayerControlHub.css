@@ -433,3 +433,11 @@
   font-size: 0.72rem;
   font-weight: 700;
 }
+
+/* In short landscape the transport and a full choice must fit together.
+   Keep touch targets, and take the space back from duplicate header padding. */
+@media (max-height: 500px) and (max-width: 960px) {
+  .player-drawer .pch-head { padding: 4px 12px; }
+  .player-drawer .pch-body { padding: 6px 12px; }
+  .player-drawer .pch-category-tile { min-height: 48px; padding: 6px; }
+}

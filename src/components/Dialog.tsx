@@ -19,7 +19,11 @@ export function Dialog({ open, onClose, title, children, footer, variant = 'dial
   useEffect(() => {
     const d = ref.current
     if (!d) return
-    if (open && !d.open) d.showModal()
+    if (open && !d.open) {
+      d.showModal()
+      // React may try to focus an input while the native dialog is still inert.
+      d.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)')?.focus({ preventScroll: true })
+    }
     if (!open && d.open) d.close()
   }, [open])
 

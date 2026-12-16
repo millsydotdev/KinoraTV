@@ -11,6 +11,9 @@ const head = git(['rev-parse','HEAD'])
 assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const paths = [
   'src/screens/Player.tsx',
+  'src/screens/Player.css',
+  'src/styles/presentation.css',
+  'src/lib/geometry.ts',
   'src/components/PlayerControlHub.tsx',
   'src/components/PlayerControlHub.css',
   'src/data/refs.ts',
@@ -60,8 +63,12 @@ const eqExpectation = process.env.KINORA_078_EXPECT ?? 'candidate'
 const fftMode = process.env.KINORA_078_FFT ?? 'off'
 assert.ok(['candidate','old-v394'].includes(eqExpectation))
 assert.ok(['off','observe','required'].includes(fftMode))
-const proofScenes = available.filter(([w,,s])=>{
+const testGeometry=process.env.KINORA_155_CINEMATIC_GEOMETRY
+assert.ok(!testGeometry||['baseline','candidate'].includes(testGeometry))
+const geometryScenes=[[1440,900,'refined'],[1440,900,'rounded'],[390,844,'refined'],[390,844,'rounded'],[844,390,'refined'],[844,390,'rounded'],[1920,1080,'refined'],[1920,1080,'rounded']]
+const proofScenes = (testGeometry?geometryScenes:available).filter(([w,,s])=>{
   if(process.env.KINORA_065_WIDTH&&w!==Number(process.env.KINORA_065_WIDTH))return false
+  if(testGeometry)return !process.env.KINORA_065_SCENE||s===process.env.KINORA_065_SCENE
   return process.env.KINORA_065_SCENE ? s===process.env.KINORA_065_SCENE : (s!=='eq'&&(s!=='chapter-held'||w===1440))
 })
 const holdExpectation = process.env.KINORA_065_CHAPTER_EXPECT ?? 'currently-unavailable'
@@ -70,7 +77,7 @@ assert.ok(proofScenes.length)
 const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await chrome.executablePath(),args:chrome?.args,headless:true})
 try{
  for(const [w,h,scenario] of proofScenes){
-  const blocked=scenario==='denied', chapterHeld=scenario==='chapter-held', touch=w===390
+  const blocked=scenario==='denied', chapterHeld=scenario==='chapter-held', touch=w===390||(Boolean(testGeometry)&&w===844)
   let releaseManifest, observeManifest
   const manifestArrived = new Promise(resolve=>{observeManifest=resolve})
   const manifestRelease = new Promise(resolve=>{releaseManifest=resolve})
@@ -190,16 +197,33 @@ try{
     const contentType=leaf.endsWith('.m3u8')?'application/vnd.apple.mpegurl':leaf.endsWith('.vtt')?'text/vtt':'video/mp4'
     return r.fulfill({body,contentType,headers:{'cache-control':'no-store'}})
    })
-   await ctx.addInitScript(({origin,title,id,server,base,blocked})=>{
+   await ctx.addInitScript(({origin,title,id,server,base,blocked,testGeometry,tv})=>{
+    if(testGeometry&&localStorage.getItem('kinora.p155-fixture'))return
+    if(testGeometry)localStorage.setItem('kinora.p155-fixture','1')
     const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v))
     const version='0.6.2'
     localStorage.setItem('kinora.version.v1',version)
     put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['films'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
     put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
-    put('kinora.prefs.v2',{demoMode:false,viewMode:'desktop',layoutMode:'standard',refreshSchedule:'manual',subtitles:false,soundFeedback:false,keepHistory:false,audioLanguage:'en'})
+    put('kinora.prefs.v2',{demoMode:false,viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',refreshSchedule:'manual',subtitles:false,soundFeedback:false,keepHistory:false,audioLanguage:'en'})
     put('kinora.media_servers.v1',[{id:server,serverType:'jellyfin',name:'Owned C19 Fixture',url:origin+base,userId:'owned-local',authToken:'',lastConnected:new Date().toISOString(),libraries:[{id:'owned-films',name:'Owned Films',kind:'movies',enabled:true}]}])
     put('kinora.media_server_items.v1',{[server]:[{id,serverId:server,serverType:'jellyfin',libraryId:'owned-films',kind:'movie',title,year:2026,durationMs:44000,width:640,height:360,streamUrl:origin+base+'/A-master.m3u8',chapters:blocked?undefined:[{title:'Opening Signal',startSec:0},{title:'Harbour Approach',startSec:12},{title:'Berth Arrival',startSec:24}]}]})
-   },{origin,title,id,server,base,blocked})
+   },{origin,title,id,server,base,blocked,testGeometry,tv:w===1920})
+   if(testGeometry){
+    await p.goto(origin+'/settings/appearance')
+    const fine=p.locator('details.appearance-customize')
+    const summary=fine.locator(':scope > summary[data-tour="appearance-fine-tune"]')
+    await summary.waitFor()
+    if(!await fine.evaluate(el=>el.open))await hit(summary)
+    const select=p.getByLabel('Geometry preset',{exact:true})
+    await select.waitFor()
+    if(await select.inputValue()!==scenario){
+     await select.selectOption(scenario)
+     await hit(p.getByRole('button',{name:'Apply changes',exact:true}))
+    }
+    if(scenario==='rounded')await p.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').geometry?.preset==='rounded')
+    assert.equal(await select.inputValue(),scenario)
+   }
    await p.goto(origin+detail,{waitUntil:'domcontentloaded'})
    await p.getByRole('heading',{name:title,exact:true}).waitFor()
    const mse=await p.evaluate(()=>typeof MediaSource!=='undefined' &&
@@ -255,6 +279,95 @@ try{
     for(const name of ['seeking','seeked','ratechange','play','pause','emptied','enterpictureinpicture','leavepictureinpicture']) video.addEventListener(name,()=>x.events.push(name))
    })
    const initial=await measure('advance-owned-source')
+   if(testGeometry){
+    await reveal()
+    const primary=dock.locator('.dock-hero-play')
+    const dockControl=p.getByTestId('player-control-hub-btn')
+    const view=async()=>dock.evaluate(panel=>{
+     const read=(el)=>{
+      const r=el.getBoundingClientRect(),s=getComputedStyle(el)
+      return {width:r.width,height:r.height,x:r.x,y:r.y,right:r.right,bottom:r.bottom,radius:parseFloat(s.borderTopLeftRadius)}
+     }
+     const tokens=getComputedStyle(document.documentElement),slider=panel.querySelector('.scrub input[type=range]')
+     if(!slider)throw new Error('The actual VOD seek slider is required')
+     const trackRule=[...document.styleSheets].flatMap(sheet=>Array.from(sheet.cssRules)).find(rule=>
+      rule.selectorText==='.player .range::-webkit-slider-runnable-track')
+     return {panel:read(panel),primary:read(panel.querySelector('.dock-hero-play')),seek:read(slider),
+      token:parseFloat(tokens.getPropertyValue('--geometry-radius-player-dock')),
+      declaredTrackRadius:trackRule?.style.borderTopLeftRadius,
+      video:read(window.c19decoder.video),mode:document.documentElement.dataset.mode}
+    })
+    const ordinary=await view()
+    assert.ok(ordinary.panel.x>=0&&ordinary.panel.y>=0&&ordinary.panel.right<=w+.5&&ordinary.panel.bottom<=h+.5,'real dock is fully in viewport')
+    assert.ok(ordinary.primary.radius<ordinary.panel.radius,'main action is optically nested inside the more rounded dock')
+    assert.equal(ordinary.declaredTrackRadius,'999px','loaded stylesheet retains intentional seek-pill geometry')
+    assert.ok(ordinary.seek.width>44,'the visible real VOD slider remains usable')
+    assert.equal(ordinary.mode,w===1920?'tv':'desktop')
+    const expected=ordinary.token+(w===1920?6:w===844?-2:touch?0:4)
+    if(testGeometry==='candidate'){
+     assert.equal(ordinary.panel.radius,expected,'active dock radius uses actual resolved Player geometry and retained optical outset')
+     if(touch)assert.ok(ordinary.primary.width>=43.9&&ordinary.primary.height>=43.9,'primary transport target stays at least 44×44 on touch')
+    }else{
+     if(scenario==='rounded')assert.notEqual(ordinary.panel.radius,expected,'historical fixed dock radius does not follow Rounded')
+     if(touch)assert.ok(ordinary.primary.width<44||ordinary.primary.height<44,'baseline primary target was undersized')
+    }
+    await save('155-standard')
+    await hit(dockControl)
+    await hub.waitFor()
+    const menu=hub.getByTestId('pch-cat-playback')
+    await menu.waitFor()
+    const tileGeometry=control=>control.evaluate(el=>{
+     const tile=el.getBoundingClientRect(), drawer=el.closest('.player-drawer').getBoundingClientRect()
+     const centerX=tile.left+tile.width/2,centerY=tile.top+tile.height/2
+     // A pill's corner is intentionally transparent; probe usable interior edges.
+     const hits=[[centerX,tile.top+5],[centerX,tile.bottom-5],[tile.left+8,centerY],[tile.right-8,centerY]].map(([x,y])=>el.contains(document.elementFromPoint(x,y)))
+     return {bounds:tile.toJSON(),outer:drawer.toJSON(),hits}
+    })
+    const verifyVisibleTarget=({bounds,outer,hits})=>{
+     const geometry=JSON.stringify({bounds,outer,hits})
+     assert.ok(bounds.width>=44&&bounds.height>=44,geometry)
+     assert.ok(bounds.x>=outer.x-.5&&bounds.right<=outer.right+.5&&bounds.y>=outer.y-.5&&bounds.bottom<=outer.bottom+.5&&hits.every(Boolean),geometry)
+    }
+    // Short landscape must show a complete first choice without scrolling.
+    // Later categories may scroll, but remain real reachable focus targets.
+    if(w===844)verifyVisibleTarget(await tileGeometry(hub.locator('.pch-category-tile').first()))
+    await p.keyboard.press('Tab')
+    await menu.focus()
+    const focus=await tileGeometry(menu)
+    verifyVisibleTarget(focus)
+    const outline=await menu.evaluate(el=>({focused:el.matches(':focus-visible'),width:parseFloat(getComputedStyle(el).outlineWidth)}))
+    assert.ok(outline.focused&&outline.width>=2,'mounted hub navigation retains visible keyboard focus')
+    await save('155-control-hub')
+    await closeHub()
+    await reveal()
+    const stillPlaying=await measure('155-before-cinema')
+    await hit(dock.getByRole('button',{name:'Toggle Cinema Mode',exact:true}))
+    await p.waitForFunction(()=>document.querySelector('.player')?.classList.contains('is-cinema-mode'))
+    const cinematic=await dock.evaluate(el=>({
+     hidden:Number(getComputedStyle(el.closest('.player-bottom')).opacity)===0
+      &&getComputedStyle(el.closest('.player-bottom')).pointerEvents==='none',
+     player:el.closest('.player').classList.contains('force-dark'),
+     stage:window.c19decoder.video.getBoundingClientRect().toJSON(),
+    }))
+    assert.equal(cinematic.hidden,true,'cinematic presentation keeps the transport chrome out of the video')
+    assert.equal(cinematic.player,true,'cinema preserves its intentional dark media context')
+    assert.ok(cinematic.stage.width>=ordinary.video.width-.5&&cinematic.stage.height>=ordinary.video.height-.5)
+    await p.waitForFunction(t=>window.c19decoder.video.currentTime>t+.26&&!window.c19decoder.video.paused,stillPlaying.t)
+    await save('155-cinema')
+    await p.keyboard.press('Shift+h')
+    await p.waitForFunction(()=>!document.querySelector('.player')?.classList.contains('is-cinema-mode'))
+    await reveal()
+    assert.equal(await primary.isVisible(),true)
+    assert.equal((await view()).panel.radius,ordinary.panel.radius)
+    const final=await measure('155-same-decoder')
+    assert.ok(final.frames>initial.frames&&!final.events.includes('emptied'))
+    assert.equal(requests.filter(x=>x.leaf==='Items/'+id+'/PlaybackInfo').length,1)
+    assert.equal(requests.filter(x=>x.leaf==='A-master.m3u8').length,1)
+    assert.deepEqual(faults,[])
+    assert.deepEqual(unexpected,[])
+    receipts.records.push({width:w,scenario,ordinary,focus,outline,cinematic,initial,final,phases})
+    continue
+   }
    if(scenario==='eq'){
     const hz=[60,250,1000,4000,12000]
     const labels=['60Hz','250Hz','1kHz','4kHz','12kHz']
@@ -552,7 +665,7 @@ try{
   }finally{releaseManifest();await browser.close()}
  }
 }finally{
- await writeFile(path.join(out,proofScenes.some(([, ,scene])=>scene==='eq')?'078-b06-eq-actual-controls.json':'065-c19-actual-controls.json'),JSON.stringify(receipts,null,2)+'\n')
+ await writeFile(path.join(out,testGeometry?'155-cinematic-geometry.json':proofScenes.some(([, ,scene])=>scene==='eq')?'078-b06-eq-actual-controls.json':'065-c19-actual-controls.json'),JSON.stringify(receipts,null,2)+'\n')
 }
 assert.deepEqual(receipts.failures,[])
 console.log(JSON.stringify(receipts))

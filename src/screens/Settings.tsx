@@ -1881,7 +1881,7 @@ function Section({ id }: { id: string }) {
             </select>
           </Row>
           {toggle('soundFeedback', 'Interface sounds', isSoundFeedbackAvailable()
-            ? 'Plays a short tone on channel changes and a quiet tick when moving focus in TV mode. Turn it off to silence interface sounds.'
+            ? 'Plays short tones when changing channels, adding a channel to Favourites in the Guide or moving focus in TV mode. Turn it off to silence interface sounds.'
             : 'Interface sounds are unavailable in this session. Channel changes and focus still work, and your sound preference is kept.')}
         </Group>
       )
@@ -2849,7 +2849,7 @@ function MetadataSection() {
 }
 
 function ProfilesSection() {
-  const { profiles, activeProfile, switchProfile, switchProfileWithPin, addProfile, updateProfile, deleteProfile, parentalPin, setParentalPin, verifyParentalPin } = useProfiles()
+  const { profiles, activeProfile, switchProfileWithPin, addProfile, updateProfile, deleteProfile, parentalPin, setParentalPin, verifyParentalPin } = useProfiles()
   const toast = useToast()
   const [newOpen, setNewOpen] = useState(false)
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
@@ -2937,13 +2937,17 @@ function ProfilesSection() {
   }
 
   const handleRequestSwitch = (target: { id: string; name: string; isKids: boolean }) => {
-    if (activeProfile.isKids && !target.isKids && parentalPin) {
+    const result = switchProfileWithPin(target.id)
+    if (result.requiresPin) {
       setPinSwitchTarget({ id: target.id, name: target.name })
       setPinSwitchInput('')
-      setPinSwitchError('')
+      setPinSwitchError(result.error ?? '')
       return
     }
-    switchProfile(target.id)
+    if (!result.success) {
+      toast(result.error ?? 'Could not switch profiles')
+      return
+    }
     toast(`Switched to profile “${target.name}”`)
   }
 
@@ -3010,7 +3014,10 @@ function ProfilesSection() {
     setConfirmPinInput('')
   }
 
-  const colors = ['#e50914', '#3b82f6', '#10b981', '#f59e0b', '#06b6d4', '#ec4899']
+  const colors = [
+    ['Red', '#e50914'], ['Blue', '#3b82f6'], ['Green', '#10b981'],
+    ['Amber', '#f59e0b'], ['Cyan', '#06b6d4'], ['Pink', '#ec4899'],
+  ] as const
   const icons: IconName[] = ['user', 'heart', 'star', 'sparkles', 'tv', 'film', 'gaming', 'music']
 
   return (
@@ -3229,7 +3236,7 @@ function ProfilesSection() {
               onChange={(e) => setCurrentPinInput(e.target.value.replace(/\D/g, ''))}
               placeholder="••••"
               required
-              autoFocus
+              data-dialog-initial-focus
               disabled={lockoutSecs > 0}
               startIcon="lock"
             />
@@ -3246,7 +3253,7 @@ function ProfilesSection() {
                 onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
                 placeholder="••••"
                 required
-                autoFocus={pinMode === 'set'}
+                data-dialog-initial-focus={pinMode === 'set' ? true : undefined}
                 startIcon="lock"
               />
 
@@ -3303,19 +3310,21 @@ function ProfilesSection() {
               placeholder="e.g. Alex or Kids"
               maxLength={24}
               required
-              autoFocus
+              data-dialog-initial-focus
             />
           </label>
           <div className="field">
             <span>Avatar icon</span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div role="group" aria-label="Avatar icon" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {icons.map((ic) => (
                 <button
                   key={ic}
                   type="button"
                   className={`icon-btn ${icon === ic ? 'ringed' : ''}`}
                   onClick={() => setIcon(ic)}
-                  style={{ border: icon === ic ? '2px solid var(--accent)' : '1px solid var(--line)' }}
+                  aria-label={`Avatar icon: ${ic}`}
+                  aria-pressed={icon === ic}
+                  style={{ minWidth: 44, minHeight: 44, border: icon === ic ? '2px solid var(--accent)' : '1px solid var(--line)' }}
                 >
                   <Icon name={ic} size={18} />
                 </button>
@@ -3324,21 +3333,20 @@ function ProfilesSection() {
           </div>
           <div className="field">
             <span>Avatar colour</span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {colors.map((c) => (
+            <div role="group" aria-label="Avatar colour" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {colors.map(([label, c]) => (
                 <button
                   key={c}
                   type="button"
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    background: c,
-                    border: color === c ? '2px solid #fff' : '2px solid transparent',
-                    cursor: 'pointer',
-                  }}
+                  className="icon-btn"
+                  aria-label={`Avatar colour: ${label}`}
+                  aria-pressed={color === c}
+                  style={{ minWidth: 44, minHeight: 44, display: 'grid', placeItems: 'center' }}
                   onClick={() => setColor(c)}
-                />
+                >
+                  <span aria-hidden="true" style={{ width: 25, height: 25, borderRadius: '50%', background: c,
+                    border: color === c ? '2px solid var(--text)' : '2px solid transparent' }} />
+                </button>
               ))}
             </div>
           </div>
@@ -3405,7 +3413,7 @@ function ProfilesSection() {
               className="input"
               value={pinSwitchInput}
               onChange={(e) => { setPinSwitchInput(e.target.value.replace(/\D/g, '').slice(0, 4)); setPinSwitchError('') }}
-              autoFocus
+              data-dialog-initial-focus
             />
           </label>
           {pinSwitchError && <p className="field-error" role="alert" style={{ margin: 0 }}>{pinSwitchError}</p>}

@@ -38,7 +38,7 @@ import { guideMemberBatches } from '../state/guideReadQueue'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
-import { playChannelSwitchSound } from '../lib/soundEffects'
+import { playChannelSwitchSound, playFavoriteSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
 import { getStalkerEpg, inNativeShell } from '../lib/native'
 import { mapStalkerEpgToProgrammes } from '../lib/stalker'
@@ -2358,7 +2358,11 @@ export function LiveTV() {
                           {!compactCol && <span className="guide-channel-no tnum">{c.number}</span>}
                         </button>
                         {!compactCol && (
-                          <button type="button" className={`icon-btn fav-btn${fav ? ' is-fav' : ''}`} aria-pressed={fav} aria-label={fav ? `Remove ${c.name} from favourites` : `Add ${c.name} to favourites`} onClick={() => store.toggleFavourite(channelRef(c.id))}>
+                          <button type="button" className={`icon-btn fav-btn${fav ? ' is-fav' : ''}`} aria-pressed={fav} aria-label={fav ? `Remove ${c.name} from favourites` : `Add ${c.name} to favourites`} onClick={(event) => {
+                            store.toggleFavourite(channelRef(c.id))
+                            // This cue belongs to a direct add, not restore, sync, or removal.
+                            if (!fav && event.nativeEvent.isTrusted) playFavoriteSound()
+                          }}>
                             <Icon name="heart" size={14} />
                           </button>
                         )}
