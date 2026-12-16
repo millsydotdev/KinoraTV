@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {writeFile} from 'node:fs/promises'
+import {readFile,writeFile} from 'node:fs/promises'
+import {execFileSync} from 'node:child_process'
 const require=createRequire(process.env.PW_REQUIRE)
 const packed=require('@sparticuz/chromium');const bin=packed.default??packed
-const browser=await require('playwright-core').chromium.launch({executablePath:await bin.executablePath(),args:bin.args,headless:true})
+const browser=await require('playwright-core').chromium.launch({executablePath:await bin.executablePath(),args:process.env.KINORA_193_PERFORMANCE_TIER==='1'?bin.args.filter(arg=>arg!=='--single-process'):bin.args,headless:true})
 try{
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert(['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname))
-const context=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block',reducedMotion:'reduce'})
+const mountedTiers=process.env.KINORA_193_PERFORMANCE_TIER==='1'
+const width=mountedTiers?Number(process.env.KINORA_193_WIDTH??1440):1440
+assert.ok([1440,390].includes(width))
+const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
+if(mountedTiers){
+ assert.equal(sha,process.env.KINORA_E2E_EXPECTED_SHA)
+ const served=await fetch(origin+'/settings/appearance')
+ assert.ok(served.ok)
+ assert.deepEqual(Buffer.from(await served.arrayBuffer()),await readFile('dist/index.html'))
+}
+const context=await browser.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,serviceWorkers:'block',reducedMotion:'reduce'})
 await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
 const page=await context.newPage()
 const constrained=process.env.KINORA_APPEARANCE_CONSTRAINT==='1'
@@ -38,6 +49,63 @@ const shot=async name=>{await page.getByRole('heading',{name:'Live Spatial Studi
 await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
 await heading.waitFor()
 await expand()
+if(mountedTiers){
+const tier=page.getByRole('combobox',{name:'Performance tier',exact:true})
+const advanced=page.locator('.settings-material-global .settings-material-advanced > summary')
+const reveal=async()=>{if(!await detailsOpen(advanced))await advanced.click();await tier.waitFor()}
+const actual=async(expected)=>{
+ await page.waitForFunction(t=>document.documentElement.dataset.materialTier===t,expected)
+ const pop=page.getByRole('button',{name:'Popout live preview',exact:true})
+ await pop.click()
+ const modal=page.getByRole('dialog',{name:'Live Interface Preview',exact:true})
+ await modal.waitFor()
+ const paint=await modal.evaluate(el=>{
+   const css=getComputedStyle(el), root=getComputedStyle(document.documentElement)
+   return {modal:el.matches(':modal'),role:el.dataset.materialSurface,blur:parseFloat(css.getPropertyValue('--material-blur-effective')),filter:css.backdropFilter,globalOpacity:parseFloat(root.getPropertyValue('--material-opacity-effective-global')),scrim:getComputedStyle(el,'::backdrop').backgroundColor}
+ })
+ await modal.getByRole('button',{name:'Close',exact:true}).click()
+ await modal.waitFor({state:'hidden'})
+ assert.equal(paint.modal,true)
+ assert.equal(paint.role,'dialog')
+ return paint
+}
+await reveal()
+const baseline=await snap()
+await tier.selectOption('balanced')
+const balanced=await actual('balanced')
+assert.ok(balanced.blur>0,'Fixture must reach a real optical baseline')
+assert.deepEqual(await snap(),baseline)
+await tier.selectOption('lightweight')
+const lightweight=await actual('lightweight')
+assert.equal(lightweight.blur,0)
+assert.equal(lightweight.filter,'none')
+assert.deepEqual(await snap(),baseline)
+await use('Apply changes');await waitSaved()
+await reload();await reveal()
+assert.equal(await tier.inputValue(),'lightweight')
+assert.deepEqual(await actual('lightweight'),lightweight)
+const committed=await snap()
+await tier.selectOption('solid')
+const solid=await actual('solid')
+assert.equal(solid.blur,0)
+assert.equal(solid.filter,'none')
+assert.equal(solid.globalOpacity,100)
+assert.notEqual(solid.scrim,"transparent")
+assert.deepEqual(await snap(),committed)
+await use('Discard preview');await waitSaved()
+assert.equal(await tier.inputValue(),'lightweight')
+assert.deepEqual(await snap(),committed)
+await tier.selectOption('solid')
+await use('Apply changes');await waitSaved()
+await reload();await reveal()
+assert.equal(await tier.inputValue(),'solid')
+assert.deepEqual(await actual('solid'),solid)
+const saved=await snap()
+for(const key of Object.keys(committed).filter(k=>k!=='kinora.prefs.v2'))assert.equal(saved[key],committed[key])
+assert.equal(JSON.parse(saved['kinora.prefs.v2']).material.values.tier,'solid')
+console.log(JSON.stringify({sha,width,scope:'193-real-tier-switch',balanced,lightweight,solid,siblingUnchanged:true}))
+await context.close()
+}else{
 const defaults={...await stage(),preset:await preset.inputValue()}
 assert.equal(defaults.style,'optical')
 await page.locator('.appearance-product-preset.is-classic').click()
@@ -134,5 +202,6 @@ for(const k of ['demoMode','showMediaRatings','guideZoom']) assert.equal(read(af
 await shot('appearance-160-1440.png')
 console.log(JSON.stringify({defaults,light,preview,swatchKept:true,verifiedDiscardAndPersistedReset:true,unrelatedAndSiblingPrefsUnchanged:true,savedLookUnchanged:true},null,2))
 await context.close()
+}
 }
 }finally{await browser.close()}
