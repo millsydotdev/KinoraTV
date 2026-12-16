@@ -152,6 +152,41 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     }
   })
 
+  it('exposes already checked folders and storage while the separate index is pending or refused', async () => {
+    const folder = { id: 'owned', mediaType: 'movies', folders: ['/proof/media'], name: 'Owned films',
+      lastScannedAt: 1, autoScan: false, scanIntervalHours: 24 }
+    const storage = { volumes: [], totalDiskBytes: 100, availableDiskBytes: 90 }
+    let failIndex!: (cause: Error) => void
+    mocks.getLocalLibraries.mockResolvedValueOnce([folder])
+    mocks.getStorageVolumesInfo.mockResolvedValueOnce(storage)
+    mocks.getLocalMediaCatalogue.mockImplementationOnce(() => new Promise((_, reject) => { failIndex = reject }))
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer() { captured = useLocalMedia(); return null }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>) })
+      expect(captured!.loading).toBe(true)
+      expect(captured!.librariesStatus).toBe('ready')
+      expect(captured!.libraries).toEqual([folder])
+      expect(captured!.storageSummary).toEqual(storage)
+      expect(captured!.catalogueStatus).toBe('checking')
+      expect(captured!.catalogueHasReceipt).toBe(false)
+      await act(async () => { failIndex(new Error('fixture index refused')) })
+      expect(captured!.loading).toBe(false)
+      expect(captured!.catalogueStatus).toBe('unavailable')
+      expect(captured!.libraries).toEqual([folder])
+      await act(async () => { await captured!.refreshCatalogue() })
+      expect(captured!.catalogueStatus).toBe('ready')
+      expect(captured!.catalogueHasReceipt).toBe(true)
+      expect(mocks.getLocalLibraries).toHaveBeenCalledExactlyOnceWith({ requireReceipt: true })
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
   it('settles startup loading when one native catalogue request rejects', async () => {
     mocks.getLocalLibraries.mockRejectedValueOnce(new Error('offline'))
     let captured: ReturnType<typeof useLocalMedia> | null = null

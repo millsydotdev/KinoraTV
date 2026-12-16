@@ -754,6 +754,21 @@ describe('platform and device management boundary', () => {
     }
   })
 
+  it('distinguishes refused or malformed local folder reads from a checked empty list', async () => {
+    const { getLocalLibraries } = await import('./native')
+    shell.inside = true
+    shell.invoke
+      .mockRejectedValueOnce(new Error('private fixture detail'))
+      .mockResolvedValueOnce([{ id: 'invalid' }])
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('legacy caller fallback'))
+    await expect(getLocalLibraries({ requireReceipt: true })).rejects.toThrow('Could not read local media folders.')
+    await expect(getLocalLibraries({ requireReceipt: true })).rejects.toThrow('Could not read local media folders.')
+    await expect(getLocalLibraries({ requireReceipt: true })).resolves.toEqual([])
+    await expect(getLocalLibraries()).resolves.toEqual([])
+    expect(shell.invoke.mock.calls).toEqual(Array.from({ length: 4 }, () => ['get_local_libraries']))
+  })
+
   it('distinguishes unreadable transfer lists from confirmed empty lists', async () => {
     const { getDownloads, dvrGetRecordings } = await import('./native')
     shell.inside = true

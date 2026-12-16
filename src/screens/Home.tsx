@@ -26,6 +26,8 @@ import { useStore } from '../state/store'
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useLocalMedia } from '../state/localMedia'
+import { inNativeShell } from '../lib/native'
+import { LocalVideoIndexStatus } from '../components/LocalVideoIndexStatus'
 import { useMediaServers } from '../state/mediaServers'
 import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { isLogoArtwork } from '../components/ResourceCard'
@@ -693,7 +695,7 @@ export function Home() {
   const store = useStore()
   const navigate = useNavigate()
   const toast = useToast()
-  const { storageSummary, catalogue: localCatalogue } = useLocalMedia()
+  const { storageSummary, catalogue: localCatalogue, libraries: localLibraries, catalogueStatus, refreshCatalogue } = useLocalMedia()
   const { items: mediaServerItems } = useMediaServers()
   const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
 
@@ -727,6 +729,9 @@ export function Home() {
 
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const { isKidsMode } = useProfiles()
+  const hasLocalVideo = (localCatalogue?.movies?.length ?? 0) + (localCatalogue?.series?.length ?? 0) > 0
+  const showLocalIndex = !demoTitles && !isKidsMode && inNativeShell() &&
+    (hasLocalVideo || localLibraries.some(library => (library.mediaType === 'movies' || library.mediaType === 'tv') && library.folders.length > 0))
 
   const guideDay = startOfDay(now)
   useEffect(() => {
@@ -1304,6 +1309,8 @@ export function Home() {
                 </button>
               </div>
             )}
+
+            {showLocalIndex && activeSections.some(section => section.id === 'trending-popular' || section.id === 'series-rail') && <LocalVideoIndexStatus scope="home" status={catalogueStatus} hasIndexedVideo={hasLocalVideo} refresh={refreshCatalogue} />}
 
             {renderedSections}
 

@@ -272,6 +272,33 @@
   padding-left: 34px;
 }
 
+@media (max-width: 640px) {
+  .indexed-toolbar { gap: 0.75rem; }
+
+  .indexed-toolbar .filter-chips {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .indexed-toolbar .chip {
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 0.5rem;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .indexed-toolbar .indexed-search { min-width: 0; width: 100%; }
+  .indexed-toolbar .indexed-search .input { width: 100%; }
+
+  .indexed-media-section .local-media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+}
+
 .indexed-search svg {
   position: absolute;
   left: 10px;
@@ -293,6 +320,19 @@
   align-items: center;
   gap: 8px;
   color: var(--text, #f5f5f5);
+}
+
+/* Cold video-index placeholder uses the same card grid and poster ratio as confirmed movies. */
+.indexed-video-placeholder {
+  pointer-events: none;
+}
+
+.indexed-video-placeholder-line {
+  display: block;
+  min-block-size: 1.25em;
+  inline-size: min(6rem, 75%);
+  background: var(--surface-2);
+  border-radius: var(--r-s);
 }
 
 /* Movie Card */

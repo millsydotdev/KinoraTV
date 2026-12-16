@@ -22,6 +22,8 @@ export interface LocalMediaState {
   libraries: LocalLibrary[]
   catalogue: LocalMediaCatalogue
   catalogueStatus: CatalogueStatus
+  catalogueHasReceipt: boolean
+  librariesStatus: CatalogueStatus
   storageSummary: StorageVolumesSummary | null
   scanning: Record<string, boolean>
   lastScanResult: LocalScanResult | null
@@ -48,6 +50,8 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const [libraries, setLibraries] = useState<LocalLibrary[]>([])
   const [catalogue, setCatalogue] = useState<LocalMediaCatalogue>(emptyCatalogue)
   const [catalogueStatus, setCatalogueStatus] = useState<CatalogueStatus>('checking')
+  const [catalogueHasReceipt, setCatalogueHasReceipt] = useState(false)
+  const [librariesStatus, setLibrariesStatus] = useState<CatalogueStatus>('checking')
   const [storageSummary, setStorageSummary] = useState<StorageVolumesSummary | null>(null)
   const [scanning, setScanning] = useState<Record<string, boolean>>({})
   const [lastScanResult, setLastScanResult] = useState<LocalScanResult | null>(null)
@@ -55,11 +59,30 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const mounted = useRef(false)
   const reloadGeneration = useRef(0)
   const catalogueGeneration = useRef(0)
+  const libraryGeneration = useRef(0)
+  const storageGeneration = useRef(0)
+
+  const refreshLibraries = useCallback(async () => {
+    if (!mounted.current) return
+    const generation = ++libraryGeneration.current
+    setLibrariesStatus('checking')
+    try {
+      const checked = await getLocalLibraries({ requireReceipt: true })
+      if (mounted.current && generation === libraryGeneration.current) {
+        setLibraries(checked)
+        setLibrariesStatus('ready')
+      }
+    } catch {
+      if (mounted.current && generation === libraryGeneration.current) setLibrariesStatus('unavailable')
+    }
+  }, [])
 
   const refreshStorage = useCallback(async () => {
+    if (!mounted.current) return
+    const generation = ++storageGeneration.current
     try {
       const summary = await getStorageVolumesInfo()
-      if (summary) {
+      if (mounted.current && generation === storageGeneration.current && summary) {
         setStorageSummary(summary)
       }
     } catch {
@@ -75,6 +98,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       const cat = await getLocalMediaCatalogue({ requireReceipt: true })
       if (mounted.current && generation === catalogueGeneration.current) {
         setCatalogue(cat)
+        setCatalogueHasReceipt(true)
         setCatalogueStatus('ready')
       }
     } catch {
@@ -88,18 +112,12 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     const generation = ++reloadGeneration.current
     setLoading(true)
     try {
-      const [libs, , storage] = await Promise.allSettled([
-        getLocalLibraries(),
-        refreshCatalogue(),
-        getStorageVolumesInfo(),
-      ])
-      if (!mounted.current || generation !== reloadGeneration.current) return
-      if (libs.status === 'fulfilled' && libs.value) setLibraries(libs.value)
-      if (storage.status === 'fulfilled' && storage.value) setStorageSummary(storage.value)
+      // Expose each confirmed result as it arrives. A held index must not hide known folders or storage.
+      await Promise.allSettled([refreshLibraries(), refreshCatalogue(), refreshStorage()])
     } finally {
       if (mounted.current && generation === reloadGeneration.current) setLoading(false)
     }
-  }, [refreshCatalogue])
+  }, [refreshLibraries, refreshCatalogue, refreshStorage])
 
   useEffect(() => {
     mounted.current = true
@@ -108,6 +126,8 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       mounted.current = false
       reloadGeneration.current++
       catalogueGeneration.current++
+      libraryGeneration.current++
+      storageGeneration.current++
     }
   }, [reloadAll])
 
@@ -172,6 +192,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       }
       if (saved) {
         setLibraries((prev) => [...prev.filter((l) => l.id !== newLib.id), saved])
+        libraryGeneration.current++
         // Trigger initial scan in background
         scanLocalLibrary(newLib.id).then((res) => {
           if (res) {
@@ -250,6 +271,8 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     libraries,
     catalogue,
     catalogueStatus,
+    catalogueHasReceipt,
+    librariesStatus,
     storageSummary,
     scanning,
     lastScanResult,
@@ -271,6 +294,8 @@ const defaultLocalMediaState: LocalMediaState = {
   libraries: [],
   catalogue: emptyCatalogue,
   catalogueStatus: 'ready',
+  catalogueHasReceipt: true,
+  librariesStatus: 'ready',
   storageSummary: null,
   scanning: {},
   lastScanResult: null,

@@ -5,6 +5,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
 import { LocalMediaArt } from '../components/Tiles'
+import { LocalVideoIndexStatus } from '../components/LocalVideoIndexStatus'
 import { PersonalPhotos } from '../components/PersonalPhotos'
 import { useToast } from '../components/Toast'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
@@ -56,6 +57,10 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
   const {
     libraries,
     catalogue,
+    catalogueStatus,
+    catalogueHasReceipt,
+    librariesStatus,
+    refreshCatalogue,
     storageSummary,
     scanning,
     lastScanResult,
@@ -232,6 +237,9 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
     }
   }
 
+  const hasIndexedVideo = catalogue.movies.length > 0 || catalogue.series.length > 0
+  const canCheckVideoIndex = canAccessFolders && !store.isKidsMode
+  const showCounts = catalogueHasReceipt || hasIndexedVideo
   const filteredMovies = catalogue.movies.filter((m) => {
     if (activeMediaFilter === 'tv') return false
     if (!searchQuery) return true
@@ -340,7 +348,11 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
           )}
         </div>
 
-        {libraries.length === 0 ? (
+        {libraries.length === 0 && librariesStatus === 'checking' ? (
+          <p className="faint" role="status">Checking local folders…</p>
+        ) : libraries.length === 0 && librariesStatus === 'unavailable' ? (
+          <p className="faint" role="status">Could not check local folders.</p>
+        ) : libraries.length === 0 ? (
           <div className="local-empty-card">
             <Icon name="folder" size={36} />
             <h3>{canAccessFolders ? 'No Local Folders Connected' : 'No saved folder paths'}</h3>
@@ -417,7 +429,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
       </section>
 
       {/* INDEXED MEDIA CATALOGUE */}
-      {!manageFolders && (catalogue.movies.length > 0 || catalogue.series.length > 0) && (
+      {!manageFolders && (canCheckVideoIndex || hasIndexedVideo) && (
         <section className="indexed-media-section">
           <div className="indexed-toolbar">
             <div className="filter-chips">
@@ -426,21 +438,21 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
                 className={`chip ${activeMediaFilter === 'all' ? 'is-active' : ''}`}
                 onClick={() => setActiveMediaFilter('all')}
               >
-                All Video Titles ({catalogue.movies.length + catalogue.series.length})
+                All Video Titles{showCounts ? ' (' + (catalogue.movies.length + catalogue.series.length) + ')' : ''}
               </button>
               <button
                 type="button"
                 className={`chip ${activeMediaFilter === 'movies' ? 'is-active' : ''}`}
                 onClick={() => setActiveMediaFilter('movies')}
               >
-                Movies ({catalogue.movies.length})
+                Movies{showCounts ? ' (' + catalogue.movies.length + ')' : ''}
               </button>
               <button
                 type="button"
                 className={`chip ${activeMediaFilter === 'tv' ? 'is-active' : ''}`}
                 onClick={() => setActiveMediaFilter('tv')}
               >
-                TV Series ({catalogue.series.length})
+                TV Series{showCounts ? ' (' + catalogue.series.length + ')' : ''}
               </button>
             </div>
 
@@ -456,6 +468,27 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
               />
             </div>
           </div>
+
+          {canCheckVideoIndex && <LocalVideoIndexStatus scope="library" status={catalogueStatus} hasIndexedVideo={hasIndexedVideo} refresh={refreshCatalogue} />}
+
+          {canCheckVideoIndex && !catalogueHasReceipt && catalogueStatus === 'checking' && (
+            <div className="media-group indexed-video-placeholder" aria-hidden="true">
+              <div className="group-title indexed-video-placeholder-line" />
+              <div className="local-media-grid">
+                <div className="local-movie-card">
+                  <div className="movie-poster-wrap" />
+                  <div className="movie-info">
+                    <span className="indexed-video-placeholder-line" />
+                    <span className="indexed-video-placeholder-line" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+          {canCheckVideoIndex && catalogueStatus === 'ready' && !hasIndexedVideo &&
+            <p className="faint">No local video titles are indexed.</p>}
+          {(catalogueStatus === 'ready' || hasIndexedVideo) && hasIndexedVideo && filteredMovies.length === 0 && filteredSeries.length === 0 &&
+            <p className="faint" role="status">No local video titles match {searchQuery.trim() ? 'this search' : 'this filter'}{catalogueStatus !== 'ready' ? ' in the last checked results' : ''}.</p>}
 
           {/* MOVIES GRID */}
           {filteredMovies.length > 0 && (

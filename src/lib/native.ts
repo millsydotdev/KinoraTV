@@ -3087,18 +3087,19 @@ export interface StorageVolumesSummary {
   mediaItemCount: number
 }
 
-export async function getLocalLibraries(): Promise<LocalLibrary[]> {
-  if (!isTauri()) {
-    try {
-      const saved = localStorage.getItem('kinora.local_libraries.v1')
-      return saved ? JSON.parse(saved) : []
-    } catch {
-      return []
-    }
-  }
+export async function getLocalLibraries(options?: { requireReceipt?: boolean }): Promise<LocalLibrary[]> {
   try {
-    return (await invoke<LocalLibrary[]>('get_local_libraries')) ?? []
+    const raw = isTauri()
+      ? await invoke<unknown>('get_local_libraries')
+      : JSON.parse(localStorage.getItem('kinora.local_libraries.v1') ?? '[]')
+    if (options?.requireReceipt && (!Array.isArray(raw) || !raw.every(entry => (
+      entry && typeof entry.id === 'string' && typeof entry.name === 'string' &&
+      ['movies', 'tv', 'music'].includes(entry.mediaType) && Array.isArray(entry.folders) &&
+      entry.folders.every((folder: unknown) => typeof folder === 'string')
+    )))) throw new Error('Unconfirmed local folder list.')
+    return (raw as LocalLibrary[] | null) ?? []
   } catch {
+    if (options?.requireReceipt) throw new Error('Could not read local media folders.')
     return []
   }
 }
