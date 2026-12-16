@@ -524,7 +524,7 @@ export function Settings() {
   )
 }
 
-function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
+function SettingsAsidePanel({ preview }: { preview: Pick<AppearanceLookSettings, 'theme' | 'accent'> }) {
   const { prefs, setPref } = useStore()
   const toast = useToast()
   const [previewPopoutOpen, setPreviewPopoutOpen] = useState(false)
@@ -551,7 +551,7 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
             <Icon name="externalLink" size={15} />
           </button>
         </div>
-        <div className="settings-mini-preview-box" data-theme={prefs.theme}>
+        <div className="settings-mini-preview-box" data-theme={preview.theme}>
           <div className="smp-sidebar">
             <div className="smp-sidebar-dot is-active" />
             <div className="smp-sidebar-dot" />
@@ -579,9 +579,9 @@ function SettingsAsidePanel({ activeSection: _ }: { activeSection?: string }) {
       <Dialog open={previewPopoutOpen} onClose={() => setPreviewPopoutOpen(false)} title="Live Interface Preview">
         <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px', minWidth: '320px', maxWidth: '640px' }}>
           <p className="faint" style={{ margin: 0 }}>
-            Live preview of Kinora using theme: <strong>{prefs.theme}</strong> and accent: <strong>{prefs.accent}</strong>.
+            Live preview of Kinora using theme: <strong>{preview.theme}</strong> and accent: <strong>{preview.accent}</strong>.
           </p>
-          <div className="settings-mini-preview-box" data-theme={prefs.theme} style={{ height: '240px', width: '100%' }}>
+          <div className="settings-mini-preview-box" data-theme={preview.theme} style={{ height: '240px', width: '100%' }}>
             <div className="smp-sidebar">
               <div className="smp-sidebar-dot is-active" />
               <div className="smp-sidebar-dot" />
@@ -1618,7 +1618,7 @@ function AppearanceSection({
 
       {/* Profile-only shortcuts do not write while editing a saved look. */}
       {!editingSettings && <div className="settings-appearance-addons">
-        <SettingsAsidePanel activeSection="appearance" />
+        <SettingsAsidePanel preview={{ theme: resolvedAppearance.theme, accent: prefs.accent }} />
       </div>}
         </div>
       </details>
