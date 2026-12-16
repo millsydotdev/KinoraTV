@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import type { Channel } from '../data/types'
 import { ChannelMark } from './ui'
+import { isInputCaptureMode, loadInputConfig } from '../lib/inputManager'
 import { cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
 import './NumericZapHUD.css'
 
@@ -12,19 +13,32 @@ export interface NumericZapHUDProps {
   channels: Channel[]
   onTune: (channel: Channel) => void
   disabled?: boolean
+  foregroundOwnsInput?: (target: EventTarget | null) => boolean
 }
 
-export function NumericZapHUD({ channels, onTune, disabled = false }: NumericZapHUDProps) {
+export function NumericZapHUD({ channels, onTune, disabled = false, foregroundOwnsInput }: NumericZapHUDProps) {
   const [digits, setDigits] = useState<string>('')
   const [active, setActive] = useState<boolean>(false)
   const timerRef = useRef<number | null>(null)
   const digitsRef = useRef<string>('')
   const channelsRef = useRef<Channel[]>(channels)
   const onTuneRef = useRef<(channel: Channel) => void>(onTune)
+  const foregroundRef = useRef(foregroundOwnsInput)
+  const disabledRef = useRef(disabled)
 
   digitsRef.current = digits
   channelsRef.current = channels
   onTuneRef.current = onTune
+  foregroundRef.current = foregroundOwnsInput
+  disabledRef.current = disabled
+
+  const yieldsToInputOwner = useCallback((target: EventTarget | null) => {
+    const focused = target instanceof Element ? target : document.activeElement
+    return disabledRef.current || isInputCaptureMode() || Boolean(
+      focused instanceof HTMLElement && (focused.closest('input, textarea, select, [role="textbox"]') || focused.isContentEditable)
+      || foregroundRef.current?.(focused)
+    )
+  }, [])
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -52,11 +66,10 @@ export function NumericZapHUD({ channels, onTune, disabled = false }: NumericZap
   const executeTune = useCallback(() => {
     const currentDig = digitsRef.current
     const targetChannel = findMatch(currentDig)
-    if (targetChannel) {
-      onTuneRef.current(targetChannel)
-    }
+    // A pending digit buffer is not permission to tune after a foreground owner takes focus.
+    if (targetChannel && !yieldsToInputOwner(document.activeElement)) onTuneRef.current(targetChannel)
     dismiss()
-  }, [findMatch, dismiss])
+  }, [findMatch, dismiss, yieldsToInputOwner])
 
   // Reset auto-commit countdown whenever digits change
   useEffect(() => {
@@ -68,25 +81,28 @@ export function NumericZapHUD({ channels, onTune, disabled = false }: NumericZap
     return clearTimer
   }, [digits, active, executeTune, clearTimer])
 
-  // Global key listener for digit inputs
   useEffect(() => {
-    if (disabled) return
+    if (disabled) {
+      if (digitsRef.current) dismiss()
+      return
+    }
 
+    const handleFocusIn = (event: FocusEvent) => {
+      if (digitsRef.current && yieldsToInputOwner(event.target)) dismiss()
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if user is currently typing in an input, textarea, or content-editable element
-      const target = e.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+      if (yieldsToInputOwner(e.target)) {
+        if (digitsRef.current) dismiss()
         return
       }
-
-      // Ignore modifier combinations (Ctrl, Alt, Meta)
-      if (e.ctrlKey || e.altKey || e.metaKey) return
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
+      const digit = /^[0-9]$/.test(e.key)
+      if (!digit && (!digitsRef.current || !['Enter', 'Escape', 'Backspace'].includes(e.key))) return
+      // The app's explicit key bindings still take precedence when the key is assigned.
+      if (Object.values(loadInputConfig().customKeyBindings).some(bound => bound && (bound === e.key || bound === e.code))) {
+        if (digitsRef.current) dismiss()
+        return
+      }
 
       // Handle Escape to cancel
       if (e.key === 'Escape' && digitsRef.current.length > 0) {
@@ -115,7 +131,7 @@ export function NumericZapHUD({ channels, onTune, disabled = false }: NumericZap
       }
 
       // Match digit keys 0-9 (standard keyboard or TV remote number keys)
-      if (/^[0-9]$/.test(e.key)) {
+      if (digit) {
         e.preventDefault()
         const prev = digitsRef.current
         const next = prev.length >= 4 ? prev : prev + e.key
@@ -125,11 +141,17 @@ export function NumericZapHUD({ channels, onTune, disabled = false }: NumericZap
       }
     }
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [disabled, dismiss, executeTune])
+    // Set defaultPrevented before Route/Player Back or global Select acts on keys owned by a pending buffer.
+    // Do not stop propagation: ordinary keyboard activity still clears global remote focus marks.
+    window.addEventListener('keydown', handleKeyDown, true)
+    window.addEventListener('focusin', handleFocusIn)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true)
+      window.removeEventListener('focusin', handleFocusIn)
+    }
+  }, [disabled, dismiss, executeTune, yieldsToInputOwner])
 
-  if (!active || digits.length === 0) return null
+  if (disabled || !active || digits.length === 0) return null
 
   const matchedChannel = findMatch(digits)
   const cleanName = matchedChannel

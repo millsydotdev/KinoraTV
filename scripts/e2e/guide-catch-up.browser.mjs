@@ -38,6 +38,11 @@ const guideRecordingBadgeScene = 'guide-dvr-markers-063'
 const sportsCatalogueScene = 'sports-scheduled-content-274'
 const guideRouteTuneScene = 'guide-route-tune-107'
 const playerHubChannelOwnershipScene = 'player-hub-channel-owner-107'
+const numericZap = process.env.KINORA_076_NUMERIC_ZAP ?? ''
+if (numericZap) {
+  assert.ok(['red','green'].includes(numericZap))
+  assert.equal(onlyScene, playerHubChannelOwnershipScene)
+}
 const interfaceLevelScene = 'interface-sound-level-220'
 const interfaceFavouriteScene = 'interface-guide-favourite-220'
 const interfaceBurstScene = 'interface-feedback-burst-220'
@@ -1291,6 +1296,21 @@ async function checkPlayerHubChannelOwnership({page,touch,hit,capture}) {
       video.getVideoPlaybackQuality().totalVideoFrames>3 ? video : null
   },width).then(h=>h.asElement())
   const owners=async()=> (await receipt(page)).admissions.map(x=>x.owner)
+  const draft=page.getByRole('status',{name:/^Direct channel entry: /})
+  const numericChecks=[]
+  if(numericZap){
+    const filter=page.getByRole('searchbox',{name:'Filter channels or programmes',exact:true})
+    if(touch)await filter.tap();else await filter.click()
+    await page.waitForFunction(el=>el===document.activeElement,await filter.elementHandle())
+    await page.keyboard.press('2')
+    assert.equal(await filter.inputValue(),'2','the trusted digit belongs to the actual Guide text input')
+    assert.equal(await draft.count(),0)
+    assert.deepEqual(await owners(),[])
+    await capture('numeric-digit-owned-by-guide-text-input')
+    await hit(page.getByRole('button',{name:'Clear filter',exact:true}))
+    assert.equal(await filter.inputValue(),'')
+    numericChecks.push('trusted digit reaches real Guide input without admitting a stream')
+  }
   await hit(page.locator('.guide-channel-tune').filter({hasText:name(0)}))
   const videoA=await decoder(640)
   const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
@@ -1342,6 +1362,39 @@ async function checkPlayerHubChannelOwnership({page,touch,hit,capture}) {
   assert.deepEqual(await owners(),['A'])
   const during=await measureA()
   await capture('same-advancing-live-player-under-control-hub')
+  const stableA=async(start,window=.35)=>{
+    await page.waitForFunction(({v,start,window})=>v===document.querySelector('.pip-dock-container video')&&
+      v.currentSrc===start.src&&!v.paused&&!v.ended&&v.currentTime>start.now+window&&
+      v.getVideoPlaybackQuality().totalVideoFrames>start.frames,{v:videoA,start,window})
+    assert.equal(decodeURIComponent(new URL(page.url()).pathname),'/watch/'+ref(0))
+    assert.deepEqual(await owners(),['A'])
+    return measureA()
+  }
+  const observeB=async()=>{
+    await exactRoute(1)
+    const videoB=await decoder(480)
+    const first=await videoB.evaluate(v=>({width:v.videoWidth,time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames,src:v.currentSrc}))
+    await page.waitForFunction(({v,first})=>v===document.querySelector('.pip-dock-container video')&&
+      !v.paused&&!v.ended&&v.currentSrc===first.src&&v.videoWidth===480&&v.currentTime>first.time+.25&&
+      v.getVideoPlaybackQuality().totalVideoFrames>first.frames,{v:videoB,first})
+    assert.deepEqual(await owners(),['A','B'])
+    return videoB.evaluate(v=>({width:v.videoWidth,time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames,src:v.currentSrc}))
+  }
+  if(numericZap){
+    await page.keyboard.press('2')
+    if(numericZap==='red'){
+      await draft.getByText(name(1),{exact:true}).waitFor()
+      assert.ok(await localFocus(back),'RED requires the Picture subcategory actually owns foreground focus')
+      await capture('old-numeric-zap-behind-focused-control')
+      const switched=await observeB()
+      return {initial,during,focus,semantic,switched,numericChecks,numericMode:numericZap,owners:await owners()}
+    }
+    assert.equal(await draft.count(),0)
+    const after=await stableA(during,1.45)
+    assert.equal(await localFocus(back),true)
+    numericChecks.push({phase:'digit in Control Hub cannot start the numeric timer',after})
+    await capture('numeric-control-hub-keeps-a-decoder')
+  }
   await page.keyboard.press('Escape')
   await picture.waitFor()
   await page.waitForFunction(el=>el===document.activeElement,await picture.elementHandle())
@@ -1349,6 +1402,43 @@ async function checkPlayerHubChannelOwnership({page,touch,hit,capture}) {
   await page.keyboard.press('Escape')
   await control.waitFor({state:'hidden'})
   await page.waitForFunction(el=>el===document.activeElement,await opener.elementHandle())
+  if(numericZap==='green'){
+    await page.keyboard.press('9')
+    await draft.getByText('No channel 9',{exact:true}).waitFor()
+    await draft.waitFor({state:'detached'})
+    await stableA(await measureA())
+    numericChecks.push('unmatched digit expires without another admission')
+
+    await page.keyboard.press('2')
+    await draft.getByText(name(1),{exact:true}).waitFor()
+    const beforeOwnerChange=await measureA()
+    await hit(opener)
+    await picture.waitFor()
+    await page.waitForFunction(el=>el===document.activeElement,await control.getByRole('button',{name:'Close Playback Control Hub',exact:true}).elementHandle())
+    await draft.waitFor({state:'detached'})
+    const retired=await stableA(beforeOwnerChange,1.45)
+    numericChecks.push({phase:'opening focused Control Hub retires an already pending 2',retired})
+    await page.keyboard.press('Escape')
+    await control.waitFor({state:'hidden'})
+    await page.waitForFunction(el=>el===document.activeElement,await opener.elementHandle())
+
+    await page.keyboard.press('2')
+    await draft.getByText(name(1),{exact:true}).waitFor()
+    await page.keyboard.press('Escape')
+    await draft.waitFor({state:'detached'})
+    const cancel=await stableA(await measureA(),1.45)
+    assert.ok(await localFocus(opener),'Escape only cancels the HUD, not the Player or focused opener')
+    numericChecks.push({phase:'explicit cancelled number stays off after timeout; Player keeps focus and stream',cancel})
+
+    await page.keyboard.press('2')
+    await draft.getByText(name(1),{exact:true}).waitFor()
+    assert.deepEqual(await owners(),['A'],'a candidate number is not yet a changed stream')
+    await page.keyboard.press('Enter')
+    const switched=await observeB()
+    await draft.waitFor({state:'detached'})
+    await capture('one-ordinary-numeric-admission-advances-b')
+    return {initial,during,focus,semantic,switched,numericChecks,numericMode:numericZap,owners:await owners()}
+  }
   await page.keyboard.press(']')
   await exactRoute(1)
   const videoB=await decoder(480)
@@ -3215,7 +3305,7 @@ try {
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
-        if (spacingAudit || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        if (spacingAudit || numericZap || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
         if (scene !== 'tour-target' && scene !== sportsCatalogueScene && scene !== interfaceLevelScene) {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }

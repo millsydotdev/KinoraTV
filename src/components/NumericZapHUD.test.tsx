@@ -6,6 +6,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NumericZapHUD } from './NumericZapHUD'
+import { loadInputConfig, resolveKeyboardAction, saveInputConfig } from '../lib/inputManager'
 import type { Channel } from '../data/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -177,6 +178,92 @@ describe('NumericZapHUD component', () => {
 
     expect(onTune).toHaveBeenCalledWith(mockChannels[1])
     expect(document.querySelector('.numeric-zap-hud')).toBeNull()
+  })
+
+  it('does not build or resume a zap while a foreground drawer owns keyboard focus', () => {
+    const onTune = vi.fn()
+    const action = document.createElement('button')
+    action.textContent = 'Back to Controls'
+    document.body.appendChild(action)
+    act(() => root!.render(<NumericZapHUD channels={mockChannels} onTune={onTune}
+      foregroundOwnsInput={target => target === action} />))
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('.numeric-zap-hud')).not.toBeNull()
+    const foregroundDigit = new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })
+    act(() => {
+      action.focus()
+      action.dispatchEvent(foregroundDigit)
+      // Leaving before expiry must not resurrect the original pending tune.
+      action.blur()
+      vi.advanceTimersByTime(1500)
+    })
+    expect(foregroundDigit.defaultPrevented).toBe(false)
+    expect(document.querySelector('.numeric-zap-hud')).toBeNull()
+    expect(onTune).not.toHaveBeenCalled()
+  })
+
+  it('cancels a pending tune on actual text focus but yields the text digit to the field', () => {
+    const onTune = vi.fn()
+    const editor = document.createElement('input')
+    editor.type = 'search'
+    document.body.appendChild(editor)
+    act(() => root!.render(<NumericZapHUD channels={mockChannels} onTune={onTune} />))
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
+    })
+    const editorDigit = new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })
+    act(() => {
+      editor.focus()
+      editor.dispatchEvent(editorDigit)
+      vi.advanceTimersByTime(1500)
+    })
+    expect(editorDigit.defaultPrevented).toBe(false)
+    expect(document.querySelector('.numeric-zap-hud')).toBeNull()
+    expect(onTune).not.toHaveBeenCalled()
+  })
+
+  it('consumes Escape before the route can leave while the numeric entry is pending', () => {
+    const onTune = vi.fn()
+    act(() => root!.render(<NumericZapHUD channels={mockChannels} onTune={onTune} />))
+    const routeBack = vi.fn()
+    const onRouteKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) routeBack()
+    }
+    window.addEventListener('keydown', onRouteKey)
+    try {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
+        container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        vi.advanceTimersByTime(1500)
+      })
+      expect(routeBack).not.toHaveBeenCalled()
+      expect(onTune).not.toHaveBeenCalled()
+      expect(document.querySelector('.numeric-zap-hud')).toBeNull()
+    } finally {
+      window.removeEventListener('keydown', onRouteKey)
+    }
+  })
+
+  it('yields a digit assigned to an explicit native keyboard binding', () => {
+    const previous = loadInputConfig()
+    const onTune = vi.fn()
+    saveInputConfig({ ...previous, customKeyBindings: { channelDown: 'Digit1' } })
+    try {
+      act(() => root!.render(<NumericZapHUD channels={mockChannels} onTune={onTune} />))
+      const digit = new KeyboardEvent('keydown', { key: '1', code: 'Digit1', bubbles: true, cancelable: true })
+      act(() => {
+        container.dispatchEvent(digit)
+        vi.advanceTimersByTime(1500)
+      })
+      expect(digit.defaultPrevented).toBe(false)
+      expect(resolveKeyboardAction(digit, loadInputConfig(), { onWatchRoute: true })?.action).toBe('channelDown')
+      expect(document.querySelector('.numeric-zap-hud')).toBeNull()
+      expect(onTune).not.toHaveBeenCalled()
+    } finally {
+      saveInputConfig(previous)
+    }
   })
 
   it('ignores typing inside an input field', () => {

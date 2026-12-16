@@ -2412,7 +2412,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       {/* Direct Numeric Keypad Tuning HUD (Live TV channels only) */}
       {channelItem && (
         <NumericZapHUD
+          key={store.activeProfile.id + ':' + channelItem.id}
           channels={store.channels}
+          disabled={mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen || castOpen}
+          foregroundOwnsInput={controlHubOwnsChannelInput}
           onTune={(ch) => {
             dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
             navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
