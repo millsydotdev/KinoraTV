@@ -53,6 +53,12 @@ function formatDuration(secs: number): string {
   return `${mins}m`
 }
 
+// Native restart recovery preserves this one failed row's usable saved media.
+const RECOVERED_PARTIAL = 'Recording was interrupted. Only the saved portion is available.'
+function isRecoveredPartial(rec: Recording): rec is Recording & { status: 'failed'; errorMessage: typeof RECOVERED_PARTIAL } {
+  return rec.status === 'failed' && rec.errorMessage === RECOVERED_PARTIAL
+}
+
 function captureStart(rec: Recording): number {
   const start = rec.startTime - Math.max(0, rec.paddingStartMins) * 60
   return Number.isFinite(start) && start > 0 ? start : Number.POSITIVE_INFINITY
@@ -683,7 +689,7 @@ function RecordingsView() {
                         }}
                         title="Click to view failure diagnostics"
                       >
-                        <Icon name="warning" size={11} /> failed (Diagnostics)
+                        <Icon name="warning" size={11} /> {isRecoveredPartial(rec) ? 'Incomplete' : 'failed (Diagnostics)'}
                       </button>
                     ) : (
                       <span className={`rec-badge status-${rec.status}`}>
@@ -766,7 +772,7 @@ function RecordingsView() {
                   </button>
                 )}
 
-                {rec.status === 'completed' && (
+                {(rec.status === 'completed' || isRecoveredPartial(rec)) && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
