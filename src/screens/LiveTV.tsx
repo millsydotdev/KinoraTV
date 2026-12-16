@@ -372,6 +372,9 @@ export function LiveTV() {
     return () => setDrawerOpen('live-programme-sheet', false)
   }, [setDrawerOpen, selected])
   const [matchingChannel, setMatchingChannel] = useState<Channel | null>(null)
+  useEffect(() => {
+    if (!isEpgMappingEnabled) setMatchingChannel(null)
+  }, [isEpgMappingEnabled])
   const dockPlaying = activeStream !== null && pipMode !== 'hidden'
   // "Watching" follows the media element's real state in the unified dock, never just selection.
   const reallyPlaying = dockPlaying && ['playing', 'buffering', 'paused'].includes(playbackState.status)
@@ -2493,7 +2496,7 @@ export function LiveTV() {
                                   Retry
                                 </button>
                               )}
-                              {c.sourceId !== null && store.guides.some((g) => g.summary) && listingReadiness !== 'loading' && listingReadiness !== 'failed' && ['unmatched', 'no-id', 'match-lost'].includes(guideMatch?.state ?? '') && (
+                              {isEpgMappingEnabled && c.sourceId !== null && store.guides.some((g) => g.summary) && listingReadiness !== 'loading' && listingReadiness !== 'failed' && ['unmatched', 'no-id', 'match-lost'].includes(guideMatch?.state ?? '') && (
                                 <button type="button" className="text-link guide-match-btn" onClick={() => setMatchingChannel(c)} aria-label={`Match ${c.name} to an XMLTV guide`}>
                                   Match guide
                                 </button>
@@ -2848,19 +2851,19 @@ export function LiveTV() {
           guides={store.guides}
           mappings={store.mappings}
           getMatch={store.guideMatch}
-          onOpenManualMap={(channel: Channel) => {
+          onOpenManualMap={isEpgMappingEnabled ? (channel: Channel) => {
             setEpgStatusOpen(false)
             setMatchingChannel(channel)
-          }}
-          onClearMapping={(channelId: string) => {
+          } : undefined}
+          onClearMapping={isEpgMappingEnabled ? (channelId: string) => {
             store.clearMapping(channelId)
-          }}
-          onApplyBulkMappings={(pairs) => {
+          } : undefined}
+          onApplyBulkMappings={isEpgMappingEnabled ? (pairs) => {
             for (const pair of pairs) {
               store.setMapping(pair.channelId, pair.guideId, pair.guideChannelId)
             }
             toast(`Applied ${pairs.length} automatic EPG ${pairs.length === 1 ? 'match' : 'matches'}.`)
-          }}
+          } : undefined}
         />
       </div>
     </>

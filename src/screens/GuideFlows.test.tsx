@@ -19,6 +19,7 @@ import { StoreProvider, useStore } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
 import { executeInputAction } from '../lib/remoteNav'
 import { resetInputModality } from '../lib/inputManager'
+import { setFeatureFlag } from '../lib/featureFlags'
 import * as guideMatching from '../state/guides'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
@@ -1629,6 +1630,28 @@ describe('adding a guide', () => {
 })
 
 describe('managing a guide', () => {
+  it('keeps EPG diagnostics read-only when manual XMLTV mapping is disabled', async () => {
+    const mapped = { channel: channelId('tvg:one'), guide: savedGuide.id, xmltvId: 'One.uk' }
+    native.loadSources.mockResolvedValue(loaded([savedGuide], [mapped]))
+    setFeatureFlag('epgChannelMapping', false)
+    await mount('/live')
+    expect(activeStore.mappings).toEqual([mapped])
+    expect(document.querySelector('button[aria-label^="Match "][aria-label$=" to an XMLTV guide"]')).toBeNull()
+    const openDiagnostics = async () => {
+      await click(document.querySelector('button[aria-label="Live TV tools"]')!)
+      await click(document.querySelector('button[aria-label="View EPG guide diagnostics and channel mapping"]')!)
+    }
+    await openDiagnostics()
+    expect(document.querySelector('.epg-channel-info')).not.toBeNull()
+    expect(document.querySelector('button[title="Map or edit XMLTV match"]')).toBeNull()
+    expect(document.querySelector('button[title="Clear manual mapping"]')).toBeNull()
+    expect(text()).not.toContain('Auto-Match')
+    await act(async () => { setFeatureFlag('epgChannelMapping', true) })
+    await settle()
+    expect(document.querySelector('button[title="Map or edit XMLTV match"]')).not.toBeNull()
+    expect(document.querySelector('button[title="Clear manual mapping"]')).not.toBeNull()
+    expect(activeStore.mappings).toEqual([mapped])
+  })
   it('refreshes match metadata when a channel is hand-mapped to its existing guide id', async () => {
     listings['gone.uk'] = { id: 'gone.uk', programmes: [show('Gone Channel Listing', -10, 20)] }
     await mount('/live')
