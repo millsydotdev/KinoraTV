@@ -2261,12 +2261,14 @@ without remapping the action role tokens. */
 }
 .home-hero-cinematic.is-art-free { min-height: 360px; }
 .home-hero-art-layer .art-fallback { display: none; }
-.home-hero-art-layer .is-portrait-art img {
-  width: 46%;
-  margin-inline-start: auto;
-  object-fit: contain;
-  object-position: right center !important;
+/* The featured stage is a landscape canvas, not a second poster shelf.
+   Keep portrait covers in the rails and do not paint a blurred copy behind them. */
+.home-hero-art-layer > .is-portrait-art,
+.home-hero-art-layer > .xtream-art.is-portrait {
+  visibility: hidden;
 }
+.home-hero-art-layer .art-ambient-blur { display: none; }
+
 .home-hero-art-layer .art,
 .home-hero-art-layer .xtream-art { background: transparent; }
 .home-hero-art-layer::after {
@@ -2275,14 +2277,19 @@ without remapping the action role tokens. */
     linear-gradient(0deg, #080c13 0%, #080c136b 29%, transparent 63%);
 }
 .home-hero-inner { max-width: min(55%, 565px); }
-.home-hero-cinematic.is-art-free .home-hero-inner { max-width: min(100%, 610px); }
+.home-hero-cinematic:is(.is-art-free, :has(.home-hero-art-layer > .is-portrait-art, .home-hero-art-layer > .xtream-art.is-portrait)) .home-hero-inner {
+  max-width: min(100%, 610px);
+}
 .home-hero-inner .home-hero-tag { letter-spacing: 0.12em; }
 .home-hero-genre-chip { border-color: transparent; padding-inline: 0; background: transparent; }
 .home-hero-genre-chip + .home-hero-genre-chip::before { content: '·'; margin-inline-end: 9px; }
 .home-hero-nav-arrow { min-width: 44px; min-height: 44px; }
 @media (max-width: 760px) {
   .home-hero-cinematic { min-height: 365px; padding-top: 112px; }
-  .home-hero-cinematic.is-art-free { min-height: 0; padding-top: 28px; }
+  .home-hero-cinematic:is(.is-art-free, :has(.home-hero-art-layer > .is-portrait-art, .home-hero-art-layer > .xtream-art.is-portrait)) {
+    min-height: 0;
+    padding-top: 28px;
+  }
   .home-hero-inner { max-width: 100%; }
   .home-hero-art-layer img { object-position: 64% top; }
   .home-hero-art-layer::after {

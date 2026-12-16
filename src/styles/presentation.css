@@ -193,11 +193,20 @@ body { font-size: 1rem; line-height: var(--type-line-body, 1.45); font-weight: v
 :root[data-motion='reduce'] *::after { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
 
 @media (pointer: coarse) {
+  .segmented > button {
+    min-width: var(--space-touch-target, 44px);
+    min-height: var(--space-touch-target, 44px);
+  }
   :is(.ds-btn, .sidebar-root-btn, .sidebar-child-link, .settings-nav-btn) { min-height: var(--space-touch-target, 44px); }
   :is(.ds-btn-small.is-icon-only, .btn-icon, .icon-btn-micro, .sidebar-collapse-btn, .sidebar-mobile-close, .ds-dropdown-trigger, .pch-icon-btn, .header-history-btn) {
     min-width: var(--space-touch-target, 44px);
     min-height: var(--space-touch-target, 44px);
   }
+}
+
+:root[data-mode='tv'] .segmented > button {
+  min-width: var(--space-touch-target, 52px);
+  min-height: var(--space-touch-target, 52px);
 }
 
 :root[data-mode='tv'] :is(.ds-btn-small, .btn-icon, .icon-btn-micro, .sidebar-collapse-btn, .sidebar-mobile-close, .ds-dropdown-trigger, .pch-icon-btn, .header-history-btn) {

@@ -947,28 +947,45 @@ function Collections() {
     store.library.progress,
   )
 
-  const pendingCollectionFocus = useRef<{ heading: true } | { cardId: string } | null>(null)
+  const pendingCollectionFocus = useRef<{ heading: true } | { cardId: string; scrollY?: number } | null>(null)
+  const manualCardOrigin = useRef<{ profileId: string; id: string; scrollY: number } | null>(null)
   const collectionHeading = useRef<HTMLHeadingElement>(null)
   const collectionCards = useRef<HTMLUListElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (manualCardOrigin.current?.profileId !== profileId) manualCardOrigin.current = null
     const target = pendingCollectionFocus.current
     if (!target) return
-    const frame = window.requestAnimationFrame(() => {
-      pendingCollectionFocus.current = null
-      if ('heading' in target) {
-        collectionHeading.current?.focus()
-      } else {
-        const opener = Array.from(collectionCards.current?.querySelectorAll<HTMLButtonElement>('[data-collection-card]') ?? [])
-          .find((card) => card.dataset.collectionCard === target.cardId)
+    pendingCollectionFocus.current = null
+    if ('heading' in target) {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      collectionHeading.current?.focus({ preventScroll: true })
+    } else {
+      const opener = Array.from(collectionCards.current?.querySelectorAll<HTMLButtonElement>('[data-collection-card]') ?? [])
+        .find((card) => card.dataset.collectionCard === target.cardId)
+      if (target.scrollY === undefined) {
         opener?.focus()
+        return
       }
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [openId])
+      window.scrollTo({ top: target.scrollY, behavior: 'instant' })
+      opener?.focus({ preventScroll: true })
+      const bounds = opener?.getBoundingClientRect()
+      if (bounds && (bounds.bottom <= 0 || bounds.top >= window.innerHeight)) {
+        opener?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+      }
+    }
+  }, [openId, profileId])
   const setOpen = (id: string | null, returnFocus = false) => {
     if (id) pendingCollectionFocus.current = { heading: true }
-    else if (returnFocus && openId) pendingCollectionFocus.current = { cardId: openId }
+    else if (returnFocus && openId) {
+      const origin = manualCardOrigin.current
+      pendingCollectionFocus.current = { cardId: openId, scrollY: origin?.id === openId && origin.profileId === profileId ? origin.scrollY : undefined }
+      manualCardOrigin.current = null
+    } else if (!id) manualCardOrigin.current = null
     setParams(id ? { tab: 'collections', c: id } : { tab: 'collections' })
+  }
+  const openManualCard = (id: string) => {
+    manualCardOrigin.current = { profileId, id, scrollY: window.scrollY }
+    setOpen(id)
   }
   const startDialog = (d: 'new' | 'rename' | 'delete') => { setName(d === 'rename' && open ? open.name : ''); setError(''); setDialog(d) }
   const submitName = () => {
@@ -1236,7 +1253,7 @@ function Collections() {
           Group titles your own way, such as “Rainy Sunday” or “Watch with Dad”.
         </StateBlock>
       ) : (
-        <CollectionCards collections={store.library.collections} onOpen={setOpen} listRef={collectionCards} />
+        <CollectionCards collections={store.library.collections} onOpen={openManualCard} listRef={collectionCards} />
       )}
       {nameDialog}
       <SmartCollectionModal

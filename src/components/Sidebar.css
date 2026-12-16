@@ -113,6 +113,19 @@
   filter: drop-shadow(0 4px 14px var(--accent-glow, color-mix(in oklab, var(--accent) 60%, transparent)));
 }
 
+/* The OLED shell remains non-emissive; other saved appearance choices keep their own material. */
+:root[data-theme='oled'] .sidebar .logo-mark {
+  filter: none;
+}
+
+@media (forced-colors: none) {
+  /* The reduced-transparency OLED rail should paint the black token, not mix
+     the generic elevated surface into it. Other saved materials stay live. */
+  :root[data-theme='oled'][data-transparency='reduced'] .sidebar.material-surface {
+    background-color: var(--sidebar-bg) !important;
+  }
+}
+
 .logo-text {
   display: inline-flex;
   align-items: flex-start;
