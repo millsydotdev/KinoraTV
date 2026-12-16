@@ -114,7 +114,7 @@ const surfaces = [...manifest[1].matchAll(/([A-Za-z][\w]*): \['([^']+)', '([^']+
 const consumerMap = {
   sidebar: 'src/components/Sidebar.tsx', sidebarSelection: 'src/components/Sidebar.tsx', header: 'src/components/PageHeader.tsx', search: 'src/components/PageHeader.tsx',
   content: 'src/components/design-system/Card.tsx', mediaCard: 'src/components/Tiles.tsx', homeControls: 'src/screens/Home.tsx',
-  guideToolbar: 'src/screens/LiveTV.tsx, src/components/BroadcastHub.tsx', guideInfo: 'src/screens/Player.tsx', channelDrawer: 'src/components/QuickChannelDrawer.tsx',
+  guideToolbar: 'src/screens/LiveTV.tsx, src/components/BroadcastHub.tsx', guideInfo: 'src/screens/Player.tsx', channelDrawer: 'src/components/QuickChannelDrawer.tsx, src/components/CategoryDrawer.tsx',
   videoDock: 'src/screens/Player.tsx', playbackControls: 'src/screens/Player.tsx', broadcastHub: 'src/components/BroadcastHub.tsx', miniGuide: 'src/components/BroadcastHub.tsx',
   playerHub: 'src/components/PlayerControlHub.tsx', playerInfo: 'src/screens/Player.tsx', recovery: 'src/components/PlayerRecoveryStage.tsx, src/screens/Player.tsx',
   audioBar: 'src/components/AudioPlayerBar.tsx', audioExpanded: 'src/components/AudioNowPlayingModal.tsx', menu: 'src/screens/Player.tsx, src/components/design-system/DropdownSelect.tsx, src/screens/LiveTV.tsx',
@@ -130,7 +130,7 @@ const futureSurfaces = new Set(['assistant', 'controlCentre', 'bottomSheet'])
 const selectorMap = {
   sidebar: '.sidebar', sidebarSelection: '.sidebar-root-btn.is-active', header: '.header-history-nav[data-material-surface], .header-system-controls[data-material-surface], .page-header.is-overlay[data-material-surface]', search: '.search-pill-form, .header-search-popover',
   content: '.ds-card', mediaCard: '.card-caption', homeControls: '.home-hero-btns', guideToolbar: '.guide-actions, .bh-mini-toolbar',
-  guideInfo: '.player-drawer[data-material-surface="guideInfo"]', channelDrawer: '.quick-channel-drawer', videoDock: '.player-dock',
+  guideInfo: '.player-drawer[data-material-surface="guideInfo"]', channelDrawer: '.quick-channel-drawer, .category-drawer-panel', videoDock: '.player-dock',
   playbackControls: '.player-header-capsule, .player-osd-transient-hud', broadcastHub: '.broadcast-hub', miniGuide: '.bh-mini-grid',
   playerHub: '.pch-root', playerInfo: '.player-status', recovery: '.recovery-card, .player-fallback-banner', audioBar: '.audio-player-bar',
   audioExpanded: '.anp-meta', menu: '.menu-pop, .ds-dropdown-menu, .live-popover-menu', submenu: '.ds-context-submenu[data-material-surface="submenu"]', contextMenu: '.media-context-menu',
@@ -151,12 +151,13 @@ const roleRegister = {
   contextualExceptions: [
     { surface: 'header', selector: '.page-header.is-overlay', reason: 'Overlay headers remain transparent during immersive artwork/video presentation; reduced transparency and Solid tiers still enforce opaque accessibility fills.' },
     { surface: 'menu', selector: '.sidebar-flyout', reason: 'Keep the navigation flyout opaque so a selection underneath it cannot read as a menu choice. It still owns the shared Menu role for the other paint channels.' },
+    { surface: 'channelDrawer', selector: '.category-drawer-backdrop', reason: 'Guide Categories uses a separate coverage and dismiss scrim. The visible panel follows Channel drawer paint; the scrim keeps its own bounded optics and OS no-blur rule.' },
   ],
   surfaces: surfaces.map(({ id, role, label }) => ({
     id, stableId: `KUI-MAT-${id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).toUpperCase()}`,
     role, label, consumer: consumerMap[id] ?? null, selector: selectorMap[id] ?? null,
     consumerStatus: verifiedSurfaces.has(id) ? 'fully-integrated-and-runtime-verified' : partialSurfaces.has(id) ? 'partially-integrated' : consumerMap[id] ? 'integrated-but-runtime-unverified' : futureSurfaces.has(id) ? 'prepared-for-future' : 'existing-interface-awaiting-migration',
-    renderingContext: role === 'Cinema' ? 'forced-dark playback subtree; video remains a native media surface' : role === 'Modal' ? 'dialog or sheet portal on document root' : 'application webview',
+    renderingContext: id === 'channelDrawer' ? 'Guide and Player channel side panels; the Guide retains a separate dismiss scrim' : role === 'Cinema' ? 'forced-dark playback subtree; video remains a native media surface' : role === 'Modal' ? 'dialog or sheet portal on document root' : 'application webview',
     fallback: 'Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.',
     customisation: consumerMap[id] ? 'inherits global and role defaults; individual numeric overrides are supported' : 'No production consumer yet; this role remains registered for future use.',
   })),

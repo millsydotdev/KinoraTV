@@ -125,7 +125,8 @@ export function CategoryDrawer({
   return (
     <div className="category-drawer-backdrop" onClick={onClose} role="presentation">
       <div
-        className="category-drawer-panel"
+        className="category-drawer-panel material-surface"
+        data-material-surface="channelDrawer"
         ref={drawerRef}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={keepTabInDrawer}

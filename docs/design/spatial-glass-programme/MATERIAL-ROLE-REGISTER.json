@@ -39,6 +39,11 @@
       "surface": "menu",
       "selector": ".sidebar-flyout",
       "reason": "Keep the navigation flyout opaque so a selection underneath it cannot read as a menu choice. It still owns the shared Menu role for the other paint channels."
+    },
+    {
+      "surface": "channelDrawer",
+      "selector": ".category-drawer-backdrop",
+      "reason": "Guide Categories uses a separate coverage and dismiss scrim. The visible panel follows Channel drawer paint; the scrim keeps its own bounded optics and OS no-blur rule."
     }
   ],
   "surfaces": [
@@ -155,10 +160,10 @@
       "stableId": "KUI-MAT-CHANNEL-DRAWER",
       "role": "Modal",
       "label": "Channel drawer",
-      "consumer": "src/components/QuickChannelDrawer.tsx",
-      "selector": ".quick-channel-drawer",
+      "consumer": "src/components/QuickChannelDrawer.tsx, src/components/CategoryDrawer.tsx",
+      "selector": ".quick-channel-drawer, .category-drawer-panel",
       "consumerStatus": "integrated-but-runtime-unverified",
-      "renderingContext": "dialog or sheet portal on document root",
+      "renderingContext": "Guide and Player channel side panels; the Guide retains a separate dismiss scrim",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",
       "customisation": "inherits global and role defaults; individual numeric overrides are supported"
     },

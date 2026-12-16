@@ -458,6 +458,7 @@ export function resolve(
       const itemId = idParts.join(':')
       const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId)
       if (msItem) {
+        const accessIssue = mediaServerManager.getCatalogueAccessIssue(serverId)
         const runtimeMins = msItem.durationMs ? Math.max(1, Math.round(msItem.durationMs / 60_000)) : 120
         const serverName = mediaServerManager.loadServers().find((s) => s.id === serverId)?.name ?? msItem.serverType.toUpperCase()
         return {
@@ -468,8 +469,8 @@ export function resolve(
           art: msItem.posterUrl ?? '',
           focus: 50,
           href: `/movies/${encodeURIComponent(rest)}`,
-          play,
-          streamUrl: `mediaserver://${encodeURIComponent(serverId)}/${encodeURIComponent(itemId)}`,
+          play: accessIssue ? `/movies/${encodeURIComponent(rest)}` : play,
+          streamUrl: accessIssue ? null : `mediaserver://${encodeURIComponent(serverId)}/${encodeURIComponent(itemId)}`,
           item: {
             kind: 'movie',
             id: rest,
@@ -558,6 +559,8 @@ export function resolve(
         const seriesId = colonIdx >= 0 ? seriesPart.slice(colonIdx + 1) : ''
         const cachedEp = mediaServerEpisodeCache.get(`${serverId}:${seriesId}/${episodeId}`)?.episode
         const msSeries = mediaServerManager.getCachedItems(serverId).find((it) => it.id === seriesId)
+        if (!msSeries) return undefined
+        const accessIssue = mediaServerManager.getCatalogueAccessIssue(serverId)
         const runtimeMins = cachedEp?.durationMs ? Math.max(1, Math.round(cachedEp.durationMs / 60_000)) : 45
         const seasonNumber = cachedEp?.seasonNumber ?? 1
         const epNumber = cachedEp?.episodeNumber ?? 1
@@ -569,8 +572,8 @@ export function resolve(
           art: cachedEp?.stillUrl ?? '',
           focus: 50,
           href: `/series/${encodeURIComponent(`ms:${serverId}:${seriesId}`)}?season=${seasonNumber}`,
-          play,
-          streamUrl: `mediaserver://${encodeURIComponent(serverId)}/${encodeURIComponent(episodeId)}`,
+          play: accessIssue ? `/series/${encodeURIComponent(`ms:${serverId}:${seriesId}`)}?season=${seasonNumber}` : play,
+          streamUrl: accessIssue ? null : `mediaserver://${encodeURIComponent(serverId)}/${encodeURIComponent(episodeId)}`,
           item: {
             seriesId: `ms:${serverId}:${seriesId}`,
             season: seasonNumber,

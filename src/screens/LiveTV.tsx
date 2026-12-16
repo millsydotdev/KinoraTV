@@ -39,7 +39,7 @@ import { guideMemberBatches } from '../state/guideReadQueue'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
-import { playChannelSwitchSound, playFavoriteSound } from '../lib/soundEffects'
+import { playChannelSwitchSound, playFavoriteSound, primeProgrammeReminderSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
 import { getStalkerEpg, inNativeShell } from '../lib/native'
 import { mapStalkerEpgToProgrammes } from '../lib/stalker'
@@ -3245,7 +3245,8 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             type="button"
             className="btn btn-ghost"
             aria-pressed={reminded}
-            onClick={() => {
+            onClick={(event) => {
+              if (!reminded && store.prefs.reminderAlerts && event.nativeEvent.isTrusted) primeProgrammeReminderSound()
               store.toggleReminder(p.id)
               toast(reminded ? 'Reminder removed' : `Reminder saved for ${p.title}. Alerts arrive with the playback service.`)
             }}

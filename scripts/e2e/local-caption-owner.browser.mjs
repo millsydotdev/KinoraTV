@@ -23,6 +23,7 @@ const width = Number(process.env.KINORA_079_WIDTH ?? 0)
 const red = process.env.KINORA_079_OLD === '1'
 const hubMode = process.env.KINORA_147_HUB === '1'
 const calibrationMode = process.env.KINORA_078_SUBTITLE_CALIBRATION === '1'
+const inventoryMode = process.env.KINORA_078_DIRECT_INVENTORY === '1'
 const revealMode = hubMode && process.env.KINORA_147_REVEAL === '1'
 const reducedReveal = revealMode && process.env.KINORA_147_TRANSITION_REDUCED === '1'
 const inactivityMode = process.env.KINORA_158_ACTIVATION
@@ -40,7 +41,7 @@ const report = {
   sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
   indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
 }
-const scenes = calibrationMode ? ['sidecar-offset'] : hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const scenes = calibrationMode || inventoryMode ? ['sidecar-offset'] : hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
 const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
 assert.ok(scenes.length && sizes.length)
 const seriesId = 'ls_caption_owned'
@@ -210,7 +211,7 @@ try {
     }, options)).jsonValue()
     try {
       const documentResponse = await page.goto(origin + (focusMode ? '/series/ninth-ward' : '/series/' + encodeURIComponent('local-series:' + seriesId)), { waitUntil: 'domcontentloaded' })
-      if (incidental || inactivityMode === 'timeout') {
+      if (incidental || inactivityMode === 'timeout' || inventoryMode) {
         assert.equal(documentResponse?.status(), 200)
         assert.equal(sha(await documentResponse.body()), report.indexSha256, 'Serve the exact locally built preview')
       }
@@ -248,6 +249,30 @@ try {
       assert.ok(a.frames > 0)
       assert.equal(a.tracks.length, 0, 'Fixture must start without auto-selected captions')
       assert.deepEqual(receipts.filter((r) => r.endsWith('.webm')), [clipUrls[episodeIds[0]]])
+      if (inventoryMode) {
+        // The direct decoded WebM fixture has no container caption stream.
+        // Import a real local SRT; its HTMLTrack must not become an embedded choice.
+        await picker(1)
+        const loaded = await sample({ cue: pickerMarkers[1], identity: true, last: a.time })
+        assert.equal(loaded.tracks.length, 1)
+        assert.equal(loaded.tracks[0].label, 'owned-caption-beta')
+        await hit(page.getByTestId('player-control-hub-btn'))
+        const hub = page.getByTestId('player-control-hub')
+        await hit(hub.getByTestId('pch-cat-subtitles'))
+        const external = hub.getByRole('group', { name: 'Loaded external captions', exact: true })
+        await external.getByText('owned-caption-beta.srt', { exact: true }).waitFor()
+        assert.equal(await hub.getByRole('group', { name: 'Caption track selection', exact: true }).count(), 0,
+          'a directly attached external HTMLTrack must not also appear as a stream caption')
+        await capture('direct-media-one-caption-owner')
+        await hit(external.getByRole('button', { name: 'Remove loaded file', exact: true }))
+        await external.waitFor({ state: 'hidden' })
+        const cleaned = await sample({ whenEmpty: true, identity: true, last: loaded.time })
+        assert.ok(cleaned.sameVideo && cleaned.frames > loaded.frames)
+        assert.deepEqual(receipts, [clipUrls[episodeIds[0]]], 'Remove must not reopen media or auto-load its available sidecar')
+        assert.deepEqual(faults, [])
+        report.records.push({ w, h, scope: '078-direct-caption-inventory', loaded, cleaned, receipts })
+        continue
+      }
       if (calibrationMode) {
         await captionSelect('Alpha authored CC (Sidecar)')
         const before = await sample({ cue: sidecarMarkers[0], identity: true })

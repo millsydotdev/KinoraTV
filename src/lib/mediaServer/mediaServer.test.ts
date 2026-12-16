@@ -560,6 +560,33 @@ describe('MediaServerManager', () => {
     expect(mediaServerManager.loadServers()[0]?.lastConnected).toBeUndefined()
   })
 
+  it('keeps explicitly refused catalogues readable but fences session admission until a durable refresh', async () => {
+    const config = { ...testConfig, authToken: '', libraries: [
+      { id: 'owned-video', name: 'Films', kind: 'movies' as const },
+    ] }
+    await mediaServerManager.saveServer(config)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify({ [config.id]: [{
+      id: 'cached', libraryId: 'owned-video', serverId: config.id, serverType: 'jellyfin', title: 'Cached', kind: 'movie',
+      streamUrl: 'https://media.fixture.invalid/will-not-be-loaded',
+    }] }))
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ Items: [{ Id: 'recovered', Name: 'Recovered', Type: 'Movie' }] }) } as Response)
+    await expect(mediaServerManager.syncServer(config.id)).rejects.toThrow('sign-in required')
+    const reopened = new MediaServerManager()
+    expect(reopened.getCatalogueAccessIssue(config.id)).toBe(401)
+    expect(reopened.getCachedItems(config.id).map(item => item.id)).toEqual(['cached'])
+    await expect(reopened.startPlaybackSession(config.id, 'cached')).rejects.toThrow('Cached information only')
+    await expect(reopened.getSeasons(config.id, 'cached')).rejects.toThrow('Cached information only')
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    await expect(reopened.syncServer(config.id)).rejects.toThrow('Cached items were kept')
+    expect(reopened.getCatalogueAccessIssue(config.id)).toBe(401)
+    await expect(reopened.syncServer(config.id)).resolves.toMatchObject({ status: 'synced' })
+    expect(mediaServerManager.getCatalogueAccessIssue(config.id)).toBeNull()
+    expect(mediaServerManager.getCachedItems(config.id).map(item => item.id)).toEqual(['recovered'])
+  })
+
   it('keeps cached items for failed libraries while refreshing successful libraries', async () => {
     await mediaServerManager.saveServer({
       ...testConfig,

@@ -22,6 +22,12 @@ const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const d11MiniRetry = process.env.KINORA_D11_MINI_RETRY === '1'
 const guideCascade = process.env.KINORA_153_GUIDE_CASCADE
+const guideRole = process.env.KINORA_152_CATEGORY_ROLE
+if (guideRole) {
+  assert.ok(['baseline', 'candidate'].includes(guideRole) && !guideCascade)
+  assert.equal(onlyScene, 'guide-long-group-062')
+  assert.notEqual(process.env.KINORA_156_DENSITY, '1')
+}
 if (guideCascade) {
   assert.ok(['baseline', 'candidate'].includes(guideCascade))
   assert.equal(onlyScene, 'guide-long-group-062')
@@ -159,7 +165,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity }) {
   if(channelWideLogo){
     window.channel266ImageErrors=[]
     document.addEventListener('error',event=>{
@@ -271,7 +277,10 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   if ((!spacingAudit || !sessionStorage.getItem('kinora.p156-spaces-boot')) && (!['broadcast-hub-layout-077','interface-sound-level-220'].includes(scene) || !localStorage.getItem('kinora.prefs.v2'))) localStorage.setItem('kinora.prefs.v2', JSON.stringify({
     demoMode: false, viewMode: scene === 'interface-feedback-burst-220' || ((sportsCatalogue || guideRecordingBadges || scene === 'broadcast-hub-layout-077') && fixtureView === 'tv') ? 'tv' : 'desktop',
     layoutMode: 'standard', refreshSchedule: 'manual',
+    ...(guideRoleOpacity ? { material: {preset:'smoked',surfaces:{channelDrawer:{opacity:guideRoleOpacity},drawer:{opacity:.72}}} } : {}),
     ...(scene === 'artwork-232' ? { guideArt: true } : {}),
+    ...(reminderCue ? { reminderAlerts:true, soundFeedback:reminderCue!=='master-off',interfaceSoundLevel:50,
+      interfaceSoundCategories:{ reminder:reminderCue==='off'?0:40 } } : {}),
     ...(continuity ? { reduceTransparency: false, contextualGuidance: false, soundFeedback: false } : {}),
   }))
   if (spacingAudit) {
@@ -855,6 +864,32 @@ async function checkGuideRecordingBadges({ page, hit, capture }) {
   assert.equal(await future.evaluate(el=>el===document.activeElement),true)
   assert.deepEqual((await receipt(page)).admissions,[])
   await capture('same-programme-focus-return')
+  const reminderCue=process.env.KINORA_220_REMINDER_CUE
+  if(reminderCue){
+    const tones=()=>page.evaluate(()=>window.interfaceFeedbackEvidence.tones)
+    assert.deepEqual(await tones(),[],'Scheduling must unlock at most, not play a reminder tone early.')
+    const initial=await page.evaluate(()=>Date.now())
+    await page.clock.setSystemTime(initial+40*60*1000)
+    await page.clock.fastForward(31000)
+    const notice=page.locator('.ds-toast-title').getByText('Upcoming: '+futureTitle,{exact:true})
+    await notice.waitFor()
+    if(reminderCue==='enabled'){
+      await page.waitForFunction(()=>window.interfaceFeedbackEvidence.tones.length===1&&window.interfaceFeedbackEvidence.tones[0].ended)
+      const one=(await tones())[0]
+      assert.equal(one.contextState,'running')
+      assert.equal(one.kind,'triangle')
+      assert.ok(Math.abs(Math.max(...one.envelope.map(point=>point.amplitude))-0.011)<0.0001)
+    }else assert.deepEqual(await tones(),[],'Visual notification remains without an opted-in sound.')
+    await page.clock.fastForward(31000)
+    assert.equal((await tones()).length,reminderCue==='enabled'?1:0)
+    assert.deepEqual((await receipt(page)).admissions,[])
+    await capture('220-scheduled-reminder-cue')
+    await page.reload()
+    await page.locator('.guide-channel-tune').first().waitFor()
+    await page.clock.fastForward(31000)
+    assert.deepEqual(await tones(),[],'A fresh document inside the alert window never plays a startup tone.')
+    return {measures,visuallyDelivered:true,exactTones:reminderCue==='enabled'?1:0,masterOptOut:reminderCue==='master-off',startupSilent:true}
+  }
   return { measures, selectedFutureSeparate:true, recordingAndReminder:true, noAdmission:true }
 }
 
@@ -1325,6 +1360,68 @@ async function checkSpacingDensity({ page, touch, hit, capture }) {
   assert.ok(compact.library.actualGap<comfortable.library.actualGap&&comfortable.library.actualGap<spacious.library.actualGap,
     'Rendered Library sections follow Compact / Comfortable / Spacious independently of layout width')
   return {viewport,layout,report}
+}
+
+async function checkGuideCategoryRole({page,touch,hit,capture,guideRoleOpacity}) {
+  const trigger=page.getByRole('button',{name:'Open Category Drawer',exact:true})
+  const drawer=page.getByRole('dialog',{name:'Channel Categories and Bouquets'})
+  const prefs=()=>page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
+  const initial=await prefs()
+  const route=page.url()
+  await trigger.focus()
+  await hit(trigger)
+  await drawer.getByRole('textbox',{name:'Search categories and bouquets'}).waitFor()
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search categories and bouquets')
+  const sample=()=>drawer.evaluate(panel=>{
+    const style=getComputedStyle(panel),root=getComputedStyle(document.documentElement)
+    const scrim=panel.closest('.category-drawer-backdrop')
+    const cx=document.createElement('canvas').getContext('2d')
+    cx.fillStyle=style.backgroundColor
+    cx.fillRect(0,0,1,1)
+    return {role:panel.dataset.materialSurface??null,palette:style.backgroundColor,
+      alpha:cx.getImageData(0,0,1,1).data[3],shadow:style.boxShadow,
+      channelToken:root.getPropertyValue('--material-channelDrawer-opacity-effective').trim(),
+      otherToken:root.getPropertyValue('--material-drawer-opacity-effective').trim(),
+      effectiveToken:style.getPropertyValue('--material-opacity-effective').trim(),
+      panelFilter:style.backdropFilter,scrimFilter:getComputedStyle(scrim).backdropFilter,
+      scrimRole:scrim.hasAttribute('data-material-surface'),modal:panel.matches(':modal'),
+      selected:panel.querySelector('button[aria-pressed="true"]')?.textContent?.trim()}
+  })
+  const ordinary=await sample()
+  assert.equal(ordinary.channelToken,Math.round(guideRoleOpacity*100)+'%')
+  assert.notEqual(ordinary.channelToken,ordinary.otherToken)
+  assert.equal(ordinary.scrimRole,false)
+  assert.equal(ordinary.scrimFilter,'blur(3px)')
+  assert.equal(ordinary.modal,false,'Preserve actual Guide DOM side panel; do not relabel it as a native top layer')
+  assert.ok(ordinary.selected)
+  let forced=null
+  if(guideRole==='baseline'){
+    assert.equal(ordinary.role,null)
+    assert.equal(ordinary.alpha,255,'previous registered override cannot paint the standalone Guide panel')
+  } else{
+    assert.equal(ordinary.role,'channelDrawer')
+    assert.equal(ordinary.effectiveToken,ordinary.channelToken)
+    assert.ok(Math.abs(ordinary.alpha-guideRoleOpacity*255)<=1,'Compare actual computed paint alpha, not the token alone')
+    await capture('152-channel-role-painted')
+    await page.emulateMedia({forcedColors:'active'})
+    await page.waitForFunction(()=>matchMedia('(forced-colors: active)').matches)
+    forced=await sample()
+    assert.equal(forced.role,'channelDrawer')
+    assert.equal(forced.alpha,255)
+    assert.equal(forced.panelFilter,'none')
+    assert.equal(forced.scrimFilter,'none')
+    assert.equal(forced.shadow,'none')
+    assert.equal(forced.selected,ordinary.selected)
+    await capture('152-channel-role-forced-colours')
+  }
+  if(touch)await hit(drawer.getByRole('button',{name:'Close categories drawer'}))
+  else await page.keyboard.press('Escape')
+  await drawer.waitFor({state:'hidden'})
+  assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
+  assert.equal(page.url(),route)
+  assert.equal(await prefs(),initial)
+  assert.deepEqual((await receipt(page)).admissions,[])
+  return {guideRole,guideRoleOpacity,ordinary,forced,focusRestored:true,noMediaOrPreferenceWrites:true}
 }
 
 async function checkGuideMaterialCascade({ page, touch, hit, capture }) {
@@ -2835,13 +2932,18 @@ try {
             ? route.continue() : route.abort()
         })
         const fixtureClock = Date.parse(scene === miniMidnightScene ? '2026-12-12T23:45:00Z' : timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z')
-        await page.clock.setFixedTime(new Date(fixtureClock))
-        if (scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) await context.addInitScript(instrumentInterfaceFeedback)
+        const reminderCue=scene===guideRecordingBadgeScene?process.env.KINORA_220_REMINDER_CUE:undefined
+        if(reminderCue){
+          assert.ok(['enabled','off','master-off'].includes(reminderCue))
+          await page.clock.install({time:new Date(fixtureClock)})
+        }else await page.clock.setFixedTime(new Date(fixtureClock))
+        if (scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene || reminderCue) await context.addInitScript(instrumentInterfaceFeedback)
         if (scene === playerHubFocusScene && process.env.KINORA_D11_LIVE === '1') {
           await context.addInitScript(installBrowserFullscreenIpc)
         }
         const channelWideLogo=process.env.KINORA_266_CHANNEL_ROLE?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAA8CAIAAABATAfQAAAAsElEQVR4nO3SQRFAUABAQQ2kMgrooYpGQrjLIsGb78zObISd7nMdmreDj7mWfWiS45/kIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUF6k+MB7adUNWRPraUAAAAASUVORK5CYII=':undefined
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo })
+        const guideRoleOpacity=guideRole ? (touch ? .94 : .88) : null
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
@@ -2852,6 +2954,13 @@ try {
         if (spacingAudit) {
           const run = await checkSpacingDensity({page,touch,hit,capture})
           assert.deepEqual(faults, [], 'page error during density replay')
+          report.runs.push({scene,width,height,...run})
+          continue
+        }
+        if (guideRole) {
+          assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+          const run=await checkGuideCategoryRole({page,touch,hit,capture,guideRoleOpacity})
+          assert.deepEqual(faults, [], 'page error during Guide role adoption replay')
           report.runs.push({scene,width,height,...run})
           continue
         }

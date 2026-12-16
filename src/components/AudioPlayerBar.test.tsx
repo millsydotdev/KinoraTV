@@ -874,6 +874,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await act(async () => failHls?.('HLS decoder stopped'))
     expect(document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')).not.toBeNull()
     expect(document.querySelector('[role="alert"]')?.textContent).toBe('HLS decoder stopped')
+    expect(native.closeStream.mock.calls).toEqual([[43]])
 
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click())
     await settle()

@@ -1,3 +1,4 @@
+import { describeMediaServerCatalogueAccess, mediaServerManager } from '../lib/mediaServer'
 import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -14,7 +15,7 @@ import { XtreamArt } from '../components/Tiles'
 import { startOfDay } from '../data/channels'
 import { clock, timecode, useNow } from '../lib/time'
 import { describePlayerTrackDiagnostics } from '../lib/playerTrackDiagnostics'
-import { playbackText } from '../lib/playback'
+import { playbackText, registerPlayerExternalSubtitle } from '../lib/playback'
 import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
 import { programmeSleepTarget, useVideoSleepTimer } from '../state/useVideoSleepTimer'
 import { categoryLabel, unavailableReason } from '../state/playlists'
@@ -186,6 +187,16 @@ export function Player() {
     : xtreamSources.find((source) => source.id === providerId && source.enabled === false)
 
   if (disabledProvider) return <DisabledProviderPlayback sourceName={disabledProvider.name} itemRef={ref} />
+  const mediaServerId = /^(?:movie|episode):ms:([^:]+):/.exec(ref)?.[1]
+  const accessIssue = mediaServerId ? mediaServerManager.getCatalogueAccessIssue(mediaServerId) : null
+  if (accessIssue) return (
+    <div className="page">
+      <StateBlock icon="lock" title="Media server playback unavailable"
+        action={<Link to="/sources" className="btn btn-primary">Manage sources</Link>}>
+        {describeMediaServerCatalogueAccess(accessIssue)}
+      </StateBlock>
+    </div>
+  )
   if (ref.startsWith('recording:')) return <RecordingPlayer refId={ref} />
   return ref.startsWith('download:') ? <SavedVideoPlayer refId={ref} /> : <PlayerScreen />
 }
@@ -1296,6 +1307,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     liveExternalSubtitleScope.current === externalSubtitleScope && externalSubTrackRef.current?.isConnected === true &&
     externalSubTrackRef.current.parentElement === videoRef.current
   const canSyncSubtitleTiming = hasOwnedExternalSubtitle && parsedCuesRef.current.length > 0
+  // Keep the playback engine IDs unchanged for keyboard/remote toggles. Only the
+  // source inventory excludes the exact external track already shown separately.
+  const streamCaptionTracks = playback.tracks.subtitles.filter(track => !track.playerOwnedExternal)
   const applyParsedCaptionView = useCallback((offset: number, placement: SubtitlePlacement) => {
     const track = externalSubTrackRef.current
     if (!track?.isConnected || track.parentElement !== videoRef.current ||
@@ -1440,6 +1454,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       track.srclang = 'en'
       track.src = blobUrl
       track.default = true
+      registerPlayerExternalSubtitle(track.track)
       request.video.appendChild(track)
       externalSubTrackRef.current = track
       setExternalSubTitle(track.label)
@@ -1461,6 +1476,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     track.srclang = 'en'
     track.src = blobUrl
     track.default = true
+    registerPlayerExternalSubtitle(track.track)
     videoRef.current?.appendChild(track)
     externalSubTrackRef.current = track
     setExternalSubTitle(trackLabel)
@@ -3090,13 +3106,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             {/* Family 4: Tracks & Advanced Presentation */}
             <div className="control-family control-family-advanced" role="group" aria-label="Tracks and presentation">
 
-          {hasRealStream && (playback.tracks.subtitles.length > 0 || localSubtitles.length > 0 || externalSubTitle !== null || (!channelItem && (playback.state.status === 'playing' || playback.state.status === 'paused'))) && (
+          {hasRealStream && (streamCaptionTracks.length > 0 || localSubtitles.length > 0 || externalSubTitle !== null || (!channelItem && (playback.state.status === 'playing' || playback.state.status === 'paused'))) && (
               <Menu icon="subtitles" label="Subtitles">
                 {(close) => (
                   <>
                     <p className="menu-label">Subtitles</p>
                     <MenuOption selected={playback.tracks.subtitleId < 0 && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(-1); clearExternalSubtitleTrack(); store.setPref('subtitles', false); close() }}>Off</MenuOption>
-                    {playback.tracks.subtitles.map((t) => (
+                    {streamCaptionTracks.map((t) => (
                       <MenuOption key={t.id} selected={playback.tracks.subtitleId === t.id && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(t.id); clearExternalSubtitleTrack(); store.setPref('subtitles', true); close() }}>{t.label}</MenuOption>
                     ))}
                     {localSubtitles.map((sub) => (
@@ -3728,7 +3744,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               onChangeAudioDelayMs={(ms) => saveOffsets(ms, subDelaySecs, rememberOffsets)}
               subtitleTracks={
                 hasRealStream
-                  ? playback.tracks.subtitles.map((t) => ({ id: t.id, label: t.label }))
+                  ? streamCaptionTracks.map((t) => ({ id: t.id, label: t.label }))
                   : subtitleTracks.map((label, idx) => ({ id: idx, label }))
               }
               activeSubtitleTrackId={
@@ -3960,7 +3976,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   item?.ref && activeStream?.ref === item.ref,
                 ),
                 audioCount: playback.tracks.audio.length,
-                subtitleCount: playback.tracks.subtitles.length,
+                subtitleCount: streamCaptionTracks.length,
                 subtitleFileAttached: Boolean(
                   fileTrack?.isConnected && fileTrack.parentElement === trackVideo && externalSubTitle !== null &&
                   liveExternalSubtitleScope.current === externalSubtitleScope,

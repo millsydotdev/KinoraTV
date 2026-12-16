@@ -1,3 +1,4 @@
+import { playProgrammeReminderSound } from '../lib/soundEffects'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
@@ -36,6 +37,7 @@ function NotificationsAndReminders() {
   const { unreadCount, openCenter, push } = useNotifications()
   const now = useNow()
   const notifiedRef = useRef<Set<string>>(new Set())
+  const armedReminderRef = useRef<{ profile: string; ids: Set<string> }>({ profile: '', ids: new Set() })
 
   const reminders = store.library.reminders
     .map((id) => parseReminder(id, store.findChannel, store.schedule))
@@ -113,13 +115,19 @@ function NotificationsAndReminders() {
   }, [store.playlists, store.guides, store.prefs.refreshAlerts, push, navigate])
 
   useEffect(() => {
+    const owner = store.activeProfile.id
+    const armed = armedReminderRef.current
+    const previousIds = armed.profile === owner ? armed.ids : new Set<string>()
+    armedReminderRef.current = { profile: owner, ids: new Set() }
     if (store.prefs.reminderAlerts === false) return
 
     for (const r of reminders) {
       const diff = r.start - now
+      if (diff > 5 * 60 * 1000) armedReminderRef.current.ids.add(r.id)
       // If reminder is within 5 minutes or starting now and hasn't been notified yet
       if (diff <= 5 * 60 * 1000 && diff >= -2 * 60 * 1000 && !notifiedRef.current.has(r.id)) {
         notifiedRef.current.add(r.id)
+        if (previousIds.has(r.id)) playProgrammeReminderSound()
         const mins = Math.max(1, Math.round(diff / 60000))
         push(
           `Upcoming: ${r.title}`,
@@ -135,7 +143,7 @@ function NotificationsAndReminders() {
         )
       }
     }
-  }, [reminders, now, push, navigate, store.prefs.reminderAlerts])
+  }, [reminders, now, push, navigate, store.activeProfile.id, store.prefs.reminderAlerts])
 
   const futureReminders = reminders.filter((r) => r.start > now)
   const totalBadges = unreadCount + futureReminders.length

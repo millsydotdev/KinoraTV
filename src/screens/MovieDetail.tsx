@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { movieById, movies } from '../data/catalog'
 import { localMovieRef, mediaServerMovieRef, movieRef, runtimeLabel } from '../data/refs'
-import { mediaServerManager, type MediaServerItem } from '../lib/mediaServer'
+import { describeMediaServerCatalogueAccess, mediaServerManager, type MediaServerItem } from '../lib/mediaServer'
 import { useLocalMedia } from '../state/localMedia'
 import { type LocalMovie, type XtreamMovieDetails } from '../lib/native'
 import { Icon } from '../components/Icon'
@@ -1032,6 +1032,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
   const [collecting, setCollecting] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const ref = mediaServerMovieRef(item.serverId, item.id)
+  const accessIssue = mediaServerManager.getCatalogueAccessIssue(item.serverId)
   const runtimeMins = item.durationMs ? Math.max(1, Math.round(item.durationMs / 60_000)) : null
   const progress = progressOf(store.library, ref)
   const isFav = store.library.favourites.includes(ref)
@@ -1041,7 +1042,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
   const resBadge = resolutionFromDimensions(item.width, item.height)
 
   const handleDownload = async () => {
-    if (downloading) return
+    if (downloading || mediaServerManager.getCatalogueAccessIssue(item.serverId)) return
     setDownloading(true)
     try {
       let targetUrl = item.streamUrl
@@ -1131,10 +1132,12 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
                 </div>
               )}
               <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
-                <Link to={watchPath} className="btn btn-primary">
-                  <Icon name="play" size={16} />
-                  <span>{progress && progress > 0 ? 'Resume' : 'Play'}</span>
-                </Link>
+                {accessIssue ? <Link to="/sources" className="btn btn-primary">Manage sources</Link> : (
+                  <Link to={watchPath} className="btn btn-primary">
+                    <Icon name="play" size={16} />
+                    <span>{progress && progress > 0 ? 'Resume' : 'Play'}</span>
+                  </Link>
+                )}
                 <button
                   type="button"
                   className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
@@ -1161,7 +1164,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
                   <Icon name="folder" size={15} />
                   <span>Collection</span>
                 </button>
-                <button
+                {!accessIssue && <button
                   type="button"
                   className="btn btn-ghost"
                   onClick={handleDownload}
@@ -1169,8 +1172,9 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
                 >
                   <Icon name="download" size={15} />
                   <span>{downloading ? 'Starting...' : 'Download'}</span>
-                </button>
+                </button>}
               </div>
+              {accessIssue && <p className="muted" role="status">{describeMediaServerCatalogueAccess(accessIssue)}</p>}
             </div>
           </div>
         </div>

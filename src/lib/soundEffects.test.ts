@@ -172,9 +172,9 @@ describe('soundEffects', () => {
     const { playChannelSwitchSound, playNavTickSound, playFavoriteSound, setInterfaceSoundLevel, setSoundCategoryLevels,
       sanitizeSoundCategoryLevels } = await loadService()
     expect(sanitizeSoundCategoryLevels({ tuning: -2, favourite: 140, navigation: '0' }))
-      .toEqual({ tuning: 0, favourite: 100, navigation: 100, confirm: 0, error: 0 })
+      .toEqual({ tuning: 0, favourite: 100, navigation: 100, confirm: 0, error: 0, reminder: 0 })
     setInterfaceSoundLevel(50)
-    setSoundCategoryLevels({ navigation: 0, tuning: 40, favourite: 20, confirm: 0, error: 0 })
+    setSoundCategoryLevels({ navigation: 0, tuning: 40, favourite: 20, confirm: 0, error: 0, reminder: 0 })
     playNavTickSound()
     expect(AudioContextMock).not.toHaveBeenCalled()
     playChannelSwitchSound()
@@ -205,6 +205,24 @@ describe('soundEffects', () => {
     setSoundFeedbackEnabled(false)
     playCopyOutcomeSound(false)
     expect(context.createOscillator).toHaveBeenCalledTimes(1)
+  })
+
+  it('reminder is opt-in, cannot wake the graph and shares non-overlapping output', async () => {
+    const { defaultSoundCategoryLevels, primeProgrammeReminderSound, playProgrammeReminderSound,
+      setSoundCategoryLevels, setInterfaceSoundLevel } = await loadService()
+    primeProgrammeReminderSound()
+    expect(AudioContextMock).not.toHaveBeenCalled()
+    setSoundCategoryLevels({ ...defaultSoundCategoryLevels, reminder: 40 })
+    playProgrammeReminderSound()
+    expect(AudioContextMock).not.toHaveBeenCalled()
+    setInterfaceSoundLevel(50)
+    primeProgrammeReminderSound()
+    expect(context.createOscillator).not.toHaveBeenCalled()
+    playProgrammeReminderSound()
+    playProgrammeReminderSound()
+    expect(context.createOscillator).toHaveBeenCalledTimes(1)
+    expect(context.createGain.mock.results[0]!.value.gain.linearRampToValueAtTime)
+      .toHaveBeenCalledWith(expect.closeTo(0.011), 0.01)
   })
 
   it('does not start an audio graph at zero and keeps global Off authoritative', async () => {

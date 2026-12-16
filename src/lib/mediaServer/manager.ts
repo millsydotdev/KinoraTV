@@ -30,6 +30,14 @@ import {
 
 export const MEDIA_SERVERS_STORAGE_KEY = 'kinora.media_servers.v1'
 export const MEDIA_SERVER_ITEMS_STORAGE_KEY = 'kinora.media_server_items.v1'
+const accessKey = (id: string) => 'kinora.media_server_catalogue_access.v1.' + encodeURIComponent(id)
+export type MediaServerCatalogueAccessIssue = 401 | 403
+
+export function describeMediaServerCatalogueAccess(status: MediaServerCatalogueAccessIssue): string {
+  return status === 401
+    ? 'Cached information only. Verify your media-server sign-in, then sync it in Sources before playing.'
+    : 'Cached information only. Check permissions on your media server, then sync it in Sources before playing.'
+}
 
 /** Only movies and series can be imported into the current video catalogue. */
 export function classifyMediaServerLibraries(libraries: readonly MediaServerLibrary[]) {
@@ -56,6 +64,7 @@ class CatalogueSourceChanged extends Error {}
 
 export class MediaServerManager {
   private static instance: MediaServerManager
+  private catalogueAccess = new Map<string, MediaServerCatalogueAccessIssue | null>()
   private credentialTokens = new Map<string, string>()
   private credentialsReady: Promise<void> | null = null
   private sessionOnlyCredentials = false
@@ -84,6 +93,27 @@ export class MediaServerManager {
       return configs.map(({ authToken: _authToken, ...config }) => ({ ...config, authToken: '' }))
     } catch {
       return []
+    }
+  }
+
+  getCatalogueAccessIssue(serverId: string): MediaServerCatalogueAccessIssue | null {
+    if (this.catalogueAccess.has(serverId)) return this.catalogueAccess.get(serverId) ?? null
+    try {
+      const saved = localStorage.getItem(accessKey(serverId))
+      return saved === '401' ? 401 : saved === '403' ? 403 : null
+    } catch {
+      return null
+    }
+  }
+
+  private setCatalogueAccessIssue(serverId: string, issue: MediaServerCatalogueAccessIssue | null): void {
+    try {
+      if (issue === null) localStorage.removeItem(accessKey(serverId))
+      else localStorage.setItem(accessKey(serverId), String(issue))
+      this.catalogueAccess.delete(serverId)
+    } catch {
+      // Denial still takes effect in this running session if the device cache is not writable.
+      this.catalogueAccess.set(serverId, issue)
     }
   }
 
@@ -129,6 +159,7 @@ export class MediaServerManager {
     const nextTokens = new Map(this.credentialTokens)
     nextTokens.delete(serverId)
     await this.persistTokens(nextTokens)
+    this.setCatalogueAccessIssue(serverId, null)
     try {
       this.clearServerItemsCache(serverId)
     } catch {
@@ -227,6 +258,7 @@ export class MediaServerManager {
         : knownScope
     } catch (error) {
       if (error instanceof CatalogueSourceChanged || !ownsCatalogue()) return retired()
+      if (error instanceof MediaServerCatalogueAccessError) this.setCatalogueAccessIssue(serverId, error.status)
       throw error
     }
     if (!ownsCatalogue()) return retired()
@@ -242,13 +274,17 @@ export class MediaServerManager {
     const allItems: MediaServerItem[] = []
     const failedLibraryIds = new Set<string>()
     let accessError: MediaServerCatalogueAccessError | undefined
+    let rejectedLibraries = 0
     for (const lib of eligibleLibraries) {
       if (!ownsCatalogue()) return retired()
       try {
         const items = await adapter.getItems(lib.id, server.id)
         allItems.push(...items)
       } catch (error) {
-        if (error instanceof MediaServerCatalogueAccessError) accessError ??= error
+        if (error instanceof MediaServerCatalogueAccessError) {
+          accessError ??= error
+          rejectedLibraries++
+        }
         failedLibraryIds.add(lib.id)
       }
     }
@@ -256,6 +292,7 @@ export class MediaServerManager {
     // Removal or replacing the connection retires outstanding item results, even on a successful response.
     if (!ownsCatalogue()) return retired()
     if (failedLibraryIds.size === eligibleLibraries.length) {
+      if (accessError && rejectedLibraries === eligibleLibraries.length) this.setCatalogueAccessIssue(serverId, accessError.status)
       throw accessError ?? new Error('Could not sync any media libraries. Cached items were kept.')
     }
 
@@ -267,6 +304,7 @@ export class MediaServerManager {
       throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.${recovery}`)
     }
     if (!this.writeCatalogueMetadata(server, { lastConnected: new Date().toISOString() })) return retired()
+    this.setCatalogueAccessIssue(serverId, null)
 
     return { status: 'synced', items: syncedItems, syncedLibraryCount: eligibleLibraries.length, ...counts }
   }
@@ -342,6 +380,8 @@ export class MediaServerManager {
     await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
+    const accessIssue = this.getCatalogueAccessIssue(serverId)
+    if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
     const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     return adapter.getSeasons(seriesId)
   }
@@ -353,6 +393,8 @@ export class MediaServerManager {
     await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
+    const accessIssue = this.getCatalogueAccessIssue(serverId)
+    if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
     const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     return adapter.getEpisodes(seriesId, seasonId)
   }
@@ -386,6 +428,8 @@ export class MediaServerManager {
     await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
+    const accessIssue = this.getCatalogueAccessIssue(serverId)
+    if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
 
     const effectiveOpts: PlaybackSessionOptions = {
       ...opts,

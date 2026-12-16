@@ -14,11 +14,12 @@ export const interfaceSoundCategories = [
   { id: 'favourite', title: 'Guide favourites' },
   { id: 'confirm', title: 'Copy confirmation' },
   { id: 'error', title: 'Copy errors' },
+  { id: 'reminder', title: 'Programme reminders' },
 ] as const
 export type SoundCategory = (typeof interfaceSoundCategories)[number]['id']
 export type SoundCategoryLevels = Record<SoundCategory, number>
 export const defaultSoundCategoryLevels: Readonly<SoundCategoryLevels> = Object.freeze({
-  navigation: 100, tuning: 100, favourite: 100, confirm: 0, error: 0,
+  navigation: 100, tuning: 100, favourite: 100, confirm: 0, error: 0, reminder: 0,
 })
 export function sanitizeSoundCategoryLevels(value: unknown): SoundCategoryLevels {
   const values = value && typeof value === 'object' ? value as Partial<SoundCategoryLevels> : {}
@@ -27,7 +28,7 @@ export function sanitizeSoundCategoryLevels(value: unknown): SoundCategoryLevels
     return typeof level === 'number' && Number.isFinite(level) ? Math.max(0, Math.min(100, Math.round(level))) : defaultSoundCategoryLevels[id]
   }
   return { navigation: read('navigation'), tuning: read('tuning'), favourite: read('favourite'),
-    confirm: read('confirm'), error: read('error') }
+    confirm: read('confirm'), error: read('error'), reminder: read('reminder') }
 }
 let soundCategoryLevels = defaultSoundCategoryLevels
 export function setSoundCategoryLevels(levels: SoundCategoryLevels): void {
@@ -61,9 +62,14 @@ export function isSoundFeedbackAvailable(): boolean {
   return !soundContextFailed && typeof getAudioContextConstructor() === 'function'
 }
 
-function withSoundContext(category: SoundCategory, render: (context: AudioContext, level: number) => void): void {
+function withSoundContext(
+  category: SoundCategory,
+  render: (context: AudioContext, level: number) => void,
+  existingOnly = false,
+): void {
   const level = soundLevel * soundCategoryLevels[category] / 100
   if (!soundEnabled || level === 0 || !isSoundFeedbackAvailable()) return
+  if (existingOnly && audioContext?.state !== 'running') return
   const AudioCtx = getAudioContextConstructor()
   if (!AudioCtx) return
   try {
@@ -232,4 +238,31 @@ export function playCopyOutcomeSound(copied: boolean): void {
       gain.disconnect()
     })
   })
+}
+
+/** A trusted reminder action may unlock feedback without sending a startup cue. */
+export function primeProgrammeReminderSound(): void {
+  withSoundContext('reminder', () => undefined)
+}
+
+/** Never wake a suspended audio graph or a hidden tab for a background alert. */
+export function playProgrammeReminderSound(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  withSoundContext('reminder', (context, level) => {
+    const now = reserveFeedback(context, 'action', 0.12)
+    if (now === null) return
+    const oscillator = context.createOscillator()
+    const gain = context.createGain()
+    oscillator.type = 'triangle'
+    oscillator.frequency.setValueAtTime(520, now)
+    oscillator.frequency.exponentialRampToValueAtTime(700, now + 0.082)
+    gain.gain.setValueAtTime(0.0001, now)
+    gain.gain.linearRampToValueAtTime(0.055 * level, now + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11)
+    oscillator.connect(gain)
+    gain.connect(context.destination)
+    oscillator.start(now)
+    oscillator.stop(now + 0.12)
+    oscillator.addEventListener('ended', () => { oscillator.disconnect(); gain.disconnect() })
+  }, true)
 }

@@ -12,6 +12,12 @@ import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServ
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'unsupported'
 
 const receiverSources = new WeakMap<HTMLVideoElement, string>()
+const playerOwnedExternalTracks = new WeakSet<TextTrack>()
+
+/** Mark the exact Player attachment before the media element reports its new native track. */
+export function registerPlayerExternalSubtitle(track: TextTrack): void {
+  playerOwnedExternalTracks.add(track)
+}
 
 export function receiverSource(video: HTMLVideoElement | null): string | undefined {
   return video ? receiverSources.get(video) : undefined
@@ -117,6 +123,7 @@ export function playbackText(s: PlaybackState): string {
 }
 
 export interface Track {
+  playerOwnedExternal?: true
   id: number
   label: string
   lang: string | null
@@ -230,15 +237,24 @@ export async function attachHlsMedia(
   el: HTMLMediaElement,
   url: string,
   onFatalError?: (message: string) => void,
+  signal?: AbortSignal,
 ): Promise<(() => void) | null> {
   const { default: Hls } = await import('hls.js')
-  if (!Hls.isSupported()) return null
+  if (signal?.aborted || !Hls.isSupported()) return null
   const hls = new Hls({
     enableWorker: false,
     lowLatencyMode: false,
     ...HLS_MSE_BUFFER_LIMITS,
   })
   let recoveredMediaError = false
+  let detached = false
+  const destroy = () => {
+    if (detached) return
+    detached = true
+    signal?.removeEventListener('abort', destroy)
+    hls.destroy()
+  }
+  signal?.addEventListener('abort', destroy, { once: true })
   hls.on(Hls.Events.ERROR, (_event, data) => {
     if (!data.fatal) return
     if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaError) {
@@ -247,13 +263,11 @@ export async function attachHlsMedia(
       return
     }
     onFatalError?.(fromHlsError(data).message ?? 'Unable to play HLS audio stream.')
-    hls.destroy()
+    destroy()
   })
   hls.attachMedia(el)
   hls.loadSource(url)
-  return () => {
-    hls.destroy()
-  }
+  return destroy
 }
 
 /** Internal opt-in for a Player-owned title; the object is a specific viewing intent, not a URL identity. */
@@ -615,6 +629,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
                 id: i,
                 label: trackLabel({ id: i, name: t.label || undefined, lang: t.language || undefined }),
                 lang: t.language || null,
+                ...(playerOwnedExternalTracks.has(t) ? { playerOwnedExternal: true as const } : {}),
               })
               if (t.mode === 'showing') subtitleId = i
             }

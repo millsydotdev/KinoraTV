@@ -916,6 +916,8 @@ export function AudioPlayerBar({
           const ready = await attachDashAudio(el, src, controller.signal, failDash)
           if (!active || !ready) return
         } else if (transport === 'hls') {
+          const controller = new AbortController()
+          engineCleanupRef.current = () => controller.abort()
           const destroyHls = await attachHlsMedia(el, src, (msg) => {
             if (active) {
               sourceReadyRef.current = null
@@ -924,9 +926,10 @@ export function AudioPlayerBar({
               setPlaybackPhase(null)
               setError(msg)
               clearPlaybackIntent()
+              releaseActiveSession()
             }
-          })
-          if (!active) {
+          }, controller.signal)
+          if (!active || controller.signal.aborted) {
             destroyHls?.()
             return
           }
