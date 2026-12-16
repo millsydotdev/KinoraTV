@@ -68,6 +68,29 @@ async function verifyOrderedSettingsRoutes(page, origin, touch) {
    if(forcePush) await page.waitForFunction(label=>document.activeElement?.getAttribute('aria-label')===label,label)
   }
  }
+ if(touch && process.env.KINORA_202_GROUP_SELECT_KEYS==='1'){
+   await page.goto(origin+'/settings/notifications')
+   await select.waitFor()
+   assert.equal(await select.inputValue(),'notifications')
+   const buttons=await select.evaluate(el=>({tag:el.tagName,owned:el.matches('select.settings-mobile-section-select'),
+     next:el.options[el.selectedIndex+1]?.value,group:el.selectedOptions[0]?.parentElement.label}))
+   assert.deepEqual(buttons,{tag:'SELECT',owned:true,next:'sources',group:'Experience & Controls'})
+   const unchanged=await prefs()
+   await search.focus()
+   await page.keyboard.press('Tab')
+   assert.equal(await select.evaluate(el=>el===document.activeElement),true)
+   await page.keyboard.press('ArrowDown')
+   await show('sources','Sources & Providers','Content & Libraries')
+   assert.equal(await select.inputValue(),'sources')
+   assert.equal(await prefs(),unchanged)
+   await page.goBack()
+   await show('notifications','Notifications','Experience & Controls')
+   assert.equal(await select.inputValue(),'notifications')
+   assert.equal(await prefs(),unchanged)
+   console.log(JSON.stringify({scope:'202-trusted-compact-group-select',travel:'notifications → sources → Back',physicalPicker:false}))
+   return
+ }
+
  for(const [group,entries] of settingsRegistry) for(const [id,label] of entries) {
   const same=new URL(page.url()).pathname==='/settings/'+id
   if(touch) await select.selectOption(id)
@@ -268,7 +291,8 @@ try{
  assert.ok(response.ok)
  assert.equal(hash(Buffer.from(await response.arrayBuffer())),hash(index))
  browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM,headless:true})
- for(const [width,height,touch] of [[1440,900,false],[390,844,true]]){
+ const viewports=process.env.KINORA_202_GROUP_SELECT_KEYS==='1'?[[390,844,true]]:[[1440,900,false],[390,844,true]]
+ for(const [width,height,touch] of viewports){
   const c=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
   try{
    const denied=[],errors=[]
