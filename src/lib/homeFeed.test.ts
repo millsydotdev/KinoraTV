@@ -36,6 +36,51 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
     expect(feed.audioItems.map(r => r.id)).toEqual(['allowed'])
   })
 
+  it('publishes only exact admitted local Home resume occurrences and keeps checkpoints intact', () => {
+    const film = {
+      id: 'lm_home263', libraryId: 'owned', title: 'Authored Home Film', filePath: '/authored/movie.webm',
+      year: null, edition: null, resolution: null, container: 'webm', fileSizeBytes: 10,
+      durationSecs: 20, artPath: null, backdropPath: null, discoveredAt: 1, modifiedAt: 1,
+    }
+    const episode = {
+      id: 'le_home263', seriesId: 'ls_home263', filePath: '/authored/episode.webm', seasonNumber: 2,
+      episodeNumber: 4, title: 'Exact Home Episode', fileSizeBytes: 10, durationSecs: 20,
+      artPath: null, resolution: null, container: 'webm',
+    }
+    const show = {
+      id: 'ls_home263', libraryId: 'owned', folderPath: '/authored', title: 'Authored Series',
+      year: null, artPath: null, backdropPath: null, seasons: [{ seasonNumber: 2, episodes: [episode] }],
+    }
+    const progress = {
+      'local-movie:lm_home263': { pos: 5, dur: 20, at: 2 },
+      'local-episode:le_home263': { pos: 6, dur: 20, at: 1 },
+      'local-episode:le_missing': { pos: 4, dur: 20, at: 3 },
+      'local-series:ls_home263': { pos: 4, dur: 20, at: 4 },
+    }
+    const before = JSON.stringify(progress)
+    const render = (authority?: Parameters<typeof buildHomeFeed>[0]['localResumeAuthority']) =>
+      buildHomeFeed({
+        now: 1, demoTitles: false, isKidsMode: false,
+        library: { progress, history: [], favourites: [], watchlist: [], watched: [], reminders: [], collections: [], recentSearches: [] },
+        channels: [], findChannel: () => undefined, programmeAt: () => undefined, nextProgramme: () => undefined,
+        allMovies: [], allSeries: [], xtreamCatalogue: { movies: [], series: [] },
+        mediaLibrary: { allResources: [], mySources: [] }, mediaServerItems: [], stalkerVodItems: [],
+        localResumeAuthority: authority,
+      }).continueWatching
+    const catalogue = { movies: [film], series: [show] }
+    const libraries = [{ id: 'owned', folders: ['/authored'] }]
+    expect(render()).toEqual([])
+    expect(render({ catalogue, libraries: [] })).toEqual([])
+    expect(render({ catalogue, libraries }).map(row => [row.ref, row.title, row.progress])).toEqual([
+      ['local-movie:lm_home263', 'Authored Home Film', .25],
+      ['local-episode:le_home263', 'Exact Home Episode', .3],
+    ])
+    const duplicate = { ...show, id: 'ls_other263', seasons: [{ seasonNumber: 2, episodes: [{ ...episode, seriesId: 'ls_other263' }] }] }
+    expect(render({ catalogue: { ...catalogue, series: [show, duplicate] }, libraries }).map(row => row.ref))
+      .toEqual(['local-movie:lm_home263'])
+    expect(JSON.stringify(progress)).toBe(before)
+  })
+
   it('counts every Home channel by genre without reclassifying repeated category vectors', () => {
     const categories = [
       { categories: ['Animation'], group: 'Action' },

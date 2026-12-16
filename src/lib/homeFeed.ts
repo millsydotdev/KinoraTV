@@ -1,10 +1,11 @@
 import type { Movie, Series, Channel, Programme, XtreamTitle } from '../data/types'
 import type { MediaResource } from '../data/personalLibrary'
 import type { MediaServerItem } from './mediaServer'
+import type { LocalLibrary, LocalMediaCatalogue } from './native'
 import type { StalkerVodEntry } from './stalker'
 import type { Library } from '../state/store'
 import type { Resolved } from '../data/refs'
-import { mediaServerMovieRef, mediaServerSeriesRef, movieRef, seriesRef, channelRef, stalkerVodRef } from '../data/refs'
+import { mediaServerMovieRef, mediaServerSeriesRef, movieRef, seriesRef, channelRef, stalkerVodRef, localMovieRef, localEpisodeRef } from '../data/refs'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { continueWatching } from './library'
 import { isResourceKidSafe, isExternalItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
@@ -46,6 +47,11 @@ export interface HomeFeedInputs {
     mySources: Array<{ resource: MediaResource }>
   }
   localCatalogue?: any
+  /** Only the current checked folder and catalogue snapshots, never a retained result after a failed read. */
+  localResumeAuthority?: {
+    catalogue: Pick<LocalMediaCatalogue, 'movies' | 'series'>
+    libraries: readonly Pick<LocalLibrary, 'id' | 'folders'>[]
+  }
   mediaServerItems?: MediaServerItem[]
   stalkerVodItems?: StalkerVodEntry[]
   userPreferences?: {
@@ -364,10 +370,42 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
       })
     : rawResume
 
+  // The general resolver can intentionally represent a missing local title. A quick
+  // play action needs a current, exact indexed occurrence and its configured owner.
+  const wantedLocalResume = new Set(safeResume.filter(item => /^local-(movie|episode|series):/.test(item.ref)).map(item => item.ref))
+  const localResume = new Map<string, Pick<Resolved, 'title' | 'meta' | 'art'> | null>()
+  if (!demoTitles && !isKidsMode && wantedLocalResume.size && inputs.localResumeAuthority) {
+    const { catalogue, libraries } = inputs.localResumeAuthority
+    const activeOwners = new Set(libraries.filter(folder => folder.folders.length > 0).map(folder => folder.id))
+    const record = (ref: string, display: Pick<Resolved, 'title' | 'meta' | 'art'> | null) => {
+      if (wantedLocalResume.has(ref)) localResume.set(ref, localResume.has(ref) ? null : display)
+    }
+    for (const film of catalogue.movies) {
+      record(localMovieRef(film.id), activeOwners.has(film.libraryId)
+        ? { title: film.title, meta: 'Local Media', art: film.artPath ?? '' } : null)
+    }
+    for (const title of catalogue.series) {
+      const owned = activeOwners.has(title.libraryId)
+      for (const season of title.seasons) {
+        for (const episode of season.episodes) {
+          record(localEpisodeRef(episode.id), owned && episode.seriesId === title.id
+            ? {
+              title: episode.title ?? `Episode ${episode.episodeNumber}`,
+              meta: `${title.title} · S${episode.seasonNumber} E${episode.episodeNumber}`,
+              art: episode.artPath ?? title.artPath ?? '',
+            } : null)
+        }
+      }
+    }
+  }
+
   const seenContinueSeries = new Set<string>()
   const continueWatchingItems: ContinueWatchingItem[] = []
 
-  for (const item of safeResume) {
+  for (const resolved of safeResume) {
+    const localIdentity = localResume.get(resolved.ref)
+    if (wantedLocalResume.has(resolved.ref) && !localIdentity) continue
+    const item = localIdentity ? { ...resolved, ...localIdentity } : resolved
     if (hiddenItems.includes(item.ref) || item.progress <= 0 || item.progress >= 0.98) {
       continue
     }

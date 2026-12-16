@@ -31,7 +31,7 @@ if(c16Mode){
  assert.match(process.env.KINORA_231_PRODUCT_DELTA??'',/^[0-9a-f]{64}$/)
  assert.equal(diffSha,process.env.KINORA_231_PRODUCT_DELTA)
 }
-assert(['b03-local-extras','b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results','b03-server-browse','b03-hero-actions'].includes(surface))
+assert(['b03-local-extras','b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results','b03-server-browse','b03-hero-actions','home-local-resume'].includes(surface))
 const localExtras=surface==='b03-local-extras'
 const heroProof=surface==='b03-hero-actions'
 const heroRed=process.env.KINORA_264_HERO_BASELINE==='1'
@@ -41,7 +41,15 @@ const heroPreview='/__kinora271/authored-hero-preview.webm'
 const extrasRed=process.env.KINORA_264_EXTRAS_BASELINE==='1'
 const trailerRoles=surface==='b03-trailer-role'
 const trailerRolesRed=process.env.KINORA_264_TRAILER_ROLE_BASELINE==='1'
-const home=surface.startsWith('home')
+const resumeHome=surface==='home-local-resume'
+const home=surface.startsWith('home')&&!resumeHome
+const resumeRed=process.env.KINORA_263_HOME_RESUME_RED==='1'
+if(resumeHome){
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.match(process.env.KINORA_263_HOME_RESUME_DELTA??'',/^[0-9a-f]{64}$/)
+ assert.equal(diffSha,process.env.KINORA_263_HOME_RESUME_DELTA)
+ if(resumeRed)assert.equal(diffSha,sha(''),'RED must keep tracked product unchanged')
+}
 const ownedResults=surface==='b03-owned-results'
 const serverBrowse=surface==='b03-server-browse'
 const serverBrowseRed=process.env.KINORA_264_SERVER_BROWSE_BASELINE==='1'
@@ -125,7 +133,7 @@ if(surface==='s071-dock'){
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -150,7 +158,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
   })
   return
  }
- const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:'mixed',autoScan:false,scanIntervalHours:24}
+ const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:resumeHome?'tv':'mixed',autoScan:false,scanIntervalHours:24}
  const makeEp=(id,title,seasonNumber,episodeNumber,durationSecs,resolution)=>({id,title,seasonNumber,episodeNumber,durationSecs,resolution,seriesId:ids.series,filePath:'/fixture-owned/d06/'+id+'.webm',container:'webm',fileSizeBytes:0,artPath:null})
  const catalogue={music:[],totalMediaBytes:0,
   movies:[{id:ids.movie,libraryId:library.id,title:names.movie,filePath:'/fixture-owned/d06/film.webm',year:null,edition:null,resolution:null,container:'webm',fileSizeBytes:0,durationSecs:null,artPath:null,backdropPath:null,discoveredAt:1,modifiedAt:1}],
@@ -160,6 +168,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    {seasonNumber:5,episodes:[]},
   ]}],
  }
+ if(resumeHome)catalogue.movies[0].libraryId='lib-271-films'
  if(localExtras){
   library.mediaType='movies'
   catalogue.series[0].libraryId='lib-271-tv'
@@ -281,6 +290,12 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
  ]}
  window.isTauri=true
  window.kinora271={reads:0,streams:[],unexpected:[],providerLoads:[],providerCatalogueLoads:[]}
+ if(resumeHome){
+  window.kinora263Seeks=[]
+  document.addEventListener('seeked',e=>{
+   if(e.isTrusted&&e.target instanceof HTMLVideoElement)window.kinora263Seeks.push(e.target.currentTime)
+  },true)
+ }
  let activeAudioSession=null
  let nextAudioSession=24800
  if(audioDock)window.kinora271.audioSessions=[]
@@ -323,8 +338,17 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
      window.kinora271.unexpected.push({cmd,args});throw{code:'blocked',message:'Unexpected authored provider fixture identity'}
     case 'get_local_libraries':
      if(localExtras&&sessionStorage.getItem('b03-index')==='folders-unavailable')throw{code:'storage',message:'Authored folder-read refusal'}
-     return localExtras?[library,{...library,id:'lib-271-tv',name:'Authored local series',mediaType:'tv'},{...library,id:'b03-bonus-north',name:'Authored North clips'},{...library,id:'b03-bonus-south',name:'Authored South clips'},{...library,id:'b03-bonus-cross',name:'Authored another copy'}]:[library]
+     return localExtras?[library,{...library,id:'lib-271-tv',name:'Authored local series',mediaType:'tv'},{...library,id:'b03-bonus-north',name:'Authored North clips'},{...library,id:'b03-bonus-south',name:'Authored South clips'},{...library,id:'b03-bonus-cross',name:'Authored another copy'}]:resumeHome?[library,{...library,id:'lib-271-films',name:'Authored films',mediaType:'movies'}]:[library]
     case 'get_local_media_catalogue':window.kinora271.reads++;
+     if(resumeHome){
+      const mode=()=>sessionStorage.getItem('fixture-home-263-index')
+      if(mode()==='held')await new Promise(resolve=>window.kinora263Release=resolve)
+      window.kinora263IndexReceipt=mode()??'ready'
+      if(mode()==='refused')throw{code:'storage',message:'Authored catalogue refusal fixture'}
+      if(mode()==='missing')return {...catalogue,series:catalogue.series.map(s=>({...s,
+       seasons:s.seasons.map(season=>({...season,episodes:season.episodes.filter(e=>e.id!==ids.later)})),
+      }))}
+     }
      if(manualCollection)await window.kinoraD07Wait
      return emptyCatalogue||manualCollection&&sessionStorage.getItem('fixture-d07-index')==='absent'?{movies:[],series:[],music:[],totalMediaBytes:0}:catalogue
     case 'load_media_server_tokens':
@@ -435,7 +459,7 @@ async function run(w,h,demo){
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
   if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -1942,6 +1966,90 @@ async function run(w,h,demo){
   assert.match(await primary().innerText(),/Resume/)
   assert.equal(await selection().getByRole('progressbar').count(),1)
   assert.equal(await page.locator('.episode-item').filter({has:heading(names.first)}).getByRole('progressbar').count(),0)
+
+  if(resumeHome){
+   const ref='local-episode:'+ids.later
+   const saved=()=>page.evaluate(ref=>JSON.parse(localStorage.getItem('kinora.library.v2')??'{}')?.progress?.[ref],ref)
+   const savedBefore=await saved()
+   assert.ok(savedBefore?.pos>=checkpoint.pos)
+   const originatingPath=new URL(page.url()).pathname
+   assert.equal(decodeURIComponent(originatingPath),'/series/local-series:'+ids.series+'/episode/'+ids.later)
+   const warmDocument=await page.evaluate(()=>performance.timeOrigin)
+   await page.evaluate(()=>sessionStorage.setItem('fixture-home-263-index','held'))
+   // A cold start at "/" intentionally restores the last non-player route. Instead
+   // reload this exact detail and use real in-app Home navigation with the same held read.
+   await page.reload({waitUntil:'domcontentloaded'})
+   await page.waitForURL(url=>url.pathname===originatingPath)
+   await page.waitForFunction(()=>typeof window.kinora263Release==='function'&&
+    window.kinora271.reads===1&&window.kinora263IndexReceipt===undefined)
+   const coldDocument=await page.evaluate(()=>performance.timeOrigin)
+   assert.notEqual(coldDocument,warmDocument)
+   const main=page.getByRole('main')
+   await heading('TV show not found',main).waitFor()
+   assert.equal(await main.locator('a.btn-primary[href^="/watch/"]').count(),0)
+   const nav=page.getByRole('navigation',{name:'Primary navigation',exact:true})
+   if(touch)await act(btn('Open menu'))
+   await act(nav.getByRole('link',{name:'Home',exact:true}))
+   await page.waitForURL(url=>url.pathname==='/')
+   await page.locator('.home-hero-cinematic').waitFor()
+   assert.equal(await page.evaluate(()=>performance.timeOrigin),coldDocument)
+   assert.deepEqual(await page.evaluate(()=>({
+    reads:window.kinora271.reads,waiting:typeof window.kinora263Release==='function',
+    settled:window.kinora263IndexReceipt!==undefined,
+   })),{reads:1,waiting:true,settled:false})
+   const rail=page.locator('[data-rail-id="continue-watching"]')
+   const tile=rail.locator('a.card-wide-primary[href="/watch/'+encodeURIComponent(ref)+'"]')
+   const sibling=rail.locator('a[href="/watch/'+encodeURIComponent('local-episode:'+ids.first)+'"]')
+   const expectGate=async state=>{
+    if(resumeRed){
+     await tile.waitFor()
+     assert.match(await tile.getAttribute('aria-label'),/^Local Episode,/)
+    }else{
+     await tile.waitFor({state:'hidden'})
+     assert.equal(await tile.count(),0)
+    }
+    assert.equal(await sibling.count(),0)
+    assert.deepEqual(await saved(),savedBefore)
+    assert.deepEqual(await page.evaluate(()=>window.kinora271.streams),[],'Merely compiling the rail cannot open a stream')
+    await screenshot('263-local-resume-'+state)
+   }
+   await expectGate('cold-held')
+   await page.evaluate(()=>{
+    sessionStorage.setItem('fixture-home-263-index','missing')
+    window.kinora263Release()
+   })
+   await page.waitForFunction(()=>window.kinora263IndexReceipt==='missing')
+   const status=page.locator('[data-local-index-scope="home"][data-local-index-state="ready"]')
+   await status.waitFor()
+   await expectGate('checked-missing')
+   await page.evaluate(()=>sessionStorage.setItem('fixture-home-263-index','refused'))
+   const retry=()=>page.locator('[data-local-index-scope="home"]').getByRole('button',{name:'Refresh local video titles',exact:true})
+   await act(retry())
+   await page.locator('[data-local-index-scope="home"][data-local-index-state="unavailable"]').waitFor()
+   assert.equal(await page.getByText(/authored catalogue refusal fixture/i).count(),0)
+   await expectGate('read-refused')
+   // Stock red witnesses the three false playable states, without
+   // requiring unordered stock metadata to recover during this run.
+   if(resumeRed)return {w,scope:'Home local resume authority',resumeRed,ref,checkpoint:savedBefore,
+    phantomStates:['cold-held','checked-missing','read-refused'],streamAdmissions:0}
+   await page.evaluate(()=>sessionStorage.setItem('fixture-home-263-index','ready'))
+   await act(retry())
+   await status.waitFor()
+   await tile.waitFor()
+   await page.waitForFunction(({name,href})=>
+    document.querySelector('[data-rail-id="continue-watching"] a[href="'+href+'"]')?.getAttribute('aria-label')?.startsWith(name+','),
+    {name:names.later,href:'/watch/'+encodeURIComponent(ref)})
+   assert.deepEqual(await saved(),savedBefore)
+   await screenshot('263-local-resume-restored')
+   await act(tile)
+   const resumed=await moveVideo(ids.later,savedBefore.pos+.2)
+   const seeks=await page.evaluate(()=>window.kinora263Seeks)
+   assert.ok(seeks.some(n=>Math.abs(n-savedBefore.pos)<.08),'The actual video must seek to the saved checkpoint, not play forward from 0')
+   assert.deepEqual(await page.evaluate(()=>[...new Set(window.kinora271.streams)]),[ids.later])
+   assert.equal(served.includes(ids.first),false)
+   assert.deepEqual(errors,[])
+   return {w,scope:'Home local resume authority',resumeRed,ref,checkpoint:savedBefore,seeks,resumed}
+  }
 
   if(process.env.KINORA_082_REMOVE_PROGRESS==='1'){
    // The watchlist and favourites context labels have their own retained D07 replay.

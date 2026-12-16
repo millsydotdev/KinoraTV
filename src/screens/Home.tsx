@@ -703,7 +703,10 @@ export function Home() {
   const store = useStore()
   const navigate = useNavigate()
   const toast = useToast()
-  const { storageSummary, catalogue: localCatalogue, libraries: localLibraries, catalogueStatus, refreshCatalogue } = useLocalMedia()
+  const {
+    storageSummary, catalogue: localCatalogue, libraries: localLibraries,
+    catalogueStatus, catalogueHasReceipt, librariesStatus, refreshCatalogue,
+  } = useLocalMedia()
   const { items: mediaServerItems } = useMediaServers()
   const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
 
@@ -771,6 +774,8 @@ export function Home() {
       xtreamCatalogue: providerCatalogue,
       mediaLibrary,
       localCatalogue,
+      localResumeAuthority: catalogueHasReceipt && catalogueStatus === 'ready' && librariesStatus === 'ready'
+        ? { catalogue: localCatalogue, libraries: localLibraries } : undefined,
       mediaServerItems,
       stalkerVodItems,
       userPreferences: {
@@ -793,6 +798,10 @@ export function Home() {
     providerCatalogue,
     mediaLibrary,
     localCatalogue,
+    localLibraries,
+    catalogueStatus,
+    catalogueHasReceipt,
+    librariesStatus,
     mediaServerItems,
     stalkerVodItems,
     userPreferences?.preferences,
