@@ -1390,13 +1390,13 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   padding-bottom: var(--safe-bottom, 0px);
   padding-left: var(--safe-left, 0px);
 }
-:root[data-material-style='optical'] .page-header:not(.is-overlay) {
-  background: transparent !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
+/*
+ * Standard PageHeader is layout, not a material surface.
+ * Its History and System groups own header material, and Search owns its
+ * separate role. The immersive artwork header above retains its distinct
+ * opt-in backing for Solid and accessibility fallbacks.
+ *
+ */
 :root[data-material-style='optical'] .sidebar-top {
   background: transparent;
   border-color: transparent;

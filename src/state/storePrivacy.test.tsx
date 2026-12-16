@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProfileProvider } from './profiles'
+import { ProfileProvider, useProfiles } from './profiles'
 import { StoreProvider, useStore } from './store'
 
 const native = vi.hoisted(() => ({ updateRemoteLibrary: vi.fn(async () => true) }))
@@ -106,6 +106,95 @@ describe('sample activity privacy', () => {
     await act(async () => { currentStore?.restoreHistoryItem('movie:low-orbit', 3000) })
     await act(async () => { currentStore?.restoreHistoryItem('movie:low-orbit', older.at) })
     expect(currentStore?.library.history).toEqual([{ ...older, at: 3000 }, newer])
+  })
+
+  it('refuses destructive viewing mutations on a failed write, then preserves history, progress and unrelated lists correctly', async () => {
+    const key = 'kinora.library.v2'
+    const ref = 'movie:low-orbit'
+    const history = [{ ref, at: 1200 }]
+    const progress = { [ref]: { pos: 20, dur: 90, at: 1300 } }
+    const watchlist = ['movie:glasshouse']
+    localStorage.setItem(key, JSON.stringify({ history, progress, watchlist }))
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Disk refused') })
+    try {
+      await act(async () => {
+        expect(currentStore?.removeHistoryWithUndo(ref)).toEqual({ status: 'storage' })
+        expect(currentStore?.clearHistory()).toBe(false)
+      })
+      expect(currentStore?.library).toMatchObject({ history, progress, watchlist })
+      expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toMatchObject({ history, progress, watchlist })
+    } finally { write.mockRestore() }
+
+    let undo: (() => 'saved' | 'storage' | 'stale') | undefined
+    await act(async () => {
+      const result = currentStore!.removeHistoryWithUndo(ref)
+      expect(result.status).toBe('saved')
+      if (result.status === 'saved') undo = result.undo
+    })
+    expect(currentStore?.library).toMatchObject({ history: [], progress, watchlist })
+    await act(async () => { expect(undo?.()).toBe('saved') })
+    expect(currentStore?.library).toMatchObject({ history, progress, watchlist })
+    await act(async () => {
+      const result = currentStore!.removeHistoryWithUndo(ref)
+      if (result.status === 'saved') undo = result.undo
+    })
+    await act(async () => { expect(currentStore?.clearHistory()).toBe(true) })
+    await act(async () => { expect(undo?.()).toBe('stale') })
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toMatchObject({ history: [], progress: {}, watchlist })
+  })
+
+  it('does not restore removed viewing activity after switching profile away and back', async () => {
+    const key = 'kinora.library.v2'
+    const guestKey = key + '.guest'
+    const ref = 'movie:low-orbit'
+    const guestOnly = [{ ref: 'movie:guest-only', at: 900 }]
+    localStorage.setItem(key, JSON.stringify({ history: [{ ref, at: 1200 }] }))
+    localStorage.setItem(guestKey, JSON.stringify({ history: guestOnly }))
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'guest', name: 'Guest', avatarColor: '#10b981', avatarIcon: 'heart', isKids: false, createdAt: 2 },
+    ]))
+    let switchProfile: ReturnType<typeof useProfiles>['switchProfile'] | undefined
+    const ActiveProfileProbe = () => {
+      switchProfile = useProfiles().switchProfile
+      return null
+    }
+    await act(async () => {
+      root.render(<ProfileProvider><ActiveProfileProbe /><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+    let undo: (() => 'saved' | 'storage' | 'stale') | undefined
+    await act(async () => {
+      const result = currentStore!.removeHistoryWithUndo(ref)
+      if (result.status === 'saved') undo = result.undo
+    })
+    await act(async () => { switchProfile?.('guest') })
+    expect(currentStore?.activeProfile.id).toBe('guest')
+    await act(async () => { switchProfile?.('default') })
+    expect(currentStore?.activeProfile.id).toBe('default')
+    expect(undo?.()).toBe('stale')
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}').history).toEqual([])
+    expect(JSON.parse(localStorage.getItem(guestKey) ?? '{}').history).toEqual(guestOnly)
+  })
+
+  it('clears only local history and resume points while connected to another library owner', async () => {
+    sync.state.status = 'connected'
+    const ref = 'movie:elephants-dream'
+    localStorage.setItem('kinora.library.v2', JSON.stringify({
+      history: [{ ref, at: 1200 }],
+      progress: { [ref]: { pos: 20, dur: 90, at: 1300 } },
+    }))
+    await act(async () => {
+      root.render(<ProfileProvider><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+    expect(currentStore?.hasLocalResumePoints(() => true)).toBe(true)
+    await act(async () => { expect(currentStore?.clearHistory()).toBe(true) })
+    expect(currentStore?.hasLocalResumePoints(() => true)).toBe(false)
+    expect(currentStore?.library.favourites).toContain('movie:remote-only')
+    expect(sync.removeWatchProgress).not.toHaveBeenCalled()
+    expect(sync.toggleLibraryItem).not.toHaveBeenCalled()
   })
 
   it('reports a failed setup write and retries the same progress durably', async () => {

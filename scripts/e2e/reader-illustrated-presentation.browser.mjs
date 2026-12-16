@@ -2,11 +2,13 @@
 // Actual local illustrated EPUB presentation. Requires built dist; no provider or installed-device claim.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { access, mkdir } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { access, mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 
+const ownership = process.env.KINORA_082_READER_OWNERSHIP === '1'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const browserTools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const evidence = process.env.KINORA_E2E_EVIDENCE_DIR ? path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR) : null
@@ -115,8 +117,17 @@ async function run() {
       args:engine?.args.filter(arg=>arg!=='--single-process'),
       headless:true,
     })
+    if(ownership){
+      const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
+      assert.equal(sha,process.env.KINORA_E2E_EXPECTED_SHA)
+      const served=await fetch('http://127.0.0.1:'+address.port+'/books')
+      assert.equal(served.status,200)
+      const index=Buffer.from(await served.arrayBuffer())
+      assert.deepEqual(index,await readFile(path.join(root,'dist/index.html')))
+      console.log(JSON.stringify({sha,indexSha256:createHash('sha256').update(index).digest('hex'),ownership}))
+    }
     for(const [w,h,touch] of [[1440,900,false],[390,844,true]]) {
-      await replay(browser,'http://127.0.0.1:'+address.port,w,h,touch)
+      if(!process.env.KINORA_082_READER_WIDTH || Number(process.env.KINORA_082_READER_WIDTH)===w)await replay(browser,'http://127.0.0.1:'+address.port,w,h,touch)
     }
   } finally {
     try { await browser?.close() } finally { await server.close() }
@@ -139,13 +150,23 @@ async function replay(browser,origin,width,height,touch) {
   const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
   const errors=[]
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin ? route.continue() : route.abort())
-  await context.addInitScript(()=>{
+  await context.addInitScript(ownership=>{
     if(sessionStorage.getItem('qa-257-reader-style')) return
     sessionStorage.setItem('qa-257-reader-style','1')
     localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',
       interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
     localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-  })
+    if(ownership){
+      localStorage.setItem('kinora.version.v1','0.6.2')
+      localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+       {id:'default',name:'Fixture Owner',avatarColor:'#0044aa',avatarIcon:'user',isKids:false,createdAt:1},
+       {id:'p082-guest',name:'Fixture Guest',avatarColor:'#008866',avatarIcon:'user',isKids:false,createdAt:2},
+      ]))
+      localStorage.setItem('kinora.active_profile.v1','default')
+      localStorage.setItem('kinora.onboarding.v2.p082-guest',localStorage.getItem('kinora.onboarding.v2'))
+      localStorage.setItem('kinora.whats_new_seen.v2.p082-guest',localStorage.getItem('kinora.whats_new_seen.v2.default'))
+    }
+  },ownership)
   try {
     const page=await context.newPage()
     page.setDefaultTimeout(10_000)
@@ -193,6 +214,66 @@ async function replay(browser,origin,width,height,touch) {
     }
     const snapshot=async name=>{
       if(evidence) await page.screenshot({path:path.join(evidence,width+'-'+name+'.png'),animations:'disabled'})
+    }
+
+    if(ownership){
+      const key=id=>'kinora.reader_prefs.v1.'+id
+      const readPrefs=id=>page.evaluate(name=>localStorage.getItem(name),key(id))
+      const switchProfile=async(from,to)=>{
+        await hit(button(page,'Profile: Fixture '+from))
+        await hit(page.getByRole('menuitem',{name:'Fixture '+to,exact:true}))
+        await button(page,'Profile: Fixture '+to).waitFor()
+      }
+      const importBook=async()=>{
+        const [chooser]=await Promise.all([page.waitForEvent('filechooser'),hit(button(page,'Open a local book'))])
+        await chooser.setFiles({name:title+'.epub',mimeType:'application/epub+zip',buffer:bytes})
+        await reader.getByRole('heading',{name:'Lanterns',exact:true}).waitFor()
+      }
+      const theme=mode=>reader.evaluate((el,mode)=>el.classList.contains('theme-'+mode),mode)
+      const set=async(mode,measure,id)=>{
+        await hit(button(reader,'Appearance'))
+        await hit(button(style,mode+' theme'))
+        await hit(scoped('Reading measure',measure))
+        await page.waitForFunction(([name,theme,measure])=>{
+          const value=JSON.parse(localStorage.getItem(name)??'{}')
+          return value.theme===theme&&value.measure===measure
+        },[key(id),mode,measure.toLowerCase()])
+        assert.equal(await theme(mode),true)
+      }
+      const close=async()=>{await hit(button(reader,'Close reader'));await reader.waitFor({state:'hidden'})}
+      await page.goto(origin+'/books')
+      await importBook()
+      await set('sepia','Wide','default')
+      await snapshot('082-owner-sepia')
+      const owner=await readPrefs('default')
+      const guestBefore=await readPrefs('p082-guest')
+      await close()
+      await switchProfile('Owner','Guest')
+      const guestStartup=await readPrefs('p082-guest')
+      if(guestBefore===null) {
+        const baseline=JSON.parse(guestStartup)
+        assert.equal(baseline.theme,'dark')
+        assert.equal(baseline.measure,'standard')
+      } else assert.equal(guestStartup,guestBefore)
+      await importBook()
+      assert.equal(await theme('dark'),true,'Guest must not inherit the owner’s Sepia reader')
+      await set('light','Narrow','p082-guest')
+      await snapshot('082-guest-light')
+      const guest=await readPrefs('p082-guest')
+      assert.equal(await readPrefs('default'),owner)
+      await close()
+      await switchProfile('Guest','Owner')
+      await page.reload()
+      await page.goto(origin+'/books?open='+encodeURIComponent(bookKey))
+      await reader.getByRole('heading',{name:'Lanterns',exact:true}).waitFor()
+      assert.equal(await theme('sepia'),true)
+      assert.equal((await checkedLayout()).measure,840)
+      assert.equal(await readPrefs('default'),owner)
+      assert.equal(await readPrefs('p082-guest'),guest)
+      await snapshot('082-owner-restored')
+      assert.deepEqual(errors,[])
+      console.log(JSON.stringify({width,touch,bookKey,owner:JSON.parse(owner),guest:JSON.parse(guest),isolatedAfterReload:true}))
+      return
     }
 
     await page.goto(origin+'/books')

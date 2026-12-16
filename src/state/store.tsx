@@ -1090,6 +1090,62 @@ function useStoreValue(
     setLibrary(update)
     return true
   }
+  const historyOwner = useMemo(() => ({}), [profileId, demoActive])
+  const historyUndos = useRef(new Map<Ref, object>())
+  const historyWriter = useRef<{
+    owner: object
+    read: () => Library
+    write: (base: Library, update: (current: Library) => Library) => boolean
+  } | null>(null)
+  useLayoutEffect(() => () => {
+    historyUndos.current.clear()
+    historyWriter.current = null
+  }, [historyOwner])
+  useLayoutEffect(() => {
+    historyWriter.current = { owner: historyOwner, read: collectionWriteBase, write: persistCollectionChange }
+  })
+  // A toast can outlive this render and the profile it belonged to. Never
+  // replay a removal over older activity or restore through a stale writer.
+  const removeHistoryWithUndo = (ref: Ref):
+    { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } | { status: 'storage' | 'missing' } => {
+    const writer = historyWriter.current
+    if (writer?.owner !== historyOwner) return { status: 'missing' }
+    const base = writer.read()
+    const removed = base.history.find((entry) => entry.ref === ref)
+    if (!removed) return { status: 'missing' }
+    if (!writer.write(base, (current) => ({
+      ...current, history: current.history.filter((entry) => entry.ref !== ref || entry.at > removed.at),
+    }))) return { status: 'storage' }
+    const undoOwner = {}
+    historyUndos.current.delete(ref)
+    historyUndos.current.set(ref, undoOwner)
+    if (historyUndos.current.size > 100) {
+      const oldest = historyUndos.current.keys().next()
+      if (!oldest.done) historyUndos.current.delete(oldest.value)
+    }
+    return {
+      status: 'saved',
+      undo: () => {
+        const latest = historyWriter.current
+        if (latest?.owner !== historyOwner || historyUndos.current.get(ref) !== undoOwner) return 'stale'
+        historyUndos.current.delete(ref)
+        const state = latest.read()
+        if (state.history.some((entry) => entry.ref === ref && entry.at >= removed.at)) return 'stale'
+        return latest.write(state, (current) => {
+          if (current.history.some((entry) => entry.ref === ref && entry.at >= removed.at)) return current
+          const history = [removed, ...current.history.filter((entry) => entry.ref !== ref)]
+          history.sort((left, right) => right.at - left.at)
+          return { ...current, history: history.slice(0, 100) }
+        }) ? 'saved' : 'storage'
+      },
+    }
+  }
+  const clearHistory = () => {
+    const writer = historyWriter.current
+    if (writer?.owner !== historyOwner || !writer.write(writer.read(), (current) => ({ ...current, history: [], progress: {} }))) return false
+    historyUndos.current.clear()
+    return true
+  }
   // A receipt-driven editor must not report a successful local write for a server-owned list.
   const hasPairedFavouriteOwner = ['connecting', 'syncing', 'connected'].includes(clientSync.status)
   const favouritesOwner = demoActive ? 'sample' as const : hasPairedFavouriteOwner ? 'server' as const : 'profile' as const
@@ -2159,7 +2215,6 @@ function useStoreValue(
         history.sort((left, right) => right.at - left.at)
         return { ...l, history: history.slice(0, 100) }
       }),
-    clearHistory: () => setLibrary((l) => ({ ...l, history: [], progress: {} })),
     createCollection: (name: string, items: Ref[] = [], description = ''): { ok: true; id: string } | { ok: false; reason: 'duplicate' | 'storage' } => {
       const base = collectionWriteBase()
       if (base.collections.some((existing) => existing.name.toLowerCase() === name.toLowerCase())) {
@@ -2454,7 +2509,8 @@ function useStoreValue(
 
   return {
     library: effectiveLibrary, prefs, setPref, setViewMode, sources: demoActive ? src.sources : [], ...actions,
-    favouritesOwner, setLocalFavouriteChecked,
+    favouritesOwner, setLocalFavouriteChecked, removeHistoryWithUndo, clearHistory,
+    hasLocalResumePoints: (visible: (ref: string) => boolean) => Object.keys(library.progress).some(visible),
     setupDone: !shouldOfferOnboarding(setup) || (setup.status === 'recovery_required' && continuedRecoveryProfile === profileId),
     setupStep: setup.step,
     setupStatus: setup.status,

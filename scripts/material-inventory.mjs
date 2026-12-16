@@ -128,7 +128,7 @@ const verifiedSurfaces = new Set(['sidebar', 'header', 'search', 'settings'])
 const partialSurfaces = new Set(['mediaCard', 'guideInfo', 'playerInfo', 'audioExpanded', 'tourGuidance'])
 const futureSurfaces = new Set(['assistant', 'controlCentre', 'bottomSheet'])
 const selectorMap = {
-  sidebar: '.sidebar', sidebarSelection: '.sidebar-root-btn.is-active', header: '.page-header', search: '.search-pill-form, .header-search-popover',
+  sidebar: '.sidebar', sidebarSelection: '.sidebar-root-btn.is-active', header: '.header-history-nav[data-material-surface], .header-system-controls[data-material-surface], .page-header.is-overlay[data-material-surface]', search: '.search-pill-form, .header-search-popover',
   content: '.ds-card', mediaCard: '.card-caption', homeControls: '.home-hero-btns', guideToolbar: '.guide-actions, .bh-mini-toolbar',
   guideInfo: '.player-drawer[data-material-surface="guideInfo"]', channelDrawer: '.quick-channel-drawer', videoDock: '.player-dock',
   playbackControls: '.player-header-capsule, .player-osd-transient-hud', broadcastHub: '.broadcast-hub', miniGuide: '.bh-mini-grid',

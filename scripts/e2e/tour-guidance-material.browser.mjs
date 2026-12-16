@@ -2,6 +2,8 @@
 // Real tour guidance material in a loopback preview; no native or hardware claims.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 const version = JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version
@@ -10,10 +12,15 @@ const { chromium } = await import(pathToFileURL(path.join(browserModules,'playwr
 const binary = process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(browserModules,'@sparticuz/chromium/build/esm/index.js')))).default
 const base = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
 assert.equal(new URL(base).hostname,'127.0.0.1')
-const onlySources=process.env.KINORA_TOUR_SOURCES==='1'
+const observerAudit=process.env.KINORA_082_OBSERVER==='1'
+const onlySources=process.env.KINORA_TOUR_SOURCES==='1'||observerAudit
+const commit=observerAudit?execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim():null
+if(observerAudit)assert.equal(commit,process.env.KINORA_E2E_EXPECTED_SHA)
 const previewIndex=await fetch(base+'/help')
 assert.equal(previewIndex.status,200)
-assert.deepEqual(Buffer.from(await previewIndex.arrayBuffer()),readFileSync(new URL('../../dist/index.html',import.meta.url)))
+const index=Buffer.from(await previewIndex.arrayBuffer())
+assert.deepEqual(index,readFileSync(new URL('../../dist/index.html',import.meta.url)))
+const indexSha256=createHash('sha256').update(index).digest('hex')
 const launch=async()=>chromium.launch({headless:true,args:binary?.args,executablePath:process.env.KINORA_CHROMIUM ?? await binary.executablePath()})
 if(process.env.KINORA_TOUR_PROFILE==='1') for(const touch of [false,true]) {
  const browser=await launch()
@@ -216,6 +223,41 @@ async function replayDuplicateSourceTargets(browser,origin,appVersion,touch){
    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:1,completedAt:1,legacyConfigured:false}))
    localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
   },appVersion)
+  if(observerAudit)await context.addInitScript(()=>{
+   const Native=window.MutationObserver
+   const tracked=new WeakMap()
+   const records=window.p082Observers=[]
+   // Log the production target observer without changing mutations, callback scheduling or focus.
+   window.MutationObserver=class extends Native{
+    constructor(callback){
+     const row={observeCount:0,disconnectCount:0,batches:0,irrelevant:0,semanticRecords:0,semanticBatches:0}
+     super((mutations,observer)=>{
+      if(row.observeCount>row.disconnectCount){
+       row.batches++
+       row.irrelevant+=mutations.filter(m=>m.attributeName==='data-p082-irrelevant').length
+       const relevant=mutations.filter(m=>m.attributeName==='aria-checked'&&m.target instanceof HTMLElement&&m.target.dataset.tour==='source-add').length
+       row.semanticRecords+=relevant
+       if(relevant)row.semanticBatches++
+      }
+      callback(mutations,observer)
+     })
+     tracked.set(this,row)
+    }
+    observe(target,options){
+     const row=tracked.get(this)
+     if(target===document.body&&options?.subtree&&options.childList&&options.attributeFilter?.includes('aria-checked')&&options.attributeFilter.includes('inert')){
+      if(row.observeCount===0)records.push(row)
+      row.observeCount++
+     }
+     return super.observe(target,options)
+    }
+    disconnect(){
+     const row=tracked.get(this)
+     if(row.observeCount>row.disconnectCount)row.disconnectCount++
+     return super.disconnect()
+    }
+   }
+  })
   const p=await context.newPage()
   p.setDefaultTimeout(7500)
   p.on('pageerror',e=>errors.push(e.message))
@@ -244,6 +286,36 @@ async function replayDuplicateSourceTargets(browser,origin,appVersion,touch){
   await p.waitForFunction(marker=>document.querySelectorAll(marker).length===2,marker)
   await target(header)
   const progress=await saved()
+  let observerProof
+  const settle=()=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))))
+  const readObservers=()=>p.evaluate(()=>window.p082Observers.map((row,id)=>({id,...row})))
+  if(observerAudit){
+   await settle()
+   const beforeNoise=await readObservers()
+   const active=beforeNoise.filter(o=>o.observeCount>o.disconnectCount)
+   assert.equal(active.length,1,'Only one scoped target observer owns this active route')
+   const owner=active[0].id
+   await p.locator(header).evaluate(el=>{
+    for(let i=0;i<40;i++)el.dataset.p082Irrelevant=String(i)
+    delete el.dataset.p082Irrelevant
+   })
+   await settle()
+   const noise=(await readObservers()).find(r=>r.id===owner)
+   assert.equal(noise.irrelevant,0,'Benign attribute churn is not delivered to the scoped target observer')
+   await p.locator(header).evaluate(el=>{
+    const old=el.getAttribute('aria-checked')
+    for(let i=0;i<40;i++)el.setAttribute('aria-checked',String(Boolean(i%2)))
+    if(old===null)el.removeAttribute('aria-checked')
+    else el.setAttribute('aria-checked',old)
+   })
+   await settle()
+   const relevant=(await readObservers()).find(r=>r.id===owner)
+   assert.equal(relevant.semanticRecords-noise.semanticRecords,41)
+   assert.equal(relevant.semanticBatches-noise.semanticBatches,1,'Same-turn relevant DOM changes stay batched')
+   assert.equal(await p.locator(header).evaluate(el=>el===document.activeElement),true)
+   assert.equal(await saved(),progress)
+   observerProof={owner,noise,relevant}
+  }
   const setInert=(selector,set)=>p.locator(selector).evaluate((e,set)=>e.toggleAttribute('inert',set),set)
   // Real product links with deliberately changed disposable eligibility. No app
   // state injection or claim that the ordinary page always hides its header.
@@ -262,6 +334,23 @@ async function replayDuplicateSourceTargets(browser,origin,appVersion,touch){
   assert.deepEqual(await sourceRecords(),before)
   assert.deepEqual(remote.filter(type=>type!=='image'),[])
   assert.deepEqual(errors,[])
-  console.log(JSON.stringify({touch,eligibleDuplicate:true,noTargetHonest:true,primaryRecoverable:true,noActionOrProgressWrite:true}))
+  if(observerAudit){
+   await hit(coach.getByRole('button',{name:'Pause tour',exact:true}))
+   await coach.waitFor({state:'hidden'})
+   await settle()
+   const paused=await readObservers()
+   assert.ok(paused.length>0&&paused.every(row=>row.observeCount===row.disconnectCount),'Pause releases every tour target observer in this page')
+   const pausedRecord=await saved()
+   assert.equal(JSON.parse(pausedRecord).status,'paused')
+   await p.locator(header).evaluate(el=>{
+    el.toggleAttribute('inert',true)
+    el.toggleAttribute('inert',false)
+   })
+   await settle()
+   assert.deepEqual(await readObservers(),paused,'Paused target observers deliver no more callbacks')
+   assert.equal(await saved(),pausedRecord)
+   observerProof.paused=paused
+  }
+  console.log(JSON.stringify({touch,commit,indexSha256,observerProof,eligibleDuplicate:true,noTargetHonest:true,primaryRecoverable:true,noActionOrProgressWrite:true}))
  }finally{await context.close()}
 }

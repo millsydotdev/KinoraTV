@@ -900,6 +900,46 @@ async function run(w,h,demo){
   assert.equal(await selection().getByRole('progressbar').count(),1)
   assert.equal(await page.locator('.episode-item').filter({has:heading(names.first)}).getByRole('progressbar').count(),0)
 
+  if(process.env.KINORA_082_REMOVE_PROGRESS==='1'){
+   // The watchlist and favourites context labels have their own retained D07 replay.
+   // Here the saved resume comes from the same positively decoded episode above.
+   assert.equal(surface,'local')
+   const ref='local-episode:'+ids.later
+   const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('kinora.library.v2')??'{}'))
+   if(w===390&&!await page.locator('.sidebar.is-open').count())
+    await page.getByRole('button',{name:'Open menu',exact:true}).tap()
+   await act(page.locator('.sidebar a[href="/"]').first())
+   await page.waitForURL(url=>url.pathname==='/')
+   const rail=page.locator('[data-rail-id="continue-watching"]')
+   const options=rail.getByRole('button',{name:'Options for '+names.later,exact:true})
+   await options.waitFor()
+   const before=await saved()
+   assert.ok(before.progress[ref].pos>=checkpoint.pos)
+   const remove=page.getByRole('menuitem',{name:'Remove from Continue Watching',exact:true})
+   await act(options)
+   await remove.waitFor()
+   assert.equal(await page.getByRole('menuitem',{name:/^Delete (?:Media|Episode|File)$/i}).count(),0)
+   await screenshot('082-continue-watching-remove-label')
+   await act(remove)
+   await options.waitFor({state:'hidden'})
+   await page.waitForFunction(ref=>!JSON.parse(localStorage.getItem('kinora.library.v2')??'{}')?.progress?.[ref],ref)
+   const {progress:afterProgress,...afterOther}=await saved()
+   const {[ref]:previous,...unaffectedProgress}=before.progress
+   const beforeOther=Object.fromEntries(Object.entries(before).filter(([key])=>key!=='progress'))
+   assert.deepEqual(afterProgress,unaffectedProgress)
+   assert.deepEqual(afterOther,beforeOther)
+   const undo=page.locator('.ds-toast-stack').getByRole('button',{name:'Undo',exact:true})
+   await act(undo)
+   await page.waitForFunction(({ref,previous})=>JSON.stringify(JSON.parse(localStorage.getItem('kinora.library.v2')??'{}').progress?.[ref])===JSON.stringify(previous),{ref,previous})
+   await options.waitFor()
+   await page.goto(base+seriesPath+'/episode/'+ids.later)
+   await selection().getByRole('heading',{name:names.later,exact:true}).waitFor()
+   await exactPlay(primary(),ref)
+   assert.match(await primary().innerText(),/Resume/)
+   assert.deepEqual(errors,[])
+   return {w,scope:'real Continue Watching context label, exact owner progress removal and Undo without deleting media',ref,checkpoint,previous,episode}
+  }
+
   await act(tab('Specials'));await page.waitForURL(u=>u.searchParams.get('season')==='0'&&!u.pathname.includes('/episode/'))
   await heading(names.special).waitFor()
   await exactPlay(primary(),'local-episode:'+ids.special)

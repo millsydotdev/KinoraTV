@@ -72,7 +72,7 @@
       "role": "Structural",
       "label": "Header",
       "consumer": "src/components/PageHeader.tsx",
-      "selector": ".page-header, .header-history-nav, .header-system-controls",
+      "selector": ".header-history-nav[data-material-surface], .header-system-controls[data-material-surface], .page-header.is-overlay[data-material-surface]",
       "consumerStatus": "fully-integrated-and-runtime-verified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",

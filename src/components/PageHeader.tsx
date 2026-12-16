@@ -845,7 +845,7 @@ export function PageHeader({
   }, [])
 
   return (
-    <header className={`page-header material-surface${overlay ? ' is-overlay' : ''}${tabs ? ' has-tabs' : ''}`} data-material-surface="header">
+    <header className={`page-header${overlay ? ' is-overlay material-surface' : ''}${tabs ? ' has-tabs' : ''}`} data-material-surface={overlay ? 'header' : undefined}>
       <div className="page-header-main-row">
       <button type="button" className="icon-btn menu-btn" aria-label="Open menu" onClick={openNav} data-tour="nav-toggle"><Icon name="menu" /></button>
       

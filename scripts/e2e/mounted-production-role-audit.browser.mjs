@@ -61,7 +61,11 @@ try{
  }
  const structural=async(route,label,search=true)=>{
   await go(route)
-  await mounted(label+' header',page.locator('header.page-header'),'header')
+  const header=page.locator('header.page-header')
+  await header.waitFor()
+  assert.equal(await header.getAttribute('data-material-surface'),null,label+' ordinary header is layout only')
+  await mounted(label+' history controls',header.locator('.header-history-nav'),'header')
+  await mounted(label+' system controls',header.locator('.header-system-controls'),'header')
   if(search)await mounted(label+' search',page.locator('header.page-header .search-pill-form'),'search')
  }
  await structural('/library?tab=collections','Library')

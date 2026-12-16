@@ -1069,9 +1069,15 @@
   display: grid;
   gap: 2px;
   min-width: 0;
-  max-width: 100%;
+  max-width: calc(100% - var(--prog-label-shift, 0px));
   box-sizing: border-box;
   overflow: hidden;
+}
+
+.prog-title-line {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
 }
 
 .prog:hover:not(.prog-gap) {
@@ -1094,6 +1100,7 @@
 
 .prog-title {
   display: block;
+  min-width: 0;
   font-size: 0.8125rem;
   font-weight: 620;
   line-height: 1.2;
@@ -1177,12 +1184,18 @@
   outline-offset: -4px;
 }
 
-.prog-bell {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+.prog-indicators {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 5px;
+  min-block-size: 1lh;
   color: var(--accent-text);
 }
+
+.prog-indicator { display: inline-flex; }
+.prog-indicator.is-recording { color: var(--danger-text, #ef4444); }
 
 .guide-hint {
   margin-top: 8px;

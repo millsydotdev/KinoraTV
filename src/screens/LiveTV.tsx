@@ -643,13 +643,17 @@ export function LiveTV() {
           const dx = Math.min(Math.round(leftPx - pLeft), maxShift)
           if (dx > 0) {
             label.style.transform = `translateX(${dx}px)`
+            label.style.setProperty('--prog-label-shift', `${dx}px`)
             nextShifted.add(label)
           }
         }
       }
     }
     for (const prev of shiftedLabelsRef.current) {
-      if (!nextShifted.has(prev)) prev.style.transform = ''
+      if (!nextShifted.has(prev)) {
+        prev.style.transform = ''
+        prev.style.removeProperty('--prog-label-shift')
+      }
     }
     shiftedLabelsRef.current = nextShifted
   }, [])
@@ -2448,6 +2452,10 @@ export function LiveTV() {
                                 : progRec?.status === 'scheduled'
                                   ? ', recording scheduled'
                                   : progRec?.status === 'completed' ? ', recording completed' : ''
+                              const recordingIcon = progRec?.status === 'recording' ? 'record'
+                                : progRec?.status === 'scheduled' ? 'clock'
+                                  : progRec?.status === 'completed' ? 'checkCircle' : null
+                              const hasReminder = !retainedListing && library.reminders.includes(p.id)
                               const genreClass = getProgrammeGenreClass(p.category)
                               const genreMatches = epgGenre === 'All' ? false : (
                                 (epgGenre === 'Movies' && genreClass === 'prog-genre-movie') ||
@@ -2476,12 +2484,13 @@ export function LiveTV() {
                                     setFocusChannelId(c.id)
                                   }}
                                   title={`${p.title} (${gridClock(p.start)} - ${gridClock(p.stop)})`}
-                                  aria-label={`${p.title}, ${c.name}, ${gridClock(p.start)} to ${gridClock(p.stop)}${onNow ? ', scheduled now' : ''}${nowAtLiveEdge ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${!retainedListing && library.reminders.includes(p.id) ? ', reminder set' : ''}`}
+                                  aria-label={`${p.title}, ${c.name}, ${gridClock(p.start)} to ${gridClock(p.stop)}${onNow ? ', scheduled now' : ''}${nowAtLiveEdge ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${hasReminder ? ', reminder set' : ''}`}
                                 >
                                   <span className="prog-label">
                                     {prefs.guideArt && p.icon && w >= 180 && (
                                       <ProgrammeArt programme={p} channel={c} alt="" backdropOnly className="prog-thumb-art" />
                                     )}
+                                    <span className="prog-title-line">
                                     <span className="prog-title">
                                       {nowAtLiveEdge && isPlaying && <Icon name="play" size={10} className="prog-playing" aria-hidden="true" />}
                                       {nowAtLiveEdge && isBuffering && <Icon name="refresh" size={10} className="prog-playback-state is-buffering" aria-hidden="true" />}
@@ -2499,21 +2508,24 @@ export function LiveTV() {
                                           <Icon name={catchupAvailability === 'available' ? 'history' : 'info'} size={10} />
                                         </span>
                                       )}
-                                      {progRec?.status === 'recording' && (
-                                        <span
-                                          title="Recording in progress"
-                                          style={{ width: 7, height: 7, borderRadius: '50%', background: '#ef4444', display: 'inline-block', marginRight: 5 }}
-                                        />
-                                      )}
                                       {p.title}
+                                    </span>
+                                    {(recordingIcon || hasReminder) && (
+                                      <span className="prog-indicators" aria-hidden="true">
+                                        {recordingIcon && <span className={`prog-indicator is-${progRec?.status}`}
+                                          title={recordingLabel.slice(2)} data-guide-recording-state={progRec?.status}>
+                                          <Icon name={recordingIcon} size={12} />
+                                        </span>}
+                                        {hasReminder && <span className="prog-indicator is-reminder" title="Reminder set" data-guide-reminder="set">
+                                          <Icon name="bell" size={12} />
+                                        </span>}
+                                      </span>
+                                    )}
                                     </span>
                                     {w >= 70 && (retainedListing
                                       ? <span className="prog-time">Last available</span>
                                       : <span className="prog-time tnum">{w >= 120 ? `${gridClock(p.start)} - ${gridClock(p.stop)}` : gridClock(p.start)}</span>)}
                                   </span>
-                                  {progRec?.status === 'scheduled' && <Icon name="record" size={13} className="prog-bell" />}
-                                  {progRec?.status === 'completed' && <Icon name="checkCircle" size={13} className="prog-bell" />}
-                                  {!retainedListing && library.reminders.includes(p.id) && <Icon name="bell" size={13} className="prog-bell" />}
                                 </button>
                               )
                               cursor = Math.max(cursor, effStop)

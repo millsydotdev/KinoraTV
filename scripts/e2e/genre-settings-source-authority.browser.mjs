@@ -14,8 +14,10 @@ const hash=b=>createHash('sha256').update(b).digest('hex')
 const index=await readFile(path.join(outDir,'index.html'))
 const host='127.0.0.1'
 const old=process.env.KINORA_GENRE_RED==='1'
+const aspect=process.env.KINORA_082_GENRE_ASPECT==='1'
 const key='kinora.genreCustomizations.v1'
 const artwork='/art/genres/action.jpg'
+const portrait='/art/genres/drama.jpg'
 const initial={version:1,customAliases:{},disabledGenreIds:[],hiddenGenreIds:[],customProviderMappings:{},lastRefreshedAt:1700000000000,customNames:{'science-fiction':'Owned archive fixture'},customArtwork:{'science-fiction':{landscape:artwork}}}
 const s=await preview({root,configFile:false,build:{outDir},preview:{host,port:0,strictPort:true,open:false}})
 const origin='http://'+host+':'+s.httpServer.address().port
@@ -30,18 +32,47 @@ try{
   try{
    const denied=[],errors=[]
    await c.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin===origin||u.protocol==='data:')return r.continue();denied.push(u.origin);return r.abort()})
-   await c.addInitScript(({key,initial})=>{
+   await c.addInitScript(({key,initial,aspect,portrait})=>{
     if(localStorage.getItem('kinora.version.v1'))return
     localStorage.setItem('kinora.version.v1','0.6.2')
     localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
     localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
+    if(aspect){
+     localStorage.setItem('kinora.prefs.v2',JSON.stringify({demoMode:true,contextualGuidance:false}))
+     initial.customArtwork['science-fiction'].portrait=portrait
+    }
     localStorage.setItem(key,JSON.stringify(initial))
-   },{key,initial})
+   },{key,initial,aspect,portrait})
    const p=await c.newPage()
    p.on('pageerror',e=>errors.push(e.message))
    p.setDefaultTimeout(8000)
    const activate=l=>touch?l.tap():l.press('Enter')
    const saved=()=>p.evaluate(key=>localStorage.getItem(key),key)
+   if(aspect){
+    await p.goto(origin+'/discover')
+    const before=await saved()
+    const tile=p.getByRole('link',{name:'Browse Owned archive fixture genre',exact:true}).first()
+    await tile.scrollIntoViewIfNeeded()
+    const proof=await tile.evaluate(async el=>{
+      const frame=el.querySelector('.genre-card-media'),img=frame.querySelector('img')
+      await img.decode()
+      const box=frame.getBoundingClientRect(),style=getComputedStyle(frame)
+      return {width:box.width,height:box.height,ratio:style.aspectRatio,fit:getComputedStyle(img).objectFit,
+        image:new URL(img.currentSrc).pathname,decoded:img.naturalWidth>0&&img.naturalHeight>0,
+        variant:el.classList.contains('genre-card--portrait')?'portrait':'landscape'}
+    })
+    assert.deepEqual([proof.ratio,proof.fit,proof.image,proof.decoded,proof.variant],['16 / 9','cover',artwork,true,'landscape'])
+    assert.ok(Math.abs(proof.width*9/16-proof.height)<1,'Actual mounted landscape media must measure 16:9')
+    await activate(tile)
+    await p.waitForURL(u=>u.pathname==='/genres/science-fiction')
+    await p.getByRole('heading',{name:'Owned archive fixture',exact:true}).first().waitFor()
+    await p.goBack()
+    await tile.waitFor()
+    assert.equal(await saved(),before,'Viewing and opening the genre must not rewrite either artwork role')
+    assert.deepEqual(errors,[])
+    console.log(JSON.stringify({width,touch,proof,sha:process.env.KINORA_E2E_EXPECTED_SHA,indexSha256:hash(index)}))
+    continue
+   }
    await p.goto(origin+'/settings/genres')
    const wrap=p.locator('.genre-settings-wrap')
    await wrap.waitFor()

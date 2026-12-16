@@ -3737,8 +3737,8 @@ function DataSection() {
             <Icon name="shield" size={16} />Restore Encrypted
           </button>
         </Row>
-        <Row title="Clear viewing history" hint={`${store.library.history.length} items and all resume points.`}>
-          <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Clear viewing history?', 'Recently watched and resume points are removed. Favourites, watchlist and collections stay.', 'Clear history', () => store.clearHistory())}>Clear</button>
+        <Row title="Clear viewing history" hint={`${store.library.history.length} items and this profile’s local resume points.`}>
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Clear viewing history?', 'Recently watched and resume points saved on this device for this profile are removed. Favourites, watchlist, collections and server records stay.', 'Clear history', () => { if (!store.clearHistory()) throw new Error('Viewing history was not cleared') })}>Clear</button>
         </Row>
         <Row title="Diagnostic report" hint="Review the app build, display and source counts before saving a local report.">
           <button type="button" className="btn btn-ghost btn-small" onClick={() => void reviewDiagnostics()}

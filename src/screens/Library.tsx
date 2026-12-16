@@ -1272,6 +1272,7 @@ function History() {
   const { isKidsMode } = useProfiles()
   const toast = useToast()
   const [confirm, setConfirm] = useState(false)
+  const [clearError, setClearError] = useState(false)
   const findMovie = (sId: string, id: string) => store.xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => store.xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
   const findEpisode = (sourceId: string, seriesId: string, episodeId: string) =>
@@ -1280,7 +1281,7 @@ function History() {
   const visibleToProfile = (ref: string) => !isKidsMode || isRefKidSafe(ref, isKidsMode, store.findChannel, findCatalogTitle)
   const rawHistory = isKidsMode ? store.library.history.filter((entry) => visibleToProfile(entry.ref)) : store.library.history
   // A title can be temporarily unavailable, and resume positions are saved even when history is paused.
-  const hasResumePoints = Object.keys(store.library.progress).some((ref) => visibleToProfile(ref))
+  const hasResumePoints = store.hasLocalResumePoints(visibleToProfile)
   const canClear = rawHistory.length > 0 || hasResumePoints
   const entries = rawHistory.map((h) => ({ h, r: resolve(h.ref, now, store.findChannel, store.programmeAt, store.demoTitles, findMovie, findSeries, findEpisode) })).filter((x): x is { h: typeof x.h; r: Resolved } => !!x.r)
   const byDay = new Map<string, typeof entries>()
@@ -1293,7 +1294,7 @@ function History() {
     <>
       <div className="lib-toolbar">
         <p className="faint">{store.prefs.keepHistory ? 'Viewing history is saved on this device.' : 'Viewing history is paused in Settings.'}</p>
-        <button type="button" className="btn btn-ghost btn-small" onClick={() => setConfirm(true)} disabled={!canClear}><Icon name="trash" size={16} />Clear history</button>
+        <button type="button" className="btn btn-ghost btn-small" onClick={() => { setClearError(false); setConfirm(true) }} disabled={!canClear}><Icon name="trash" size={16} />Clear history</button>
       </div>
       {entries.length === 0 ? (
         <StateBlock icon="history" title={rawHistory.length > 0 ? 'No available viewing history' : 'Nothing watched yet'} action={<Link to="/live" className="btn btn-ghost">Open Live TV</Link>}>
@@ -1323,12 +1324,18 @@ function History() {
                     className="icon-btn"
                     aria-label={`Remove ${r.title} from history`}
                     onClick={() => {
-                      store.removeHistory(h.ref)
+                      const result = store.removeHistoryWithUndo(h.ref)
+                      if (result.status !== 'saved') {
+                        if (result.status === 'storage') toast('Could not remove this viewing history item. Check storage and try again.')
+                        return
+                      }
                       toast(`Removed ${r.title} from history`, {
                         label: 'Undo',
                         run: () => {
-                          store.restoreHistoryItem(h.ref, h.at)
-                          toast(`Restored ${r.title} to history`)
+                          const restored = result.undo()
+                          toast(restored === 'saved' ? `Restored ${r.title} to history` : restored === 'storage'
+                            ? 'Could not restore this viewing history item.'
+                            : 'This history removal can no longer be undone.')
                         },
                       })
                     }}
@@ -1347,10 +1354,15 @@ function History() {
         title="Clear viewing history?"
         footer={<>
           <button type="button" className="btn btn-secondary" onClick={() => setConfirm(false)}>Cancel</button>
-          <button type="button" className="btn btn-danger" onClick={() => { store.clearHistory(); setConfirm(false); toast('Viewing history cleared') }}>Clear history</button>
+          <button type="button" className="btn btn-danger" onClick={() => {
+            if (!store.clearHistory()) { setClearError(true); return }
+            setConfirm(false)
+            toast('Viewing history cleared')
+          }}>Clear history</button>
         </>}
       >
-        <p className="muted">This removes recently watched items and resume points for every film and episode. Favourites, watchlist and collections are kept.</p>
+        <p className="muted">This removes recently watched items and resume points saved on this device for the current profile. Favourites, watchlist, collections and records on a paired server are kept.</p>
+        {clearError && <p className="field-error" role="alert">Could not clear viewing history. Your history and resume points are unchanged. Check storage and try again.</p>}
       </Dialog>
     </>
   )
