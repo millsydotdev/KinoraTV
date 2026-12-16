@@ -316,7 +316,17 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(host.textContent).not.toContain('Charlie Dawn')
   })
 
-  it('renders movie details with extended metadata and play button', async () => {
+  it.each([
+    { label: 'ambiguous MP4 defaults', catalogueExtension: 'mp4', detailExtension: 'mp4', hint: 'Not confirmed' },
+    { label: 'playlist and manifest suffixes', catalogueExtension: 'm3u8', detailExtension: 'mpd', hint: 'Not confirmed' },
+    { label: 'declared WebM from details', catalogueExtension: 'm3u8', detailExtension: 'weBm', hint: 'WEBM' },
+    { label: 'declared catalogue WebM and ambiguous detail MP4', catalogueExtension: 'webm', detailExtension: 'mp4', hint: 'WEBM' },
+  ])('keeps technical movie hints and Play honest for $label', async ({ catalogueExtension, detailExtension, hint }) => {
+    mockNative.loadXtreamVodDetails.mockResolvedValueOnce({ ...sampleVodDetails, containerExtension: detailExtension })
+    const catalogue = {
+      ...sampleCatalogue,
+      movies: [{ ...sampleCatalogue.movies[0], extension: catalogueExtension }, ...sampleCatalogue.movies.slice(1)],
+    }
     await act(async () => {
       root.render(
         <MemoryRouter initialEntries={['/movies/xt:src-1:101']}>
@@ -336,7 +346,7 @@ describe('Phase 3: Movies and Series Experience', () => {
                   enabled: true,
                 },
               ]}
-              initialXtreamCatalogue={sampleCatalogue}
+              initialXtreamCatalogue={catalogue}
             >
               <Routes>
                 <Route path="/movies/:id" element={<MovieDetail />} />
@@ -357,7 +367,13 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(host.textContent).toContain('2024-05-10')
     expect(host.textContent).toContain('2h 00m')
     expect(host.textContent).toContain('8.5')
-    expect(host.textContent).toContain('MP4')
+    const facts = host.querySelector('[aria-labelledby="xt-specs-heading"]')
+    const technical = (name: string) => Array.from(facts?.querySelectorAll('dt') ?? [])
+      .find((term) => term.textContent === name)?.nextElementSibling?.textContent
+    expect(technical('Container hint')).toBe(hint)
+    expect(technical('Playback transport')).toBe('Not verified by the catalogue')
+    expect(host.querySelector('header.detail-hero .meta')?.textContent?.includes('WEBM hint')).toBe(hint === 'WEBM')
+    expect(host.textContent).not.toMatch(/\b(?:MP4|M3U8|MPD|HLS)\b/)
 
     // Play Movie button links to /watch/movie:xt:src-1:101
     const playLink = Array.from(host.querySelectorAll('a')).find((a) => a.textContent?.includes('Play Movie'))
@@ -387,6 +403,12 @@ describe('Phase 3: Movies and Series Experience', () => {
     ))
     expect(host.querySelector('h1')?.textContent).toBe('Alpha Horizon')
     expect(host.textContent).toContain(status)
+    const facts = host.querySelector('[aria-labelledby="xt-specs-heading"]')
+    const transport = Array.from(facts?.querySelectorAll('dt') ?? [])
+      .find((term) => term.textContent === 'Playback transport')?.nextElementSibling?.textContent
+    expect(transport).toBe(canPlay ? 'Not verified by the catalogue' : 'Unavailable for this source')
+    expect(facts?.textContent).toContain('Not confirmed')
+    expect(facts?.textContent).not.toMatch(/\b(?:MP4|M3U8|MPD|HLS)\b/)
     expect(host.textContent).toContain(canPlay ? sampleVodDetails.plot : sampleCatalogue.movies[0].plot)
     const primary = host.querySelector('.title-actions-primary a')
     if (canPlay) {

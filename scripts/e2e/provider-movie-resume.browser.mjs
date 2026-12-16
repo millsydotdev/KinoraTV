@@ -38,7 +38,7 @@ import os from 'node:os'
 const movieImage=process.env.KINORA_264_DECODE_MOVIE_IMAGE??'candidate'
 assert(['candidate','v503'].includes(movieImage),'Pick the exact reviewed MovieDetail image')
 const guard={
- 'src/screens/MovieDetail.tsx':movieImage==='candidate'?'0aad128cded160bb75ef9e57871039d74dcbcf413e5daefa58536b17e22d85a4':'f3a68ac2ca0acb9fab23d3f0b90650a0627106a0fcfdc07ccaefdbdcf5fd4809',
+ 'src/screens/MovieDetail.tsx':movieImage==='candidate'?'7679456eaa416acc9a1c9735501317e8e93d52d7803da27147c31e02c97927dd':'f3a68ac2ca0acb9fab23d3f0b90650a0627106a0fcfdc07ccaefdbdcf5fd4809',
  'src/screens/Player.tsx':'73287b9f2d4f7928810465c3f183b4b75b663fb4d2bf8e33b55bdaad3b75d695',
  'src/lib/playback.ts':'2fe6c9055282d48486434a58a09e4ef98426fb1bca2fa48f8ef5819cc98bb987',
  'src/lib/native.ts':'297021f7e1a491d4943b7a45fd818d49e7a3f1cd9b846006acbc4c13a0708717',

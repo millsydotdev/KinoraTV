@@ -36,7 +36,7 @@ const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red
 import {mkdtemp,rm} from 'node:fs/promises'
 import os from 'node:os'
 const guards={
- 'src/screens/MovieDetail.tsx':'0aad128cded160bb75ef9e57871039d74dcbcf413e5daefa58536b17e22d85a4',
+ 'src/screens/MovieDetail.tsx':'7679456eaa416acc9a1c9735501317e8e93d52d7803da27147c31e02c97927dd',
  'src/screens/Player.tsx':'73287b9f2d4f7928810465c3f183b4b75b663fb4d2bf8e33b55bdaad3b75d695',
  'src/lib/mediaServer/manager.ts':'eccdd057a647ed7180e9eb654a1056e1875bf62f983b0a19ef2e02c24481a44a',
  'src/lib/mediaServer/jellyfin.ts':'776902600b2e0560e876429b5c7da0a32914faf6112a4a2bb37497ebca00745f',

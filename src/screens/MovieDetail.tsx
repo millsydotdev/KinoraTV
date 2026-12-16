@@ -580,7 +580,11 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
 
   const runtimeMins = details?.durationSecs ? Math.round(details.durationSecs / 60) : null
   const durationText = runtimeMins ? runtimeLabel(runtimeMins) : null
-  const container = (details?.containerExtension || movie.extension || 'MP4').toUpperCase()
+  // These fields do not carry provenance. The provider bridge can default to MP4 or M3U8.
+  // Show a recognized non-fallback container only as a hint, never as a decoded format.
+  const containerHint = [details?.containerExtension, movie.extension]
+    .map((value) => value?.trim().toUpperCase() ?? '')
+    .find((value) => /^(?:AVI|MKV|MOV|MPEG|MPG|M4V|WEBM|TS|M2TS|WMV|FLV|OGV|3GP)$/.test(value))
   const plot = details?.plot || movie.plot
   const rating = details?.rating ?? movie.rating
   const genres = details?.genre || movie.categoryName
@@ -636,10 +640,10 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
                 {typeof rating === 'number' ? rating.toFixed(1) : rating}
               </span>
             )}
-            <span>{container}</span>
+            {containerHint && <span>{containerHint} hint</span>}
             {deriveMediaBadges({
               title: details?.name || movie.name,
-              extension: details?.containerExtension || movie.extension,
+              extension: containerHint?.toLowerCase(),
             }).map((b) => (
               <TechnicalBadge key={b} format={b} compact />
             ))}
@@ -815,8 +819,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
               </div>
             )}
             {details?.releaseDate && <div><dt>Release Date</dt><dd>{details.releaseDate}</dd></div>}
-            <div><dt>Container</dt><dd>{container}</dd></div>
-            <div><dt>Playback</dt><dd>Guarded HLS stream via Kinora engine</dd></div>
+            <div><dt>Container hint</dt><dd>{containerHint ?? 'Not confirmed'}</dd></div>
+            <div><dt>Playback transport</dt><dd>{canTryProvider ? 'Not verified by the catalogue' : 'Unavailable for this source'}</dd></div>
           </dl>
         </aside>
       </div>

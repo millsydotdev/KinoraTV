@@ -25,12 +25,14 @@ const fetched = new Uint8Array(await (await fetch(origin)).arrayBuffer())
 assert.equal(sha(fetched), sha(index), 'exact built frontend was not served')
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
 const red = process.env.KINORA_264_VARIANTS_RED === '1'
+const formatMode = process.env.KINORA_264_FORMAT ?? ''
+assert.ok(!formatMode || (!red && ['baseline','candidate'].includes(formatMode)))
 const req = createRequire(pw)
 const { chromium } = req('playwright-core')
 const mod = process.env.KINORA_CHROMIUM ? null : req('@sparticuz/chromium')
 const binary = mod?.default ?? mod
 await mkdir(dir, { recursive: true })
-const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, observations: [], failures: [] }
+const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, formatMode, observations: [], failures: [] }
 
 
 const sourceHashes={
@@ -99,7 +101,7 @@ function boot({version,titles,pairs,secondary,movieSamples,creds}){
   }
   if(kind==='movie'&&(sourceId===creds.absent[0]||sourceId===creds.unknown[0])){
    const absent=sourceId===creds.absent[0]
-   records.push({id:absent?creds.absent[1]:creds.unknown[1],name:absent?'Cached Film Needs Login':'Cached Film Unverified',categoryId:'264-credential-exercise',categoryName:'Fixture Credential State',year:2024,plot:'Authored cached film description independent of credential state.',extension:'webm',artworkKey:sourceId+':movie:264-test'})
+   records.push({id:absent?creds.absent[1]:creds.unknown[1],name:absent?'Cached Film Needs Login':'Cached Film Unverified',categoryId:'264-credential-exercise',categoryName:'Fixture Credential State',year:2024,plot:'Authored cached film description independent of credential state.',extension:absent?'mp4':'webm',artworkKey:sourceId+':movie:264-test'})
   }
   return records
  }
@@ -213,6 +215,12 @@ try{
   const specs=detail.locator('[aria-labelledby="xt-specs-heading"]')
   await specs.getByRole('heading',{name:'Technical Specifications',exact:true}).waitFor()
   await specs.getByText('WEBM',{exact:true}).waitFor()
+  if(formatMode==='baseline')await specs.getByText('Guarded HLS stream via Kinora engine',{exact:true}).waitFor()
+  if(formatMode==='candidate'){
+   await specs.getByText('Container hint',{exact:true}).waitFor()
+   await specs.getByText('Not verified by the catalogue',{exact:true}).waitFor()
+   assert.equal(await specs.getByText('Guarded HLS stream via Kinora engine',{exact:true}).count(),0)
+  }
   const related=detail.locator('.detail-more')
   await related.getByRole('heading',{name:'More in Fixture Drama',exact:true}).waitFor()
   const relatedRoutes=await related.locator('a.card-poster').evaluateAll(aa=>aa.map(a=>decodeURIComponent(a.getAttribute('href'))).sort())
@@ -272,6 +280,16 @@ try{
    assert.equal(await detail.locator('a[href^="/watch/"]').count(),0)
    assert.equal(await detail.getByRole('button',{name:'Try again',exact:true}).count(),0)
    assert.deepEqual((await runtime()).calls,[])
+  }
+  if(formatMode){
+   if(formatMode==='baseline'){
+    await specs.getByText('MP4',{exact:true}).waitFor()
+    await specs.getByText('Guarded HLS stream via Kinora engine',{exact:true}).waitFor()
+   }else{
+    await specs.getByText('Not confirmed',{exact:true}).waitFor()
+    await specs.getByText('Unavailable for this source',{exact:true}).waitFor()
+    assert.equal(await specs.getByText('MP4',{exact:true}).count(),0)
+   }
   }
   await snapshot('definite-no-login')
   stage='unknown credentials still retryable'
