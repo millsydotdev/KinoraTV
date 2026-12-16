@@ -14,7 +14,8 @@ const head = execFileSync('git', ['rev-parse','HEAD'], { encoding:'utf8' }).trim
 assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
 const delta = sha(execFileSync('git', ['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 assert.equal(delta, process.env.KINORA_272_PRODUCT_DELTA ?? sha(''))
-const route = '/library?tab=history'
+const collectionMode = process.env.KINORA_272_COLLECTION_DELETE === '1'
+const route = collectionMode ? '/library?tab=collections' : '/library?tab=history'
 const indexHash = sha(readFileSync(path.join(process.env.KINORA_APP_DIST ?? 'dist','index.html')))
 const preview = await fetch(origin + route, { redirect: 'error' })
 assert.equal(preview.status,200)
@@ -107,6 +108,64 @@ try {
       await named('Profile: '+to).waitFor()
     }
     await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+    if (collectionMode) {
+      const card = page.locator('[data-collection-card="owned-272"]')
+      const open = async () => {
+        await activate(card)
+        await page.waitForURL(url => url.searchParams.get('c') === 'owned-272')
+        await named('Delete',page.locator('.collection-head')).waitFor()
+      }
+      const askDelete = async () => {
+        await activate(named('Delete',page.locator('.collection-head')))
+        const modal = page.getByRole('dialog',{name:'Delete this collection?',exact:true})
+        await modal.waitFor()
+        return modal
+      }
+      const guestInitial = await page.evaluate(key=>localStorage.getItem(key),guestKey)
+      await open()
+      await checkOwner(ownerHistory)
+      const ownerInitial = await read(ownerKey)
+      let modal = await askDelete()
+      await refuse(true)
+      await activate(named('Delete collection',modal))
+      if(process.env.KINORA_272_COLLECTION_BASELINE==='1'){
+        await modal.waitFor({state:'hidden'})
+        await toast('Deleted “'+collection.name+'”').waitFor()
+        await page.waitForURL(url=>!url.searchParams.has('c'))
+        await checkOwner(ownerHistory)
+        assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>0)
+        await page.reload({waitUntil:'domcontentloaded'})
+        await card.waitFor()
+        assert.deepEqual(await read(ownerKey),ownerInitial)
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),guestKey),guestInitial)
+        receipts.collectionDeletion='baseline: false Deleted notice and durable collection returns after reload'
+      }else{
+      await modal.getByRole('alert').getByText(/Your collection and other lists are unchanged/).waitFor()
+      assert.equal(await toast('Deleted “'+collection.name+'”').count(),0)
+      assert.equal(new URL(page.url()).searchParams.get('c'),collection.id)
+      await checkOwner(ownerHistory)
+      assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>0)
+      await shot('collection-storage-refused')
+      await activate(named('Keep it',modal))
+      await modal.waitFor({state:'hidden'})
+      await page.reload({waitUntil:'domcontentloaded'})
+      await named('Delete',page.locator('.collection-head')).waitFor()
+      await checkOwner(ownerHistory)
+      modal = await askDelete()
+      await activate(named('Delete collection',modal))
+      await page.waitForURL(url => !url.searchParams.has('c'))
+      await toast('Deleted “'+collection.name+'”').waitFor()
+      assert.deepEqual(await read(ownerKey),{...ownerInitial,collections:[]})
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),guestKey),guestInitial)
+      await page.reload({waitUntil:'domcontentloaded'})
+      await page.getByRole('tab',{name:'Collections',selected:true,exact:true}).waitFor()
+      assert.equal(await card.count(),0)
+      assert.deepEqual(await read(ownerKey),{...ownerInitial,collections:[]})
+      assert.deepEqual(errors,[])
+      await shot('collection-delete-saved')
+      receipts.collectionDeletion = 'real modal refusal, cancel/reload, durable retry; other saved activity and Guest unchanged'
+      }
+    } else {
     await remove(a).waitFor()
     assert.deepEqual(await page.locator('.history-row strong').allTextContents(),[a.title,b.title])
     await checkOwner(ownerHistory)
@@ -174,6 +233,7 @@ try {
     assert.equal(await page.evaluate(key=>localStorage.getItem(key),guestKey),guestInitial)
     assert.deepEqual(errors,[])
     receipts.savedRemovals = 'reloaded with same watchlist and collection; Guest byte-identical'
+    }
   } finally { await context.close() }
 } finally { await browser.close() }
 const result = {head,delta,indexHash,width,height,touch,receipts,screenshots}

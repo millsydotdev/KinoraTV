@@ -1134,10 +1134,22 @@ function Collections() {
           title="Delete this collection?"
           footer={<>
             <button type="button" className="btn btn-secondary" onClick={() => setDialog(null)}>Keep it</button>
-            <button type="button" className="btn btn-danger" onClick={() => { store.deleteCollection(open.id); setDialog(null); setOpen(null); toast(`Deleted “${open.name}”`) }}>Delete collection</button>
+            <button type="button" className="btn btn-danger" onClick={() => {
+              const result = store.deleteCollection(open.id)
+              if (!result.ok) {
+                setError(result.reason === 'storage'
+                  ? 'Could not delete this collection. Your collection and other lists are unchanged. Check storage and try again.'
+                  : 'This collection is no longer available.')
+                return
+              }
+              setDialog(null)
+              setOpen(null)
+              toast(`Deleted “${open.name}”`)
+            }}>Delete collection</button>
           </>}
         >
-          <p className="muted">“{open.name}” will be removed. The {items.length} titles in it stay in the catalogue and in any other lists.</p>
+          <p className="muted">“{open.name}” and its saved list will be removed. This does not delete any media or change any other lists.</p>
+          {error && <p className="field-error" role="alert">{error}</p>}
         </Dialog>
       </>
     )

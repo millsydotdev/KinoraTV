@@ -238,6 +238,7 @@ function MovieDetailView({
 
   const effectiveGenres = richMeta?.genres?.length ? richMeta.genres : movie.genres
   const effectiveSynopsis = richMeta?.overview || movie.synopsis
+  const trailerUrl = movie.trailerUrl?.trim()
   const bundledStill = store.demoTitles || isSampleProvider ? bundledEditorialStill(movie.art) : undefined
   const effectiveBackdrop = resolvedBackdrop.src || movie.backdropUrl || bundledStill || ''
   const effectivePoster = resolvedPoster.src || richMeta?.posterUrl || movie.posterUrl || movie.art
@@ -317,7 +318,7 @@ function MovieDetailView({
               )}
               <TitleActions title={movie} />
               <div className="detail-editorial-tools" aria-label="Title media">
-                {(movie as unknown as { trailerUrl?: string }).trailerUrl && (
+                {trailerUrl && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
@@ -467,27 +468,31 @@ function MovieDetailView({
               <Icon name="film" size={18} />
               Trailer Preview
             </h2>
-            <div style={{ position: 'relative', isolation: 'isolate', width: '100%', maxWidth: 760, aspectRatio: '16 / 9', background: '#000', borderRadius: 'var(--r-l)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-subtle)', marginTop: 8 }}>
-              <Art
-                src={movie.backdropUrl || ''}
-                alt={movie.title}
-                contentId={ref}
-                focus={movie.focus}
-                eager
-                className="detail-backdrop"
-                fallbackIcon="film"
-                fallbackYear={movie.year}
-              />
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setTrailerOpen(true)}
-                style={{ position: 'relative', zIndex: 2, borderRadius: 9999, padding: '12px 28px' }}
-              >
-                <Icon name="play" size={20} />
-                <span>Play Trailer</span>
-              </button>
-            </div>
+            {trailerUrl ? (
+              <div style={{ position: 'relative', isolation: 'isolate', width: '100%', maxWidth: 760, aspectRatio: '16 / 9', background: '#000', borderRadius: 'var(--r-l)', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-subtle)', marginTop: 8 }}>
+                <Art
+                  src={movie.backdropUrl || ''}
+                  alt={movie.title}
+                  contentId={ref}
+                  focus={movie.focus}
+                  eager
+                  className="detail-backdrop"
+                  fallbackIcon="film"
+                  fallbackYear={movie.year}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setTrailerOpen(true)}
+                  style={{ position: 'relative', zIndex: 2, borderRadius: 9999, padding: '12px 28px' }}
+                >
+                  <Icon name="play" size={20} />
+                  <span>Play Trailer</span>
+                </button>
+              </div>
+            ) : (
+              <p className="faint">No trailer is available for this title.</p>
+            )}
           </section>
         </div>
       )}
@@ -518,14 +523,14 @@ function MovieDetailView({
         />
       )}
 
-      {trailerOpen && (
+      {trailerOpen && trailerUrl && (
         <TrailerPlayerModal
           open={trailerOpen}
           onClose={() => setTrailerOpen(false)}
           title={movie.title}
-          trailerUrl={movie.trailerUrl}
+          trailerUrl={trailerUrl}
           posterUrl={movie.posterUrl || movie.art}
-          playFullUrl={`/watch/${encodeURIComponent(ref)}`}
+          playFullUrl={movie.streamUrl ? `/watch/${encodeURIComponent(ref)}` : undefined}
         />
       )}
     </article>

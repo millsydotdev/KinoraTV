@@ -500,7 +500,7 @@ function CatalogSeriesDetailView({
           title={s.title}
           trailerUrl={s.trailerUrl}
           posterUrl={s.posterUrl || s.art}
-          playFullUrl={`/watch/${encodeURIComponent(episodeRef(s.id, up.episode.id))}`}
+          playFullUrl={up.episode.streamUrl ? `/watch/${encodeURIComponent(episodeRef(s.id, up.episode.id))}` : undefined}
         />
       )}
     </article>
@@ -521,7 +521,6 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(routeEpisodeId)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
-  const [trailerOpen, setTrailerOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -674,15 +673,6 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
               <TechnicalBadge key={b} format={b} compact />
             ))}
             <span>Provider catalogue</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-small"
-              onClick={() => setTrailerOpen(true)}
-              title="Watch series preview"
-            >
-              <Icon name="play" size={14} />
-              <span>Trailer</span>
-            </button>
           </div>
           {(details?.plot || show.plot) && (
             <p className="detail-synopsis">{details?.plot || show.plot}</p>
@@ -950,15 +940,6 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
         onSelectEpisode={(id) => setSelectedEpisodeId(id)}
         onSelectSeason={pickSeason}
       />
-
-      {trailerOpen && (
-        <TrailerPlayerModal
-          open={trailerOpen}
-          onClose={() => setTrailerOpen(false)}
-          title={show.name}
-          playFullUrl={targetEpisode ? `/watch/${encodeURIComponent(`episode:xt:${show.sourceId}:${show.id}/${targetEpisode.id}`)}` : undefined}
-        />
-      )}
     </article>
   )
 }

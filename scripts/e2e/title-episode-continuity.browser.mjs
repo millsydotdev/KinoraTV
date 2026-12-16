@@ -27,6 +27,13 @@ const surface=process.env.KINORA_271_SURFACE??'both'
 assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes'].includes(surface))
 const home=surface.startsWith('home')
 const savedLists=surface==='saved-lists'
+const trailerProof=process.env.KINORA_264_TRAILER==='1'
+if(trailerProof){
+ assert(['curated','c17-combined'].includes(surface))
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.equal(diffSha,process.env.KINORA_264_PRODUCT_DELTA??sha(''))
+}
+
 if(savedLists&&process.env.KINORA_272_LIBRARY_SHA){
  const expected=process.env.KINORA_272_LIBRARY_SHA
  assert.match(expected,/^[0-9a-f]{64}$/)
@@ -49,6 +56,7 @@ const ids={movie:'lm_271film',series:'ls_271series',special:'le_271special',firs
 const names={movie:'Survey Light (authored local film)',series:'Field Station (authored local series)',special:'Compass Special',first:'Optical Relay',later:'Paper Bearings'}
 const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args.filter(arg=>arg!=='--single-process'),headless:true})
 const cases=Number(process.env.KINORA_271_WIDTH??0)
+if(trailerProof)assert([1440,390].includes(cases),'Use one viewport per trailer honesty replay')
 assert((surface==='s071-dock'?[1440,844]:[0,1440,390]).includes(cases),'Run one width per process for S07.1')
 const audioPath='/__kinora271/authored-audio.wav'
 const audioHandle='http://kstream.localhost/02480248024802480248024802480248'
@@ -235,7 +243,7 @@ async function run(w,h,demo){
  const rotateDock=surface==='s071-dock'&&w===844
  const viewport=rotateDock?{width:390,height:844}:{width:w,height:h}
  const context=await browser.newContext({viewport,hasTouch:touch,acceptDownloads:surface==='collection-manual',reducedMotion:'reduce',serviceWorkers:'block'})
- const errors=[], served=[]
+ const errors=[], served=[], trailerRequests=[]
  try{
   await context.route('**/*',async r=>{
    const raw=r.request().url(),u=new URL(raw)
@@ -248,7 +256,10 @@ async function run(w,h,demo){
     if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+wav.length
     return r.fulfill({status:first?206:200,contentType:'audio/wav',headers,body:wav.subarray(lo,hi+1)})
    }
-   if(u.origin!==base)return r.abort()
+   if(u.origin!==base){
+    if(trailerProof&&r.request().resourceType()==='media')trailerRequests.push(u.pathname)
+    return r.abort()
+   }
    if(surface==='s071-dock'&&u.pathname===audioPath)return r.abort()
    if(!u.pathname.startsWith('/__kinora271/'))return r.continue()
    const m=u.pathname.match(/^\/__kinora271\/([A-Za-z0-9_]+)\.webm$/)
@@ -867,6 +878,50 @@ async function run(w,h,demo){
    return {w,scope:'Live TV setup assistance on actual Home',empty,exactOwnedFilm:!empty,sourceDestination:true,noAutomaticAdmission:true}
   }
   if(demo){
+   if(trailerProof){
+    const hero=page.locator('header.detail-hero')
+    for(const [id,title] of [['harbour-lights','Harbour Lights'],['low-orbit','Low Orbit']]){
+     await page.goto(base+'/movies/'+id)
+     await heading(title,hero).waitFor()
+     await hero.getByText('No playable source connected',{exact:true}).waitFor()
+     if(process.env.KINORA_264_BASELINE==='1'){
+      await act(tab('Trailers'))
+      const misleading=await btn('Play Trailer').count()
+      assert.ok(misleading>0,'Baseline advertises a playable Trailer')
+      assert.equal(await page.getByText('No trailer is available for this title.',{exact:true}).count(),0)
+      await widthCheck()
+      continue
+     }
+     assert.equal(await btn('Trailer',hero).count(),0,'No unrelated full-length film disguised as a title preview')
+     await act(tab('Trailers'))
+     await page.getByText('No trailer is available for this title.',{exact:true}).waitFor()
+     assert.equal(await btn('Play Trailer').count()+await page.getByRole('link',{name:'Watch Full Feature',exact:true}).count(),0)
+     assert.equal(await page.getByRole('dialog',{name:/Trailer/}).count(),0)
+     await widthCheck()
+     await screenshot('264-not-available-'+id)
+    }
+    if(process.env.KINORA_264_BASELINE==='1'){
+     assert.deepEqual(trailerRequests,[])
+     return {w,scope:'B03 curated baseline',misleadingPreviewOffered:true,noExternalMediaRequest:true}
+    }
+    await page.goto(base+'/series/ninth-ward')
+    await heading('The Ninth Ward',hero).waitFor()
+    assert.equal(await btn('Trailer',hero).count(),0)
+    await act(btn('Browse episodes',hero))
+    const firstSeason=page.getByRole('tab',{name:'Season 1',exact:true})
+    if(await firstSeason.getAttribute('aria-selected')!=='true')await act(firstSeason)
+    await page.getByRole('tab',{name:'Season 1',exact:true,selected:true}).waitFor()
+    await btn('View details for Under the Line').waitFor()
+    await act(btn('View details for Under the Line'))
+    const details=page.getByRole('dialog',{name:'S01 E01: Under the Line',exact:true})
+    await details.waitFor()
+    assert.equal(await details.locator('a[href^="/watch/"]').count(),0)
+    await widthCheck()
+    assert.deepEqual(trailerRequests,[])
+    assert.deepEqual(served,[])
+    assert.deepEqual(errors,[])
+    return {w,scope:'B03 unconnected curated titles',noFalseTrailerOrFilm:true,noExternalMediaRequest:true,episodeDetailsStillReachable:true}
+   }
    await page.goto(base+'/movies')
    const nav=page.getByRole('navigation',{name:'Movies browsing sections'})
    await btn('All Movies',nav).waitFor()
@@ -1075,6 +1130,24 @@ async function run(w,h,demo){
    assert.equal(await drawer.locator('a.btn-primary[href^="/watch/"]').count(),1)
    const red=process.env.KINORA_232_PROVIDER_BASELINE==='1'
    await exactPlay(heroPlay,red?wanted.replace('/exact','/first'):wanted)
+   if(trailerProof){
+    if(process.env.KINORA_264_BASELINE==='1'){
+     assert.equal(await btn('Trailer',hero).count(),1,'Baseline advertises unbound Trailer')
+     assert.deepEqual(trailerRequests,[])
+     return {w,scope:'B03 connected Xtream-shaped baseline',unboundTrailerOffered:true,knownEpisode:wanted}
+    }
+    assert.equal(await btn('Trailer',hero).count(),0,'A provider with no preview locator must not offer Trailer')
+    await act(btn('Close episode details',drawer))
+    await drawer.waitFor({state:'hidden'})
+    assert.equal(await page.getByRole('dialog',{name:/Trailer/}).count(),0)
+    await widthCheck()
+    await screenshot('264-provider-no-trailer')
+    assert.deepEqual(await page.evaluate(()=>window.kinora271.unexpected),[])
+    assert.deepEqual(trailerRequests,[])
+    assert.deepEqual(served,[])
+    assert.deepEqual(errors,[])
+    return {w,scope:'B03 connected Xtream-shaped title',knownEpisode:wanted,noUnboundTrailer:true,noMediaAdmission:true,nativeOrExternalProvider:false}
+   }
    await widthCheck();await screenshot('C17-exact-provider-drawer')
    await act(btn('Close episode details',drawer))
    await drawer.waitFor({state:'hidden'})

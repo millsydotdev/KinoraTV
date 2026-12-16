@@ -2284,7 +2284,14 @@ function useStoreValue(
       }))) return { ok: false, reason: 'storage' }
       return { ok: true }
     },
-    deleteCollection: (id: string) => setLibrary((l) => ({ ...l, collections: l.collections.filter((c) => c.id !== id) })),
+    deleteCollection: (id: string): { ok: true } | { ok: false; reason: 'missing' | 'storage' } => {
+      const base = collectionWriteBase()
+      if (!base.collections.some((collection) => collection.id === id)) return { ok: false, reason: 'missing' }
+      if (!persistCollectionChange(base, (current) => ({
+        ...current, collections: current.collections.filter((collection) => collection.id !== id),
+      }))) return { ok: false, reason: 'storage' }
+      return { ok: true }
+    },
     toggleInCollection: (id: string, ref: Ref) =>
       setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: toggleIn(c.items, ref) } : c)) })),
     addCollectionItem: (id: string, ref: Ref, position?: number) =>
