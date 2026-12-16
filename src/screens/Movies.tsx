@@ -168,6 +168,7 @@ function MoviesLanding() {
     trailerUrl?: string | null
     posterUrl?: string
     playFullUrl?: string
+    sourcePreview?: boolean
   }>({ open: false, title: '' })
   const [providerLimit, setProviderLimit] = useState(100)
   const [providerQuery, setProviderQuery] = useState('')
@@ -445,9 +446,11 @@ function MoviesLanding() {
         ageRating: undefined,
         badges: ['ARCHIVE', 'OPEN VOD'],
         playUrl: `/movies/${encodeURIComponent(r.id)}`,
-        canPlay: Boolean(r.playbackUrl),
+        canPlay: false,
         detailUrl: `/movies/${encodeURIComponent(r.id)}`,
         itemRef: `res:${r.id}`,
+        trailerUrl: r.trailerUrl,
+        sourcePreview: true,
       }))
     }
     return []
@@ -881,13 +884,14 @@ function MoviesLanding() {
               onPrev={() => setHeroIndex((i) => (i - 1 + heroSlides.length) % heroSlides.length)}
               onNext={() => setHeroIndex((i) => (i + 1) % heroSlides.length)}
               onSelectIndex={setHeroIndex}
-              onPlayTrailer={(slide) =>
+              onPlayTrailer={(slide, watchUrl) =>
                 setTrailerModal({
                   open: true,
                   title: slide.title,
                   trailerUrl: slide.trailerUrl,
                   posterUrl: slide.art,
-                  playFullUrl: slide.playUrl,
+                  playFullUrl: watchUrl,
+                  sourcePreview: slide.sourcePreview,
                 })
               }
             />
@@ -1496,6 +1500,7 @@ function MoviesLanding() {
           trailerUrl={trailerModal.trailerUrl}
           posterUrl={trailerModal.posterUrl}
           playFullUrl={trailerModal.playFullUrl}
+          sourcePreview={trailerModal.sourcePreview}
         />
       )}
     </div>

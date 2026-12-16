@@ -93,6 +93,7 @@ export interface HeroSlideData {
   detailUrl: string
   itemRef: string
   trailerUrl?: string
+  sourcePreview?: boolean
 }
 
 export function StreamingHero({
@@ -110,7 +111,7 @@ export function StreamingHero({
   onNext: () => void
   onSelectIndex: (idx: number) => void
   isTv?: boolean
-  onPlayTrailer?: (slide: HeroSlideData) => void
+  onPlayTrailer?: (slide: HeroSlideData, watchUrl?: string) => void
 }) {
   const store = useStore()
   const toast = useToast()
@@ -129,6 +130,10 @@ export function StreamingHero({
   if (slides.length === 0 || !current) return null
 
   const inWatchlist = store.library.watchlist.includes(current.itemRef)
+  const exactWatchRoute = '/watch/' + encodeURIComponent(current.itemRef)
+  // An entry leading to title details or episode selection is not a Watch action.
+  const watchUrl = current.canPlay !== false && current.playUrl === exactWatchRoute && current.detailUrl !== exactWatchRoute
+    ? exactWatchRoute : undefined
 
   return (
     <section className="streaming-hero" aria-label={`Featured ${isTv ? 'TV Show' : 'Movie'}`}>
@@ -200,14 +205,14 @@ export function StreamingHero({
         </div>
 
         <div className="streaming-hero-actions">
-          {current.canPlay === false ? (
+          {!watchUrl ? (
             <Link to={current.detailUrl} className="streaming-btn-watch">
               <Icon name="info" size={17} />
               <span>View details</span>
             </Link>
           ) : (
             <>
-              <Link to={current.playUrl} className="streaming-btn-watch">
+              <Link to={watchUrl} className="streaming-btn-watch">
                 <Icon name="play" size={18} />
                 <span>Watch Now</span>
               </Link>
@@ -232,15 +237,15 @@ export function StreamingHero({
             <Icon name={inWatchlist ? 'check' : 'plus'} size={17} />
             <span>{inWatchlist ? 'In My List' : 'Add to My List'}</span>
           </button>
-          {onPlayTrailer && (
+          {onPlayTrailer && current.trailerUrl?.trim() && (
             <button
               type="button"
               className="streaming-btn-pill"
-              onClick={() => onPlayTrailer(current)}
-              aria-label={`Watch trailer for ${current.title}`}
+              onClick={() => onPlayTrailer(current, watchUrl)}
+              aria-label={(current.sourcePreview ? "View source preview for " : "Watch trailer for ") + current.title}
             >
               <Icon name="film" size={17} />
-              <span>Trailer</span>
+              <span>{current.sourcePreview ? 'Preview' : 'Trailer'}</span>
             </button>
           )}
         </div>

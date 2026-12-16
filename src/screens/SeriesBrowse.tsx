@@ -147,6 +147,7 @@ function SeriesBrowseLanding() {
     trailerUrl?: string | null
     posterUrl?: string
     playFullUrl?: string
+    sourcePreview?: boolean
   }>({ open: false, title: '' })
   const [providerLimit, setProviderLimit] = useState(() => browseReturn?.limit ?? 100)
   const [providerQuery, setProviderQuery] = useState(() => browseReturn?.query ?? '')
@@ -441,7 +442,6 @@ function SeriesBrowseLanding() {
     }
     if (publicDiscoverySeries.length > 0) {
       return publicDiscoverySeries.slice(0, 5).map((s) => {
-        const matchingOpen = OPEN_SERIES.find((os) => os.id === s.id || os.title.toLowerCase() === s.name.toLowerCase())
         return {
           id: s.id,
           kicker: 'FEATURED TELEVISION ARCHIVE',
@@ -453,10 +453,11 @@ function SeriesBrowseLanding() {
           runtime: 'Broadcast Series',
           badges: ['ARCHIVE', 'EPISODIC'],
           playUrl: `/series/${encodeURIComponent(s.id)}`,
-          canPlay: Boolean(matchingOpen?.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl)))),
+          canPlay: false,
           detailUrl: `/series/${encodeURIComponent(s.id)}`,
           itemRef: `res:${s.id}`,
-          trailerUrl: s.trailerUrl || matchingOpen?.trailerUrl,
+          trailerUrl: s.trailerUrl,
+          sourcePreview: true,
         }
       })
     }
@@ -745,13 +746,14 @@ function SeriesBrowseLanding() {
             onNext={() => setHeroIndex((i) => (i + 1) % heroSlides.length)}
             onSelectIndex={setHeroIndex}
             isTv
-            onPlayTrailer={(slide) =>
+            onPlayTrailer={(slide, watchUrl) =>
               setTrailerModal({
                 open: true,
                 title: slide.title,
                 trailerUrl: slide.trailerUrl,
                 posterUrl: slide.art,
-                playFullUrl: slide.playUrl,
+                playFullUrl: watchUrl,
+                sourcePreview: slide.sourcePreview,
               })
             }
           />
@@ -1273,6 +1275,7 @@ function SeriesBrowseLanding() {
           trailerUrl={trailerModal.trailerUrl}
           posterUrl={trailerModal.posterUrl}
           playFullUrl={trailerModal.playFullUrl}
+          sourcePreview={trailerModal.sourcePreview}
         />
       )}
     </div>

@@ -24,8 +24,13 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['b03-local-extras','b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results','b03-server-browse'].includes(surface))
+assert(['b03-local-extras','b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results','b03-server-browse','b03-hero-actions'].includes(surface))
 const localExtras=surface==='b03-local-extras'
+const heroProof=surface==='b03-hero-actions'
+const heroRed=process.env.KINORA_264_HERO_BASELINE==='1'
+const heroHandle='kstream://localhost/264b0000000000000000000000000001'
+const heroMovie='/__kinora271/authored-hero-movie.webm'
+const heroPreview='/__kinora271/authored-hero-preview.webm'
 const extrasRed=process.env.KINORA_264_EXTRAS_BASELINE==='1'
 const trailerRoles=surface==='b03-trailer-role'
 const trailerRolesRed=process.env.KINORA_264_TRAILER_ROLE_BASELINE==='1'
@@ -64,6 +69,12 @@ const ids={movie:'lm_271film',series:'ls_271series',special:'le_271special',firs
 const names={movie:'Survey Light (authored local film)',series:'Field Station (authored local series)',special:'Compass Special',first:'Optical Relay',later:'Paper Bearings'}
 const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args.filter(arg=>arg!=='--single-process'),headless:true})
 const cases=Number(process.env.KINORA_271_WIDTH??0)
+if(heroProof){
+ assert([1440,390].includes(cases))
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.match(process.env.KINORA_264_HERO_DELTA??'',/^[0-9a-f]{64}$/)
+ assert.equal(diffSha,process.env.KINORA_264_HERO_DELTA,'Exact B03 Hero product diff')
+}
 if(trailerRoles){
  assert([1440,390].includes(cases))
  assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
@@ -107,7 +118,7 @@ if(surface==='s071-dock'){
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -116,6 +127,15 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
  localStorage.setItem('kinora.version.v1',version)
  // No progress/history/watch/selection seeds. One authored positive cast record exercises
  // existing display hierarchy; negative title intentionally has no metadata record.
+ if(heroProof&&!demo){
+  const r={id:'custom-res-b03-authored-trailer',name:'Authored North Pier Archive',description:'Owned promotional clip for this archive.',
+   resourceType:'archive',category:'movies',subcategory:'film-archives',provider:'Authored one-title archive',
+   url:'https://b03-author.fixture.invalid/archive',dateDiscovered:'2025-01-01',lastVerified:'2025-01-01',
+   verificationStatus:'discovered',provides:'Archive listing with a separate preview',supportedByKinora:false,
+   trailerUrl:location.origin+heroPreview,tags:['archive','personal']}
+  put('kinora.personalMediaLibrary.v1',{version:1,lastUpdated:1,
+   items:{[r.id]:{resourceId:r.id,addedAt:1,enabled:true,isFavourite:false}},customResources:{[r.id]:r}})
+ }
  if(demo){
   put('kinora.metadata_cache.v1',{'movie:glasshouse':{id:'fixture-271-cast',tmdbId:0,title:'Glasshouse',cast:['Authored Cast Entry'],director:'Authored Director Entry',genres:[]}})
   return
@@ -255,9 +275,11 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
  let nextAudioSession=24800
  if(audioDock)window.kinora271.audioSessions=[]
  window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
+ let heroSession=null
  const original=window.fetch
  window.fetch=function(input,init){
   const raw=typeof input==='string'?input:input?.url??input?.href
+  if(heroProof&&raw===heroHandle&&heroSession!==null)return original.call(window,location.origin+heroMovie,init)
   const prefix='kstream://localhost/local/'
   if(raw?.startsWith(prefix)){
    const m=raw.slice(prefix.length).match(/^([A-Za-z0-9_]+)\/stream$/)
@@ -311,6 +333,14 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
      }
      return null
     case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return[]
+    case 'open_xtream_stream':
+     if(heroProof&&heroSession===null&&args?.sourceId==='xt-c17-maker'&&args?.streamType==='movie'&&String(args?.itemId)==='100'&&args?.extension==='webm'){
+      heroSession=26431
+      window.kinora271.heroOpens=[{sourceId:args.sourceId,type:args.streamType,id:String(args.itemId),format:args.extension}]
+      return {url:heroHandle,session:heroSession,format:'direct'}
+     }
+     if(heroProof){window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected Featured playback admission'}}
+     return null
     case 'open_stream':
      if(audioDock&&args?.url===location.origin+audioPath&&activeAudioSession===null){
       activeAudioSession=++nextAudioSession
@@ -319,6 +349,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
      }
      window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected audio fixture admission'}
     case 'close_stream':
+     if(heroProof&&args?.session===heroSession){heroSession=null;return null}
      if(!audioDock)return null
      if(activeAudioSession!==null&&args?.session===activeAudioSession){
       window.kinora271.audioSessions.push({kind:'close',session:activeAudioSession})
@@ -340,7 +371,7 @@ async function run(w,h,demo){
  const rotateDock=surface==='s071-dock'&&w===844
  const viewport=rotateDock?{width:390,height:844}:{width:w,height:h}
  const context=await browser.newContext({viewport,hasTouch:touch,acceptDownloads:surface==='collection-manual',reducedMotion:'reduce',serviceWorkers:'block'})
- const errors=[], served=[], trailerRequests=[]
+ const errors=[], served=[], trailerRequests=[], heroTransfers=[]
  try{
   await context.route('**/*',async r=>{
    const raw=r.request().url(),u=new URL(raw)
@@ -354,10 +385,15 @@ async function run(w,h,demo){
     return r.fulfill({status:first?206:200,contentType:'audio/wav',headers,body:wav.subarray(lo,hi+1)})
    }
    if(u.origin!==base){
-    if((trailerProof||trailerRoles||localExtras)&&r.request().resourceType()==='media')trailerRequests.push(u.pathname)
+    if((trailerProof||trailerRoles||localExtras||heroProof)&&r.request().resourceType()==='media')trailerRequests.push(u.pathname)
     return r.abort()
    }
    if(surface==='s071-dock'&&u.pathname===audioPath)return r.abort()
+   if(heroProof&&(u.pathname===heroMovie||u.pathname===heroPreview)){
+    assert.equal(r.request().method(),'GET')
+    heroTransfers.push(u.pathname)
+    return r.fulfill({status:200,contentType:'video/webm',headers:{'Cache-Control':'no-store'},body:clips[u.pathname===heroMovie?0:1].data})
+   }
    if(!u.pathname.startsWith('/__kinora271/'))return r.continue()
    const m=u.pathname.match(/^\/__kinora271\/([A-Za-z0-9_]+)\.webm$/)
    const id=m?.[1]
@@ -372,7 +408,7 @@ async function run(w,h,demo){
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
   if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse,ownedResults:ownedResults||serverBrowse,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -755,6 +791,101 @@ async function run(w,h,demo){
    assert.deepEqual(trailerRequests,[])
    assert.deepEqual(errors,[])
    return {w,scope:'B03 owned bonus and exact non-ambiguous current local owner; real clip decoded',decoded,clipId:playing.id,collisionBlocked:true,unavailableFoldersRetained:true}
+  }
+  if(heroProof){
+   const h=(isTV=false)=>page.getByRole('region',{name:isTV?'Featured TV Show':'Featured Movie',exact:true})
+   const trailer=region=>region.getByRole('button',{name:/^Watch trailer for /})
+   const watch=region=>region.getByRole('link',{name:'Watch Now',exact:true})
+   const details=region=>region.getByRole('link',{name:'View details',exact:true})
+   const openFeatured=async (route,region,title)=>{
+    await page.goto(base+route)
+    await region.waitFor()
+    if(!demo)await region.getByRole('heading',{name:/Authored Relay|Other Provider Feature|Other Source Drama|Different Category|Same Source Drama/}).first().waitFor()
+    const selected=region.getByRole('heading',{name:title,exact:true})
+    if(!await selected.count()){
+     const slides=region.getByRole('tab',{name:/^Go to slide /})
+     for(const button of await slides.all()){
+      if(await selected.count())break
+      await act(button)
+     }
+    }
+    await selected.waitFor()
+   }
+   if(demo){
+    for(const [route,title] of [['/movies','Low Orbit'],['/series','The Ninth Ward']]){
+     const region=h(route==='/series')
+     await openFeatured(route,region,title)
+     assert.equal(await watch(region).count(),0)
+     assert.equal(await details(region).count(),1)
+     assert.equal(await trailer(region).count(),heroRed?1:0)
+     if(heroRed){
+      await act(trailer(region))
+      const modal=page.getByRole('dialog',{name:'Official Trailer: '+title,exact:true})
+      await modal.getByRole('heading',{name:'Trailer Preview Unavailable',exact:true}).waitFor()
+      assert.equal(await modal.getByRole('link',{name:'Watch Full Feature',exact:true}).count(),1)
+      await act(modal.getByRole('button',{name:'Close trailer',exact:true}))
+     }
+     await widthCheck();await screenshot('b03-featured-demo-'+route.slice(1))
+     await act(details(region))
+     await page.waitForURL(u=>u.pathname.startsWith(route+'/'))
+     await heading(title).waitFor()
+    }
+    assert.deepEqual(heroTransfers,[])
+    assert.deepEqual(trailerRequests,[])
+    assert.deepEqual(errors,[])
+    return {w,scope:'B03 actual demo heroes without source; old false trailer and feature fallback',red:heroRed}
+   }
+   const seriesPath='/series/'+encodeURIComponent('xt:xt-c17-maker:100')
+   await openFeatured('/series',h(true),'Authored Relay Series')
+   assert.equal(await trailer(h(true)).count(),heroRed?1:0)
+   const seriesAction=heroRed?watch(h(true)):details(h(true))
+   assert.equal(await seriesAction.getAttribute('href'),seriesPath)
+   assert.equal(await (heroRed?h(true).getByRole('link',{name:'Details',exact:true}):watch(h(true))).count(),heroRed?1:0)
+   await widthCheck();await screenshot('b03-provider-series-hero')
+   await act(seriesAction)
+   await page.waitForURL(u=>decodeURIComponent(u.pathname)===decodeURIComponent(seriesPath))
+   await heading('Authored Relay Series').waitFor()
+   assert.deepEqual(heroTransfers,[],'Browse series must not be mistaken for an episode launch')
+   assert.equal(await page.evaluate(()=>window.kinora271.heroOpens?.length??0),0)
+
+   await page.goto(base+'/movies/custom-res-b03-authored-trailer')
+   await heading('Authored North Pier Archive').waitFor()
+   const teaser=page.getByRole('button',{name:'View Source Preview',exact:true})
+   await act(teaser)
+   const dialog=page.getByRole('dialog',{name:'Source preview: Authored North Pier Archive',exact:true})
+   await dialog.waitFor()
+   const preview=await page.waitForFunction(path=>{
+    const v=document.querySelector('.trailer-html5-video')
+    if(!v||v.paused||v.videoWidth!==640||v.videoHeight!==360||v.currentTime<.25||
+      new URL(v.currentSrc).pathname!==path||v.getVideoPlaybackQuality().totalVideoFrames<4)return
+    return {time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames}
+   },heroPreview).then(handle=>handle.jsonValue())
+   assert.equal(await dialog.getByRole('link',{name:'Watch Full Feature',exact:true}).count(),0)
+   await act(dialog.getByRole('button',{name:'Close preview',exact:true}))
+   await dialog.waitFor({state:'hidden'})
+   assert.deepEqual([...new Set(heroTransfers)],[heroPreview])
+
+   await openFeatured('/movies',h(),'Authored Relay Feature')
+   assert.equal(await trailer(h()).count(),heroRed?1:0)
+   const ref='movie:xt:xt-c17-maker:100'
+   const direct=watch(h())
+   await exactPlay(direct,ref)
+   await widthCheck();await screenshot('b03-provider-film-hero')
+   await act(direct)
+   await sameWatch(ref)
+   const film=await page.waitForFunction(ref=>{
+    const v=document.querySelector('.pip-video-element')
+    if(!v||v.paused||v.currentTime<.25||v.videoWidth!==640||v.videoHeight!==360||
+      window.__kinoraPlayback?.activeStream?.ref!==ref||v.getVideoPlaybackQuality().totalVideoFrames<4)return
+    return {time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames}
+   },ref).then(handle=>handle.jsonValue())
+   assert.deepEqual(await page.evaluate(()=>window.kinora271.heroOpens),[{sourceId:'xt-c17-maker',type:'movie',id:'100',format:'webm'}])
+   assert.deepEqual(await page.evaluate(()=>window.kinora271.unexpected),[])
+   assert.deepEqual([...new Set(heroTransfers)],[heroPreview,heroMovie])
+   assert.deepEqual(trailerRequests,[])
+   assert.deepEqual(errors,[])
+   return {w,scope:'B03 actual provider Series Details + correct Film Watch and independently declared, decoded Source Preview',red:heroRed,
+    film,preview,seriesActivatedAs:heroRed?'incorrect Watch Now':'View details'}
   }
   if(trailerRoles){
    const records=[]
@@ -1763,7 +1894,7 @@ async function run(w,h,demo){
  }finally{await browser.close()}
 }
  for(const [w,h] of (surface==='s071-dock'?[[1440,900],[844,390]]:[[1440,900],[390,844]]).filter(([w])=>cases===0||cases===w)){
-  for(const demo of [true,false].filter(d=>surface==='both'||(surface==='curated')===d)){
+  for(const demo of [true,false].filter(d=>surface==='both'||heroProof||(surface==='curated')===d)){
    try{
     const record=await run(w,h,demo)
     result.records.push(record)
