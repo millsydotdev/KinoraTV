@@ -342,7 +342,11 @@ pub fn sanitize_and_validate_svg(bytes: &[u8]) -> Result<&str, &'static str> {
 /// Converts validated SVG text into a safe raster PNG image.
 pub fn rasterize_svg_to_png(svg_str: &str, target_size: u32) -> Option<Vec<u8>> {
     let opt = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(svg_str, &opt).ok()?;
+    let mut resolvers = resvg::usvg::Resolvers::default();
+    // Artwork SVGs are self-contained. Never resolve image resources from files or data URLs.
+    resolvers.image_href.resolve_data = Box::new(|_, _, _, _| None);
+    resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
+    let tree = resvg::usvg::Tree::from_str(svg_str, &opt, &resolvers).ok()?;
     let size = tree.size();
     let orig_w = size.width();
     let orig_h = size.height();
@@ -986,6 +990,27 @@ mod tests {
             .expect("should read cached raster");
         assert_eq!(cached.mime_type, "image/png");
         assert_eq!(cached.bytes, png);
+    }
+
+    #[test]
+    fn svg_internal_gradient_still_rasterizes() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">
+            <defs><linearGradient id="logo">
+                <stop offset="0" stop-color="#ff0000"/>
+                <stop offset="1" stop-color="#0000ff"/>
+            </linearGradient></defs>
+            <rect width="32" height="16" fill="url(#logo)"/>
+        </svg>"##;
+        let svg = sanitize_and_validate_svg(svg).expect("inline graphic should validate");
+        let png = rasterize_svg_to_png(svg, 64).expect("inline gradient should rasterize");
+        let pixmap = resvg::tiny_skia::Pixmap::decode_png(&png).expect("output should be a PNG");
+        assert_eq!((pixmap.width(), pixmap.height()), (64, 32));
+        let red = pixmap.pixel(1, 16).unwrap();
+        let blue = pixmap.pixel(62, 16).unwrap();
+        assert_eq!(red.alpha(), 255);
+        assert_eq!(blue.alpha(), 255);
+        assert!(red.red() > red.blue());
+        assert!(blue.blue() > blue.red());
     }
 
     #[test]
