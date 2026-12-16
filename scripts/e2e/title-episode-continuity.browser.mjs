@@ -24,7 +24,9 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results'].includes(surface))
+assert(['b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results'].includes(surface))
+const trailerRoles=surface==='b03-trailer-role'
+const trailerRolesRed=process.env.KINORA_264_TRAILER_ROLE_BASELINE==='1'
 const home=surface.startsWith('home')
 const ownedResults=surface==='b03-owned-results'
 const ownedResultsRed=process.env.KINORA_264_OWNED_RESULTS_BASELINE==='1'
@@ -41,7 +43,7 @@ if(savedLists&&process.env.KINORA_272_LIBRARY_SHA){
  assert.match(expected,/^[0-9a-f]{64}$/)
  assert.equal(sha(readFileSync('src/screens/Library.tsx')),expected,'Exact Library product for the saved-list replay')
 }
-const clips=(surface==='curated'?[]:['ALPHA','BETA']).map(key=>{
+const clips=(surface==='curated'||trailerRoles?[]:['ALPHA','BETA']).map(key=>{
  const location=process.env['KINORA_079_CLIP_'+key]
  const expected=process.env['KINORA_271_CLIP_'+key+'_SHA']
  assert(location&&/^[0-9a-f]{64}$/.test(expected??''),'Supply exact already authored #079 fixture and independently known digest.')
@@ -58,6 +60,12 @@ const ids={movie:'lm_271film',series:'ls_271series',special:'le_271special',firs
 const names={movie:'Survey Light (authored local film)',series:'Field Station (authored local series)',special:'Compass Special',first:'Optical Relay',later:'Paper Bearings'}
 const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await bundled.executablePath(),args:bundled?.args.filter(arg=>arg!=='--single-process'),headless:true})
 const cases=Number(process.env.KINORA_271_WIDTH??0)
+if(trailerRoles){
+ assert([1440,390].includes(cases))
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.match(process.env.KINORA_264_TRAILER_ROLE_DELTA??'',/^[0-9a-f]{64}$/)
+ assert.equal(diffSha,process.env.KINORA_264_TRAILER_ROLE_DELTA)
+}
 if(trailerProof)assert([1440,390].includes(cases),'Use one viewport per trailer honesty replay')
 if(ownedResults){
  assert([1440,390].includes(cases),'Use one viewport per exact B03 results replay.')
@@ -291,7 +299,7 @@ async function run(w,h,demo){
     return r.fulfill({status:first?206:200,contentType:'audio/wav',headers,body:wav.subarray(lo,hi+1)})
    }
    if(u.origin!==base){
-    if(trailerProof&&r.request().resourceType()==='media')trailerRequests.push(u.pathname)
+    if((trailerProof||trailerRoles)&&r.request().resourceType()==='media')trailerRequests.push(u.pathname)
     return r.abort()
    }
    if(surface==='s071-dock'&&u.pathname===audioPath)return r.abort()
@@ -464,6 +472,27 @@ async function run(w,h,demo){
    assert.equal(await page.evaluate(()=>window.kinora271.unexpected.length),0)
    assert.deepEqual(errors,[])
    return {w,scope:'B03 independently owned personal catalogue Grid/List',red:ownedResultsRed,evidence,externalProviders:false,nativeVerified:false}
+  }
+  if(trailerRoles){
+   const records=[]
+   for(const [id,title] of [['big-buck-bunny','Big Buck Bunny'],['elephants-dream','Elephants Dream'],['sintel','Sintel'],['tears-of-steel','Tears of Steel']]){
+    await page.goto(base+'/movies/'+id)
+    await heading(title).waitFor()
+    await heading('Story & Synopsis').waitFor()
+    assert.equal(await btn('Trailer',page.locator('.detail-editorial-tools')).count(),trailerRolesRed?1:0)
+    await act(tab('Trailers'))
+    await heading('Trailer Preview').waitFor()
+    if(trailerRolesRed)await btn('Play Trailer').waitFor()
+    else await page.getByText('No trailer is available for this title.',{exact:true}).waitFor()
+    assert.equal(await btn('Play Trailer').count(),trailerRolesRed?1:0)
+    assert.equal(await page.locator('.local-title-extras,a[href^="/watch/"]').count(),0,'No promotions to Extras or full movie')
+    await widthCheck();await screenshot('b03-trailer-role-'+id)
+    records.push(id)
+   }
+   assert.deepEqual(trailerRequests,[])
+   assert.deepEqual(served,[])
+   assert.deepEqual(errors,[])
+   return {w,scope:'B03 exact canonical role removed without opening the unverified sample',red:trailerRolesRed,records}
   }
   if(surface==='d11-video-modes'){
    assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
