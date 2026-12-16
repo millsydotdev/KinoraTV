@@ -8,6 +8,8 @@ export function OfflineBanner() {
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false))
   const [justRestored, setJustRestored] = useState(false)
   const [dismissed, setDismissed] = useState(false)
+  const restoreDismiss = useRef<HTMLButtonElement>(null)
+  const expireOnBlur = useRef(false)
   const restoredTimer = useRef<number | null>(null)
 
   useEffect(() => {
@@ -20,6 +22,7 @@ export function OfflineBanner() {
 
     const handleOffline = () => {
       clearRestoredTimer()
+      expireOnBlur.current = false
       setIsOffline(true)
       setJustRestored(false)
       setDismissed(false)
@@ -27,12 +30,17 @@ export function OfflineBanner() {
 
     const handleOnline = () => {
       clearRestoredTimer()
+      expireOnBlur.current = false
       setIsOffline(false)
       setJustRestored(true)
       setDismissed(false)
       restoredTimer.current = window.setTimeout(() => {
         restoredTimer.current = null
-        setJustRestored(false)
+        if (document.activeElement === restoreDismiss.current) {
+          expireOnBlur.current = true
+        } else {
+          setJustRestored(false)
+        }
       }, RESTORED_NOTICE_MS)
     }
 
@@ -57,6 +65,12 @@ export function OfflineBanner() {
         <button
           type="button"
           className="offline-banner-dismiss"
+          ref={restoreDismiss}
+          onBlur={() => {
+            if (!expireOnBlur.current) return
+            expireOnBlur.current = false
+            setJustRestored(false)
+          }}
           onClick={() => setJustRestored(false)}
           aria-label="Dismiss banner"
         >

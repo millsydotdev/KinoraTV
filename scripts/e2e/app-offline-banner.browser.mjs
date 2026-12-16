@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+const restoredFocus=process.env.KINORA_004_RESTORED_FOCUS
+assert.ok(!restoredFocus||['baseline','candidate'].includes(restoredFocus))
+const revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
+if(restoredFocus)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 const origin = new URL(process.env.KINORA_ORIGIN).origin
 assert(['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname))
+if(restoredFocus){
+ const html=await fetch(origin+'/settings/about')
+ assert.ok(html.ok)
+ assert.deepEqual(Buffer.from(await html.arrayBuffer()),await readFile(resolve(process.env.KINORA_APP_DIST??'dist','index.html')))
+}
 const modules = createRequire(process.env.PW_REQUIRE)
 const { chromium } = modules('playwright-core')
 const pack = modules('@sparticuz/chromium')
 const binary = pack.default ?? pack
-const browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(), args: binary.args, headless: true })
+const browser = await chromium.launch({ executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(), args: binary.args.filter(arg => arg !== '--single-process'), headless: true })
 const cases = [
   { route:'/settings/about', text:'About Kinora', width:1440, height:900, touch:false, completed:true },
   { route:'/setup', text:'Spatial Configuration Studio', width:390, height:844, touch:true, completed:false },
@@ -57,12 +69,34 @@ try {
       await online(true)
       await restored.waitFor()
       await restored.waitFor({ state:'hidden' })
+      if(restoredFocus&&!c.touch){
+        await online(false)
+        await alert.waitFor()
+        await online(true)
+        await restored.waitFor()
+        const dismissRestored=restored.getByRole('button',{name:'Dismiss banner',exact:true})
+        for(let i=0;i<120;i++){
+          if(await dismissRestored.evaluate(el=>document.activeElement===el).catch(()=>false))break
+          await page.keyboard.press('Tab')
+        }
+        assert.ok(await dismissRestored.evaluate(el=>document.activeElement===el))
+        // Wait beyond the actual application timeout; observationally no synthetic timer.
+        await new Promise(resolve=>setTimeout(resolve,3800))
+        if(restoredFocus==='baseline'){
+          assert.equal(await dismissRestored.count(),0)
+        }else{
+          assert.ok(await dismissRestored.evaluate(el=>document.activeElement===el))
+          await page.keyboard.press('Tab')
+          await restored.waitFor({state:'hidden'})
+          assert.ok(await page.evaluate(()=>document.activeElement instanceof HTMLElement&&document.activeElement!==document.body))
+        }
+      }
       await content.waitFor()
       assert.equal(new URL(page.url()).pathname,c.route)
       assert.deepEqual(errors,[])
       console.log(JSON.stringify({route:c.route,width:c.width,touch:c.touch,
         actualBrowserOffline:true,dismissDoesNotRestore:true,reLossClearsNotice:true,
-        latestRestoreExpires:true,noExternalRequestsAllowed:true}))
-    } finally { await ctx.close() }
+        latestRestoreExpires:true,noExternalRequestsAllowed:true,restoredFocus:!c.touch?(restoredFocus??null):null,revision}))
+    } finally { await ctx.unrouteAll({behavior:'wait'}); await ctx.close() }
   }
 } finally { await browser.close() }
