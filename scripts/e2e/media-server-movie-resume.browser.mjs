@@ -36,7 +36,7 @@ const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red
 import {mkdtemp,rm} from 'node:fs/promises'
 import os from 'node:os'
 const guards={
- 'src/screens/MovieDetail.tsx':'7679456eaa416acc9a1c9735501317e8e93d52d7803da27147c31e02c97927dd',
+ 'src/screens/MovieDetail.tsx':'cb6ab6dbbbb91e0cdd5e06fe06a4cbc8af8abe6bb24e760655b967f2e0c0883b',
  'src/screens/Player.tsx':'73287b9f2d4f7928810465c3f183b4b75b663fb4d2bf8e33b55bdaad3b75d695',
  'src/lib/mediaServer/manager.ts':'eccdd057a647ed7180e9eb654a1056e1875bf62f983b0a19ef2e02c24481a44a',
  'src/lib/mediaServer/jellyfin.ts':'776902600b2e0560e876429b5c7da0a32914faf6112a4a2bb37497ebca00745f',
@@ -67,7 +67,7 @@ const pathFor=owner=> fixture+'/'+owner.id
 const ownPath=pathFor(own)
 const detail='/movies/'+encodeURIComponent('ms:'+own.id+':'+id)
 const siblingRef='movie:ms:'+sibling.id+':'+id, ref='movie:ms:'+own.id+':'+id, storage='kinora.library.v2'
-function boot({version,fixture,id,title,own,sibling}){
+function boot({version,fixture,id,title,own,sibling,joined}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  if(!localStorage.getItem('kinora.version.v1')){
   const put=(key,data)=>localStorage.setItem(key,JSON.stringify(data))
@@ -75,6 +75,12 @@ function boot({version,fixture,id,title,own,sibling}){
   put('kinora.prefs.v2',{demoMode:false,viewMode:'desktop',layoutMode:'standard',contextualGuidance:false,soundFeedback:false,keepHistory:false,refreshSchedule:'manual'})
   put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
   put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
+  if(joined){
+   put('kinora.profiles.v1',[{id:'default',name:'Rail owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},{id:'guest',name:'Rail guest',avatarColor:'#10b981',avatarIcon:'heart',isKids:false,createdAt:2}])
+   localStorage.setItem('kinora.active_profile.v1','default')
+   for(const key of ['kinora.prefs.v2','kinora.onboarding.v2'])localStorage.setItem(key+'.guest',localStorage.getItem(key))
+   put('kinora.whats_new_seen.v2.guest',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
+  }
   put('kinora.feature_flags.v1',{mediaServers:true})
   const path=owner=>location.origin+fixture+'/'+owner.id
   const libraryId='same-local-library-id-for-both'
@@ -167,7 +173,7 @@ async function runProcess(phase,run){
    }
    return deny('unexpected fixture path or method')
   })
-  await ctx.addInitScript(boot,{version,fixture,id,title,own,sibling})
+  await ctx.addInitScript(boot,{version,fixture,id,title,own,sibling,joined:process.env.KINORA_201_POPULATED_RAIL==="1"})
   const output=await run(page)
   const input=await page.evaluate(()=>window.kinora264Server.input)
   assert.ok(input.includes(touch?'touch':'Enter'))
@@ -223,17 +229,76 @@ try{
   return {decoded,checkpoint}
  })
  const cold=await runProcess('cold',async page=>{
-  await titleReady(page)
+  const joined=process.env.KINORA_201_POPULATED_RAIL==='1'
+  const hit=l=>touch?l.tap():l.press('Enter')
+  const rail=page.locator('[data-rail-id="continue-watching"]')
+  const card=rail.locator('a[data-rail-primary]').filter({hasText:title})
+  const ownerPath='/watch/'+ref
+  const progress=()=>page.evaluate(readProgress,{key:storage,ref})
+  const assertRail=async()=>{
+    await rail.waitFor()
+    await card.waitFor()
+    assert.equal(await card.count(),1)
+    assert.equal(decodeURIComponent(new URL(await card.getAttribute('href'),origin).pathname),ownerPath)
+    assert.deepEqual(await progress(),first.checkpoint)
+  }
+  if(joined){
+    const goHome=async()=>{
+     const homeNav=page.locator('[data-tour="nav-home"]:visible').first()
+     if(!await homeNav.isVisible()&&await page.locator('[data-tour="nav-toggle"]:visible').first().isVisible())await hit(page.locator('[data-tour="nav-toggle"]:visible').first())
+     await hit(homeNav)
+     await page.waitForURL(u=>u.pathname==='/')
+    }
+    await titleReady(page)
+    await goHome()
+    await assertRail()
+    await page.screenshot({path:path.join(dir,w+'-201-owner-continue-watching.png'),animations:'disabled'})
+    const editor=page.getByRole('dialog',{name:'Personalise Home Screen',exact:true})
+    const open=page.getByRole('button',{name:'Personalise Home',exact:true})
+    const switchTo=async(from,to)=>{
+      await hit(page.getByRole('button',{name:'Profile: '+from,exact:true}))
+      await hit(page.getByRole('menu',{name:'Profile Switcher',exact:true}).getByRole('menuitem',{name:to,exact:true}))
+      await page.waitForFunction(id=>localStorage.getItem('kinora.active_profile.v1')===id,to==='Rail guest'?'guest':'default')
+      await page.getByRole('button',{name:'Profile: '+to,exact:true}).waitFor()
+    }
+    await hit(open)
+    await hit(editor.getByRole('button',{name:'Hide Continue Watching',exact:true}))
+    await editor.getByRole('button',{name:'Show Continue Watching',exact:true}).waitFor()
+    await hit(editor.getByRole('button',{name:'Close',exact:true}))
+    await rail.waitFor({state:'detached'})
+    assert.deepEqual(await progress(),first.checkpoint)
+    await page.reload()
+    await hit(open)
+    await editor.getByRole('button',{name:'Show Continue Watching',exact:true}).waitFor()
+    await hit(editor.getByRole('button',{name:'Show Continue Watching',exact:true}))
+    await editor.getByRole('button',{name:'Hide Continue Watching',exact:true}).waitFor()
+    await hit(editor.getByRole('button',{name:'Close',exact:true}))
+    await assertRail()
+    await page.reload()
+    await assertRail()
+    await switchTo('Rail owner','Rail guest')
+    assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.active_profile.v1')),'guest')
+    await page.reload()
+    await page.getByRole('button',{name:'Profile: Rail guest',exact:true}).waitFor()
+    await hit(open)
+    await editor.getByRole('button',{name:'Hide Continue Watching',exact:true}).waitFor()
+    await hit(editor.getByRole('button',{name:'Close',exact:true}))
+    await rail.waitFor({state:'detached'})
+    assert.deepEqual(await progress(),first.checkpoint,'Guest must not write owner progress')
+    await switchTo('Rail guest','Rail owner')
+    await assertRail()
+  }
+  if(!joined) await titleReady(page)
   assert.equal(await page.evaluate(()=>window.__kinoraPlayback?.activeStream?.ref??null),null)
   assert.deepEqual(await page.evaluate(readProgress,{key:storage,ref}),first.checkpoint)
   assert.equal(await page.evaluate(readProgress,{key:storage,ref:siblingRef}),null)
-  await explicitPlay(page,'Resume')
+  if(joined){await hit(card); await page.waitForURL(u=>decodeURIComponent(u.pathname)===ownerPath)} else await explicitPlay(page,'Resume')
   await page.waitForFunction(t=>window.kinora264Server.seeked.some(e=>Math.abs(e.time-t)<.75),first.checkpoint.pos)
   const resumed=await observeFrames(page,first.checkpoint.pos+.12,first.checkpoint.pos+2.5)
   const seeked=await page.evaluate(()=>window.kinora264Server.seeked)
   assert.equal(await page.evaluate(readProgress,{key:storage,ref:siblingRef}),null)
   await page.screenshot({path:path.join(dir,w+'-264-server-cold-resume.png'),animations:'disabled'})
-  return {resumed,seeked}
+  return {resumed,seeked,...(joined ? {continueWatchingRail:{persistedHideAndShow:true,emptyEnabledGuestAfterReload:true,exactOwnerCheckpointAndDestination:true}} : {})}
  })
  report.observations.push({w,first,cold,realAppBrowserAdapter:true,separateLocalTestServer:true,serverSideResumeClaim:false,externalProvider:false,nativeVerified:false})
 }finally{
