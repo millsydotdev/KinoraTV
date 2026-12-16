@@ -174,9 +174,13 @@ export function LiveTV() {
   function moveWithinTools(event: KeyboardEvent<HTMLDivElement>) {
     if (openMenu !== 'tools') return
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      // Let the browser move relative to the focused item before removing it.
-      // Shift+Tab can land on the opener in the same wrapper, so blur alone is not enough.
-      requestAnimationFrame(() => setOpenMenu((menu) => menu === 'tools' ? null : menu))
+      // Reverse Tab from an actual menuitem returns to its opener inside this
+      // wrapper. Forward Tab remains native; leaving the wrapper closes Tools.
+      if (event.shiftKey && event.target instanceof Element && event.target.closest('[role="menuitem"]')) {
+        event.preventDefault()
+        liveToolsTriggerRef.current?.focus({ preventScroll: true })
+        setOpenMenu(null)
+      }
       return
     }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return
@@ -1949,7 +1953,17 @@ export function LiveTV() {
               )}
             </div>
 
-            <div className="live-popover-wrap" ref={toolsMenuRef} onKeyDown={moveWithinTools} data-guide-utility-owner={openMenu === 'tools' ? 'tools' : undefined} data-preserve-route-focus={openMenu === 'tools' ? true : undefined}>
+            <div
+              className="live-popover-wrap"
+              ref={toolsMenuRef}
+              onKeyDown={moveWithinTools}
+              onBlurCapture={(event) => {
+                const next = event.relatedTarget
+                if (next instanceof Node && !event.currentTarget.contains(next)) setOpenMenu((menu) => menu === 'tools' ? null : menu)
+              }}
+              data-guide-utility-owner={openMenu === 'tools' ? 'tools' : undefined}
+              data-preserve-route-focus={openMenu === 'tools' ? true : undefined}
+            >
               <button
                 type="button"
                 className={`now-btn live-toolbar-extra${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
@@ -1968,10 +1982,6 @@ export function LiveTV() {
               {openMenu === 'tools' && (
                 <div id="guide-tools-menu" className="live-popover guide-side-popover live-popover-menu material-surface"
                   data-side={popoverSide} style={popoverStyle} data-material-surface="menu" role="menu" aria-label="Live TV tools menu"
-                  onBlurCapture={(event) => {
-                    const next = event.relatedTarget
-                    if (next instanceof Node && !toolsMenuRef.current?.contains(next)) setOpenMenu((menu) => menu === 'tools' ? null : menu)
-                  }}
                 >
                   <div className="guide-tool-group" role="group" aria-label="Find and watch">
                     <span className="live-popover-heading" aria-hidden="true">Find and watch</span>
