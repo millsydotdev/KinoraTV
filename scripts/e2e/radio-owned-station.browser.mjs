@@ -32,7 +32,9 @@ const version=JSON.parse(readFileSync('package.json','utf8')).version
 const baseKey='kinora.personalMediaLibrary.v1',recentKey='kinora.recently_played_stations.v1'
 const owner={id:'owner-station-244',name:'Authored Owner Station',profile:'default',url:base+'/__244-owner.wav',handle:'http://kstream.localhost/'+('0244'.repeat(8)),schedule:'https://radio-fixture.invalid/api/station/owner/schedule',art:base+'/__244-owner.png'}
 const guest={id:'guest-station-244',name:'Authored Guest Station',profile:'radio-guest-244',url:base+'/__244-guest.wav',handle:'http://kstream.localhost/'+('2440'.repeat(8)),art:base+'/__244-guest.png'}
-const homeMode=process.env.KINORA_263_HOME_RADIO==='1'
+const stationHandoff=process.env.KINORA_263_HOME_STATION_DETAILS
+if(stationHandoff)assert.ok(['red','green'].includes(stationHandoff))
+const homeMode=process.env.KINORA_263_HOME_RADIO==='1'||Boolean(stationHandoff)
 const replacement={...owner,url:base+'/__263-owner-replacement.wav',handle:'http://kstream.localhost/'+('0263'.repeat(8))}
 const records=homeMode?[owner,guest,replacement]:[owner,guest]
 const bitmaps={owner:'iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAB80lEQVR4nO3cy1FEMQwF0cmEBRGQHxmRI0UCMJ/HtS21uqp3XlzVCcC397cP29Dt+AVDElpoVkILzUpooVkJLTQroYVmJbTQrIQWmpXQQrMSWmhWQgvNSmihWQktNCuhhWYltNCshBaaldBCsxJaaFZC74L+/vo8fsSF2p29Dzo71O7se9CVadqdXQL6wlC7sy9CH6dpd3Z16L+e2p2dh95D0+7smzQ06HY02aF70MNpgNA1abJDF6En0MyCPkiTfcpDY2jy0NLQoHvRZIceQE+mYUIXpMkOXYfG04yDPkWTfVoCzaBZAi0NDboRTXboMfRYGix0NZrs0L+g2TQToY/QZJ9WQQNoVkFLQ4PuQpMdegp6Jg0ZuhRNdui/0GCaodD7abJPC6G70yyEloYG3YImO/Qs9EAaOHQdmuxQAJpKMxd6M032aS10a5q10NLQoOvTZIdegJ5Gw4cuQpMdykAjaUZD76TJnr0cui9Nduj3H2ikQUEXp8kOvQY9imYEdAWa7FMMmkczHXrbUD/opjTZoT8/GJQGBV2ZJjv0MvQcminQx2myT0loGI3Q9yp79iboOE27s6/8H12Bpt3Z56GvDbU7O/wjemXos2eXht7WhrP9439TQgvNSmihWQktNCuhhWYltNCshBaaldBCsxJ6Uz8c7NaT0FKRhQAAAABJRU5ErkJggg==',guest:'iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAB9ElEQVR4nO3cy1FEMQwF0UmDQNiSLQGQEaGQAMzncW1Lra7qnRdXdQLw7e39wzZ0O37BkIQWmpXQQrMSWmhWQgvNSmihWQktNCuhhWYltNCshBaaldBCsxJaaFZCC81KaKFZCS00K6GFZiW00KyEFpqV0Lugv74/jx9xoXZn74PODrU7+x50ZZp2Z5eAvjDU7uyL0Mdp2p1dHfqvp3Zn56H30LQ7+yYNDbodTXboHvRwGiB0TZrs0EXoCTSzoA/SZJ/y0BiaPLQ0NOheNNmhB9CTaZjQBWmyQ9eh8TTjoE/RZJ+WQDNolkBLQ4NuRJMdegw9lgYLXY0mO/QvaDbNROgjNNmnVdAAmlXQ0tCgu9Bkh56CnklDhi5Fkx36LzSYZij0fprs00Lo7jQLoaWhQbegyQ49Cz2QBg5dhyY7FICm0syF3kyTfVoL3ZpmLbQ0NOj6NNmhF6Cn0fChi9BkhzLQSJrR0Dtpsmcvh+5Lkx36/QcaaVDQxWmyQ69Bj6IZAV2BJvsUg+bRTIfeNtQPuilNdujPDwalQUFXpskOvQw9h2YK9HGa7FMSGkYj9L3Knr0JOk7T7uwr/0dXoGl39nnoa0Ptzg7/iF4Z+uzZpaG3teFs//jflNBCsxJaaFZCC81KaKFZCS00K6GFZiW00KyE3tQPnwc67cr2KBMAAAAASUVORK5CYII='}
@@ -172,6 +174,110 @@ try{
   const stationPage=(record)=>base+'/radio?station='+encodeURIComponent(record.id)
   const sourceCard=(record)=>page.locator('.res-card').filter({has:button('Open details for '+record.name)})
   const saveShot=async(label)=>{if(out)await page.screenshot({path:path.join(out,label+'-'+width+'.png'),animations:'disabled'})}
+  if(stationHandoff){
+   const red=stationHandoff==='red'
+   const rail=page.locator('[data-rail-id="radio-audio"]')
+   const ownDetail=()=>rail.getByRole('link',{name:'Station details for '+owner.name,exact:true})
+   const activeDetail=dialog(owner.name)
+   const station=(state='')=>button(owner.name+', Authored Radio'+(state?', '+state:''),rail)
+   const nativeClose=async d=>{
+    if(touch)await hit(button('Close',d))
+    else await page.keyboard.press('Escape')
+    await d.waitFor({state:'hidden'})
+   }
+   const goHome=async()=>{
+    await page.goBack()
+    await page.waitForURL(base+'/')
+    await rail.waitFor()
+   }
+   await page.goto(base+'/',{waitUntil:'domcontentloaded'})
+   await station().waitFor()
+   const initialSource=await read(baseKey)
+   const siblingSource=await read(baseKey+'.'+guest.profile)
+   assert.ok(initialSource&&siblingSource)
+   if(red){
+    assert.equal(await ownDetail().count(),0,'Old Home has no station-specific inspection action')
+    await hit(rail.locator('a[href="/radio"]'))
+    await page.waitForURL(u=>u.pathname==='/radio'&&!u.searchParams.has('station'))
+    assert.equal(await activeDetail.count(),0)
+    assert.deepEqual((await coldTrace()).open,[])
+    await goHome()
+    await hit(station())
+   }else{
+    await ownDetail().waitFor()
+    assert.equal(await ownDetail().getAttribute('href'),'/radio?station='+encodeURIComponent(owner.id))
+    assert.equal(await rail.getByRole('link',{name:/disabled retired|directory only/i}).count(),0)
+    assert.equal(await rail.getByRole('link',{name:'Station details for '+guest.name,exact:true}).count(),0)
+    const box=await ownDetail().boundingBox()
+    const canvas=await page.evaluate(()=>({width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth}))
+    assert.ok(box.height>=44&&canvas.scrollWidth<=canvas.width+1)
+    await hit(ownDetail())
+    await page.waitForURL(stationPage(owner))
+    await activeDetail.getByText('Owned station metadata',{exact:true}).waitFor()
+    assert.deepEqual((await coldTrace()).schedule,[])
+    assert.deepEqual((await coldTrace()).open,[],'Opening the exact station must not tune it')
+    await hit(button('Load schedule',activeDetail))
+    const schedule=activeDetail.getByRole('region',{name:'Station schedule'})
+    await schedule.getByText('Authored scheduled show',{exact:true}).waitFor()
+    assert.match(await schedule.innerText(),/Scheduled for this time/)
+    assert.deepEqual((await coldTrace()).schedule,[owner.schedule])
+    assert.deepEqual((await coldTrace()).open,[],'Asking for the explicit schedule must not tune')
+    assert.equal(await read(baseKey),initialSource)
+    await saveShot('home-radio-owned-schedule')
+    await hit(button('Play Stream',activeDetail))
+    await nativeClose(activeDetail)
+    await page.waitForURL(u=>u.pathname==='/radio'&&!u.searchParams.has('station'))
+    await goHome()
+   }
+   releaseOwner();ownerPending=false
+   const before=await decoder(owner)
+   await station('playing').waitFor()
+   const nav=page.locator('[data-tour="nav-sources"]:visible').first()
+   if(!await nav.isVisible())await hit(page.locator('[data-tour="nav-toggle"]:visible').first())
+   await hit(nav)
+   await page.waitForURL(u=>u.pathname==='/sources')
+   await hit(page.getByRole('tab',{name:/^My Sources/}))
+   const card=sourceCard(owner)
+   await hit(card.getByRole('button',{name:'Open details for '+owner.name,exact:true}))
+   const sourceDialog=dialog(owner.name)
+   await hit(button('Edit Source Config',sourceDialog))
+   await sourceDialog.getByPlaceholder('https://... direct audio or video stream',{exact:true}).fill(replacement.url)
+   await hit(button('Save Changes',sourceDialog))
+   await page.waitForFunction(({baseKey,owner,replacement})=>{
+    const state=JSON.parse(localStorage.getItem(baseKey)??'{}')
+    return state.customResources?.[owner.id]?.playbackUrl===replacement.url ||
+      state.items?.[owner.id]?.customResource?.playbackUrl===replacement.url
+   },{baseKey,owner,replacement})
+   await nativeClose(sourceDialog)
+   await goHome()
+   await station().waitFor()
+   assert.equal(await station('playing').count(),0)
+   assert.deepEqual((await coldTrace()).open.map(item=>item.url),[owner.url])
+   if(red){
+    // No Home route exists on red. Visit the real receiver via SPA history so the old audio remains selected.
+    await hit(rail.locator('a[href="/radio"]'))
+    await page.waitForURL(u=>u.pathname==='/radio')
+    await hit(sourceCard(owner).getByRole('button',{name:'Open details for '+owner.name,exact:true}))
+    await button('Pause Audio',activeDetail).waitFor()
+    assert.equal(await button('Play Stream',activeDetail).count(),0)
+   }else{
+    await hit(ownDetail())
+    await page.waitForURL(stationPage(owner))
+    await button('Play Stream',activeDetail).waitFor()
+    assert.equal(await button('Pause Audio',activeDetail).count(),0,'A changed address must never borrow the other active stream')
+    assert.deepEqual((await coldTrace()).open.map(item=>item.url),[owner.url])
+    await hit(button('Play Stream',activeDetail))
+    const after=await decoder(replacement)
+    assert.deepEqual((await coldTrace()).open.map(item=>item.url),[owner.url,replacement.url])
+    assert.deepEqual([...new Set(audioRequests.map(item=>item.handle))],[owner.handle,replacement.handle])
+    await saveShot('home-radio-exact-details-replacement')
+    console.log(JSON.stringify({revision,productDelta,compiled,width,scope:'Home station details and schedule, then exact changed-address tune',before,after}))
+   }
+   assert.equal(await read(baseKey+'.'+guest.profile),siblingSource)
+   assert.deepEqual((await coldTrace()).unexpected,[])
+   assert.deepEqual(faults,[])
+   if(red)console.log(JSON.stringify({revision,productDelta,compiled,width,scope:'Home had only generic browse; received same-ID edit falsely offered Pause',before}))
+  }else
   if(homeMode){
    const rail=page.locator('[data-rail-id="radio-audio"]')
    const ownerName=owner.name+', Authored Radio'

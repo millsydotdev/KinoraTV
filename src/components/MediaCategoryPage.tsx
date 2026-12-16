@@ -418,7 +418,9 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           onSaveNotes={(notes) => store.mediaLibrary.updateResourceNotes(visibleDetail.id, notes)}
           onVerifyNow={(id) => store.mediaLibrary.verifyResourceNow(id)}
           onPlay={selectedIsDirect && mayPlay(visibleDetail) ? handlePlay : undefined}
-          isPlaying={selectedIsDirect && store.mediaLibrary.currentAudio?.id === visibleDetail.id && store.mediaLibrary.isAudioPlaying}
+          isPlaying={selectedIsDirect && (visibleDetail.category === 'radio'
+            ? store.mediaLibrary.isResourcePlaying(visibleDetail)
+            : store.mediaLibrary.currentAudio?.id === visibleDetail.id && store.mediaLibrary.isAudioPlaying)}
         />
       )}
     </>

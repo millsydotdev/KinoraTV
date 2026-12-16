@@ -31,6 +31,7 @@ import { LocalVideoIndexStatus } from '../components/LocalVideoIndexStatus'
 import { useMediaServers } from '../state/mediaServers'
 import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { isLogoArtwork } from '../components/ResourceCard'
+import { radioStationDetailsHref } from '../lib/radioStationLinks'
 import type { MediaResource } from '../data/personalLibrary'
 import { HomeCustomizeModal } from '../components/HomeCustomizeModal'
 import { HomeSampleStatus } from '../components/HomeSampleStatus'
@@ -600,52 +601,59 @@ function HomeAudioCard({
 }) {
   const isLogo = isLogoArtwork(resource)
   return (
-    <button
-      type="button"
-      className={`card channel-card home-audio-card${isPlaying ? ' is-selected' : ''}`}
-      onClick={() => onPlay(resource)}
-      aria-label={`${resource.name}, ${resource.provider || 'Radio'}${isPlaying ? ', playing' : isTuning ? ', tuning' : ''}`}
-    >
-      <div
-        className="card-media card-shade home-audio-card-media"
-        style={{
-          background: `radial-gradient(ellipse at 70% 30%, ${
-            resource.accentHue ? `hsl(${resource.accentHue} 40% 25% / 0.5)` : 'var(--surface-2)'
-          } 0%, var(--surface) 100%)`,
-        }}
+    <div className="home-radio-entry">
+      <button
+        type="button"
+        data-rail-primary
+        className={`card channel-card home-audio-card${isPlaying ? ' is-selected' : ''}`}
+        onClick={() => onPlay(resource)}
+        aria-label={`${resource.name}, ${resource.provider || 'Radio'}${isPlaying ? ', playing' : isTuning ? ', tuning' : ''}`}
       >
-        <div className="home-audio-artwork-frame">
-          {resource.artworkUrl ? (
-            <Art
-              src={resource.artworkUrl}
-              alt={resource.name}
-              contentId={resource.id}
-              className={`home-audio-img${isLogo ? ' is-logo' : ''}`}
-              fallbackIcon="radio"
-            />
-          ) : (
-            <Icon name="radio" size={32} />
-          )}
+        <div
+          className="card-media card-shade home-audio-card-media"
+          style={{
+            background: `radial-gradient(ellipse at 70% 30%, ${
+              resource.accentHue ? `hsl(${resource.accentHue} 40% 25% / 0.5)` : 'var(--surface-2)'
+            } 0%, var(--surface) 100%)`,
+          }}
+        >
+          <div className="home-audio-artwork-frame">
+            {resource.artworkUrl ? (
+              <Art
+                src={resource.artworkUrl}
+                alt={resource.name}
+                contentId={resource.id}
+                className={`home-audio-img${isLogo ? ' is-logo' : ''}`}
+                fallbackIcon="radio"
+              />
+            ) : (
+              <Icon name="radio" size={32} />
+            )}
+          </div>
+          <span className="card-top">
+            <span className="badge badge-accent">
+              <Icon name="radio" size={12} />
+              Radio
+            </span>
+            <span className="card-top-badges">
+              {isPlaying && <span className="badge badge-live">Playing</span>}
+              {isTuning && <span className="badge">Tuning…</span>}
+            </span>
+          </span>
+          <span className="card-overlay home-audio-card-caption">
+            <strong>{resource.name}</strong>
+            <span className="faint">{resource.provider || 'Live Broadcast'}</span>
+          </span>
+          <span className="home-audio-play-badge" aria-hidden="true">
+            <Icon name={isPlaying || isTuning ? 'pause' : 'play'} size={16} />
+          </span>
         </div>
-        <span className="card-top">
-          <span className="badge badge-accent">
-            <Icon name="radio" size={12} />
-            Radio
-          </span>
-          <span className="card-top-badges">
-            {isPlaying && <span className="badge badge-live">Playing</span>}
-            {isTuning && <span className="badge">Tuning…</span>}
-          </span>
-        </span>
-        <span className="card-overlay home-audio-card-caption">
-          <strong>{resource.name}</strong>
-          <span className="faint">{resource.provider || 'Live Broadcast'}</span>
-        </span>
-        <span className="home-audio-play-badge" aria-hidden="true">
-          <Icon name={isPlaying || isTuning ? 'pause' : 'play'} size={16} />
-        </span>
-      </div>
-    </button>
+      </button>
+      <Link className="btn btn-ghost btn-small home-radio-entry-details"
+        to={radioStationDetailsHref(resource.id)} aria-label={"Station details for " + resource.name}>
+        <Icon name="info" size={14} />Station details
+      </Link>
+    </div>
   )
 }
 
@@ -992,7 +1000,7 @@ export function Home() {
           id="radio-audio"
           icon="radio"
           title="Radio stations"
-          sub="Select a station to tune in"
+          sub="Tune in or open station details"
           viewAll="/radio"
           layout="wide"
         >

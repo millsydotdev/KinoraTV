@@ -2298,6 +2298,19 @@ without remapping the action role tokens. */
   .home-hero-nav-arrow.prev { right: 60px; }
   .home-hero-dots { right: 110px; }
 }
+/* Keep the station tune and details actions separate without changing wide-card sizing. */
+.content-rail-track.is-wide > .home-radio-entry {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 3px;
+  flex: 0 0 clamp(250px, calc((100% - 3 * var(--gap, 16px)) / 4), 380px);
+  min-width: 0;
+  scroll-snap-align: start;
+}
+.content-rail-track.is-wide .home-radio-entry > .home-audio-card { width: 100%; min-width: 0; }
+.home-radio-entry-details { min-height: 44px; }
+
 @media (forced-colors: active) {
   .home-hero-art-layer { display: none; }
   .home-hero-cinematic { border: 1px solid CanvasText; }
