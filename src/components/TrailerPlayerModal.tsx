@@ -10,6 +10,7 @@ export interface TrailerPlayerModalProps {
   trailerUrl?: string | null
   posterUrl?: string
   playFullUrl?: string
+  sourcePreview?: boolean
 }
 
 function parseEmbedUrl(url: string): string | null {
@@ -79,6 +80,7 @@ export function TrailerPlayerModal({
   trailerUrl,
   posterUrl,
   playFullUrl,
+  sourcePreview = false,
 }: TrailerPlayerModalProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -215,6 +217,8 @@ export function TrailerPlayerModal({
     }
   }
 
+  const previewKind = sourcePreview ? 'Source preview' : 'Official Trailer'
+  const mediaLabel = sourcePreview ? 'preview' : 'trailer'
   const hasPlayableSource = Boolean(rawUrl) && !playbackError
 
   return (
@@ -222,7 +226,7 @@ export function TrailerPlayerModal({
       className="trailer-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={`Official Trailer: ${title}`}
+      aria-label={`${previewKind}: ${title}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           if (videoRef.current) {
@@ -238,7 +242,7 @@ export function TrailerPlayerModal({
         {/* Header Bar */}
         <div className="trailer-modal-header">
           <div className="trailer-modal-header-meta">
-            <span className="trailer-kicker-badge">Official Preview</span>
+            <span className="trailer-kicker-badge">{sourcePreview ? 'Source preview' : 'Official Preview'}</span>
             <h3 className="trailer-modal-title">{title}</h3>
           </div>
           <button
@@ -252,7 +256,7 @@ export function TrailerPlayerModal({
               }
               onClose()
             }}
-            aria-label="Close trailer"
+            aria-label={`Close ${mediaLabel}`}
           >
             <Icon name="close" size={18} />
           </button>
@@ -264,7 +268,7 @@ export function TrailerPlayerModal({
             embedUrl ? (
               <iframe
                 src={embedUrl}
-                title={`${title} Official Trailer`}
+                title={`${title} ${previewKind}`}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
                 className="trailer-iframe-player"
@@ -299,7 +303,7 @@ export function TrailerPlayerModal({
                     type="button"
                     className="trailer-control-btn"
                     onClick={togglePlay}
-                    aria-label={isPlaying ? 'Pause trailer' : 'Play trailer'}
+                    aria-label={`${isPlaying ? 'Pause' : 'Play'} ${mediaLabel}`}
                   >
                     <Icon name={isPlaying ? 'pause' : 'play'} size={18} />
                   </button>
@@ -316,7 +320,7 @@ export function TrailerPlayerModal({
                     value={currentTime}
                     onChange={handleSeek}
                     className="trailer-scrub-slider"
-                    aria-label="Seek trailer time"
+                    aria-label={`Seek ${mediaLabel} time`}
                   />
 
                   <div className="trailer-volume-group">
@@ -324,7 +328,7 @@ export function TrailerPlayerModal({
                       type="button"
                       className="trailer-control-btn"
                       onClick={toggleMute}
-                      aria-label={isMuted ? 'Unmute trailer' : 'Mute trailer'}
+                      aria-label={`${isMuted ? 'Unmute' : 'Mute'} ${mediaLabel}`}
                     >
                       <Icon name={isMuted ? 'mute' : 'volume'} size={18} />
                     </button>
@@ -336,7 +340,7 @@ export function TrailerPlayerModal({
                       value={isMuted ? 0 : volume}
                       onChange={handleVolumeChange}
                       className="trailer-volume-slider"
-                      aria-label="Trailer volume"
+                      aria-label={sourcePreview ? "Preview volume" : "Trailer volume"}
                     />
                   </div>
 
@@ -355,7 +359,7 @@ export function TrailerPlayerModal({
                 <span className="trailer-fallback-icon">
                   <Icon name="film" size={48} />
                 </span>
-                <h4 className="trailer-fallback-title">Trailer Stream Unavailable</h4>
+                <h4 className="trailer-fallback-title">{sourcePreview ? 'Source Preview Unavailable' : 'Trailer Stream Unavailable'}</h4>
                 <p className="trailer-fallback-text">
                   The preview address configured for {title} could not be resolved directly.
                 </p>
@@ -376,9 +380,11 @@ export function TrailerPlayerModal({
               <span className="trailer-fallback-icon">
                 <Icon name="film" size={48} />
               </span>
-              <h4 className="trailer-fallback-title">Trailer Preview Unavailable</h4>
+              <h4 className="trailer-fallback-title">{sourcePreview ? 'Source Preview Unavailable' : 'Trailer Preview Unavailable'}</h4>
               <p className="trailer-fallback-text">
-                An official promotional video trailer is not available in the metadata catalogue for {title}.
+                {sourcePreview
+                  ? `The preview supplied by the source for ${title} could not be played.`
+                  : `An official promotional video trailer is not available in the metadata catalogue for ${title}.`}
               </p>
               <div className="trailer-fallback-actions">
                 {playFullUrl && (

@@ -842,11 +842,8 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
   const { provenance, capability } = classifyMediaResource(resource, inLibrary)
   const statusMeta = VERIFICATION_STATUS_META[resource.verificationStatus] ?? VERIFICATION_STATUS_META.discovered
 
-  const matchingOpenMovie = useMemo(
-    () => OPEN_MOVIES.find((m) => m.id === resource.id || m.title.toLowerCase() === resource.name.toLowerCase()),
-    [resource],
-  )
-  const trailerUrl = resource.trailerUrl || matchingOpenMovie?.trailerUrl || null
+  // A source record cannot borrow playback from an individual film with the same name.
+  const trailerUrl = resource.trailerUrl || null
 
   const similarFilms = useMemo(() => {
     return store.mediaLibrary.allResources
@@ -942,7 +939,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
                   onClick={() => setTrailerOpen(true)}
                 >
                   <Icon name="film" size={16} />
-                  <span>Preview Trailer</span>
+                  <span>View Source Preview</span>
                 </button>
               )}
             </div>
@@ -977,6 +974,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
       <div className="detail-body">
         <section className="detail-body-main" style={{ maxWidth: 860 }}>
           <h2 className="title-m" style={{ marginBottom: 12 }}>Resource Information & Access</h2>
+          <p className="faint">This page describes the source record. Check access and rights for the exact item at its source.</p>
           <div className="detail-body-specs" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
             <div className="panel" style={{ padding: 14 }}>
               <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Provider / Institution</span>
@@ -984,7 +982,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
             </div>
             <div className="panel" style={{ padding: 14 }}>
               <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Licence & Distribution</span>
-              <strong>{resource.licence || 'Public Service / Cultural Preservation'}</strong>
+              <strong>{resource.licence?.trim() ? resource.licence : 'Access terms not specified'}</strong>
             </div>
             <div className="panel" style={{ padding: 14 }}>
               <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Date Discovered</span>
@@ -1023,7 +1021,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
           title={resource.name}
           trailerUrl={trailerUrl}
           posterUrl={resource.artworkUrl}
-          playFullUrl={matchingOpenMovie ? `/watch/${encodeURIComponent(`movie:${matchingOpenMovie.id}`)}` : undefined}
+          sourcePreview
         />
       )}
     </article>
