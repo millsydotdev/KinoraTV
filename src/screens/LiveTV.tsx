@@ -94,7 +94,7 @@ function useMedia(query: string) {
 export function LiveTV() {
   const now = useNow(15_000)
   const store = useStore()
-  const { activeStream, playbackState, pipMode, playStream, setPipMode, isTimeshiftDelayed } = useUniversalPlayback()
+  const { activeStream, playbackState, pipMode, playStream, setPipMode, hasTimeshiftWindow, isTimeshiftDelayed } = useUniversalPlayback()
   const { isKidsMode, activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const [bouquetConfig, setBouquetConfig] = useState<BouquetConfig>(() => loadBouquetConfig(profileId))
@@ -2474,8 +2474,8 @@ export function LiveTV() {
                                 }
                               }
                               const onNow = !retainedListing && p.start <= now && now < p.stop
-                              // A delayed decoder does not establish which scheduled programme it contains.
-                              const nowAtLiveEdge = onNow && !delayed
+                              // Decoding a station without a known live position does not identify its programme.
+                              const nowAtLiveEdge = onNow && hasTimeshiftWindow && !delayed
                               const past = p.stop <= now
                               const catchupAvailability = !retainedListing && past ? getProgrammeCatchupAvailability(c, p, now) : 'unavailable'
                               const catchupLabel = catchupAvailability === 'available'

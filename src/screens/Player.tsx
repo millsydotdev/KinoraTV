@@ -1155,7 +1155,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   }
   const currentProgrammeSleepTarget = (at: number) => {
     if (!channelItem || channelItem.sourceId === null || !hasRealStream || !activeStream?.isLive ||
-        activeStream.ref !== item?.ref || !playbackReady || isTimeshiftDelayed ||
+        activeStream.ref !== item?.ref || !playbackReady || !hasTimeshiftWindow || isTimeshiftDelayed ||
         store.guideWindowReadiness(startOfDay(at), channelItem) !== 'ready') return null
     return programmeSleepTarget(store.programmeAt(channelItem, at), at)
   }
@@ -2335,12 +2335,14 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const dockStreamStatus = (hubStreamStatus === 'playing' || hubStreamStatus === 'paused') && !isCurrentLiveDecoder
     ? 'connecting'
     : hubStreamStatus
-  const dockIsDelayed = Boolean(liveWindow && isTimeshiftDelayed)
-  const dockShowsViewer = dockStreamStatus === 'playing' || dockIsDelayed
-  const dockStatusTone = dockIsDelayed ? 'is-delayed' : dockStreamStatus === 'playing' ? 'is-live' : 'is-status'
+  const dockPositionKnown = Boolean(isCurrentLiveDecoder && hasTimeshiftWindow)
+  const dockIsDelayed = Boolean(dockPositionKnown && liveWindow && isTimeshiftDelayed)
+  const dockAtLiveEdge = dockPositionKnown && dockStreamStatus === 'playing' && !isTimeshiftDelayed
+  const dockShowsViewer = dockAtLiveEdge || dockIsDelayed
+  const dockStatusTone = dockIsDelayed ? 'is-delayed' : dockAtLiveEdge ? 'is-live' : 'is-status'
   const dockStatusText = dockIsDelayed
     ? `${dockStreamStatus === 'paused' ? 'PAUSED · ' : 'DELAYED '}-${timecode(timeshiftOffsetSecs)}`
-    : dockStreamStatus === 'playing' ? 'LIVE' : dockStreamStatus === 'demo' ? 'SAMPLE' : dockStreamStatus === 'failed' ? 'OFFLINE' : dockStreamStatus.toUpperCase()
+    : dockStreamStatus === 'playing' ? (dockAtLiveEdge ? 'LIVE' : 'PLAYING') : dockStreamStatus === 'demo' ? 'SAMPLE' : dockStreamStatus === 'failed' ? 'OFFLINE' : dockStreamStatus.toUpperCase()
 
   const showCentralRecovery = Boolean(
     hasRealStream &&
@@ -2521,7 +2523,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                           </button>
                         </>
                       ) : dockStreamStatus === 'playing' ? (
-                        <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">Live</span>
+                        dockAtLiveEdge
+                          ? <span className="live-dot player-live-badge is-live-edge" data-testid="live-edge-badge">Live</span>
+                          : <span className="player-live-badge" data-testid="live-playing-channel">Playing channel</span>
                       ) : dockStreamStatus === 'demo' ? (
                         <span className="player-live-badge">Sample channel</span>
                       ) : dockStreamStatus === 'paused' ? (
@@ -4354,6 +4358,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             recentChannelIds={recallHistoryRef.current}
             favouriteIds={store.library.favourites}
             streamStatus={dockStreamStatus}
+            livePositionKnown={dockPositionKnown}
             isConnecting={hasRealStream && playback.state.status === 'loading'}
             isRecording={Boolean(activeChannelRecording)}
             isDelayed={dockIsDelayed && (dockStreamStatus === 'playing' || dockStreamStatus === 'paused')}

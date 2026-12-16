@@ -52,6 +52,10 @@ const miniMidnightScene = 'mini-guide-midnight-077'
 const playerHubFocusScene = 'player-hub-focus-066'
 const guideLongGroupScene = 'guide-long-group-062'
 const guideUnusedDatesScene = 'guide-unused-dates-062'
+const nonseekScene = 'nonseek-live-076'
+const nonseekMode = process.env.KINORA_076_NONSEEK_MODE ?? 'observe'
+assert.ok(['observe','red','green'].includes(nonseekMode))
+const nonseekHandle = 'http://kstream.localhost/' + 'd'.repeat(32)
 const timeDraftMode = process.env.KINORA_062_TIME_DRAFT ?? 'green'
 assert.ok(['red','green'].includes(timeDraftMode))
 const guideTimeDraftScenes = ['time-custom-062', 'time-custom-spring-062']
@@ -69,7 +73,8 @@ const timeCases = {
   'time-custom-062': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1', expectedDay: -1 },
   'time-custom-spring-062': { clock: '2026-03-29T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
-const scenes = onlyScene === 'time-draft-062' ? guideTimeDraftScenes :
+const scenes = onlyScene === nonseekScene ? [nonseekScene] :
+  onlyScene === 'time-draft-062' ? guideTimeDraftScenes :
   onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089', ...guideTimeDraftScenes].includes(scene)) :
   [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, playerHubChannelOwnershipScene, guideBadgeScene, guideUnusedDatesScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
     (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== playerHubChannelOwnershipScene && scene !== guideBadgeScene && scene !== guideUnusedDatesScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
@@ -120,7 +125,7 @@ if (scenes.some(scene => scene === guideRouteTuneScene || scene === playerHubCha
   report.alternateFixtureMediaSha256 = sha(tuneBMovie)
 }
 let movie
-if (scenes.includes(interfaceLevelScene) || scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(hubConfigScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === playerHubChannelOwnershipScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
+if (scenes.includes(nonseekScene) || scenes.includes(interfaceLevelScene) || scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(hubConfigScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === playerHubChannelOwnershipScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -178,7 +183,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle }) {
   if(channelWideLogo){
     window.channel266ImageErrors=[]
     document.addEventListener('error',event=>{
@@ -198,6 +203,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const guide = 'gd-replay-owned'
   const secondaryGuide = 'gd-replay-secondary'
   const delayedGuide = scene === 'guide-delayed-063'
+  const noRange = scene === 'nonseek-live-076'
   const guideRecordingBadges = scene === 'guide-dvr-markers-063'
   const sportsCatalogue = scene === 'sports-scheduled-content-274'
   const miniMidnight = scene === 'mini-guide-midnight-077'
@@ -209,7 +215,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
   const routeTune = scene === 'interface-sound-level-220' || scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'player-hub-channel-owner-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
-  const stations = Array.from({ length: (scene === 'guide-residency' || customTime || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || noRange || customTime || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: noOwnerDates && i===2 ? null : 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: noOwnerDates && i===2 ? 'No XMLTV Owner' : sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
@@ -294,6 +300,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     layoutMode: 'standard', refreshSchedule: 'manual',
     ...(guideRoleOpacity ? { material: {preset:'smoked',surfaces:{channelDrawer:{opacity:guideRoleOpacity},drawer:{opacity:.72}}} } : {}),
     ...(scene === 'artwork-232' ? { guideArt: true } : {}),
+    ...(noRange ? { contextualGuidance:false, soundFeedback:false } : {}),
     ...(customTime ? { timeFormat:'12h', guidePrimeTimeHour:20, contextualGuidance:false, soundFeedback:false } : {}),
     ...(reminderCue ? { reminderAlerts:true, soundFeedback:reminderCue!=='master-off',interfaceSoundLevel:50,
       interfaceSoundCategories:{ reminder:reminderCue==='off'?0:40 } } : {}),
@@ -303,7 +310,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     sessionStorage.setItem('kinora.p156-spaces-boot', '1')
     localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({ versions:[version],features:[],pendingVersions:[],deferredVersions:[] }))
   }
-  if(continuity || customTime || scene === 'artwork-232') localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
+  if(continuity || noRange || customTime || scene === 'artwork-232') localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({
     versions:[version],features:[],pendingVersions:[],deferredVersions:[],
   }))
   localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
@@ -476,6 +483,17 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
               currentResidencyReads--
             }
           }
+          if (noRange) {
+            entry.phase = 'ready'
+            return args.queries.map(query => ({
+              guide:query.guide, loaded:true,
+              matches:query.ids.map(id=>({id,channel:id})),
+              programmes:args.from === day(0) ? query.ids.map(id=>({
+                ...programme(id,args.from), start:boot-15*60000, stop:boot+25*60000,
+                title:id==='rc-0' ? 'Owned no-range current listing' : 'Owned other listing ' + id,
+              })) : [],
+            }))
+          }
           if (continuity) {
             entry.phase = 'ready'
             return args.queries.map(query => ({
@@ -511,6 +529,14 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           if(miniRetry)window.d11MiniTrace.releases.push({session:args.session, at:performance.now()})
           return null
         case 'open_stream':
+          if (noRange) {
+            if (args.url !== 'https://fixture.invalid/rc-0.webm' || admissions.length > 0) {
+              admissions.push({command, url:args.url, unexpected:true})
+              throw {code:'network', message:'Only the single authored no-range station can open'}
+            }
+            admissions.push({command, url:args.url, format:'direct'})
+            return {url:nonseekHandle,session:76,format:'direct'}
+          }
           if(miniRetry){
             const session=80+admissions.length
             if(args.url!=='https://fixture.invalid/rc-0.webm'||session>81)throw {code:'unsupported-stream',message:'Only one same-source Retry attempt is expected'}
@@ -2750,6 +2776,120 @@ async function checkGuideResidency({ page, hit, capture, scene }) {
   return { red: false, initial, final }
 }
 
+async function checkNonseekLive({ page, touch, hit, capture, assetAttempts }) {
+  const ch = page.locator('.guide-channel-tune').filter({hasText:'Fixture Replay Station 000'})
+  const row = page.getByRole('row').filter({has:ch})
+  const scheduled = row.getByRole('gridcell',{name:/^Owned no-range current listing,/})
+  await scheduled.waitFor()
+  assert.match(await scheduled.getAttribute('aria-label'),/scheduled now/)
+  await hit(ch)
+  const video = await page.waitForFunction(url => {
+    const v = document.querySelector('.pip-dock-container video')
+    return v && v.currentSrc === url && v.videoWidth === 640 && v.videoHeight === 360 &&
+      Number.isFinite(v.duration) && v.duration >= 15 && v.currentTime > 1.0 &&
+      v.readyState >= 2 && !v.paused && !v.ended && v.buffered.length > 0 &&
+      v.getVideoPlaybackQuality().totalVideoFrames >= 12 ? v : null
+  }, nonseekHandle).then(h=>h.asElement())
+  const measure = () => video.evaluate(v=>({
+    current:v.currentTime, duration:v.duration, frames:v.getVideoPlaybackQuality().totalVideoFrames,
+    src:v.currentSrc, paused:v.paused, ended:v.ended,
+    seek:Array.from({length:v.seekable.length},(_,i)=>[v.seekable.start(i),v.seekable.end(i)]),
+    buffer:Array.from({length:v.buffered.length},(_,i)=>[v.buffered.start(i),v.buffered.end(i)]),
+    owner:v === document.querySelector('.pip-dock-container video'),
+  }))
+  const assertNoWindow = (sample) => {
+    assert.equal(sample.src,nonseekHandle,'Blob/open demo is not the non-range direct decoder')
+    assert.ok(sample.owner && !sample.paused && !sample.ended)
+    assert.ok(sample.seek.every(([start,end])=>Number.isFinite(start)&&Number.isFinite(end)&&end-start<.04),
+      'Fixture rejected: this browser exposes a usable Seekable window: ' + JSON.stringify(sample))
+    assert.ok(sample.buffer.some(([start,end])=>end>start && end>sample.current),
+      'Fixture rejected: no positive real forward buffer distinct from Seekable: ' + JSON.stringify(sample))
+  }
+  const first = await measure()
+  assertNoWindow(first)
+  await page.waitForFunction(({v,first})=>v.currentSrc===first.src&&!v.paused&&!v.ended&&v.currentTime>first.current+.45&&
+    v.getVideoPlaybackQuality().totalVideoFrames>first.frames,{v:video,first})
+  const guideSample = await measure()
+  assertNoWindow(guideSample)
+  const guide = { programme:await scheduled.getAttribute('aria-label'), station:await ch.getAttribute('aria-label') }
+  assert.match(guide.programme,/scheduled now/)
+  assert.match(guide.station,/now watching|watching delayed playback/)
+  await capture('nonseekable-guide-decoder-and-schedule')
+
+  const dock = page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+  if(touch) await dock.tap({position:{x:10,y:10}})
+  else await dock.hover()
+  await page.waitForFunction(()=>{
+    const e=document.querySelector('.pip-dock-container.is-docked .pip-dock-overlay')
+    return e&&getComputedStyle(e).pointerEvents==='auto'&&Number(getComputedStyle(e).opacity)>.95
+  })
+  await hit(dock.getByRole('button',{name:'Expand to full player',exact:true}))
+  await page.waitForURL(url=>decodeURIComponent(url.pathname)==='/watch/channel:pl-replay-owned~replay-0')
+  await page.getByTestId('player-control-hub-btn').waitFor()
+  const player = {
+    badge:await page.getByTestId('live-edge-badge').count(),
+    retained:await page.locator('#live-retained-position').count(),
+    rewind:await page.getByRole('button',{name:'Rewind live TV 15 seconds',exact:true}).count(),
+    jump:await page.getByTestId('jump-to-live-btn').count(),
+  }
+  assert.equal(player.retained+player.rewind+player.jump,0,'no interactive seek surfaced to a nonseekable stream')
+  await capture('nonseekable-full-live-player')
+  const opener = page.getByTestId('player-control-hub-btn')
+  await hit(opener)
+  const control=page.getByTestId('player-control-hub')
+  await hit(control.getByTestId('pch-cat-livetv'))
+  const liveHub=control.getByTestId('pch-sub-livetv')
+  await liveHub.getByText('Playing channel',{exact:true}).waitFor()
+  const jump=liveHub.getByRole('button',{name:'Jump to Live (Shift+L)',exact:true})
+  assert.ok(await jump.isDisabled())
+  await capture('nonseekable-hub-says-unknown-position')
+  await page.keyboard.press('Escape')
+  await control.getByTestId('pch-cat-livetv').waitFor()
+  await page.keyboard.press('Escape')
+  await control.waitFor({state:'hidden'})
+
+  const recorder=await video.evaluateHandle(v=>{
+    const marks=[]
+    const note=e=>{if(e.isTrusted)marks.push({type:e.type,time:v.currentTime})}
+    for(const name of ['seeking','seeked','pause','loadstart'])v.addEventListener(name,note)
+    return {marks,dispose(){for(const name of ['seeking','seeked','pause','loadstart'])v.removeEventListener(name,note)}}
+  })
+  const beforeAlias=await measure()
+  assertNoWindow(beforeAlias)
+  assert.ok(beforeAlias.current>1,'need measured nonzero media time before the shortcut')
+  await page.keyboard.press('Shift+L')
+  const aliasRefusal=page.getByText('Could not jump to live on this stream',{exact:true})
+  if(nonseekMode==='green') await aliasRefusal.waitFor()
+  await page.waitForFunction(({v,from})=>{
+    if(!v.isConnected || v.paused || v.ended || v.currentSrc!==from.src) return false
+    return v.currentTime>from.current+.5&&v.getVideoPlaybackQuality().totalVideoFrames>from.frames
+  },{v:video,from:beforeAlias},{timeout:6500})
+  const final=await measure()
+  assertNoWindow(final)
+  const mediaEvents=await recorder.evaluate(r=>{r.dispose();return r.marks})
+  await recorder.dispose()
+  const rejectedAlias=await aliasRefusal.count()===1
+  const guideClaimsProgramme=/currently playing|playback buffering|playback paused/.test(guide.programme)
+  const guideClaimsDelay=/delayed playback/.test(guide.station)
+  if(nonseekMode==='red') assert.ok(player.badge || guideClaimsProgramme || guideClaimsDelay ||
+    !rejectedAlias || mediaEvents.some(e=>e.type==='seeking'||e.type==='seeked'),
+    'No source/position claim or false shortcut from this baseline, do not count RED')
+  if(nonseekMode==='green'){
+    assert.equal(player.badge,0,'position is unknown; show Playing, not the live-edge badge')
+    assert.equal(guideClaimsProgramme,false)
+    assert.equal(guideClaimsDelay,false)
+    assert.equal(rejectedAlias,true)
+    assert.deepEqual(mediaEvents,[])
+  }
+  assert.deepEqual((await receipt(page)).admissions,[
+    {command:'open_stream',url:'https://fixture.invalid/rc-0.webm',format:'direct'},
+  ])
+  assert.ok(assetAttempts.some(entry=>entry.method==='GET'&&entry.resourceType==='media'&&entry.status===200&&entry.acceptRanges==='none'),
+    'Engine must decode the exact bounded no-range HTTP body itself')
+  await capture('nonseekable-after-jump-alias')
+  return { mode:nonseekMode, first,guideSample,guide,player,beforeAlias,final,rejectedAlias,mediaEvents, transport:assetAttempts }
+}
+
 async function checkCustomGuideTime({ page, touch, hit, capture, scene }) {
   const red = timeDraftMode === 'red'
   const spring = scene === 'time-custom-spring-062'
@@ -3263,6 +3403,17 @@ try {
       try {
         await context.route('**/*', async (route) => {
           const url = route.request().url()
+          if (scene===nonseekScene && url===nonseekHandle) {
+            const request=route.request(), method=request.method()
+            if (!['GET','HEAD'].includes(method)) return route.abort()
+            assetAttempts.push({method,resourceType:request.resourceType(),range:request.headers().range??null,
+              status:200,acceptRanges:'none',sha256:sha(movie),byteLength:movie.length})
+            return route.fulfill({
+              status:200,headers:{'content-type':'video/webm','content-length':String(movie.length),
+                'accept-ranges':'none','cache-control':'no-store','access-control-allow-origin':origin},
+              body:method==='HEAD'?undefined:movie,
+            })
+          }
           if(miniRetry && url===origin+videoRoute && route.request().method()==='GET'){
             if(assetAttempts.length===0){
               const invalid=Buffer.from('D11 deliberately malformed authored WebM bytes: not an EBML container')
@@ -3301,11 +3452,11 @@ try {
         }
         const channelWideLogo=process.env.KINORA_266_CHANNEL_ROLE?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAA8CAIAAABATAfQAAAAsElEQVR4nO3SQRFAUABAQQ2kMgrooYpGQrjLIsGb78zObISd7nMdmreDj7mWfWiS45/kIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUF6k+MB7adUNWRPraUAAAAASUVORK5CYII=':undefined
         const guideRoleOpacity=guideRole ? (touch ? .94 : .88) : null
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity })
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
-        if (spacingAudit || numericZap || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        if (spacingAudit || numericZap || scene===nonseekScene || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
         if (scene !== 'tour-target' && scene !== sportsCatalogueScene && scene !== interfaceLevelScene) {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }
@@ -3329,7 +3480,7 @@ try {
           report.runs.push({scene,width,height,...run})
           continue
         }
-        const check = guideTimeDraftScenes.includes(scene) ? checkCustomGuideTime : scene === guideUnusedDatesScene ? checkGuideNoOwnerDates : scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
+        const check = scene===nonseekScene ? checkNonseekLive : guideTimeDraftScenes.includes(scene) ? checkCustomGuideTime : scene === guideUnusedDatesScene ? checkGuideNoOwnerDates : scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
         const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? (miniRetry ? checkMinimizedRetry : checkPlayerHubFocus) : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === playerHubChannelOwnershipScene ? checkPlayerHubChannelOwnership : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene, malformedRequested, releaseMalformed, assetAttempts })

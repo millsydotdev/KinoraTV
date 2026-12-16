@@ -47,6 +47,21 @@ import { isFeatureEnabled } from '../lib/featureFlags'
 import { mediaServerManager } from '../lib/mediaServer'
 import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
 
+// A forward download buffer, or a browser's degenerate [0, 0] range,
+// cannot establish a live position or a seek target.
+function seekableLiveEnd(video: HTMLVideoElement): number | null {
+  try {
+    const ranges = video.seekable
+    const last = ranges.length - 1
+    if (last < 0) return null
+    const start = ranges.start(last)
+    const end = ranges.end(last)
+    return Number.isFinite(start) && Number.isFinite(end) && end - start > 1 ? end : null
+  } catch {
+    return null
+  }
+}
+
 function parseMediaServerRef(ref: string | undefined): { serverId: string; itemId: string } | null {
   if (!ref) return null
   if (ref.startsWith('movie:ms:')) {
@@ -741,15 +756,6 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
       }
       const stream = activeStreamRef.current
-      if (stream?.isLive && (el.seekable.length > 0 || el.buffered.length > 0)) {
-        const liveEdge = el.seekable.length > 0
-          ? el.seekable.end(el.seekable.length - 1)
-          : el.buffered.end(el.buffered.length - 1)
-        if (Number.isFinite(liveEdge)) {
-          const lagSecs = Math.max(0, Math.round(liveEdge - nextTime))
-          setTimeshiftOffsetSecs(lagSecs > 4 ? lagSecs : 0)
-        }
-      }
       if (stream?.ref && !stream.isLive && el.duration > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
         const pos = Math.floor(nextTime)
         const dur = Math.floor(el.duration)
@@ -772,18 +778,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    const computeHasTimeshiftWindow = () => {
-      if (!activeStreamRef.current?.isLive) return false
-      // Buffered media alone is not a rewind window: some live streams buffer ahead
-      // without granting seeks. Only a real seekable range may expose seek controls.
-      try {
-        if (el.seekable.length === 0) return false
-        const start = el.seekable.start(0)
-        const end = el.seekable.end(el.seekable.length - 1)
-        return Number.isFinite(start) && Number.isFinite(end) && end - start > 1
-      } catch {
-        return false
-      }
+    const syncLivePosition = () => {
+      const edge = activeStreamRef.current?.isLive ? seekableLiveEnd(el) : null
+      setHasTimeshiftWindow(edge !== null)
+      const time = el.currentTime
+      const lag = edge !== null && Number.isFinite(time) ? Math.max(0, Math.round(edge - time)) : 0
+      setTimeshiftOffsetSecs(lag > 4 ? lag : 0)
     }
 
     const onLoadedMetadata = () => {
@@ -791,7 +791,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       durationRef.current = dur
       setDuration(dur)
       setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
-      setHasTimeshiftWindow(computeHasTimeshiftWindow())
+      syncLivePosition()
       const stream = activeStreamRef.current
       if (stream?.position && stream.position > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
         try {
@@ -807,12 +807,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       durationRef.current = dur
       setDuration(dur)
       setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
-      setHasTimeshiftWindow(computeHasTimeshiftWindow())
+      syncLivePosition()
     }
 
     const onSeekableChange = () => {
       setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
-      setHasTimeshiftWindow(computeHasTimeshiftWindow())
+      syncLivePosition()
     }
 
     const onPlaying = () => {
@@ -926,15 +926,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const jumpToLiveEdge = useCallback(() => {
     const v = videoRef.current
-    if (!v) return false
-    let end: number
-    try {
-      if (v.seekable.length === 0) return false
-      end = v.seekable.end(v.seekable.length - 1)
-    } catch {
-      return false
-    }
-    if (!Number.isFinite(end)) return false
+    if (!v || !activeStreamRef.current?.isLive) return false
+    // Re-read on activation: a previously known position may have disappeared.
+    const end = seekableLiveEnd(v)
+    if (end === null) return false
     try {
       v.currentTime = Math.max(0, end - 0.5)
       return true

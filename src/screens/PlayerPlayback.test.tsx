@@ -154,7 +154,7 @@ const control = (label: string) => document.querySelector<HTMLButtonElement | HT
 const click = (el: HTMLElement) => act(async () => { el.click() })
 const latest = () => FakeHls.instances.at(-1)!
 /** The Live badge itself: text matching would merge it with the category ("LiveNews"). */
-const live = () => document.querySelector('.live-dot') !== null
+const live = () => document.querySelector('[data-testid="live-edge-badge"], [data-testid="live-playing-channel"]') !== null
 
 beforeEach(() => {
   FakeHls.instances = []
@@ -326,7 +326,8 @@ describe('starting playback', () => {
     await media('playing')
     expect(text()).not.toContain('Loading stream…')
     expect(live()).toBe(true)
-    expect(document.querySelector('[data-testid="live-no-epg-timeline"] .live-dual-pill.is-live')?.textContent).toBe('LIVE')
+    expect(document.querySelector('[data-testid="live-no-epg-timeline"] .live-dual-pill.is-status')?.textContent).toBe('PLAYING')
+    expect(document.querySelector('[data-testid="live-edge-badge"]')).toBeNull()
     expect(control('Pause')?.hasAttribute('disabled')).toBe(false)
     expect(control('Mute')).not.toBeNull()
     expect(control('Volume')).not.toBeNull()
@@ -344,6 +345,9 @@ describe('starting playback', () => {
 
   it('does not show the live badge while the media is paused', async () => {
     await mount(watch(one.id))
+    Object.defineProperty(video(), 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
+    Object.defineProperty(video(), 'currentTime', { configurable: true, value: 119 })
+    await media('progress')
     await media('playing')
     expect(document.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Live')
     await click(document.querySelector('[data-testid="dock-hub-btn"]') as HTMLButtonElement)
@@ -496,8 +500,11 @@ describe('switching and leaving', () => {
     native.openStream.mockResolvedValueOnce(opened(1)).mockResolvedValueOnce(opened(2))
     await mount(watch(one.id))
     const first = latest()
+    Object.defineProperty(video(), 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
+    Object.defineProperty(video(), 'currentTime', { configurable: true, value: 119 })
+    await media('progress')
     await media('playing')
-    expect(document.querySelector('[data-testid="live-no-epg-timeline"] .live-dual-pill.is-live')).not.toBeNull()
+    expect(document.querySelector('[data-testid="live-no-epg-timeline"] .live-dual-pill.is-live')?.textContent).toBe('LIVE')
     await act(async () => { go(watch(two.id)) })
     await settle()
     expect(first.destroyed).toBe(true)

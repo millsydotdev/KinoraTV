@@ -70,7 +70,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     function Fixture() {
       const [level, setLevel] = useState<Exclude<BroadcastHubLevel, 'hidden'>>('now-next')
       return <BroadcastHub level={level} activeChannel={active} channels={[active, other]}
-        recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" streamStatus="playing"
+        recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" streamStatus="playing" livePositionKnown
         showExtras={false} panelSize="wide" panelPosition="end"
         programmeAt={() => programme} nextProgramme={() => undefined} scheduleFor={() => [programme]}
         onTuneChannel={tune} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()}
@@ -157,7 +157,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
       const [channel, setChannel] = useState(active)
       const [level, setLevel] = useState<Exclude<BroadcastHubLevel, 'hidden'>>('context')
       return <BroadcastHub level={level} activeChannel={channel} channels={[active, other]}
-        recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" streamStatus="playing"
+        recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" streamStatus="playing" livePositionKnown
         programmeAt={() => undefined} nextProgramme={() => undefined} scheduleFor={() => []}
         onTuneChannel={(target) => { tune(target.id); setChannel(target) }}
         onOpenFullGuide={openGuide} onOpenSources={() => openSources(channel.id)}
@@ -458,7 +458,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
       root.render(
         <BroadcastHub level="browse" activeChannel={all} channels={channels}
           recentChannelIds={[history.id]} favouriteIds={[`channel:${saved.id}`]}
-          streamStatus="playing" now={Date.UTC(2026, 11, 10, 12)} timeFormat="24h"
+          streamStatus="playing" livePositionKnown now={Date.UTC(2026, 11, 10, 12)} timeFormat="24h"
           programmeAt={() => undefined} nextProgramme={() => undefined} scheduleFor={() => []}
           onTuneChannel={onTuneChannel} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()}
           onSetLevel={vi.fn()} onClose={vi.fn()}
@@ -579,7 +579,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     const render = (streamStatus: 'demo' | 'connecting' | 'playing', isDelayed = false) => act(async () => {
       root.render(<BroadcastHub level={level} activeChannel={selected} channels={[selected, alternative]}
         recentChannelIds={[]} favouriteIds={[]} now={Date.now()} timeFormat="24h"
-        streamStatus={streamStatus} isDelayed={isDelayed}
+        streamStatus={streamStatus} livePositionKnown isDelayed={isDelayed}
         programmeAt={() => undefined} nextProgramme={() => undefined} scheduleFor={() => []}
         onTuneChannel={vi.fn()} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()}
         onSetLevel={vi.fn()} onClose={vi.fn()} />)
@@ -603,7 +603,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     const now = Date.UTC(2026, 0, 1, 12)
     const channel = demoChannels[0]!
     const programme = { id: 'current', channelId: channel.id, title: 'Fixture Now', start: now - 10 * 60_000, stop: now + 20 * 60_000, desc: '', category: '', episode: '' }
-    const render = async (streamStatus: 'playing' | 'connecting') => act(async () => {
+    const render = async (streamStatus: 'playing' | 'connecting', positionKnown = true) => act(async () => {
       root.render(
         <BroadcastHub
           level="mini-grid"
@@ -612,6 +612,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
           recentChannelIds={[]}
           favouriteIds={[]}
           streamStatus={streamStatus}
+          livePositionKnown={positionKnown}
           now={now}
           timeFormat="24h"
           programmeAt={() => programme}
@@ -632,6 +633,11 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(slot.className).toContain('is-playing')
     expect(slot.getAttribute('aria-label')).toContain('currently playing')
 
+    await render('playing', false)
+    const unknownPosition = host.querySelector('.bh-grid-slot:not(.is-empty)') as HTMLButtonElement
+    expect(unknownPosition.className).toContain('is-on-air')
+    expect(unknownPosition.getAttribute('aria-label')).not.toContain('currently playing')
+    expect(host.querySelector('.bh-grid-row.is-watching')).not.toBeNull()
     await render('connecting')
     const scheduledSlot = host.querySelector('.bh-grid-slot:not(.is-empty)') as HTMLButtonElement
     expect(scheduledSlot.className).toContain('is-on-air')

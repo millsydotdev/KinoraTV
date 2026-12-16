@@ -22,6 +22,7 @@ export interface BroadcastHubProps {
   recentChannelIds: string[]
   favouriteIds: string[]
   streamStatus?: HubStreamStatus
+  livePositionKnown?: boolean
   isConnecting?: boolean
   isRecording?: boolean
   isDelayed?: boolean
@@ -68,6 +69,7 @@ export function BroadcastHub({
   recentChannelIds,
   favouriteIds,
   streamStatus,
+  livePositionKnown = false,
   isConnecting = false,
   isRecording = false,
   isDelayed = false,
@@ -131,7 +133,7 @@ export function BroadcastHub({
 
   const resolvedStatus: HubStreamStatus = streamStatus ?? (isConnecting ? 'connecting' : 'unconfirmed')
   const actuallyPlaying = resolvedStatus === 'playing'
-  const delayedPlayback = isDelayed && (actuallyPlaying || resolvedStatus === 'paused')
+  const delayedPlayback = livePositionKnown && isDelayed && (actuallyPlaying || resolvedStatus === 'paused')
   const activeChannelName = activeChannel.cleanName || cleanChannelTitle(activeChannel.name)
   const activeChannelNote = actuallyPlaying
     ? `Currently ${delayedPlayback ? 'playing delayed' : 'watching'}: ${activeChannelName}`
@@ -318,7 +320,9 @@ export function BroadcastHub({
       return <span className="bh-pill bh-pill-neutral" data-testid="bh-status-sample">Sample</span>
     }
     if (actuallyPlaying) {
-      return <span className="badge-live" data-testid="bh-live-badge">Live</span>
+      return livePositionKnown
+        ? <span className="badge-live" data-testid="bh-live-badge">Live</span>
+        : <span className="bh-pill bh-pill-neutral" data-testid="bh-status-playing">Playing channel</span>
     }
     return <span className="bh-pill bh-pill-neutral" data-testid="bh-status-unconfirmed">Not confirmed</span>
   }
@@ -894,11 +898,11 @@ export function BroadcastHub({
                                 const leftPct = ((s - gridStart) / gridSpanMs) * 100
                                 const widthPct = ((e - s) / gridSpanMs) * 100
                                 const onAir = p.start <= now && p.stop > now
-                                const isPlaying = onAir && ch.id === activeChannel.id && actuallyPlaying && !delayedPlayback
+                                const isPlaying = onAir && ch.id === activeChannel.id && actuallyPlaying && livePositionKnown && !delayedPlayback
                                 const currentPlaybackLabel = !onAir || ch.id !== activeChannel.id
                                   ? ''
                                   : actuallyPlaying
-                                    ? delayedPlayback ? ', playback delayed' : ', currently playing'
+                                    ? !livePositionKnown ? '' : delayedPlayback ? ', playback delayed' : ', currently playing'
                                     : resolvedStatus === 'demo' ? ', sample channel' : `, playback ${resolvedStatus}`
                                 const playbackClass = onAir && ch.id === activeChannel.id
                                   ? resolvedStatus === 'buffering' ? ' is-buffering' : resolvedStatus === 'paused' ? ' is-paused' : ''

@@ -871,7 +871,7 @@ describe('Universal PlaybackContext', () => {
     expect(currentContext?.timeshiftOffsetSecs).toBe(0)
   })
 
-  it('keeps rewind hidden when media buffers ahead but exposes no seekable range', async () => {
+  it.each([0, 1])('rejects a missing or degenerate seekable range (length %s) despite a real forward buffer', async (ranges) => {
     await act(async () => {
       root.render(
         <StoreProvider>
@@ -900,10 +900,10 @@ describe('Universal PlaybackContext', () => {
       get: () => currentTime,
       set: (value: number) => { currentTime = value },
     })
-    Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 0, start: () => 0, end: () => 0 } })
-    Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
+    Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: ranges, start: () => 0, end: () => 0 } })
+    Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 0, end: () => 150 } })
 
-    await act(async () => videoEl.dispatchEvent(new Event('progress')))
+    await act(async () => videoEl.dispatchEvent(new Event('timeupdate')))
     expect(currentContext?.hasTimeshiftWindow).toBe(false)
     expect(currentContext?.jumpToLiveEdge()).toBe(false)
 

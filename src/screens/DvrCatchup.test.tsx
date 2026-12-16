@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as native from '../lib/native'
 import { ToastProvider } from '../components/Toast'
 import { catchupRef, channelRef, m3uCatchupRef, recordingRef, resolve } from '../data/refs'
 import { ProfileProvider } from '../state/profiles'
@@ -127,6 +128,15 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
   })
 
   it('supports live TV timeshift rewind, delay indicator, and jump to live edge', async () => {
+    // This mounted test owns media events; give the current session a real adapter
+    // shape instead of attaching synthetic DVR ranges to an unsupported player.
+    const streamHandle = 'http://kstream.localhost/' + 'd'.repeat(32)
+    const open = vi.spyOn(native, 'openStream').mockResolvedValueOnce({ url: streamHandle, session: 76, format: 'direct' })
+    const close = vi.spyOn(native, 'closeStream').mockResolvedValue(undefined)
+    let unmountFixture: (() => void) | undefined
+    onTestFinished(() => {
+      try { unmountFixture?.() } finally { open.mockRestore(); close.mockRestore() }
+    })
     const livePlaylist: PlaylistSource = {
       id: 'pl-dvr-test',
       name: 'Live DVR Source',
@@ -158,12 +168,16 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
       }],
     }
     const { host, unmount } = mount(`/watch/${encodeURIComponent(channelRef('pl-dvr-test~ch-1'))}`, [livePlaylist])
+    unmountFixture = unmount
 
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50))
     })
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open.mock.calls[0]?.[0]).toBe('https://streams.example/northlight.m3u8')
+    expect(host.querySelector('video')?.getAttribute('src')).toBe(streamHandle)
 
-    // Initially at live edge
+    // Initially no media position is known.
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
 
     // Without a seekable or buffered media window, live seek controls stay hidden
@@ -179,8 +193,10 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
       Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 90, end: () => 120 } })
       await act(async () => {
         videoEl.dispatchEvent(new Event('progress'))
+        videoEl.dispatchEvent(new Event('playing'))
       })
     }
+    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Live')
 
     const rewindBtn = host.querySelector('[data-testid="timeshift-rewind-btn"]') as HTMLButtonElement | null
     expect(rewindBtn).not.toBeNull()
@@ -207,8 +223,6 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
 
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
     expect(videoEl?.currentTime).toBe(119.5)
-
-    unmount()
   })
 
   it('creates, pauses, and deletes recurring Series Rules in the Recordings screen', async () => {
