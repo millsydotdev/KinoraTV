@@ -1113,26 +1113,28 @@ function useStoreValue(
     setLibrary(update)
     return true
   }
-  const historyOwner = useMemo(() => ({}), [profileId, demoActive])
+  const libraryWriteOwner = useMemo(() => ({}), [profileId, demoActive])
   const historyUndos = useRef(new Map<Ref, object>())
-  const historyWriter = useRef<{
+  const collectionUndos = useRef(new Map<string, object>())
+  const scopedLibraryWriter = useRef<{
     owner: object
     read: () => Library
     write: (base: Library, update: (current: Library) => Library) => boolean
   } | null>(null)
   useLayoutEffect(() => () => {
     historyUndos.current.clear()
-    historyWriter.current = null
-  }, [historyOwner])
+    collectionUndos.current.clear()
+    scopedLibraryWriter.current = null
+  }, [libraryWriteOwner])
   useLayoutEffect(() => {
-    historyWriter.current = { owner: historyOwner, read: collectionWriteBase, write: persistCollectionChange }
+    scopedLibraryWriter.current = { owner: libraryWriteOwner, read: collectionWriteBase, write: persistCollectionChange }
   })
   // A toast can outlive this render and the profile it belonged to. Never
   // replay a removal over older activity or restore through a stale writer.
   const removeHistoryWithUndo = (ref: Ref):
     { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } | { status: 'storage' | 'missing' } => {
-    const writer = historyWriter.current
-    if (writer?.owner !== historyOwner) return { status: 'missing' }
+    const writer = scopedLibraryWriter.current
+    if (writer?.owner !== libraryWriteOwner) return { status: 'missing' }
     const base = writer.read()
     const removed = base.history.find((entry) => entry.ref === ref)
     if (!removed) return { status: 'missing' }
@@ -1149,8 +1151,8 @@ function useStoreValue(
     return {
       status: 'saved',
       undo: () => {
-        const latest = historyWriter.current
-        if (latest?.owner !== historyOwner || historyUndos.current.get(ref) !== undoOwner) return 'stale'
+        const latest = scopedLibraryWriter.current
+        if (latest?.owner !== libraryWriteOwner || historyUndos.current.get(ref) !== undoOwner) return 'stale'
         historyUndos.current.delete(ref)
         const state = latest.read()
         if (state.history.some((entry) => entry.ref === ref && entry.at >= removed.at)) return 'stale'
@@ -1164,8 +1166,8 @@ function useStoreValue(
     }
   }
   const clearHistory = () => {
-    const writer = historyWriter.current
-    if (writer?.owner !== historyOwner || !writer.write(writer.read(), (current) => ({ ...current, history: [], progress: {} }))) return false
+    const writer = scopedLibraryWriter.current
+    if (writer?.owner !== libraryWriteOwner || !writer.write(writer.read(), (current) => ({ ...current, history: [], progress: {} }))) return false
     historyUndos.current.clear()
     return true
   }
@@ -2292,20 +2294,58 @@ function useStoreValue(
       }))) return { ok: false, reason: 'storage' }
       return { ok: true }
     },
-    toggleInCollection: (id: string, ref: Ref) =>
-      setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: toggleIn(c.items, ref) } : c)) })),
-    addCollectionItem: (id: string, ref: Ref, position?: number) =>
-      setLibrary((l) => ({
-        ...l,
-        collections: l.collections.map((c) => {
-          if (c.id !== id || c.items.includes(ref)) return c
-          const items = [...c.items]
-          items.splice(position ?? items.length, 0, ref)
-          return { ...c, items }
-        }),
-      })),
-    removeCollectionItem: (id: string, ref: Ref) =>
-      setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: c.items.filter((item) => item !== ref) } : c)) })),
+    toggleInCollection: (id: string, ref: Ref) => {
+      // A subsequent explicit edit owns the item; it supersedes an older Undo.
+      collectionUndos.current.delete(JSON.stringify([id, ref]))
+      setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: toggleIn(c.items, ref) } : c)) }))
+    },
+    removeCollectionItem: (id: string, ref: Ref):
+      { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } | { status: 'missing' | 'storage' } => {
+      const writer = scopedLibraryWriter.current
+      if (writer?.owner !== libraryWriteOwner) return { status: 'missing' }
+      const base = writer.read()
+      const original = base.collections.find((entry) => entry.id === id)
+      const index = original?.items.indexOf(ref) ?? -1
+      if (!original || index < 0) return { status: 'missing' }
+      const previous = original.items[index - 1]
+      const following = original.items[index + 1]
+      const edit = (state: Library, update: (items: Ref[]) => Ref[]): Library => ({
+        ...state, collections: state.collections.map((entry) =>
+          entry.id === id && entry.createdAt === original.createdAt
+            ? { ...entry, items: update(entry.items) } : entry),
+      })
+      if (!writer.write(base, (state) => edit(state, (items) => items.filter((item) => item !== ref)))) return { status: 'storage' }
+      const key = JSON.stringify([id, ref])
+      const receipt = {}
+      collectionUndos.current.delete(key)
+      collectionUndos.current.set(key, receipt)
+      if (collectionUndos.current.size > 100) {
+        const oldest = collectionUndos.current.keys().next()
+        if (!oldest.done) collectionUndos.current.delete(oldest.value)
+      }
+      return {
+        status: 'saved',
+        undo: () => {
+          const latest = scopedLibraryWriter.current
+          if (latest?.owner !== libraryWriteOwner || collectionUndos.current.get(key) !== receipt) return 'stale'
+          const current = latest.read()
+          const collection = current.collections.find((entry) => entry.id === id && entry.createdAt === original.createdAt)
+          if (!collection || collection.items.includes(ref)) {
+            collectionUndos.current.delete(key)
+            return 'stale'
+          }
+          if (!latest.write(current, (state) => edit(state, (items) => {
+            if (items.includes(ref)) return items
+            const before = following === undefined ? -1 : items.indexOf(following)
+            const after = previous === undefined ? -1 : items.indexOf(previous)
+            const at = before >= 0 ? before : after >= 0 ? after + 1 : Math.min(index, items.length)
+            return [...items.slice(0, at), ref, ...items.slice(at)]
+          }))) return 'storage'
+          collectionUndos.current.delete(key)
+          return 'saved'
+        },
+      }
+    },
     moveCollectionItem: (id: string, from: Ref, to: Ref): 'saved' | 'missing' | 'storage' => {
       const base = collectionWriteBase()
       const collection = base.collections.find((entry) => entry.id === id)

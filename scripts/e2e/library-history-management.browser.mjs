@@ -16,8 +16,9 @@ const delta = sha(execFileSync('git', ['diff','--binary','HEAD','--','src','src-
 assert.equal(delta, process.env.KINORA_272_PRODUCT_DELTA ?? sha(''))
 const collectionMode = process.env.KINORA_272_COLLECTION_DELETE === '1'
 const collectionReorder = process.env.KINORA_272_COLLECTION_REORDER === '1'
-assert(!(collectionMode && collectionReorder))
-const route = collectionMode || collectionReorder ? '/library?tab=collections' : '/library?tab=history'
+const collectionRemove = process.env.KINORA_272_COLLECTION_REMOVE === '1'
+assert([collectionMode,collectionReorder,collectionRemove].filter(Boolean).length<=1)
+const route = collectionMode || collectionReorder || collectionRemove ? '/library?tab=collections' : '/library?tab=history'
 const indexHash = sha(readFileSync(path.join(process.env.KINORA_APP_DIST ?? 'dist','index.html')))
 const preview = await fetch(origin + route, { redirect: 'error' })
 assert.equal(preview.status,200)
@@ -43,7 +44,7 @@ const ownerHistory = [a,b].map(pick), guestHistory = [g].map(pick)
 const continuePoint = { [b.ref]:{ pos:18, dur:120, at:b.at } }
 const watchlist = [b.ref]
 const unavailableRef = 'local-movie:owned-272-retired'
-const collection = { id:'owned-272',name:'Watch later together',items:collectionReorder?[b.ref,unavailableRef,a.ref]:[b.ref],createdAt:1 }
+const collection = { id:'owned-272',name:'Watch later together',items:(collectionReorder||collectionRemove)?[b.ref,unavailableRef,a.ref]:[b.ref],createdAt:1 }
 const receipts = {}, screenshots = {}
 const browser = await chromium.launch({ headless:true, args:engine?.args.filter(arg=>arg!=='--single-process'), executablePath:process.env.KINORA_CHROMIUM ?? await engine.executablePath() })
 try {
@@ -53,7 +54,7 @@ try {
       const url = route.request().url()
       return url.startsWith('data:') || url.startsWith('blob:' + origin + '/') || new URL(url).origin === origin ? route.continue() : route.abort()
     })
-    await context.addInitScript(({version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection}) => {
+    await context.addInitScript(({version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection,collectionRemove}) => {
       if (location.hostname !== '127.0.0.1') return
       const setItem = Storage.prototype.setItem
       window.kinora272Storage = { deny:false, refusals:0 }
@@ -77,8 +78,8 @@ try {
         put('kinora.whats_new_seen.v2.'+id,seen)
       }
       put(ownerKey,{history:ownerHistory,progress:continuePoint,watchlist,collections:[collection]})
-      put(guestKey,{favourites:[],watchlist:[],progress:{},watched:[],history:guestHistory,collections:[],reminders:[],recentSearches:[]})
-    }, {version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection})
+      put(guestKey,{favourites:[],watchlist:[],progress:{},watched:[],history:guestHistory,collections:collectionRemove?[{...collection,name:'Guest exact-ID collection',items:['movie:sintel']}]:[],reminders:[],recentSearches:[]})
+    }, {version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection,collectionRemove})
     const page = await context.newPage(), errors = []
     page.on('pageerror', error => errors.push(error.message))
     page.setDefaultTimeout(6500)
@@ -111,7 +112,82 @@ try {
       await named('Profile: '+to).waitFor()
     }
     await page.goto(origin+route,{waitUntil:'domcontentloaded'})
-    if (collectionReorder) {
+    if (collectionRemove) {
+      const card = page.locator('[data-collection-card="owned-272"]')
+      await activate(card)
+      await page.waitForURL(url => url.searchParams.get('c') === collection.id)
+      const removeItem = named('Remove '+b.title,page.locator('.item-grid'))
+      const removedMessage = 'Removed '+b.title+' from '+collection.name
+      const restoredMessage = 'Restored '+b.title+' to '+collection.name
+      await removeItem.waitFor()
+      await checkOwner(ownerHistory)
+      const initial = await read(ownerKey)
+      const guestInitial = await page.evaluate(key=>localStorage.getItem(key),guestKey)
+      await refuse(true)
+      await activate(removeItem)
+      if(process.env.KINORA_272_REMOVE_BASELINE==='1'){
+        await toast(removedMessage).waitFor()
+        await removeItem.waitFor({state:'hidden'})
+        assert.deepEqual(await read(ownerKey),initial)
+        assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>0)
+        await page.reload({waitUntil:'domcontentloaded'})
+        await removeItem.waitFor()
+        assert.deepEqual(await read(ownerKey),initial)
+        receipts.collectionRemoval='baseline: false Removed and Undo with title returning after reload'
+      } else {
+        await toast('Could not remove this title from the collection').waitFor()
+        assert.equal(await toast(removedMessage).count(),0)
+        assert.equal(await removeItem.isVisible(),true)
+        assert.deepEqual(await read(ownerKey),initial)
+        assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>0)
+        await refuse(false)
+        await activate(removeItem)
+        await toast(removedMessage).waitFor()
+        await removeItem.waitFor({state:'hidden'})
+        const removed = {...initial,collections:[{...collection,items:[unavailableRef,a.ref]}]}
+        assert.deepEqual(await read(ownerKey),removed)
+        await refuse(true)
+        await activate(named('Undo',toast(removedMessage).last()))
+        const failed=toast('Could not restore this title to the collection').last()
+        const retry=named('Retry Undo',failed)
+        await retry.waitFor()
+        assert.equal(await removeItem.count(),0)
+        assert.equal(await toast(restoredMessage).count(),0)
+        assert.deepEqual(await read(ownerKey),removed)
+        await shot('collection-remove-undo-refused')
+        await refuse(false)
+        await activate(retry)
+        await toast(restoredMessage).waitFor()
+        await removeItem.waitFor()
+        assert.deepEqual(await read(ownerKey),initial)
+        await activate(removeItem)
+        await removeItem.waitFor({state:'hidden'})
+        await toast(removedMessage).last().waitFor()
+        await switchTo('History owner','History guest')
+        const stale=named('Undo',toast(removedMessage).last())
+        if(await stale.isVisible()){
+          await activate(stale)
+          await toast('This collection removal can no longer be undone.').waitFor()
+          receipts.collectionGuestUndo='refused'
+        } else {
+          receipts.collectionGuestUndo='no stale action exposed'
+        }
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),guestKey),guestInitial)
+        assert.deepEqual(await read(ownerKey),removed)
+        await switchTo('History guest','History owner')
+        if(!new URL(page.url()).searchParams.has('c')){
+          await activate(card)
+          await page.waitForURL(url => url.searchParams.get('c') === collection.id)
+        }
+        await page.reload({waitUntil:'domcontentloaded'})
+        await named('Remove '+a.title,page.locator('.item-grid')).waitFor()
+        assert.equal(await removeItem.count(),0)
+        assert.deepEqual(await read(ownerKey),removed)
+        assert.deepEqual(errors,[])
+        await shot('collection-remove-owner-reloaded')
+        receipts.collectionRemoval='refusal leaves item intact; genuine removal and retryable exact Undo; stale profile Undo cannot alter same-ID Guest or retired Owner; cold reload remains correct'
+      }
+    } else if (collectionReorder) {
       const card = page.locator('[data-collection-card="owned-272"]')
       await activate(card)
       await page.waitForURL(url => url.searchParams.get('c') === collection.id)

@@ -1101,13 +1101,22 @@ function Collections() {
           <ItemGrid
             items={items}
             onRemove={(r) => {
-              const position = open.items.indexOf(r.ref)
-              if (position < 0) return
-              store.removeCollectionItem(open.id, r.ref)
-              toast(`Removed ${r.title} from ${open.name}`, {
-                label: 'Undo',
-                run: () => store.addCollectionItem(open.id, r.ref, position),
-              })
+              const result = store.removeCollectionItem(open.id, r.ref)
+              if (result.status !== 'saved') {
+                if (result.status === 'storage') toast('Could not remove this title from the collection. Check storage and try again.')
+                return
+              }
+              const undo = () => {
+                const restored = result.undo()
+                if (restored === 'storage') {
+                  toast('Could not restore this title to the collection. Check storage and try again.', { label: 'Retry Undo', run: undo })
+                } else {
+                  toast(restored === 'saved'
+                    ? `Restored ${r.title} to ${open.name}`
+                    : 'This collection removal can no longer be undone.')
+                }
+              }
+              toast(`Removed ${r.title} from ${open.name}`, { label: 'Undo', run: undo })
             }}
             onReorder={(fromIdx, toIdx) => {
               const fromRef = items[fromIdx]?.ref

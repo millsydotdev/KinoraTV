@@ -90,7 +90,7 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
           type="button"
           className={compact ? 'icon-btn ringed' : 'btn btn-secondary'}
           aria-pressed={inList}
-          aria-label={compact ? (inList ? 'Remove from watchlist' : 'Add to watchlist') : undefined}
+          aria-label="Watchlist"
           onClick={() => {
             store.toggleWatchlist(ref, inList ? 'remove' : 'add')
             toast(inList ? `Removed ${title.title} from your watchlist` : `Added ${title.title} to your watchlist`, {
@@ -140,7 +140,7 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
             type="button"
             className="icon-btn ringed fav-toggle"
             aria-pressed={fav}
-            aria-label={fav ? 'Remove from favourites' : 'Add to favourites'}
+            aria-label="Favourites"
             title={fav ? 'Favourite' : 'Add to favourites'}
             onClick={() => {
               store.toggleFavourite(ref)

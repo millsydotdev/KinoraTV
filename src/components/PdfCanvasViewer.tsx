@@ -148,9 +148,10 @@ export function PdfCanvasViewer({
 
     const loadDoc = async () => {
       try {
+        // Load the matching compatibility build and worker lazily for browsers and desktop WebViews.
         const [pdfjs, workerUrlMod] = await Promise.all([
-          import('pdfjs-dist'),
-          import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+          import('pdfjs-dist/legacy/build/pdf.mjs'),
+          import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
         ])
         if (cancelled) return
 
