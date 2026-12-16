@@ -666,6 +666,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
             </div>
             {pickerPending && <p role="status">Waiting for the folder picker. You can still type a path.</p>}
             {pickerNotice && <p role="alert">{pickerNotice}</p>}
+            <p className="input-hint">For a network share, mount it in your operating system first, then choose that folder here.</p>
             <span className="input-hint">
               Choose a folder containing your {addType === 'movies' ? 'films' : addType === 'tv' ? 'TV episodes' : 'PCM WAV or FLAC music'}, or enter its path. Kinora checks that it is available before adding it.
             </span>

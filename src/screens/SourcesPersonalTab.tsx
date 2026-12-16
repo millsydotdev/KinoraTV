@@ -1,5 +1,5 @@
 import { RadioStationSchedule } from '../components/RadioStationSchedule'
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { ResourceCard } from '../components/ResourceCard'
@@ -22,6 +22,7 @@ export function SourcesPersonalTab({
 } = {}) {
   const store = useStore()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const transferGeneration = useRef(0)
 
   const [query, setQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
@@ -29,6 +30,11 @@ export function SourcesPersonalTab({
   const [favouriteOnly, setFavouriteOnly] = useState(false)
   const [detailResourceId, setDetailResourceId] = useState<string | null>(null)
   const [importMessage, setImportMessage] = useState<string | null>(null)
+  const profileId = store.activeProfile.id
+  useLayoutEffect(() => {
+    setImportMessage(null)
+    return () => { transferGeneration.current++ }
+  }, [profileId])
 
   const mySources = store.mediaLibrary.mySources
 
@@ -82,23 +88,28 @@ export function SourcesPersonalTab({
     URL.revokeObjectURL(url)
   }
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = (event) => {
-      const text = event.target?.result as string
-      const res = store.mediaLibrary.importPersonalLibrary(text)
-      if (res.success) {
-        setImportMessage(`Successfully imported ${res.count} personal resources.`)
-      } else {
-        setImportMessage(res.error ?? 'Could not import the personal library.')
-      }
-      setTimeout(() => setImportMessage(null), 5000)
-    }
-    reader.onerror = () => setImportMessage('Could not read the selected personal library file.')
-    reader.readAsText(file)
     e.target.value = ''
+    if (!file) return
+    const owner = ++transferGeneration.current
+    setImportMessage(null)
+    const report = (message: string) => {
+      if (transferGeneration.current !== owner) return
+      setImportMessage(message)
+      setTimeout(() => {
+        if (transferGeneration.current === owner) setImportMessage(null)
+      }, 5000)
+    }
+    try {
+      const text = await file.text()
+      if (transferGeneration.current !== owner) return
+      const res = store.mediaLibrary.importPersonalLibrary(text)
+      if (res.success) report('Successfully imported ' + res.count + ' personal resources.')
+      else report(res.error ?? 'Could not import the personal library.')
+    } catch {
+      report('Could not read the selected personal library file.')
+    }
   }
 
   const enabledCount = mySources.filter((i) => i.enabled !== false).length
@@ -141,9 +152,11 @@ export function SourcesPersonalTab({
           <button type="button" className="btn btn-secondary btn-small" onClick={() => fileInputRef.current?.click()}>
             <Icon name="folder" size={16} /> Import JSON
           </button>
-          <input ref={fileInputRef} type="file" accept=".json,application/json" hidden onChange={handleFileSelect} />
+          <input ref={fileInputRef} type="file" accept=".json,application/json" hidden onChange={(e) => void handleFileSelect(e)} />
         </div>
       </div>
+
+      <p className="faint">Source JSON transfers this profile’s personal resources. Exports can include private addresses and notes.</p>
 
       <PodcastSources key={store.activeProfile.id} profileId={store.activeProfile.id} onboarding={podcastOnboarding} onConnected={onPodcastConnected} />
 
