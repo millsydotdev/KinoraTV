@@ -310,6 +310,7 @@ describe('Plex Media Server Integration', () => {
           Metadata: [
             {
               ratingKey: '5001',
+              type: 'movie',
               title: 'The Dark Knight',
               year: 2008,
               summary: 'Batman raises the stakes in his war on crime.',
@@ -585,6 +586,25 @@ describe('MediaServerManager', () => {
     await expect(reopened.syncServer(config.id)).resolves.toMatchObject({ status: 'synced' })
     expect(mediaServerManager.getCatalogueAccessIssue(config.id)).toBeNull()
     expect(mediaServerManager.getCachedItems(config.id).map(item => item.id)).toEqual(['recovered'])
+  })
+
+  it('does not replace a previous catalogue with a malformed successful video payload', async () => {
+    const lastConnected = '2026-01-01T00:00:00.000Z'
+    const config = { ...testConfig, authToken: '', lastConnected, libraries: [
+      { id: 'owned-video-237', name: 'Films', kind: 'movies' as const },
+    ] }
+    await mediaServerManager.saveServer(config)
+    const cache = JSON.stringify({ [config.id]: [{
+      id: 'last-good', libraryId: 'owned-video-237', serverId: config.id,
+      serverType: 'jellyfin', title: 'Last good', kind: 'movie', streamUrl: '',
+    }] })
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, cache)
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true, json: async () => ({ Items: [{ Name: 'Not an identified title', Type: 'Movie' }] }),
+    } as Response)
+    await expect(mediaServerManager.syncServer(config.id)).rejects.toThrow('Cached items were kept')
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(cache)
+    expect(mediaServerManager.loadServers()[0]?.lastConnected).toBe(lastConnected)
   })
 
   it('keeps cached items for failed libraries while refreshing successful libraries', async () => {
@@ -902,6 +922,43 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
       await expect(adapter.getItems('library', 'server')).resolves.toEqual([])
       global.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({}) } as Response)
       await expect(adapter.getItems('library', 'server')).rejects.toThrow('invalid library catalogue')
+    }
+  })
+
+  it('only imports explicit film and series catalogue types at the production adapter boundary', async () => {
+    const server = { url: 'http://media.fixture.invalid', authToken: '', userId: 'fixture-user' }
+    const apiRows = [
+      { Id: 'film-own', Name: 'Exact Film', Type: 'Movie' },
+      { Id: 'series-own', Name: 'Exact Series', Type: 'Series' },
+      { Id: 'song-never', Name: 'Not a movie', Type: 'Audio' },
+      { Id: 'folder-never', Name: 'Not playable', Type: 'Folder' },
+      { Id: 'episode-never', Name: 'Not a title', Type: 'Episode' },
+    ]
+    const plexRows = [
+      { ratingKey: 10, title: 'Exact Film', type: 'movie' },
+      { ratingKey: '20', title: 'Exact Series', type: 'show' },
+      { ratingKey: '30', title: 'Not a movie', type: 'track' },
+      { ratingKey: '40', title: 'Not playable', type: 'collection' },
+      { ratingKey: '50', title: 'Not a title', type: 'episode' },
+    ]
+    const api = (items: unknown[]) => ({ Items: items })
+    const plex = (items: unknown[]) => ({ MediaContainer: { Metadata: items } })
+    for (const [adapter, payload, nonVideo, malformed, ids] of [
+      [new JellyfinAdapter(server), api(apiRows), api(apiRows.slice(2)), api([{ Type: 'Movie' }]), ['film-own', 'series-own']],
+      [new EmbyAdapter(server), api(apiRows), api(apiRows.slice(2)), api([{ Type: 'Movie', Id: '' }]), ['film-own', 'series-own']],
+      [new PlexAdapter(server), plex(plexRows), plex(plexRows.slice(2)), plex([{ ratingKey: '50' }]), ['10', '20']],
+    ] as const) {
+      const response = (data: unknown) => ({ ok: true, json: async () => data } as Response)
+      global.fetch = vi.fn().mockResolvedValueOnce(response(payload))
+        .mockResolvedValueOnce(response(nonVideo)).mockResolvedValueOnce(response(malformed))
+      const items = await adapter.getItems('catalogue-library', 'configured-instance')
+      expect(items.map(({ id, kind, serverId, libraryId }) => [id, kind, serverId, libraryId])).toEqual([
+        [ids[0], 'movie', 'configured-instance', 'catalogue-library'],
+        [ids[1], 'series', 'configured-instance', 'catalogue-library'],
+      ])
+      expect(items[1]?.streamUrl).toBe('')
+      await expect(adapter.getItems('catalogue-library', 'configured-instance')).resolves.toEqual([])
+      await expect(adapter.getItems('catalogue-library', 'configured-instance')).rejects.toThrow('invalid library catalogue')
     }
   })
 

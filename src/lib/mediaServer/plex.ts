@@ -16,6 +16,7 @@ import { APP_VERSION } from '../native'
 import { mediaServerFetch, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractPlexChaptersAndMarkers,
+  readVideoCatalogueRecords,
   type MediaServerConnectionTest,
   type MediaServerLibrary,
   type MediaServerItem,
@@ -143,11 +144,7 @@ export class PlexAdapter {
 
     const data = await res.json()
     const metadata = data?.MediaContainer?.Metadata
-    if (!Array.isArray(metadata)) throw new Error('Plex returned an invalid library catalogue.')
-
-    return metadata.map((it: Record<string, unknown>) => {
-      const isSeries = it.type === 'show'
-      const id = String(it.ratingKey)
+    return readVideoCatalogueRecords(metadata, 'Plex').map(({ record: it, id, isSeries }) => {
       const year = typeof it.year === 'number' ? it.year : null
 
       // Plex image URLs require token authentication

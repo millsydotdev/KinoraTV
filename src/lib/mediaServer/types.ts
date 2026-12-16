@@ -84,6 +84,31 @@ export interface MediaServerItem {
   chapters?: MediaServerChapter[]
 }
 
+/** Normalize explicitly supported top-level video records without guessing an item type or ID. */
+export function readVideoCatalogueRecords(
+  rows: unknown,
+  adapter: 'Jellyfin' | 'Emby' | 'Plex',
+): Array<{ record: Record<string, unknown>; id: string; isSeries: boolean }> {
+  const invalid = () => new Error(adapter + ' returned an invalid library catalogue.')
+  if (!Array.isArray(rows)) throw invalid()
+  const plex = adapter === 'Plex'
+  return rows.flatMap((row: unknown) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw invalid()
+    const record = row as Record<string, unknown>
+    const type = record[plex ? 'type' : 'Type']
+    if (typeof type !== 'string' || !type.trim()) throw invalid()
+    const isSeries = type === (plex ? 'show' : 'Series')
+    if (!isSeries && type !== (plex ? 'movie' : 'Movie')) return []
+    const rawId = record[plex ? 'ratingKey' : 'Id']
+    if (typeof rawId === 'string' && rawId.trim()) return [{ record, id: rawId, isSeries }]
+    if (plex && typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0) {
+      return [{ record, id: String(rawId), isSeries }]
+    }
+    // An unidentifiable video row is a malformed refresh, not a clean empty result.
+    throw invalid()
+  })
+}
+
 export interface MediaServerSeason {
   id: string
   seriesId: string

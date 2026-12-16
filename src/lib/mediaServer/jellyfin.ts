@@ -16,6 +16,7 @@ import { APP_VERSION } from '../native'
 import { mediaServerFetch, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractTicksChapters,
+  readVideoCatalogueRecords,
   type MediaServerConnectionTest,
   type MediaServerLibrary,
   type MediaServerItem,
@@ -223,11 +224,7 @@ export class JellyfinAdapter {
 
     const data = await res.json()
     const items = data?.Items
-    if (!Array.isArray(items)) throw new Error('Jellyfin returned an invalid library catalogue.')
-
-    return items.map((it: Record<string, unknown>) => {
-      const isSeries = it.Type === 'Series'
-      const id = String(it.Id)
+    return readVideoCatalogueRecords(items, 'Jellyfin').map(({ record: it, id, isSeries }) => {
       const year = typeof it.ProductionYear === 'number' ? it.ProductionYear : null
       const userData = (it.UserData as Record<string, unknown>) || {}
 
