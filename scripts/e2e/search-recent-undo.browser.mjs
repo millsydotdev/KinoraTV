@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath,pathToFileURL } from 'node:url'
 import { preview } from 'vite'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
+const revision=execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
+const duplicateMode=process.env.KINORA_031_DUPLICATE_SAVED
+if(duplicateMode) assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 const tools=resolve(root,process.env.KINORA_BROWSER_TOOLS??'../.kinora-browser-tools/node_modules')
 const { chromium }=await import(pathToFileURL(resolve(tools,'playwright-core/index.mjs')))
 const bin=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(resolve(tools,'@sparticuz/chromium/build/esm/index.js')))).default
@@ -36,6 +41,44 @@ try{
    page.on('pageerror',e=>errors.push(String(e)))
    page.setDefaultTimeout(6500)
    const activate=loc=>touch?loc.tap():loc.press('Enter')
+   if(duplicateMode){
+    const key='kinora.saved_searches.v1', guestKey=key+'.guest'
+    const duplicate=JSON.stringify([{id:'duplicate',query:'Fixture A',savedAt:1},{id:'duplicate',query:'Fixture B',savedAt:2}])
+    const restored=JSON.stringify([{id:'restored',query:'Fixture restored',savedAt:3}])
+    const guestSaved=JSON.stringify([{id:'guest-only',query:'Guest private',savedAt:4}])
+    await page.addInitScript(({key,guestKey,duplicate,guestSaved})=>{
+     if(localStorage.getItem('kinora-031-duplicate-fixture'))return
+     localStorage.setItem('kinora-031-duplicate-fixture','true')
+     localStorage.setItem(key,duplicate)
+     localStorage.setItem(guestKey,guestSaved)
+    },{key,guestKey,duplicate,guestSaved})
+    await page.goto(origin+'/search',{waitUntil:'domcontentloaded'})
+    const readBytes=k=>page.evaluate(k=>localStorage.getItem(k),k)
+    const status=page.getByText(/Saved searches for this profile could not be loaded/)
+    const retry=page.getByRole('button',{name:'Try again',exact:true})
+    if(duplicateMode==='baseline'){
+     await page.getByRole('button',{name:/^Fixture B/}).waitFor()
+     await activate(page.getByRole('button',{name:'Remove saved search Fixture A',exact:true}))
+     await page.waitForFunction(k=>localStorage.getItem(k)==='[]',key)
+     assert.equal(await page.getByRole('button',{name:/^Fixture B/}).count(),0)
+    }else{
+     await status.waitFor()
+     await activate(retry)
+     await status.waitFor()
+     assert.equal(await page.getByRole('button',{name:/^Remove saved search Fixture/}).count(),0)
+     assert.equal(await readBytes(key),duplicate)
+     await page.evaluate(({key,restored})=>localStorage.setItem(key,restored),{key,restored})
+     await activate(retry)
+     await status.waitFor({state:'hidden'})
+     await page.getByRole('button',{name:/^Fixture restored/}).waitFor()
+     assert.equal(await readBytes(key),restored)
+    }
+    assert.equal(await readBytes(guestKey),guestSaved)
+    assert.deepEqual(errors,[])
+    const compiled=createHash('sha256').update(await readFile(resolve(dir,'index.html'))).digest('hex')
+    console.log(JSON.stringify({width,touch,scope:'031-duplicate-saved-search-identity',revision,compiled,mode:duplicateMode}))
+    continue
+   }
    const button=name=>page.getByRole('button',{name,exact:true})
    const undo=page.locator('.toasts').getByRole('button',{name:'Undo',exact:true})
    const read=key=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)).recentSearches,key)

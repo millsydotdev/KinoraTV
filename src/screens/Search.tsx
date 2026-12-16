@@ -96,6 +96,7 @@ function loadSavedSearches(key: string): { key: string; searches: SavedSearch[];
       (item.type !== undefined && !VALID_SAVED_SEARCH_TYPES.includes(item.type)) ||
       (item.hdOnly !== undefined && typeof item.hdOnly !== 'boolean')
     )) return { key, searches: [], error: true }
+    if (new Set(parsed.map((item) => item.id)).size !== parsed.length) return { key, searches: [], error: true }
     return { key, searches: parsed as SavedSearch[], error: false }
   } catch {
     return { key, searches: [], error: true }
