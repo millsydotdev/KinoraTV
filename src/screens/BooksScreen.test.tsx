@@ -92,11 +92,11 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
   let host: HTMLDivElement
   let root: Root
 
-  const mount = async (path = '/books') => {
+  const mount = async (path = '/books', downloadId?: string) => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => root.render(<MemoryRouter initialEntries={[path]}><BooksScreen /></MemoryRouter>))
+    await act(async () => root.render(<MemoryRouter initialEntries={[downloadId ? { pathname: path, state: { bookDownloadId: downloadId } } : path]}><BooksScreen /></MemoryRouter>))
   }
 
   beforeEach(() => {
@@ -145,6 +145,54 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(document.activeElement).toBe(bookButton())
     await act(async () => { bookButton()?.click() })
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('twelve-book-8')
+  })
+
+  const importFile = async (file: File) => {
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+  }
+
+  const parsedText = (id: string, title: string) => ({
+    id, title, author: 'Authored books', format: 'txt', chapters: [{ title: 'Opening', content: [title] }],
+  })
+
+  it.each(['success', 'error'] as const)('keeps the newer local import when the first parse returns a late %s', async (outcome) => {
+    const prior = parsedText('stale-first', 'Old import')
+    const next = parsedText('active-next', 'Newest import')
+    let release!: () => void
+    parseLocalBookFile.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      release = () => outcome === 'success' ? resolve(prior) : reject(new Error('Obsolete file error'))
+    })).mockResolvedValueOnce(next)
+    await mount()
+    await importFile(new File(['Older'], 'old.txt'))
+    await importFile(new File(['Newer'], 'new.txt'))
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(next.id)
+    await act(async () => { release() })
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(next.id)
+    expect(shelf.get('profile-reader')?.map(item => item.id)).toEqual([next.id])
+    expect(toast.mock.calls.flat()).not.toContain('Obsolete file error')
+    expect(cacheBookFile).not.toHaveBeenCalledWith(prior.id, expect.anything(), 'profile-reader')
+  })
+
+  it('does not cache or show a delayed completed download after the newer local file opens', async () => {
+    const prior = parsedText('stale-download', 'Old download')
+    const next = parsedText('local-winner', 'Newest import')
+    const item = { id: 'old-download', title: 'Old download', kind: 'book', extension: 'epub', status: 'completed', totalBytes: 256 }
+    getDownloads.mockResolvedValue([item])
+    let release!: () => void
+    const fetchFile = vi.fn(() => new Promise<Response>((resolve) => {
+      release = () => resolve(new Response(new Blob(['Download'])))
+    }))
+    vi.stubGlobal('fetch', fetchFile)
+    parseLocalBookFile.mockImplementation(async (file: File) => file.name === 'new.txt' ? next : prior)
+    await mount('/books', item.id)
+    await vi.waitFor(() => expect(fetchFile).toHaveBeenCalledOnce())
+    await importFile(new File(['New local bytes'], 'new.txt'))
+    await act(async () => { release() })
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(next.id)
+    expect(cacheBookFile.mock.calls.map(([id]) => id)).toEqual([next.id])
+    expect(shelf.get('profile-reader')?.map(item => item.id)).toEqual([next.id])
   })
 
   it.each(['succeeds', 'fails'] as const)('keeps the latest bookshelf selection when the earlier file %s late', async (lateOutcome) => {

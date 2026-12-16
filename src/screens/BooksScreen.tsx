@@ -98,7 +98,18 @@ export function BooksScreen() {
   const [unreadableBookIds, setUnreadableBookIds] = useState<string[]>([])
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
   const openedBookQueryRef = useRef<string | null>(null)
-  const bookshelfOpenGeneration = useRef(0)
+  const readerOpenGeneration = useRef(0)
+
+  // Local files, existing shelf entries and downloaded editions compete for one Reader.
+  const beginReaderOpen = () => {
+    const requestProfileId = profileId
+    const generation = ++readerOpenGeneration.current
+    return {
+      requestProfileId,
+      isCurrent: () => generation === readerOpenGeneration.current &&
+        activeProfileIdRef.current === requestProfileId && mountedRef.current,
+    }
+  }
 
   const openReader = (book: ParsedBook) => {
     setReaderProfileId(profileId)
@@ -119,7 +130,7 @@ export function BooksScreen() {
   }
 
   useEffect(() => {
-    bookshelfOpenGeneration.current += 1
+    readerOpenGeneration.current += 1
     setBookshelf(loadBookshelf(profileId))
     setShelfQuery('')
     setShelfLimit(BOOKSHELF_PAGE_SIZE)
@@ -147,12 +158,12 @@ export function BooksScreen() {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    const requestProfileId = profileId
+    const { requestProfileId, isCurrent } = beginReaderOpen()
     const recovery = recoveryTargetRef.current
     recoveryTargetRef.current = null
     try {
       const parsed = await parseLocalBookFile(file)
-      if (activeProfileIdRef.current !== requestProfileId) return
+      if (!isCurrent()) return
       const recoveryEntry = recovery?.profileId === requestProfileId ? recovery.entry : null
       const isContentKey = /^(?:epub|pdf|txt|html|md|cbz):v2:[0-9a-f]{64}$/.test(recoveryEntry?.id ?? '')
       if (recoveryEntry && (isContentKey ? recoveryEntry.id !== parsed.id : !sameBookTitle(recoveryEntry.title, parsed.title))) {
@@ -170,9 +181,10 @@ export function BooksScreen() {
           if (priorFile && await cachedFileMatchesEdition(priorFile, parsed)) previous = legacy
         }
       }
-      if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
+      if (!isCurrent()) return
       const openedBook = previous ? { ...parsed, id: previous.id } : parsed
       const cached = await cacheBookFile(openedBook.id, file, requestProfileId)
+      if (!isCurrent()) return
       const now = new Date().toISOString()
       saveBookshelfEntry({
         id: openedBook.id,
@@ -187,7 +199,7 @@ export function BooksScreen() {
         hasCachedFile: cached,
       }, requestProfileId)
       const persisted = loadBookshelf(requestProfileId).some((entry) => entry.id === openedBook.id)
-      if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
+      if (!isCurrent()) return
       setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
       setUnreadableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
@@ -201,15 +213,12 @@ export function BooksScreen() {
         toast(`Opened "${openedBook.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Failed to open book file.')
+      if (isCurrent()) toast(err instanceof Error ? err.message : 'Failed to open book file.')
     }
   }
 
   const handleReopenBookshelfItem = async (entry: BookshelfEntry) => {
-    const requestProfileId = profileId
-    const generation = ++bookshelfOpenGeneration.current
-    const isCurrent = () => generation === bookshelfOpenGeneration.current &&
-      activeProfileIdRef.current === requestProfileId && mountedRef.current
+    const { requestProfileId, isCurrent } = beginReaderOpen()
     let parseFailed = false
     try {
       const cachedFile = entry.hasCachedFile ? await loadCachedBookFile(entry.id, requestProfileId) : null
@@ -280,16 +289,19 @@ export function BooksScreen() {
   }
 
   const handleOpenDownloadedBook = async (downloadId: string) => {
-    const requestProfileId = profileId
+    const { requestProfileId, isCurrent } = beginReaderOpen()
     try {
       const downloaded = await loadDownloadedBookFile(downloadId)
+      if (!isCurrent()) return
       if (!downloaded) throw new Error('This completed book download is no longer available.')
       const { item, file } = downloaded
       const parsed = await parseLocalBookFile(file)
+      if (!isCurrent()) return
       const existing = loadBookshelf(requestProfileId)
       const recoveryEntry = existing.find((entry) => entry.id === `download:${item.id}` || entry.downloadId === item.id)
       const id = recoveryEntry?.id ?? `download:${item.id}`
       const cached = await cacheBookFile(id, file, requestProfileId)
+      if (!isCurrent()) return
       const now = new Date().toISOString()
       saveBookshelfEntry({
         id,
@@ -305,7 +317,7 @@ export function BooksScreen() {
         downloadId: item.id,
       }, requestProfileId)
       const shelfSaved = loadBookshelf(requestProfileId).some((entry) => entry.id === id && entry.downloadId === item.id)
-      if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
+      if (!isCurrent()) return
       setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((entryId) => entryId !== id))
       setUnreadableBookIds((ids) => ids.filter((entryId) => entryId !== id))
@@ -314,7 +326,7 @@ export function BooksScreen() {
         ? `Opened "${parsed.title}" and saved it to this profile's bookshelf.`
         : `Opened "${parsed.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
     } catch (err) {
-      if (activeProfileIdRef.current === requestProfileId && mountedRef.current) {
+      if (isCurrent()) {
         toast(err instanceof Error ? err.message : 'Could not open the downloaded book.')
       }
     }
@@ -344,7 +356,8 @@ export function BooksScreen() {
   }, [profileId, searchParams, setSearchParams])
 
   const handleOpenOpdsBook = async (book: ParsedBook, sourceFile?: File, catalogueName?: string) => {
-    const requestProfileId = profileId
+    const { requestProfileId, isCurrent } = beginReaderOpen()
+    if (!isCurrent()) return
     const recovery = recoveryTargetRef.current
     recoveryTargetRef.current = null
     const recoveryEntry = recovery?.profileId === requestProfileId && recovery.entry.id === book.id
@@ -352,6 +365,7 @@ export function BooksScreen() {
       : loadBookshelf(requestProfileId).find((entry) => entry.id === book.id)
     const openedBook = recoveryEntry ? { ...book, id: recoveryEntry.id } : book
     const hasCachedFile = sourceFile ? await cacheBookFile(openedBook.id, sourceFile, requestProfileId) : false
+    if (!isCurrent()) return
     const now = new Date().toISOString()
     saveBookshelfEntry({
       id: openedBook.id,
@@ -367,7 +381,7 @@ export function BooksScreen() {
       opdsCatalogueName: catalogueName ?? recoveryEntry?.opdsCatalogueName,
     }, requestProfileId)
     const persisted = loadBookshelf(requestProfileId).some((entry) => entry.id === openedBook.id)
-    if (activeProfileIdRef.current !== requestProfileId || !mountedRef.current) return
+    if (!isCurrent()) return
     setBookshelf(loadBookshelf(requestProfileId))
     setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
     setUnreadableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
@@ -836,7 +850,10 @@ export function BooksScreen() {
       <BookReaderModal
         key={`${profileId}:${readerBook?.id ?? 'closed'}`}
         isOpen={readerOpen && readerBook !== null}
-        onClose={() => setReaderOpen(false)}
+        onClose={() => {
+          readerOpenGeneration.current++
+          setReaderOpen(false)
+        }}
         title={readerBook?.title ?? 'Book Reader'}
         author={readerBook?.author}
         sourceName="Local Book"
