@@ -84,7 +84,7 @@ const FORMAT_TOOLTIPS: Partial<Record<TechnicalFormat, string>> = {
   DTS: 'DTS surround audio',
   Lossless: 'Lossless audio stream',
   FLAC: 'Free Lossless Audio Codec',
-  'Multi-Audio': 'Multiple audio language tracks available',
+  'Multi-Audio': 'Multiple audio tracks available',
   AV1: 'AV1 next-generation video codec',
   HEVC: 'HEVC (H.265) high-efficiency video codec',
   AVC: 'AVC (H.264) standard video codec',
