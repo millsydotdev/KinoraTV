@@ -45,6 +45,7 @@ const hubConfigScene = 'broadcast-hub-layout-077'
 const miniMidnightScene = 'mini-guide-midnight-077'
 const playerHubFocusScene = 'player-hub-focus-066'
 const guideLongGroupScene = 'guide-long-group-062'
+const guideUnusedDatesScene = 'guide-unused-dates-062'
 const spacingAudit = process.env.KINORA_156_DENSITY === '1'
 if (spacingAudit) assert.equal(onlyScene, guideLongGroupScene)
 const longGuideGroup = 'Regional Premium · Cinema · Documentary · International · Children’s Learning and Education · Local Culture · Live Events and Regional Public Service · Community Specials and Simulcasts · International Satellite and Terrestrial Backup'
@@ -58,8 +59,8 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+  [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, guideUnusedDatesScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== guideUnusedDatesScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
 const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene || onlyScene === interfaceLevelScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
@@ -191,13 +192,14 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const hubFocus = scene === 'player-hub-focus-066' || scene === 'broadcast-hub-layout-077'
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
+  const noOwnerDates = scene === 'guide-unused-dates-062'
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
   const routeTune = scene === 'interface-sound-level-220' || scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
-  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
-    key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
+  const stations = Array.from({ length: (scene === 'guide-residency' || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
+    key: 'replay-' + i, tvgId: noOwnerDates && i===2 ? null : 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
-    group: sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
+    group: noOwnerDates && i===2 ? 'No XMLTV Owner' : sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
     streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
     catchup: badges && i === 2 ? 'none' : 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
@@ -418,6 +420,16 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
                 if (args.from === day(1)) return [crossover, following]
                 return []
               }),
+            }))
+          }
+          if (noOwnerDates) {
+            entry.phase = 'ready'
+            return args.queries.map(query => ({
+              guide: query.guide, loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
+              programmes: query.ids.map(id => ({
+                ...programme(id, args.from), start: args.from, stop: args.to,
+                title: 'Owned warm guide ' + new Date(args.from).toISOString().slice(0, 10) + ' ' + id,
+              })),
             }))
           }
           if (scene === 'guide-residency' || mixed) {
@@ -2394,6 +2406,57 @@ async function checkTourTarget({ page, touch, hit, capture }) {
   return { missing: JSON.parse(savedMissing), missingHint: hint, recoveredSameStep: true, reachable, visible, finished, admissions, decoder: { first, after: decoded } }
 }
 
+async function checkGuideNoOwnerDates({ page, hit, capture }) {
+  const expected = process.env.KINORA_GUIDE_NON_OWNER_EXPECT ?? 'candidate'
+  assert.ok(['baseline','candidate'].includes(expected))
+  const station = index => page.locator('.guide-channel-tune')
+    .filter({ hasText: 'Fixture Replay Station ' + String(index).padStart(3, '0') })
+  const warm = page.getByRole('gridcell', { name: /^Owned warm guide 2026-12-11 rc-0,/ })
+  const noData = page.getByRole('row').filter({ has: station(2) }).getByText('No guide id; match it in Sources', { exact: true })
+  const afterRender = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const day = async (name, offset) => {
+    await hit(page.getByRole('button', { name, exact: true }))
+    await page.waitForURL(address => Number(address.searchParams.get('guideDay') ?? 0) === offset)
+    await afterRender()
+  }
+  const category = async name => {
+    await hit(page.getByRole('button', { name:'Open Category Drawer', exact:true }))
+    const drawer = page.getByRole('dialog',{ name:'Channel Categories and Bouquets', exact:true })
+    await hit(drawer.getByRole('button',{ name:new RegExp('^'+name+'(?: |$)') }))
+    await drawer.waitFor({state:'hidden'})
+    await afterRender()
+  }
+  const numWarmReads = state => state.requests.filter(r => r.from === state.target && r.ids.includes('rc-0')).length
+  await day('Previous day', -1)
+  await warm.waitFor()
+  const initial = await receipt(page)
+  assert.equal(numWarmReads(initial), 1)
+  assert.doesNotMatch(await warm.getAttribute('aria-label'), /last available listing/)
+  await capture('original-warm-owned-programme')
+  await category('No XMLTV Owner')
+  await station(2).waitFor()
+  await noData.waitFor()
+  assert.equal(await station(0).count(), 0)
+  for (let offset=-2;offset>=-6;offset--) {
+    await day('Previous day', offset)
+    await noData.waitFor()
+  }
+  await capture('unbound-dates-no-guide-read')
+  for (let offset=-5;offset<=-1;offset++) await day('Next day', offset)
+  const swept = await receipt(page)
+  assert.deepEqual(swept.requests, initial.requests, 'unbound dates must not dispatch XMLTV reads')
+  await category('Replay QA')
+  await warm.waitFor()
+  await afterRender()
+  assert.doesNotMatch(await warm.getAttribute('aria-label'), /last available listing/)
+  const final = await receipt(page)
+  assert.equal(numWarmReads(final), expected==='baseline' ? 2 : 1,
+    'the same checked member/date should remain warm after browsing dates with no readable owner')
+  assert.deepEqual(final.admissions, [], 'category and date browsing must not open playback or mutate DVR')
+  await capture(expected==='baseline'?'redundant-owner-read':'retained-owner-window')
+  return { expected, reads:[numWarmReads(initial),numWarmReads(swept),numWarmReads(final)], initial, swept, final }
+}
+
 async function checkGuideResidency({ page, hit, capture, scene }) {
   const mixed = scene === 'guide-mixed-080'
   const older = process.env.KINORA_GUIDE_RESIDENCY_RED === '1'
@@ -2971,7 +3034,7 @@ try {
           report.runs.push({scene,width,height,...run})
           continue
         }
-        const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
+        const check = scene === guideUnusedDatesScene ? checkGuideNoOwnerDates : scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
         const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? (miniRetry ? checkMinimizedRetry : checkPlayerHubFocus) : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene, malformedRequested, releaseMalformed, assetAttempts })

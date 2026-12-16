@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Actual Podcasts manual mark flow, authored RSS and isolated browser storage only.
+import { subscribePodcastThroughSources, openPodcastSources, returnToPodcasts } from './fixtures/podcast-source-navigation.mjs'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
@@ -156,8 +157,7 @@ try{
   await p.screenshot({path:path.join(evidence,width+'-'+name+'.png')})
  }
  await p.goto(origin.origin+'/podcasts')
- await p.getByRole('textbox',{name:'Podcast RSS feed URL',exact:true}).fill(feedUrl)
- await hit(p.getByRole('button',{name:'Subscribe Feed',exact:true}))
+ await subscribePodcastThroughSources(p,hit,feedUrl)
  await p.waitForFunction(()=>window.__083vault.subscribed&&window.__083vault.matchedReadbacks>0)
  await markInbox.waitFor()
  if(artwork){
@@ -185,6 +185,7 @@ try{
   await snapshot('266-authored-artwork-'+artwork)
   console.log(JSON.stringify({build,width,artwork,authoredCover:sha(cover),customRetained:retained===broken,externalMediaRequests:mediaRequests}))
  }else if(opmlMode){
+  await openPodcastSources(p,hit)
   const importFile=async entries=>{
    const selected=p.waitForEvent('filechooser')
    await hit(p.getByRole('button',{name:'Import OPML',exact:true}))
@@ -199,7 +200,6 @@ try{
   await p.evaluate(()=>{window.__245.recover=true})
   await importFile([atomUrl])
   await t('Imported 1 podcast feed from OPML.').waitFor()
-  await p.getByRole('button',{name:'Mark Owned Atom episode as played',exact:true}).waitFor()
   assert.deepEqual(await p.evaluate(()=>window.__245.calls),[feedUrl,atomUrl,atomUrl])
   const download=p.waitForEvent('download')
   await hit(p.getByRole('button',{name:'Export OPML',exact:true}))
@@ -209,6 +209,8 @@ try{
   const urls=await p.evaluate(text=>Array.from(new DOMParser().parseFromString(text,'application/xml')
     .querySelectorAll('outline[xmlUrl]'),node=>node.getAttribute('xmlUrl')),xml)
   assert.deepEqual([...urls].sort(),[atomUrl,feedUrl].sort())
+  await returnToPodcasts(p,hit)
+  await p.getByRole('button',{name:'Mark Owned Atom episode as played',exact:true}).waitFor()
   await p.reload()
   const atomShow=p.getByRole('button',{name:'Owned Atom digest (1)',exact:true})
   await hit(atomShow)

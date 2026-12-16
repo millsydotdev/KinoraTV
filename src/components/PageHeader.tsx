@@ -7,6 +7,7 @@ import { startOfDay } from '../data/channels'
 import type { Channel, Programme } from '../data/types'
 import { clock, useNow } from '../lib/time'
 import { useStore } from '../state/store'
+import type { GuideSource } from '../state/guides'
 import { useProfiles, type UserProfile } from '../state/profiles'
 import { useHeaderNavigation } from './HeaderNavigation'
 import { Icon } from './Icon'
@@ -78,6 +79,7 @@ function NotificationsAndReminders() {
   }, [store.recordings, store.prefs.recordingAlerts, push, navigate])
 
   const sourceRefreshRef = useRef<Map<string, string>>(new Map())
+  const guideRefreshRef = useRef<Map<string, GuideSource>>(new Map())
   useEffect(() => {
     const prevMap = sourceRefreshRef.current
     if (store.prefs.refreshAlerts) {
@@ -98,20 +100,36 @@ function NotificationsAndReminders() {
         }
       }
       for (const gd of store.guides) {
-        const prev = prevMap.get(`gd:${gd.id}`)
-        if (prev === 'importing' && gd.status === 'ready') {
-          push(`TV Guide updated: ${gd.name}`, `${gd.summary?.programmes ?? 0} programmes loaded`, {
-            level: 'success',
+        const previous = guideRefreshRef.current.get(gd.id)
+        if (previous?.status !== 'importing' || previous.op !== gd.op) continue
+        const inspect = { label: 'Inspect Sources', run: () => navigate('/sources') }
+        const operation = `guide-refresh:${gd.id}:${gd.op}`
+        if (gd.status === 'failed') {
+          push(`TV Guide update failed: ${gd.name}`, gd.summary
+            ? 'Previously loaded listings are still shown. Check Sources for the failure.'
+            : 'No listings could be loaded. Check Sources for the failure.', {
+            level: 'warning', category: 'epg', action: inspect, dedupeKey: operation,
+          })
+        } else if (gd.status === 'ready' && gd.summary && gd.summary !== previous.summary) {
+          const { programmes, warnings } = gd.summary
+          const listing = programmes === 0 ? 'No programmes were returned.' : `${programmes} ${programmes === 1 ? 'programme' : 'programmes'} loaded.`
+          const hasWarnings = warnings.length > 0
+          push(hasWarnings ? `TV Guide updated with warnings: ${gd.name}` : programmes === 0
+            ? `TV Guide update returned no listings: ${gd.name}`
+            : `TV Guide updated: ${gd.name}`,
+          hasWarnings ? `${listing} ${warnings.length} import ${warnings.length === 1 ? 'warning' : 'warnings'}. Check Sources for details.` : listing, {
+            level: hasWarnings ? 'warning' : programmes === 0 ? 'info' : 'success',
             category: 'epg',
-            action: { label: 'Open TV Guide', run: () => navigate('/live') },
+            action: hasWarnings || programmes === 0 ? inspect : { label: 'Open TV Guide', run: () => navigate('/live') },
+            dedupeKey: operation,
           })
         }
       }
     }
     const nextMap = new Map<string, string>()
     for (const pl of store.playlists) nextMap.set(`pl:${pl.id}`, pl.status)
-    for (const gd of store.guides) nextMap.set(`gd:${gd.id}`, gd.status)
     sourceRefreshRef.current = nextMap
+    guideRefreshRef.current = new Map(store.guides.map((guide) => [guide.id, guide]))
   }, [store.playlists, store.guides, store.prefs.refreshAlerts, push, navigate])
 
   useEffect(() => {

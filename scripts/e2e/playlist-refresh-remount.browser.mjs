@@ -23,6 +23,8 @@ const before={
 const red=process.env.KINORA_089_REMOUNT_OLD==='1'
 const actorMode=process.env.KINORA_089_ACTOR_EVIDENCE==='1'
 const warningMode=process.env.KINORA_089_WARNING_EVIDENCE==='1'
+const epgMode=process.env.KINORA_098_EPG_ALERTS==='1'
+if(epgMode)assert.ok(!red&&!actorMode&&!warningMode)
 if(warningMode)assert.ok(!red,'Use the exact candidate path for the import warning proof')
 if(red)assert.ok(!actorMode,'Run ordinary RED independently; use Technical actor evidence on GREEN')
 for(const [file,expected] of Object.entries(before))assert.equal(git(['rev-parse',anchor+':'+file]),expected,file)
@@ -47,8 +49,9 @@ await mkdir(out,{recursive:true})
 const widthOnly=Number(process.env.KINORA_089_WIDTH)
 assert.ok([1440,390].includes(widthOnly),'Run one viewport per Chromium process')
 const widths=[widthOnly]
-const result={anchor,head,index,before,working,red,actorMode,warningMode,records:[],failures:[]}
+const result={anchor,head,index,before,working,red,actorMode,warningMode,epgMode,records:[],failures:[]}
 const src='pl-owned-089-remount', label='Owned queued playlist', trackTask='Refreshing '+label
+const guideId='gd-owned-098', guideName='Owned weather listings', guideUrl='https://owned-remount.invalid/listings.xml'
 const owner='Fixture source owner', guest='Fixture source Guest', guestId='qa-089-guest'
 try{
  for(const width of widths){
@@ -66,11 +69,11 @@ try{
     if(u.origin===origin||u.protocol==='data:')return request.continue()
     foreign.push(u.origin);return request.abort()
    })
-   await ctx.addInitScript(({src,label,owner,guest,guestId,actorMode,warningMode})=>{
+   await ctx.addInitScript(({src,label,owner,guest,guestId,actorMode,warningMode,epgMode,guideId,guideName,guideUrl})=>{
     if(location.hostname!=='127.0.0.1')return
     const version='0.6.2', now=Date.now(), sourceURL='https://owned-remount.invalid/playlist.m3u'
     const put=(k,v)=>{if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify(v))}
-    const prefs={demoMode:false,viewMode:'desktop',layoutMode:'standard',sidebarCollapsed:false,soundFeedback:false,refreshSchedule:'manual',contextualGuidance:false,...(actorMode?{taskFeedbackDetail:'technical'}:{})}
+    const prefs={demoMode:false,viewMode:'desktop',layoutMode:'standard',sidebarCollapsed:false,soundFeedback:false,refreshSchedule:'manual',contextualGuidance:false,...(actorMode||epgMode?{taskFeedbackDetail:'technical'}:{}),...(epgMode?{refreshAlerts:true}:{})}
     const setup={version:2,status:'completed',path:'easy',step:'done',interests:['tv'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}
     put('kinora.profiles.v1',[
      {id:'default',name:owner,avatarColor:'#ae2733',avatarIcon:'user',isKids:false,createdAt:1},
@@ -95,7 +98,8 @@ try{
     const savedFormat=type=>({
      sources:[{id:src,origin:'url',url:sourceURL,label:'Owned fixture address',name:label,addedAt:now-10000,lastSuccess:now-5000,
       skipped:0,duplicates:0,channels:show[type].map(({key,tvgId,name,group,chno,logo})=>({key,tvgId,name,group,chno,logo}))}],
-     guides:[],mappings:[],xtreamSources:[],notice:null,
+     guides:epgMode?[{id:guideId,name:guideName,origin:'url',url:guideUrl,label:'Owned guide address',addedAt:now-10000,lastSuccess:now-5000,playlists:[src]}]:[],
+     mappings:[],xtreamSources:[],notice:null,
     })
     window.isTauri=true
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
@@ -105,6 +109,17 @@ try{
      if(!settle||!(n===2&&type==='B'||n===3&&type==='C'))throw Error('Unplanned playlist fixture settlement')
      data.holds.delete(n)
      settle(type)
+    }
+    const guideSummary=(programmes,warnings=[])=>({channels:1,programmes,
+     first:programmes?now-3600000:null,last:programmes?now+3600000:null,
+     fetchedAt:Date.now(),skipped:warnings.length,duplicates:0,warnings})
+    const epg=window.__098Guide={calls:[],holds:new Map(),finished:[]}
+    epg.release=(n)=>{
+     const settle=epg.holds.get(n)
+     if(!settle)throw Error('Unknown authored XMLTV operation.')
+     epg.holds.delete(n)
+     settle(n===1?guideSummary(5,['Owned parser warning: omitted one malformed listing.']):
+       n===2?{...guideSummary(0),warnings:'invalid receipt type'}:guideSummary(0))
     }
     window.__TAURI_INTERNALS__={
      metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
@@ -135,13 +150,26 @@ try{
         data.finished.push({n,type})
         return report(type)
        }
-       case 'open_stream':case 'open_local_media_stream':case 'start_download':case 'scan_local_library':case 'fetch_guide':
-        data.unexpected.push(cmd);throw Error('No playback, guide fetch, native scan or download requested')
+       case 'load_guide': {
+        if(epgMode&&args.id===guideId)return guideSummary(2)
+        data.unexpected.push(cmd);throw Error('Only the authored XMLTV guide may be loaded.')
+       }
+       case 'fetch_guide': {
+        if(!epgMode||args.id!==guideId||args.url!==guideUrl||epg.calls.length>=3){
+         data.unexpected.push(cmd);throw Error('Only the authored XMLTV refresh may be fetched.')
+        }
+        const n=epg.calls.push({id:args.id,sequence:epg.calls.length+1})
+        const response=await new Promise(resolve=>epg.holds.set(n,resolve))
+        epg.finished.push(n)
+        return response
+       }
+       case 'open_stream':case 'open_local_media_stream':case 'start_download':case 'scan_local_library':
+        data.unexpected.push(cmd);throw Error('No playback, native scan or download requested')
        default:return null
       }
      }
     }
-   },{src,label,owner,guest,guestId,actorMode,warningMode})
+   },{src,label,owner,guest,guestId,actorMode,warningMode,epgMode,guideId,guideName,guideUrl})
 
    await page.goto(origin+'/sources',{waitUntil:'domcontentloaded'})
    const btn=(name,scope=page)=>scope.getByRole('button',{name,exact:true})
@@ -194,6 +222,64 @@ try{
     [...document.querySelectorAll('.ds-task-pop .ds-task-item-name')].filter(el=>el.textContent===title).length===count,
     {count,title:trackTask})
 
+   if(epgMode){
+    const guideButton=page.getByRole('button',{name:new RegExp('^'+guideName+', programme guide, .*Open details$')})
+    const sheet=page.getByRole('dialog',{name:guideName,exact:true})
+    const notices=page.getByRole('dialog',{name:'Notification Center',exact:true})
+    const center=page.getByRole('button',{name:/^Notifications and reminders,/})
+    const update=sheet.getByRole('button',{name:'Update now',exact:true})
+    const tasks=()=>pop.locator('.ds-task-item').filter({has:page.getByText('Updating '+guideName,{exact:true})})
+    const openGuide=async()=>{await hit(guideButton);await sheet.waitFor()}
+    const closeGuide=async()=>{await hit(btn('Close',sheet));await sheet.waitFor({state:'hidden'})}
+    const receipts=[]
+    await guideButton.waitFor()
+    await page.waitForFunction(name=>Array.from(document.querySelectorAll('.source-main'))
+     .some(el=>el.getAttribute('aria-label')?.includes(name+', programme guide, Saved · 2 programmes')),guideName)
+    const cycle=async (n,outcome,title,body,level)=>{
+     await openGuide()
+     await hit(update)
+     await page.waitForFunction(n=>window.__098Guide.holds.has(n),n)
+     await closeGuide()
+     await openTasks()
+     // A Playwright has locator is re-rooted inside each row. Do not search
+     // for the parent Background Tasks group inside its own child row.
+     const active=tasks().filter({has:page.locator('.ds-task-status-pill').filter({hasText:/^Active$/})})
+     await active.waitFor()
+     const id=await originalId(active)
+     const owned=tasks().filter({has:page.locator('code').getByText(id,{exact:true})})
+     await hit(trigger)
+     await pop.waitFor({state:'hidden'})
+     await page.evaluate(n=>window.__098Guide.release(n),n)
+     await openTasks()
+     await badge(owned,outcome).waitFor()
+     assert.equal(await originalId(owned),id)
+     await closeTasks()
+     await hit(center)
+     const notice=notices.locator('.ds-notif-item').filter({has:page.getByText(title,{exact:true})})
+     await notice.getByText(body,{exact:true}).waitFor()
+     assert.ok((await notice.getAttribute('class')).includes('ds-notif-item-'+level))
+     assert.equal(await notice.count(),1)
+     assert.equal(await notices.getByText('TV Guide updated: '+guideName,{exact:true}).count(),0)
+     assert.equal(await notices.getByText('Owned parser warning: omitted one malformed listing.',{exact:true}).count(),0)
+     await shot('098-epg-'+n)
+     await hit(btn('Close notification center',notices))
+     await notices.waitFor({state:'hidden'})
+     receipts.push({id,outcome,title,level})
+    }
+    await cycle(1,'Done with warnings','TV Guide updated with warnings: '+guideName,
+     '5 programmes loaded. 1 import warning. Check Sources for details.','warning')
+    await cycle(2,'Failed','TV Guide update failed: '+guideName,
+     'Previously loaded listings are still shown. Check Sources for the failure.','warning')
+    assert.match(await guideButton.getAttribute('aria-label'),/Refresh failed · 5 programmes kept/)
+    await cycle(3,'Done','TV Guide update returned no listings: '+guideName,'No programmes were returned.','info')
+    assert.match(await guideButton.getAttribute('aria-label'),/No programmes listed/)
+    assert.equal(new Set(receipts.map(x=>x.id)).size,3)
+    assert.deepEqual(await page.evaluate(()=>window.__098Guide.finished),[1,2,3])
+    assert.deepEqual((await state()).unexpected,[])
+    assert.deepEqual(errors,[])
+    result.records.push({width,receipts,blockedOrigins:[...new Set(foreign)]})
+    continue
+   }
    await sourceRow.waitFor()
    await settled(1)
    await page.waitForFunction(name=>[...document.querySelectorAll('.source-main')].some(e=>e.getAttribute('aria-label')?.startsWith(name+', Parsed · 1 channel.')) ,label)

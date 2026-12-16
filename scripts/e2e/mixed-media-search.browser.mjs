@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // #241/S05.6 closeout: actual mixed Search card owner/counts and its three exact media handoffs.
 // Disposable browser fixture, real imported TXT and PCM. Local & podcast native leaves are fixture-controlled.
+import { subscribePodcastThroughSources } from './fixtures/podcast-source-navigation.mjs'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
@@ -176,8 +177,7 @@ async function scenario(width){
     await action(reader.getByRole('button',{name:'Close reader',exact:true}))
     await reader.waitFor({state:'hidden'})
     await p.goto(ui+'/podcasts')
-    await p.getByRole('textbox',{name:'Podcast RSS feed URL',exact:true}).fill(feed)
-    await action(p.getByRole('button',{name:'Subscribe Feed',exact:true}))
+    await subscribePodcastThroughSources(p,action,feed)
     await p.getByRole('button',{name:'Play '+episode,exact:true}).waitFor()
     const groups={episodes:'Episodes',audio:'Music',books:'Books',resources:'Media Resources'}
     const titles={episodes:episode,audio:track,books:book,resources:directory}

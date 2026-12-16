@@ -1,3 +1,4 @@
+import { subscribePodcastThroughSources } from './fixtures/podcast-source-navigation.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {mkdir} from 'node:fs/promises'
@@ -98,8 +99,7 @@ try{
  const pause=async()=>{await bar.getByRole('button',{name:'Pause audio',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.audio-player-bar audio').paused)}
  const play=()=>bar.getByRole('button',{name:'Play audio',exact:true}).click()
  await p.goto(origin.origin+'/podcasts')
- await p.getByRole('textbox',{name:'Podcast RSS feed URL',exact:true}).fill(feedUrl)
- await p.getByRole('button',{name:'Subscribe Feed',exact:true}).click()
+ await subscribePodcastThroughSources(p,loc=>loc.click(),feedUrl)
  await p.waitForFunction(()=>window.__040vault.subscribed&&window.__040vault.matchedReadbacks>0)
  await p.getByRole('button',{name:'Play '+title,exact:true}).click()
  await waitTime(1.25)

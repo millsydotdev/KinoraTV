@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Dialog } from '../components/Dialog'
+import { Button } from '../components/design-system/Button'
 import { Icon } from '../components/Icon'
 import { inNativeShell } from '../lib/native'
 import { fetchOpdsCatalogue, type OpdsCatalogConfig } from '../lib/opds'
@@ -104,6 +105,8 @@ export function OpdsSources({ catalogues, focused, canManage, onChanged, onConne
     }
   }
 
+  const dismissRemoval = () => { setRemove(null); setNotice(null) }
+
   function removeCatalogue() {
     if (!canManage || !remove || busyRef.current) return
     if (!removeOpdsCatalog(remove.id)) {
@@ -154,14 +157,13 @@ export function OpdsSources({ catalogues, focused, canManage, onChanged, onConne
           </button>
         </form>}
     {notice && !remove && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-    <Dialog open={Boolean(remove)} onClose={() => { setRemove(null); setNotice(null) }} title="Remove OPDS catalogue?">
+    <Dialog open={Boolean(remove)} onClose={dismissRemoval} title="Remove OPDS catalogue?" footer={remove && <>
+      <Button variant="secondary" size="large" data-dialog-initial-focus onClick={dismissRemoval}>Cancel</Button>
+      <Button variant="destructive" size="large" onClick={removeCatalogue}>Remove catalogue</Button>
+    </>}>
       {remove && <>
         <p>Remove {remove.name} from this device? Downloaded books and reading progress are kept.</p>
         {notice?.error && <p role="alert">{notice.text}</p>}
-        <div className="title-actions">
-          <button type="button" className="btn btn-secondary btn-small" onClick={() => { setRemove(null); setNotice(null) }}>Cancel</button>
-          <button type="button" className="btn btn-primary btn-small" onClick={removeCatalogue}>Remove catalogue</button>
-        </div>
       </>}
     </Dialog>
   </section>

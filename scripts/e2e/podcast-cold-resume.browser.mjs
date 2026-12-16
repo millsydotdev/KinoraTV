@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // S07.6: authored podcast decode, exact cold resume and independent checkpoints for the same episode.
+import { subscribePodcastThroughSources } from './fixtures/podcast-source-navigation.mjs'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
@@ -180,8 +181,7 @@ try{
  }
  const capture=async label=>{if(out)await page.screenshot({path:path.join(out,`podcast-${label}-${width}.png`),animations:'disabled'})}
  const subscribe=async()=>{
-  await page.getByRole('textbox',{name:'Podcast RSS feed URL',exact:true}).fill(feed)
-  await hit(btn('Subscribe Feed'))
+  await subscribePodcastThroughSources(page,hit,feed)
   await btn('Play '+title).waitFor()
   await btn('Play '+siblingTitle).waitFor()
  }

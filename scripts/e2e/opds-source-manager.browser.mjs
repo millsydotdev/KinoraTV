@@ -25,6 +25,8 @@ const engine=packed?.default??packed
 const width=Number(process.env.KINORA_240_WIDTH)
 assert.ok([1440,390].includes(width),'One viewport per process.')
 const touch=width===390,out=process.env.KINORA_E2E_EVIDENCE_DIR
+const confirmAudit=process.env.KINORA_151_SOURCE_CONFIRM
+if(confirmAudit)assert.ok(['baseline','candidate'].includes(confirmAudit))
 if(out)mkdirSync(out,{recursive:true})
 const version=JSON.parse(readFileSync('package.json','utf8')).version
 const baseFixture='https://owned-book-manager-240.invalid', secret='AUTHORED-SOURCE-TOKEN'
@@ -50,7 +52,7 @@ try{
   if(url.startsWith(baseFixture)||url===addresses.builtin)outside.push(url)
   return route.abort()
  })
- await context.addInitScript(({version,addresses,feeds,novel})=>{
+ await context.addInitScript(({version,addresses,feeds,novel,confirmAudit})=>{
   if(location.hostname!=='127.0.0.1')return
   const seed=(key,value)=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(value))}
   localStorage.setItem('kinora.version.v1',version)
@@ -58,7 +60,11 @@ try{
   seed('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['books'],completedSteps:[],
    unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
   seed('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
-  window.opds240={reads:[],unexpected:[]}
+  window.opds240={reads:[],unexpected:[],profileWrites:0}
+  const profileFixture=JSON.stringify({subscriptions:[{
+   id:'owned-151-podcast',title:'Authored Signal Notes',feedUrl:'https://owned-book-manager-240.invalid/feed.xml',
+   subscribedAt:'2026-12-12T00:00:00Z',lastRefreshedAt:'2026-12-12T00:00:00Z',episodesCount:0,
+  }],episodes:{},queue:[]})
   window.isTauri=true
   window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
   window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback(){return 0},unregisterCallback(){},convertFileSrc:v=>v,
@@ -67,6 +73,8 @@ try{
      case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
      case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,activeConnections:0,trustedDevicesCount:0}
      case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[],notice:null}
+     case 'load_podcast_profile':return confirmAudit&&args.profileId==='default'?profileFixture:null
+     case 'save_podcast_profile':if(confirmAudit)window.opds240.profileWrites++;return null
      case 'get_local_libraries':case 'get_downloads':case 'dvr_get_recordings':case 'dvr_get_rules':return[]
      case 'fetch_feed_xml':
       if(args.url===addresses.text&&args.accept==='text/plain'){window.opds240.reads.push('text');return novel}
@@ -81,7 +89,7 @@ try{
     }
    }
   }
- },{version,addresses,feeds,novel})
+ },{version,addresses,feeds,novel,confirmAudit})
  const page=await context.newPage()
  const faults=[]
  page.setDefaultTimeout(10000)
@@ -92,8 +100,45 @@ try{
  const trace=()=>page.evaluate(()=>window.opds240)
  const store=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('kinora.opds.catalogs.v1')??'[]'))
  const manager=page.getByRole('region',{name:'OPDS book catalogues',exact:true})
- const shots=[]
+ const shots=[],confirmations=[]
  const capture=async name=>{if(out)shots.push(sha(await page.screenshot({path:path.join(out,`opds-source-${width}-${name}.png`),animations:'disabled'})))}
+ const checkConfirmation=async(title,opener,actionName,kept)=>{
+  const active=dialog(title)
+  const cancel=btn('Cancel',active)
+  const action=btn(actionName,active)
+  const sameData=await kept()
+  await opener.focus()
+  await hit(opener)
+  await cancel.waitFor()
+  const details=await action.evaluate(el=>{
+   const r=el.getBoundingClientRect()
+   const owner=el.closest('dialog')
+   const close=[...owner.querySelectorAll('button')].find(button=>button.textContent.trim()==='Cancel')
+   const c=close.getBoundingClientRect()
+   return {topLayer:owner.matches(':modal'),footer:!!el.closest('.dialog-foot'),
+    removeType:el.classList.contains('ds-btn-destructive')?'shared destructive':el.classList.contains('btn-primary')?'legacy primary':'unknown',
+    cancelType:close.classList.contains('ds-btn-secondary')?'shared secondary':'legacy',
+    initial:owner.contains(document.activeElement),startsOnCancel:document.activeElement===close,
+    width:r.width,height:r.height,cancelWidth:c.width,cancelHeight:c.height}
+  })
+  assert.ok(details.topLayer&&details.initial)
+  if(confirmAudit==='candidate'){
+   assert.equal(details.footer,true)
+   assert.equal(details.removeType,'shared destructive')
+   assert.equal(details.cancelType,'shared secondary')
+   assert.equal(details.startsOnCancel,true)
+   assert.ok(Math.min(details.height,details.width,details.cancelHeight,details.cancelWidth)>=44)
+  }else{
+   assert.equal(details.footer,false)
+   assert.equal(details.removeType,'legacy primary')
+  }
+  await capture('151-'+actionName.toLowerCase().replace(/ +/g,'-'))
+  await hit(cancel)
+  await active.waitFor({state:'hidden'})
+  assert.equal(await opener.evaluate(el=>el===document.activeElement),true,'Cancel returned to the exact management control')
+  assert.deepEqual(await kept(),sameData,'Checking/dismissing confirmation must not remove data or start a request')
+  confirmations.push({title,...details,focusReturned:true,noRemovalOnCancel:true})
+ }
  await page.goto(base+'/books')
  await hit(btn('Browse OPDS Catalogues'))
  const preview=dialog('Authored built-in preview')
@@ -142,6 +187,16 @@ try{
  await hit(btn('Close reader',reader))
  await reader.waitFor({state:'hidden'})
  await page.goto(base+'/sources?section=opds')
+ if(confirmAudit){
+  await checkConfirmation('Remove OPDS catalogue?',btn('Remove '+managerName,manager),'Remove catalogue',store)
+  await page.goto(base+'/sources?tab=my-sources')
+  const podcasts=page.getByRole('region',{name:'Podcast feeds',exact:true})
+  const owned=podcasts.locator('li').filter({has:page.getByRole('heading',{name:'Authored Signal Notes',exact:true})})
+  const preserve=async()=>({trace:await trace(),list:await owned.count()})
+  await owned.waitFor()
+  await checkConfirmation('Remove podcast feed?',btn('Remove feed',owned),'Remove podcast feed',preserve)
+  await page.goto(base+'/sources?section=opds')
+ }
  await hit(btn('Remove '+managerName,manager))
  const confirmation=dialog('Remove OPDS catalogue?')
  await confirmation.getByText(/Downloaded books and reading progress are kept/).waitFor()
@@ -158,7 +213,7 @@ try{
  assert.deepEqual(outside,[])
  assert.deepEqual(faults,[])
  const receipt={revision,productDelta,compiled,width,touch,shots,guardedPermissionFailure:true,configuredCount:1,
-  opaqueBooksHandoff:true,duplicateRefused:true,removedWithoutDeletingCachedRead:true,nativeBridgeFixture:true,realProvider:false}
+  opaqueBooksHandoff:true,duplicateRefused:true,removedWithoutDeletingCachedRead:true,nativeBridgeFixture:true,realProvider:false,confirmAudit,confirmations}
  if(out)writeFileSync(path.join(out,`opds-sources-${width}.json`),JSON.stringify(receipt,null,2)+'\n')
  console.log(JSON.stringify(receipt))
  }finally{await context.close()}

@@ -15,7 +15,7 @@ import { BooksScreen } from './BooksScreen'
 import { MusicScreen } from './MusicScreen'
 import { RadioScreen } from './RadioScreen'
 import { Setup } from './Setup'
-import { Sources } from './Sources'
+import { AddSource, Sources } from './Sources'
 
 const native = vi.hoisted(() => ({
   inNativeShell: vi.fn(),
@@ -118,6 +118,7 @@ async function mount(path: string, withProfiles = false, sourceProbe = false) {
       <Route path="/podcasts" element={<PodcastsScreen />} />
       <Route path="/books" element={<BooksScreen />} />
       <Route path="/sources" element={<Sources />} />
+      <Route path="/sources/add" element={<AddSource />} />
       <Route path="/music" element={<MusicScreen />} />
       <Route path="/radio" element={<RadioScreen />} />
     </Routes></ToastProvider>
@@ -435,8 +436,12 @@ describe('a new user', () => {
     await click('Easy Setup')
     await click('Open Podcasts')
     expect(text()).toContain('Return to setup')
-    await setInput('input[aria-label="Podcast RSS feed URL"]', 'https://feeds.example.test/show.xml')
-    await click('Subscribe Feed')
+    await click('Manage podcast feeds in Sources')
+    await click('Add podcast feed')
+    await setInput('input[placeholder="https://feeds.example.com/feed.xml"]', 'https://feeds.example.test/show.xml')
+    await click('Validate & Review')
+    await click('Continue')
+    await click('Add Source')
     expect(podcast.fetchPodcastFeed).toHaveBeenCalledWith('https://feeds.example.test/show.xml')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'appearance', completedSteps: ['podcasts'] })
     expect(native.savePodcastProfileVault).toHaveBeenCalledWith('default', expect.stringContaining('https://feeds.example.test/show.xml'))

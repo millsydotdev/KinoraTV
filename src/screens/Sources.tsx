@@ -89,6 +89,8 @@ export function Sources() {
   const [opdsCatalogues, setOpdsCatalogues] = useState(getOpdsCatalogs)
   const savedOpds = store.isKidsMode ? [] : configuredOpdsCatalogs(opdsCatalogues)
   const booksSetupLink = params.get('onboarding') === 'books'
+  const podcastSetupLink = params.get('onboarding') === 'podcasts'
+  const fromPodcastSetup = isPausedOnboardingHandoff(params, 'podcasts', store.setupStatus, store.setupStep)
   const setupBookSource = useRef({ profileId: store.activeProfile.id, active: isPausedOnboardingHandoff(params, 'books', store.setupStatus, store.setupStep),
     path: store.setupPath, interests: store.setupInterests })
   setupBookSource.current = { profileId: store.activeProfile.id, active: isPausedOnboardingHandoff(params, 'books', store.setupStatus, store.setupStep),
@@ -207,9 +209,9 @@ export function Sources() {
         }
       />
       <div className="page sources" id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`}>
-        {(!store.isKidsMode || fromFilmsSetup || booksSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
+        {(!store.isKidsMode || fromFilmsSetup || booksSetupLink || podcastSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
           <div className="sources-tools-bar" role="toolbar" aria-label="Source tools and connectors">
-            {(fromFilmsSetup || booksSetupLink) && <Link className="btn btn-secondary" to="/setup">Return to setup</Link>}
+            {(fromFilmsSetup || booksSetupLink || podcastSetupLink) && <Link className="btn btn-secondary" to="/setup">Return to setup</Link>}
             {localFoldersFocus && <Link className="btn btn-secondary btn-small" to="/sources">Back to Active Sources</Link>}
             {!store.isKidsMode && !localFoldersFocus && (
               <Link className="btn btn-secondary btn-small" to={LOCAL_FOLDER_SOURCES}>
@@ -278,6 +280,8 @@ export function Sources() {
 
         {tab === 'active' && localFoldersFocus ? null : tab === 'my-sources' ? (
           <SourcesPersonalTab
+            podcastOnboarding={podcastSetupLink}
+            onPodcastConnected={fromPodcastSetup ? () => store.saveSetupStep(nextOnboardingWorkflowStep(store.setupPath, store.setupInterests, 'podcasts'), { completed: 'podcasts' }) : undefined}
             linkedResourceId={params.get('select')}
             onDismissLinkedResource={() => setParams((current) => {
               const next = new URLSearchParams(current)
@@ -1189,6 +1193,13 @@ export function AddSource() {
       ? (kindParam as ExtendedSourceKind)
       : 'm3u'
   const [kind, setKind] = useState<ExtendedSourceKind>(initialKind)
+  const podcastSetupLink = searchParams.get('onboarding') === 'podcasts'
+  const podcastManager = `/sources?tab=my-sources${podcastSetupLink ? '&onboarding=podcasts' : ''}`
+  const podcastOwner = useRef({ profileId: store.activeProfile.id, active: false, path: store.setupPath, interests: store.setupInterests })
+  podcastOwner.current = { profileId: store.activeProfile.id,
+    active: isPausedOnboardingHandoff(searchParams, 'podcasts', store.setupStatus, store.setupStep),
+    path: store.setupPath, interests: store.setupInterests }
+
   const isSportsFeed = kind === 'custom' && searchParams.get('sportsFeed') === '1'
   const isNewsFeed = kind === 'custom' && !isSportsFeed && searchParams.get('newsFeed') === '1'
   const isPublisherFeed = isSportsFeed || isNewsFeed
@@ -1313,7 +1324,7 @@ export function AddSource() {
     if (isDirty) {
       setShowUnsavedConfirm(true)
     } else {
-      navigate('/sources')
+      navigate(kind === 'podcast' ? podcastManager : '/sources')
     }
   }
 
@@ -1619,8 +1630,12 @@ export function AddSource() {
         throw new Error('The source could not be saved. Existing subscriptions were not replaced.')
       }
       if (token !== attempt.current || profileId !== activeProfile.current) return
+      const owner = podcastOwner.current
+      if (owner.active && owner.profileId === profileId) {
+        store.saveSetupStep(nextOnboardingWorkflowStep(owner.path, owner.interests, 'podcasts'), { completed: 'podcasts' })
+      }
       toast(`Added ${feed.podcast.title}: ${feed.episodes.length} episodes indexed.`)
-      navigate('/sources?tab=my-sources')
+      navigate(podcastManager)
     } catch (error) {
       if (token === attempt.current && profileId === activeProfile.current) {
         setErrors({ url: error instanceof Error ? error.message : 'Could not save the podcast source.' })
@@ -2316,7 +2331,7 @@ export function AddSource() {
               <button type="button" className="btn btn-secondary" onClick={() => setShowUnsavedConfirm(false)}>
                 Keep editing
               </button>
-              <button type="button" className="btn btn-primary" onClick={() => navigate('/sources')}>
+              <button type="button" className="btn btn-primary" onClick={() => navigate(kind === 'podcast' ? podcastManager : '/sources')}>
                 Discard and leave
               </button>
             </div>

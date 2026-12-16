@@ -12,9 +12,13 @@ import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
 export function SourcesPersonalTab({
   linkedResourceId = null,
   onDismissLinkedResource,
+  podcastOnboarding = false,
+  onPodcastConnected,
 }: {
   linkedResourceId?: string | null
   onDismissLinkedResource?: () => void
+  podcastOnboarding?: boolean
+  onPodcastConnected?: () => void
 } = {}) {
   const store = useStore()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -141,7 +145,7 @@ export function SourcesPersonalTab({
         </div>
       </div>
 
-      <PodcastSources key={store.activeProfile.id} profileId={store.activeProfile.id} />
+      <PodcastSources key={store.activeProfile.id} profileId={store.activeProfile.id} onboarding={podcastOnboarding} onConnected={onPodcastConnected} />
 
       {importMessage && (
         <p className="personal-import-banner" role="status">{importMessage}</p>

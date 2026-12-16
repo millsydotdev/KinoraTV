@@ -1231,7 +1231,10 @@ function useStoreValue(
     } else {
       scopedChannels = allChannels
     }
-    if (scopedChannels.length === 0) return
+    // Unbound channels and sources awaiting their first cache load have no
+    // readable window yet. Don't let browsing those dates evict answered ones.
+    const eligibleChannels = scopedChannels.filter((channel) => guideScope(channel).owners.length > 0)
+    if (eligibleChannels.length === 0) return
     const knownDay = requested.hasDay(epgKey, day)
     const requestedIds = requested.forDay(epgKey, day, {
       calendarDays: [today, addDays(today, 1)],
@@ -1247,7 +1250,7 @@ function useStoreValue(
         })
       },
     })
-    const ids = scopedChannels.map((c) => c.id)
+    const ids = eligibleChannels.map((c) => c.id)
     const previousReads = retry ? guideReads.matchingOwners(requestedIds, ids) : []
     const join = (own?: Promise<void>) => previousReads.length
       ? Promise.all(own ? [...previousReads, own] : previousReads).then(() => undefined)
@@ -1256,7 +1259,7 @@ function useStoreValue(
     const pendingIds = ids.filter((id) => !requestedIds.has(id) && (retry || !failedIds?.has(id)))
     if (pendingIds.length === 0) return join()
     const pending = new Set(pendingIds)
-    const channelsToLoad = scopedChannels.filter((c) => pending.has(c.id) && guideScope(c).owners.length > 0)
+    const channelsToLoad = eligibleChannels.filter((c) => pending.has(c.id))
     const scopedQueries = guideQueries(channelsToLoad, guides, mappings).filter((q) => q.ids.length > 0)
     if (scopedQueries.length === 0) return join()
     const requestedChannelIds = channelsToLoad.map((c) => c.id)
