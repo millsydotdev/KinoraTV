@@ -148,7 +148,10 @@ const roleRegister = {
     Audio: 'Persistent listening surfaces with restrained blur.', 'Voice and assistant': 'Prepared role only; no unsupported interface is rendered.',
   },
   precisionSubsurfaceExceptions: [{ id: 'KUI-MAT-BROADCAST-CHANNEL-NUMBER', parent: 'broadcastHub', selector: '.bh-logo-num', role: 'high-contrast channel number badge', minimumOpacity: 0.94, reason: 'Small channel digits must remain legible over detailed artwork.' }],
-  contextualExceptions: [{ surface: 'header', selector: '.page-header.is-overlay', reason: 'Overlay headers remain transparent during immersive artwork/video presentation; reduced transparency and Solid tiers still enforce opaque accessibility fills.' }],
+  contextualExceptions: [
+    { surface: 'header', selector: '.page-header.is-overlay', reason: 'Overlay headers remain transparent during immersive artwork/video presentation; reduced transparency and Solid tiers still enforce opaque accessibility fills.' },
+    { surface: 'menu', selector: '.sidebar-flyout', reason: 'Keep the navigation flyout opaque so a selection underneath it cannot read as a menu choice. It still owns the shared Menu role for the other paint channels.' },
+  ],
   surfaces: surfaces.map(({ id, role, label }) => ({
     id, stableId: `KUI-MAT-${id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).toUpperCase()}`,
     role, label, consumer: consumerMap[id] ?? null, selector: selectorMap[id] ?? null,

@@ -110,6 +110,76 @@ async function verifyOrderedSettingsRoutes(page, origin, touch) {
  console.log(JSON.stringify({settingsRegistry:19,groups:4,presentation:touch?'compact select':'keyboard categories',canonicalAlias:true,restoredHighlight:true,preferencesUnchanged:true}))
 }
 
+async function verifyMaterialPropertyReset(page, origin, touch) {
+ await page.goto(origin+'/settings/data',{waitUntil:'domcontentloaded'})
+ const hit=control=>touch?control.tap():control.click()
+ const shell=touch?page.locator('.settings-mobile-nav'):page.getByRole('navigation',{name:'Settings sub navigation',exact:true})
+ const search=shell.getByRole('combobox',{name:'Find a setting',exact:true})
+ const read=()=>page.evaluate(()=>Object.fromEntries([
+  'kinora.prefs.v2','kinora.prefs.v2.settings-other','kinora.active_profile.v1','kinora.appearance.looks.v1',
+ ].map(key=>[key,localStorage.getItem(key)])))
+ const before=await read()
+ assert.ok(before['kinora.prefs.v2.settings-other'],'Keep an authored sibling preference record in scope')
+ assert.equal(JSON.parse(before['kinora.prefs.v2']).guideZoom,2)
+ await search.fill('Glass material controls')
+ const option=shell.getByRole('option',{name:'Glass material controls',exact:true})
+ await option.waitFor()
+ if(touch) await hit(option)
+ else await search.press('Enter')
+ await page.waitForURL(url=>url.pathname==='/settings/appearance'&&url.searchParams.get('highlight')==='material-preset')
+ await page.waitForFunction(()=>document.activeElement?.id==='material-preset')
+ const material=page.locator('details#set-material-glass')
+ const surface=material.getByRole('combobox',{name:/^Application surface/})
+ await surface.selectOption('sidebar')
+ const opacity=material.getByRole('slider',{name:/^Surface opacity/})
+ const blur=material.getByRole('slider',{name:/^Surface blur/})
+ const effectiveOpacity=()=>page.evaluate(()=>getComputedStyle(document.documentElement)
+  .getPropertyValue('--material-sidebar-opacity-effective').trim())
+ const startup={opacity:await opacity.inputValue(),blur:await blur.inputValue(),rendered:await effectiveOpacity()}
+ assert.notEqual(startup.opacity,'100')
+ assert.notEqual(startup.blur,'0')
+ assert.ok(startup.rendered)
+ await opacity.press('End')
+ await blur.press('Home')
+ const resetOpacity=material.getByRole('button',{name:'Reset Surface opacity to inherited',exact:true})
+ const resetBlur=material.getByRole('button',{name:'Reset Surface blur to inherited',exact:true})
+ await resetOpacity.waitFor()
+ await resetBlur.waitFor()
+ assert.equal(await opacity.inputValue(),'100')
+ assert.equal(await blur.inputValue(),'0')
+ const draft=await effectiveOpacity()
+ assert.equal(draft,'100%')
+ assert.deepEqual(await read(),before,'Both live overrides are still a draft')
+ if(touch) await hit(resetOpacity)
+ else await resetOpacity.press('Enter')
+ await resetOpacity.waitFor({state:'detached'})
+ assert.equal(await opacity.evaluate(node=>node.matches(':focus')),true,'removed Reset must leave focus on the scoped slider')
+ assert.equal(await opacity.inputValue(),startup.opacity)
+ assert.equal(await effectiveOpacity(),startup.rendered)
+ assert.equal(await blur.inputValue(),'0','resetting opacity must not undo blur')
+ assert.equal(await resetBlur.isVisible(),true)
+ assert.deepEqual(await read(),before,'Reset itself must not write the profile')
+ const bar=page.getByRole('region',{name:'Appearance Studio preview status',exact:true})
+ await hit(bar.getByRole('button',{name:'Apply changes',exact:true}))
+ await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').material?.surfaces?.sidebar?.blur===0)
+ const after=await read()
+ const saved=JSON.parse(after['kinora.prefs.v2'])
+ assert.equal(saved.material.surfaces.sidebar.opacity,undefined)
+ assert.equal(saved.guideZoom,2)
+ for(const [key,value] of Object.entries(before))if(key!=='kinora.prefs.v2') assert.equal(after[key],value)
+ await page.reload({waitUntil:'domcontentloaded'})
+ await page.waitForFunction(()=>document.activeElement?.id==='material-preset')
+ assert.equal(await opacity.inputValue(),startup.opacity)
+ assert.equal(await opacity.evaluate(node=>node.closest('[data-material-property]').textContent.includes('Inherits')),true)
+ assert.equal(await blur.inputValue(),'0')
+ assert.equal(await resetBlur.isVisible(),true)
+ assert.equal(await effectiveOpacity(),startup.rendered)
+ assert.deepEqual(await read(),after)
+ console.log(JSON.stringify({scope:'222-exact-appearance-setting-reset',touch,startup,draft,
+  revertedOpacity:await opacity.inputValue(),durableBlur:await blur.inputValue(),othersUnchanged:true}))
+}
+
+const verifyScopedReset=process.env.KINORA_SETTINGS_222_RESET==='1'
 const host='127.0.0.1'
 const s=await preview({root,configFile:false,build:{outDir},preview:{host,port:0,strictPort:true,open:false}})
 const origin='http://'+host+':'+s.httpServer.address().port
@@ -124,16 +194,21 @@ try{
   try{
    const denied=[],errors=[]
    await c.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin===origin||u.protocol==='data:')return r.continue();denied.push(u.origin);return r.abort()})
-   await c.addInitScript(()=>{
+   await c.addInitScript(scopedReset=>{
     if(localStorage.getItem('kinora.version.v1'))return
     localStorage.setItem('kinora.version.v1','0.6.2')
     localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
     localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-   })
+    if(scopedReset){
+     localStorage.setItem('kinora.prefs.v2.settings-other',JSON.stringify({theme:'light',guideZoom:4}))
+     localStorage.setItem('kinora.prefs.v2',JSON.stringify({guideZoom:2}))
+    }
+   },verifyScopedReset)
    const p=await c.newPage()
    p.on('pageerror',e=>errors.push(e.message))
    p.setDefaultTimeout(7000)
    await verifyOrderedSettingsRoutes(p,origin,touch)
+   if(verifyScopedReset) await verifyMaterialPropertyReset(p,origin,touch)
    assert.deepEqual(denied,[]);assert.deepEqual(errors,[])
    console.log(JSON.stringify({width,height,touch,index:hash(index),verified:true}))
   }finally{await c.close()}

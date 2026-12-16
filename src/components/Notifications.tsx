@@ -518,7 +518,7 @@ function NotificationCenterDrawer({
     <div className="ds-notif-backdrop" onClick={onClose}>
       <aside
         className="ds-notif-drawer material-surface"
-        data-material-surface="notification"
+        data-material-surface="drawer"
         ref={drawerRef}
         role="dialog"
         aria-label="Notification Center"

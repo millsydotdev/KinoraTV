@@ -163,11 +163,17 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
   inherited?: false | 'global' | 'role'; onChange: (value: number) => void; onReset?: () => void
 }) {
   const id = `material-${property}-${useId().replace(/:/g, '')}`
+  const inputRef = useRef<HTMLInputElement>(null)
   return <div className="settings-material-range" data-material-property={property}>
     <label htmlFor={id}>{label}{inherited && <small>Inherits {inherited}</small>}</label>
-    <input id={id} type="range" data-native-range-keys="true" min={min} max={max} step={step} value={Math.round(value)} onChange={(event) => onChange(Number(event.target.value))} />
+    <input ref={inputRef} id={id} type="range" data-native-range-keys="true" min={min} max={max} step={step} value={Math.round(value)} onChange={(event) => onChange(Number(event.target.value))} />
     <output htmlFor={id}>{Math.round(value)}{unit}</output>
-    {onReset && !inherited && <button type="button" className="btn btn-secondary" onClick={onReset} aria-label={`Reset ${label} to inherited`}>Reset</button>}
+    {onReset && !inherited && <button type="button" className="btn btn-secondary" onClick={() => {
+      // The button disappears once inheritance is restored. Keep focus on
+      // the still-present control for the same property.
+      onReset()
+      inputRef.current?.focus({ preventScroll: true })
+    }} aria-label={`Reset ${label} to inherited`}>Reset</button>}
   </div>
 }
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Mounted production role adoption, not native or hardware/optical performance acceptance.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -11,9 +12,15 @@ assert.equal(new URL(base).hostname,'127.0.0.1')
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
 assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
 assert.equal(sha,process.env.KINORA_E2E_EXPECTED_SHA)
+const adoption=process.env.KINORA_152_DRAWER_ADOPTION==='1'
+const receipts=process.env.KINORA_E2E_EVIDENCE_DIR
+if(receipts)mkdirSync(receipts,{recursive:true})
+const sha256=value=>createHash('sha256').update(value).digest('hex')
 const app=await fetch(base+'/help',{redirect:'error'})
 assert.ok(app.ok)
-assert.deepEqual(Buffer.from(await app.arrayBuffer()),readFileSync(process.env.KINORA_189_DIST_INDEX??'dist/index.html'))
+const index=Buffer.from(await app.arrayBuffer())
+assert.deepEqual(index,readFileSync(process.env.KINORA_189_DIST_INDEX??'dist/index.html'))
+if(adoption)assert.equal(execFileSync('git',['diff','HEAD','--','src/components/Notifications.tsx','src/components/Notifications.css','src/styles/global.css'],{encoding:'utf8'}),'','Use an exact committed product build')
 const version=JSON.parse(readFileSync('package.json','utf8')).version
 const modules=path.resolve(process.env.KINORA_BROWSER_TOOLS??'../.kinora-browser-tools/node_modules')
 const { chromium }=await import(pathToFileURL(path.join(modules,'playwright-core/index.mjs')))
@@ -96,9 +103,70 @@ try{
  const bell=page.getByRole('button',{name:/^Notifications and reminders, \d+ unread$/})
  await bell.click()
  const notifications=page.getByRole('dialog',{name:'Notification Center',exact:true})
- await mounted('Notification centre',notifications,'notification')
+ await mounted('Notification centre',notifications,'drawer')
  await notifications.getByRole('button',{name:'Close notification center',exact:true}).click()
  await notifications.waitFor({state:'hidden'})
+ const screenshots=[]
+ if(adoption){
+  const prefs=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').material?.surfaces??{})
+  const beforePrefs=await prefs()
+  const rootOpacity=role=>page.evaluate(role=>getComputedStyle(document.documentElement).getPropertyValue(`--material-${role}-opacity-effective`).trim(),role)
+  const localOpacity=locator=>locator.evaluate(node=>getComputedStyle(node).getPropertyValue('--material-opacity-effective').trim())
+  const oldNotification=await rootOpacity('notification')
+  assert.ok(oldNotification)
+  await go('/settings/appearance')
+  const fine=page.locator('details.appearance-customize')
+  const openFine=fine.locator(':scope > summary[data-tour="appearance-fine-tune"]')
+  await openFine.waitFor()
+  if(!await fine.evaluate(el=>el.open))await openFine.click()
+  const glass=fine.locator('details#set-material-glass')
+  const openGlass=glass.locator(':scope > summary')
+  if(!await glass.evaluate(el=>el.open))await openGlass.click()
+  await glass.getByRole('combobox',{name:/^Application surface/}).selectOption('drawer')
+  await glass.getByRole('slider',{name:/^Surface opacity/}).press('End')
+  await page.locator('.appearance-draft-bar').getByRole('button',{name:'Apply changes',exact:true}).click()
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').material?.surfaces?.drawer?.opacity===1)
+  const {drawer,...other}=await prefs()
+  const priorOther=Object.fromEntries(Object.entries(beforePrefs).filter(([role])=>role!=='drawer'))
+  assert.equal(drawer.opacity,1)
+  assert.deepEqual(other,priorOther,'an actual Drawer override must not change toast or any other overrides')
+  assert.equal(await rootOpacity('notification'),oldNotification)
+
+  await go('/library?tab=collections')
+  await opener.click()
+  await modal.getByRole('textbox',{name:'Name',exact:true}).fill('Material role audit sample')
+  await modal.getByRole('button',{name:'Create',exact:true}).click()
+  await modal.waitFor({state:'hidden'})
+  const toast=page.locator('.ds-toast, .toast').filter({hasText:'Created “Material role audit sample”'})
+  await mounted('Real collection success toast',toast,'notification')
+  assert.equal(await localOpacity(toast),oldNotification)
+
+  for(const [width,height] of [[1440,900],[390,844]]){
+   await page.setViewportSize({width,height})
+   await bell.waitFor()
+   await bell.click()
+   const painted=await mounted(`Notification center ${width}`,notifications,'drawer')
+   assert.equal(painted.actual,'drawer')
+   assert.equal(await localOpacity(notifications),'100%')
+   assert.equal(await rootOpacity('notification'),oldNotification)
+   const geometry=await notifications.evaluate(el=>{
+    const rect=el.getBoundingClientRect()
+    return {x:rect.x,y:rect.y,bottom:rect.bottom,right:rect.right,placement:getComputedStyle(el.parentElement).alignItems}
+   })
+   assert.ok(geometry.x>=0&&geometry.y>=0&&geometry.right<=width&&geometry.bottom<=height)
+   assert.equal(geometry.placement,width===390?'flex-end':'flex-start')
+   const exit=notifications.getByRole('button',{name:'Close notification center',exact:true})
+   assert.equal(await exit.evaluate(el=>el===document.activeElement),true)
+   if(receipts){
+    const filename=`152-notification-drawer-${width}.png`
+    const bytes=await page.screenshot({path:path.join(receipts,filename),animations:'disabled'})
+    screenshots.push({filename,sha256:sha256(bytes),geometry})
+   }
+   await exit.click()
+   await notifications.waitFor({state:'hidden'})
+   assert.equal(await bell.evaluate(el=>el===document.activeElement),true)
+  }
+ }
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({sha,width:1440,observations,localStageOnlyRoles:stageRoles,scope:'visible shared roles; native, active playback and deeper task-state evidence are separate'}))
+ console.log(JSON.stringify({sha,indexSha256:sha256(index),width:1440,observations,screenshots,localStageOnlyRoles:stageRoles,scope:'visible shared roles; native, active playback and deeper task-state evidence are separate'}))
 }finally{await browser.close()}

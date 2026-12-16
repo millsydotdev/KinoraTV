@@ -34,6 +34,11 @@
       "surface": "header",
       "selector": ".page-header.is-overlay",
       "reason": "Overlay headers remain transparent during immersive artwork/video presentation; reduced transparency and Solid tiers still enforce opaque accessibility fills."
+    },
+    {
+      "surface": "menu",
+      "selector": ".sidebar-flyout",
+      "reason": "Keep the navigation flyout opaque so a selection underneath it cannot read as a menu choice. It still owns the shared Menu role for the other paint channels."
     }
   ],
   "surfaces": [
@@ -373,7 +378,7 @@
       "role": "Floating",
       "label": "Notification",
       "consumer": "src/components/Notifications.tsx",
-      "selector": ".ds-toast, .toast, .ds-notif-drawer",
+      "selector": ".ds-toast, .toast",
       "consumerStatus": "integrated-but-runtime-unverified",
       "renderingContext": "application webview",
       "fallback": "Opaque theme-derived fill with no backdrop sampling when transparency is reduced or backdrop-filter is unsupported.",

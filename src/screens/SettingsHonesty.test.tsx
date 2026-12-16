@@ -1082,6 +1082,32 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Could not save subtitle appearance')
   })
 
+  it('restores focus to the actual scoped material control when Reset removes its button', async () => {
+    const key = 'kinora.prefs.v2'
+    const keyPeer = key + '.sibling'
+    const stored = JSON.stringify({ ...defaultPrefs, material: {
+      ...defaultPrefs.material, surfaces: { ...defaultPrefs.material.surfaces, sidebar: { opacity: 1, blur: 0 } },
+    } })
+    const peer = JSON.stringify({ ...defaultPrefs, theme: 'light' })
+    localStorage.setItem(key, stored)
+    localStorage.setItem(keyPeer, peer)
+    await renderSettingsLocalMediaFlow('/settings/appearance')
+    for (const selector of ['details.appearance-customize', 'details#set-material-glass']) {
+      document.querySelector<HTMLDetailsElement>(selector)!.open = true
+    }
+    const reset = document.querySelector<HTMLButtonElement>('button[aria-label="Reset Surface opacity to inherited"]')!
+    const range = reset.parentElement!.querySelector('input')!
+    reset.focus()
+    expect(document.activeElement).toBe(reset)
+    await act(async () => reset.click())
+    expect(reset.isConnected).toBe(false)
+    expect(document.activeElement).toBe(range)
+    expect(range.parentElement?.textContent).toMatch(/Inherits (global|role)/)
+    expect(document.querySelector('button[aria-label="Reset Surface blur to inherited"]')).not.toBeNull()
+    expect(localStorage.getItem(key)).toBe(stored)
+    expect(localStorage.getItem(keyPeer)).toBe(peer)
+  })
+
   it('previews appearance, applies it atomically, saves a look and reopens it for this profile', async () => {
     const original = { ...defaultPrefs, reduceTransparency: true, audioLanguage: 'Welsh' }
     localStorage.setItem('kinora.prefs.v2', JSON.stringify(original))

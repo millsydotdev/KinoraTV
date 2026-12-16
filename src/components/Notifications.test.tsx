@@ -59,6 +59,23 @@ describe('unified toast and notification provider', () => {
     expect(JSON.parse(localStorage.getItem('kinora.notifications.v1') || '[]').some((n: { message: string }) => n.message === 'Saved settings')).toBe(true)
   })
 
+  it('keeps the dismissible history modal under Drawer appearance rather than the live toast role', async () => {
+    await renderProviders()
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-pausable')!.click())
+    const toast = host.querySelector<HTMLElement>('.ds-toast')!
+    expect(toast.dataset.materialSurface).toBe('notification')
+
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    await act(async () => { opener.focus(); opener.click() })
+    const center = host.querySelector<HTMLElement>('[role="dialog"][aria-label="Notification Center"]')!
+    expect(center.dataset.materialSurface).toBe('drawer')
+    expect(center.getAttribute('aria-modal')).toBe('true')
+    expect(toast.dataset.materialSurface).toBe('notification')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close notification center')
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('reserves measured right-panel geometry, but not when the same center becomes a bottom sheet', async () => {
     await act(async () => root.render(
       <UIStateProvider>
