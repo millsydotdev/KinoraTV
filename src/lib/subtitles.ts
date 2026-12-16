@@ -24,6 +24,27 @@ export const DEFAULT_SUBTITLE_STYLES: SubtitleStyleSettings = {
   outline: true,
 }
 
+export type SubtitleCueMode = 'shadow' | 'outline' | 'boxed'
+export type SubtitleCueSize = 'small' | 'medium' | 'large'
+
+export function subtitleCueEdges(outline: boolean) {
+  if (!outline) return { shadow: 'none', outline: 'none', boxed: 'none' }
+  const shadow = '0 1px 4px #000000'
+  const edge = '-1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000'
+  return { shadow, outline: edge, boxed: `0 2px 4px rgba(0, 0, 0, 0.9), ${edge}` }
+}
+
+// Mirrors the sizing classes used by the fullscreen and persistent native cue renderers.
+const SUBTITLE_CUE_BASE_REM: Record<SubtitleCueSize, number> = { small: 1.1, medium: 1.45, large: 1.9 }
+export function subtitleAppearanceSample(settings: SubtitleStyleSettings, mode: SubtitleCueMode, size: SubtitleCueSize) {
+  return {
+    fontSize: `${SUBTITLE_CUE_BASE_REM[size] * (settings.fontSizePercent / 100)}rem`,
+    color: settings.color,
+    backgroundColor: mode === 'boxed' ? `rgba(0, 0, 0, ${settings.backgroundOpacity.toFixed(2)})` : 'transparent',
+    textShadow: subtitleCueEdges(settings.outline)[mode],
+  }
+}
+
 // Parses timestamp string (00:01:23.456 or 00:01:23,456 or 01:23.456) into seconds
 export function parseTimestampToSeconds(timestamp: string): number | null {
   const clean = timestamp.trim().replace(',', '.')

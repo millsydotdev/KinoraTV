@@ -1532,6 +1532,9 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       ['input mode and shortcuts', 'Input mode and shortcuts', 'shortcuts', 'set-input-profile'],
       ['default start padding', 'Default start padding', 'dvr', 'set-default-start-padding'],
       ['default end padding', 'Default end padding', 'dvr', 'set-default-end-padding'],
+      ['export portable configuration', 'Export Settings (.json)', 'data', 'set-export-settings-json'],
+      ['import portable configuration', 'Import Settings', 'data', 'set-import-settings'],
+      ['reset profile preferences to defaults', 'Reset all settings', 'data', 'set-reset-all-settings'],
     ]
     for (const [query, label, section, rowId] of settingCases) {
       await act(async () => {

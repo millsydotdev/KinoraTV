@@ -5,9 +5,26 @@ import {
   generateSubtitleCss,
   parseSubtitleText,
   parseTimestampToSeconds,
+  subtitleAppearanceSample,
+  subtitleCueEdges,
 } from './subtitles'
 
 describe('subtitles engine', () => {
+  it('previews the selected cue mode and can remove every decorative edge', () => {
+    const style = { fontSizePercent: 125, color: '#fde047', backgroundOpacity: 0.45, outline: true }
+    const shadow = subtitleAppearanceSample(style, 'shadow', 'medium')
+    const outline = subtitleAppearanceSample(style, 'outline', 'medium')
+    const boxed = subtitleAppearanceSample(style, 'boxed', 'medium')
+    expect(shadow.backgroundColor).toBe('transparent')
+    expect(outline.backgroundColor).toBe('transparent')
+    expect(boxed.backgroundColor).toBe('rgba(0, 0, 0, 0.45)')
+    expect(shadow.fontSize).toBe('1.8125rem')
+    expect(shadow.color).toBe('#fde047')
+    expect(new Set([shadow.textShadow, outline.textShadow, boxed.textShadow]).size).toBe(3)
+    expect(subtitleCueEdges(false)).toEqual({ shadow: 'none', outline: 'none', boxed: 'none' })
+    expect(subtitleAppearanceSample({ ...style, outline: false }, 'outline', 'medium').textShadow).toBe('none')
+  })
+
   it('parses timestamps into seconds accurately', () => {
     expect(parseTimestampToSeconds('00:01:23.456')).toBeCloseTo(83.456)
     expect(parseTimestampToSeconds('01:30.500')).toBeCloseTo(90.5)

@@ -3,7 +3,7 @@ import type { ControlHubCategoryId } from '../lib/playerOverlayController'
 import type { HubStreamStatus } from './BroadcastHub'
 import type { AspectRatioMode, PictureCalibrationSettings, AbLoopPoints } from '../lib/videoGeometry'
 import { EQ_BAND_KEYS, EQ_BANDS, EQ_PRESET_LABELS, EQ_PRESETS, type EqBand, type EqBands, type EqPreset, type EqSelection } from '../lib/audioEnhancer'
-import type { SubtitleStyleSettings } from '../lib/subtitles'
+import { subtitleAppearanceSample, type SubtitleCueMode, type SubtitleCueSize, type SubtitleStyleSettings } from '../lib/subtitles'
 import type { ChapterInfo } from '../lib/chapters'
 import type { StreamVariant } from '../data/types'
 import { timecode } from '../lib/time'
@@ -52,6 +52,8 @@ export interface PlayerControlHubProps {
   subtitlesFallbackOn: boolean
   onToggleFallbackSubtitles: () => void
   subStyles: SubtitleStyleSettings
+  subtitleAppearanceMode?: SubtitleCueMode
+  subtitleAppearanceSize?: SubtitleCueSize
   onChangeSubStyles: (next: SubtitleStyleSettings) => void
   subtitleSyncOffset: number
   onNudgeSubtitleSync: (deltaSec: number) => void
@@ -180,6 +182,8 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
   const eqCoords = eqValues.map((v, i) => ({ x: 34 + i * 72, y: 38 - v * 2.2 }))
   const eqSvgPoints = eqCoords.map((p) => `${p.x},${p.y}`).join(' ')
   const eqAreaPoints = `34,74 ${eqSvgPoints} 322,74`
+  const subtitleMode = props.subtitleAppearanceMode ?? 'shadow'
+  const subtitleSample = subtitleAppearanceSample(props.subStyles, subtitleMode, props.subtitleAppearanceSize ?? 'medium')
   const calFilter = `brightness(${props.pictureSettings.brightness}) contrast(${props.pictureSettings.contrast}) saturate(${props.pictureSettings.saturation})`
 
   return (
@@ -475,15 +479,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             <div className="pch-group-label">Live Subtitle Appearance Studio</div>
             <div className="pch-card-box">
               <div className="pch-sub-preview-stage">
-                <span
-                  className="pch-sub-preview-cue"
-                  style={{
-                    fontSize: `${Math.round(14 * (props.subStyles.fontSizePercent / 100))}px`,
-                    color: props.subStyles.color,
-                    background: `rgba(0, 0, 0, ${props.subStyles.backgroundOpacity})`,
-                    textShadow: props.subStyles.outline ? '0 2px 4px #000' : 'none',
-                  }}
-                >
+                <span className="pch-sub-preview-cue" style={subtitleSample} data-testid="pch-subtitle-sample">
                   Check the northern berth manifest before tide turns.
                 </span>
               </div>
@@ -500,16 +496,17 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 <span className="tnum">{props.subStyles.fontSizePercent}%</span>
               </label>
               <label className="pch-slider-row">
-                <span>Backdrop</span>
+                <span>{subtitleMode === 'boxed' ? 'Subtitle Backdrop' : 'Backdrop (Boxed style only)'}</span>
                 <input
                   type="range"
                   min={0}
                   max={1}
                   step={0.1}
+                  disabled={subtitleMode !== 'boxed'}
                   value={props.subStyles.backgroundOpacity}
                   onChange={(e) => props.onChangeSubStyles({ ...props.subStyles, backgroundOpacity: Number(e.target.value) })}
                 />
-                <span className="tnum">{Math.round(props.subStyles.backgroundOpacity * 100)}%</span>
+                <span className="tnum">{subtitleMode === 'boxed' ? `${Math.round(props.subStyles.backgroundOpacity * 100)}%` : 'Not applied'}</span>
               </label>
               <div className="pch-row-between">
                 <div className="pch-row-wrap">
@@ -527,9 +524,10 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 <button
                   type="button"
                   className={`pch-pill-btn ${props.subStyles.outline ? 'is-active' : ''}`}
+                  aria-pressed={props.subStyles.outline}
                   onClick={() => props.onChangeSubStyles({ ...props.subStyles, outline: !props.subStyles.outline })}
                 >
-                  Outline: {props.subStyles.outline ? 'On' : 'Off'}
+                  Subtitle edge: {props.subStyles.outline ? 'On' : 'Off'}
                 </button>
               </div>
             </div>

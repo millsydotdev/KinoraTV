@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
-import { access } from 'node:fs/promises'
+import { access, mkdir, readFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { preview } from 'vite'
 import path from 'node:path'
 // Exercise the built application with disposable profiles, no upstream requests.
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
+const safeDataSearch=process.env.KINORA_222_DATA_SEARCH==='1'
+const revision=safeDataSearch?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
+const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
+if(safeDataSearch)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
 const require = createRequire(path.join(tools, '..', 'package.json'))
@@ -18,20 +24,95 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
+  if(safeDataSearch)assert.deepEqual(Buffer.from(await (await fetch(origin+'/settings/data')).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
   browser = await chromium.launch({ headless: true, args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
   for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
     const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
     try {
       await context.route('**/*', r=>new URL(r.request().url()).origin===origin ? r.continue() : r.abort())
-      await context.addInitScript(()=>{
+      await context.addInitScript((safeDataSearch)=>{
         if(localStorage.getItem('kinora.version.v1')) return
         localStorage.setItem('kinora.version.v1','0.6.2')
+        if(safeDataSearch)localStorage.setItem('kinora.prefs.v2',JSON.stringify({keepHistory:false,theme:'slate',subtitles:true,refreshSchedule:'manual'}))
         localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
         localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-      })
+      },safeDataSearch)
       const page=await context.newPage(), errors=[]
       page.on('pageerror', e=>errors.push(String(e)))
       page.setDefaultTimeout(6000)
+      if(safeDataSearch){
+        const cases=[
+          ['export portable configuration','Export Settings (.json)','set-export-settings-json','Configuration Backup & Portability','Export Settings'],
+          ['import portable configuration','Import Settings','set-import-settings','Configuration Backup & Portability','Import Settings'],
+          ['reset profile preferences to defaults','Reset all settings','set-reset-all-settings','Reset','Reset'],
+        ]
+        const snapshot=()=>page.evaluate(()=>['kinora.prefs.v2','kinora.library.v2','kinora.onboarding.v2','kinora.active_profile.v1'].map(key=>localStorage.getItem(key)))
+        const activate=(control)=>touch?control.tap():control.press('Enter')
+        let downloads=0,filePickers=0
+        page.on('download',()=>downloads++)
+        page.on('filechooser',()=>filePickers++)
+        await page.goto(origin+'/settings/data')
+        const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
+        await input.waitFor()
+        for(const [query,label,id,group,buttonName] of cases){
+          const groupButton=page.getByRole('button',{name:group,exact:true}).and(page.locator('button.collapsible-trigger'))
+          if(await groupButton.getAttribute('aria-expanded')==='true')await activate(groupButton)
+          assert.equal(await groupButton.getAttribute('aria-expanded'),'false')
+          const before=await snapshot()
+          await input.fill(query)
+          const result=page.getByRole('listbox',{name:'Matching settings'}).getByRole('option',{name:label,exact:true})
+          await result.waitFor()
+          if(touch)await result.tap()
+          else{
+            const optionId=await result.getAttribute('id')
+            const count=await page.getByRole('listbox',{name:'Matching settings'}).getByRole('option').count()
+            for(let i=0;i<=count;i++){
+              if(await input.getAttribute('aria-activedescendant')===optionId)break
+              await input.press('ArrowDown')
+            }
+            assert.equal(await input.getAttribute('aria-activedescendant'),optionId)
+            await input.press('Enter')
+          }
+          await page.waitForURL(u=>u.pathname==='/settings/data'&&u.searchParams.get('highlight')===id)
+          await page.waitForFunction(target=>document.activeElement?.id===target,id)
+          assert.equal(await groupButton.getAttribute('aria-expanded'),'true')
+          const action=page.locator('#'+id).getByRole('button',{name:buttonName,exact:true})
+          await action.waitFor()
+          assert.equal(await page.getByRole('dialog').count(),0)
+          assert.equal(downloads,0)
+          assert.equal(filePickers,0)
+          assert.deepEqual(await snapshot(),before)
+          if(buttonName==='Reset'){
+            await activate(action)
+            const confirm=page.getByRole('dialog',{name:'Reset all settings?',exact:true})
+            await confirm.waitFor()
+            await confirm.getByText(/Your library is not touched/).waitFor()
+            assert.equal(await confirm.evaluate(node=>node.matches(':modal')),true)
+            if(evidence){
+              await mkdir(path.resolve(evidence),{recursive:true})
+              await page.screenshot({path:path.resolve(evidence,'222-safe-reset-'+width+'.png'),animations:'disabled'})
+            }
+            await activate(confirm.getByRole('button',{name:'Cancel',exact:true}))
+            await confirm.waitFor({state:'hidden'})
+            if(!touch)assert.equal(await action.evaluate(node=>node===document.activeElement),true)
+            assert.deepEqual(await snapshot(),before)
+            await activate(action)
+            await confirm.waitFor()
+            await activate(confirm.getByRole('button',{name:'Reset settings',exact:true}))
+            await confirm.waitFor({state:'hidden'})
+            await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').keepHistory===true)
+            const reset=await snapshot()
+            assert.deepEqual(reset.slice(1),before.slice(1))
+            assert.equal(JSON.parse(reset[0]).refreshSchedule,'12h')
+            await page.reload({waitUntil:'domcontentloaded'})
+            await page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true}).waitFor()
+            assert.deepEqual(await snapshot(),reset)
+          }
+        }
+        assert.deepEqual(errors,[])
+        console.log(JSON.stringify({revision,width,height,input:touch?'touch':'keyboard',exactSearchOwners:cases.map(x=>x[2]),openedClosedGroups:true,reset:'cancel preserved data; explicit reset persisted preferences only',filePickers,downloads,libraryAndSetupUnchanged:true}))
+        continue
+      }
       const destinations = [
         ['Accent colour','set-accent-colour','appearance'],
         ['Theme presets','set-curated-visual-presets','appearance'],

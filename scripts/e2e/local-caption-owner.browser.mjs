@@ -22,6 +22,7 @@ await mkdir(output, { recursive: true })
 const width = Number(process.env.KINORA_079_WIDTH ?? 0)
 const red = process.env.KINORA_079_OLD === '1'
 const hubMode = process.env.KINORA_147_HUB === '1'
+const calibrationMode = process.env.KINORA_078_SUBTITLE_CALIBRATION === '1'
 const revealMode = hubMode && process.env.KINORA_147_REVEAL === '1'
 const reducedReveal = revealMode && process.env.KINORA_147_TRANSITION_REDUCED === '1'
 const inactivityMode = process.env.KINORA_158_ACTIVATION
@@ -39,7 +40,7 @@ const report = {
   sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
   indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
 }
-const scenes = hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const scenes = calibrationMode ? ['sidecar-offset'] : hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
 const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
 assert.ok(scenes.length && sizes.length)
 const seriesId = 'ls_caption_owned'
@@ -247,6 +248,50 @@ try {
       assert.ok(a.frames > 0)
       assert.equal(a.tracks.length, 0, 'Fixture must start without auto-selected captions')
       assert.deepEqual(receipts.filter((r) => r.endsWith('.webm')), [clipUrls[episodeIds[0]]])
+      if (calibrationMode) {
+        await captionSelect('Alpha authored CC (Sidecar)')
+        const before = await sample({ cue: sidecarMarkers[0], identity: true })
+        await hit(page.getByTestId('player-control-hub-btn'))
+        const hub = page.getByTestId('player-control-hub')
+        await hit(hub.getByTestId('pch-cat-subtitles'))
+        const preview = hub.getByTestId('pch-subtitle-sample')
+        const stageStyle = () => preview.evaluate(el => {
+          const cs = getComputedStyle(el)
+          const video = window.kinora079Video
+          const cue = getComputedStyle(video)
+          return { color: cs.color, bg: cs.backgroundColor, shadow: cs.textShadow, font: cs.fontSize,
+            cueColor: cue.getPropertyValue('--cue-color').trim(), cueEdge: cue.getPropertyValue('--cue-soft-shadow').trim(),
+            cueScale: cue.getPropertyValue('--cue-font-scale').trim(), shadowMode: video.classList.contains('cue-shadow'),
+            cueShadowRule: Array.from(document.styleSheets).flatMap(sheet => {
+              try { return Array.from(sheet.cssRules || []) } catch { return [] }
+            }).find(rule => rule.selectorText === '.player-video.cue-shadow::cue')?.style.textShadow }
+        })
+        const initial = await stageStyle()
+        assert.equal(initial.shadowMode, true, 'actual media uses the shadow caption style')
+        assert.equal(initial.bg, 'rgba(0, 0, 0, 0)', 'Shadow preview must not draw a Boxed backdrop')
+        assert.equal(await hub.getByRole('slider', { name: /Backdrop \(Boxed style only\)/ }).isDisabled(), true)
+        assert.ok(initial.shadow !== 'none')
+        await capture('shadow-mode-authored-caption-and-preview')
+        await hit(hub.getByRole('button', { name: 'Subtitle edge: On', exact: true }))
+        await hit(hub.getByRole('button', { name: 'Subtitle color #fde047', exact: true }))
+        const bigger = hub.getByRole('slider', { name: /^Font Size/ })
+        await bigger.focus()
+        await bigger.press('ArrowRight')
+        const changed = await stageStyle()
+        assert.equal(changed.shadow, 'none')
+        assert.equal(changed.cueEdge, 'none')
+        assert.match(changed.cueShadowRule, /var\(--cue-soft-shadow/)
+        assert.equal(changed.color, 'rgb(253, 224, 71)')
+        assert.equal(changed.cueColor, '#fde047')
+        assert.ok(parseFloat(changed.font) > parseFloat(initial.font) && Number(changed.cueScale) > Number(initial.cueScale))
+        const after = await sample({ cue: sidecarMarkers[0], identity: true, last: before.time })
+        assert.ok(after.sameVideo && after.frames > before.frames)
+        assert.deepEqual(receipts.filter(r => r.endsWith('.webm')), [clipUrls[episodeIds[0]]])
+        assert.deepEqual(faults, [])
+        await capture('live-cue-keeps-playing-after-styling')
+        report.records.push({ w, h, scene, calibration:'shadow-with-active-sidecar', before, after, initial, changed, receipts })
+        continue
+      }
       if (hubMode) {
         const forced = process.env.KINORA_147_FORCED === '1'
         assert.equal(await page.evaluate(()=>matchMedia('(forced-colors: active)').matches),forced)

@@ -217,6 +217,9 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Diagnostic report', section: 'data', rowId: 'set-diagnostic-report', keywords: 'diagnostics export support troubleshoot logs version source counts', description: 'Review technical information before downloading a local diagnostic report.' },
   { label: 'Feature flags', section: 'labs', rowId: 'set-feature-flags', keywords: 'labs feature flag beta experimental mosaic rollout' },
   { label: 'Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour' },
+  { label: 'Export Settings (.json)', section: 'data', rowId: 'set-export-settings-json', keywords: 'export portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings export without downloading a file.' },
+  { label: 'Import Settings', section: 'data', rowId: 'set-import-settings', keywords: 'import portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings importer without opening the file picker.' },
+  { label: 'Reset all settings', section: 'data', rowId: 'set-reset-all-settings', keywords: 'reset profile preferences to defaults appearance playback subtitles guide', description: 'Find the current profile’s preference reset. This does not clear the library or sources.' },
 ]
 
 function revealSelectedSettingResult(popup: HTMLDivElement) {
@@ -4258,7 +4261,7 @@ function DataSection() {
         <Row title="Empty the library" hint="Removes favourites, watchlist, collections, progress and history from this device. Sources stay.">
           <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Empty the library?', 'Favourites, watchlist, collections, progress and history are all removed from this device.', 'Empty library', () => store.resetLibrary('empty'))}>Empty</button>
         </Row>
-        <Row title="Reset all settings" hint="Every preference on this page goes back to its default.">
+        <Row title="Reset all settings" hint="Restore this profile’s preferences to defaults without changing your library or sources.">
           <button type="button" className="btn btn-ghost btn-small" onClick={() => {
             setPreferenceResetError('')
             setConfirm({

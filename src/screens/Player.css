@@ -440,7 +440,7 @@
 .player-video.cue-small::cue { font-size: calc(1.1rem * var(--cue-font-scale, 1)); }
 .player-video.cue-medium::cue { font-size: calc(1.45rem * var(--cue-font-scale, 1)); }
 .player-video.cue-large::cue { font-size: calc(1.9rem * var(--cue-font-scale, 1)); }
-.player-video.cue-shadow::cue { background-color: transparent; color: var(--cue-color, #ffffff); text-shadow: 0 1px 4px #000000; }
+.player-video.cue-shadow::cue { background-color: transparent; color: var(--cue-color, #ffffff); text-shadow: var(--cue-soft-shadow, 0 1px 4px #000000); }
 
 /* Diagnostics overlay */
 .player-diagnostics-overlay {
@@ -488,7 +488,7 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.player-video.cue-outline::cue { background: transparent; color: var(--cue-color, #ffffff); text-shadow: -1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000; }
+.player-video.cue-outline::cue { background: transparent; color: var(--cue-color, #ffffff); text-shadow: var(--cue-outline-shadow, -1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000); }
 .player-video.cue-boxed::cue { background: var(--cue-bg, rgb(0 0 0 / 0.8)); color: var(--cue-color, #ffffff); }
 
 /* Controls auto-hide transition */

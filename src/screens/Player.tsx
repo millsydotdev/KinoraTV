@@ -46,6 +46,7 @@ import {
   parseSubtitleText,
   cuesToVttBlobUrl,
   DEFAULT_SUBTITLE_STYLES,
+  subtitleCueEdges,
   type SubtitleStyleSettings,
 } from '../lib/subtitles'
 import { InactivityGuard } from '../lib/inactivityGuard'
@@ -477,12 +478,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     root.setProperty('--cue-font-scale', `${(subStyles.fontSizePercent / 100).toFixed(2)}`)
     root.setProperty('--cue-color', subStyles.color)
     root.setProperty('--cue-bg', `rgba(0, 0, 0, ${subStyles.backgroundOpacity.toFixed(2)})`)
-    root.setProperty(
-      '--cue-text-shadow',
-      subStyles.outline
-        ? '0px 2px 4px rgba(0, 0, 0, 0.9), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000'
-        : 'none',
-    )
+    const edges = subtitleCueEdges(subStyles.outline)
+    root.setProperty('--cue-text-shadow', edges.boxed)
+    root.setProperty('--cue-soft-shadow', edges.shadow)
+    root.setProperty('--cue-outline-shadow', edges.outline)
   }, [subStyles])
 
   const showControls = useCallback(() => {
@@ -3693,6 +3692,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               subtitlesFallbackOn={prefs.subtitles}
               onToggleFallbackSubtitles={() => store.setPref('subtitles', !prefs.subtitles)}
               subStyles={subStyles}
+              subtitleAppearanceMode={prefs.subtitleStyle}
+              subtitleAppearanceSize={prefs.subtitleSize}
               onChangeSubStyles={(next) => {
                 setSubStyles(next)
                 try {
