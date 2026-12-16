@@ -8,45 +8,42 @@ JavaScript packages
 @floating-ui/dom 1.8.0: MIT
 @floating-ui/react-dom 2.1.9: MIT
 @floating-ui/utils 0.2.12: MIT
-@fontsource-variable/hanken-grotesk 5.3.0: OFL-1.1
-@fontsource-variable/outfit 5.3.0: OFL-1.1
-@radix-ui/number 1.1.3: MIT
-@radix-ui/primitive 1.2.0: MIT
-@radix-ui/react-accordion 1.3.1: MIT
-@radix-ui/react-arrow 1.1.17: MIT
-@radix-ui/react-collapsible 1.2.1: MIT
-@radix-ui/react-collection 1.2.0: MIT
-@radix-ui/react-compose-refs 1.1.5: MIT
-@radix-ui/react-context 1.3.0: MIT
-@radix-ui/react-context-menu 2.4.1: MIT
-@radix-ui/react-dialog 1.3.1: MIT
-@radix-ui/react-direction 1.2.0: MIT
-@radix-ui/react-dismissable-layer 1.2.1: MIT
-@radix-ui/react-dropdown-menu 2.2.1: MIT
-@radix-ui/react-focus-guards 1.2.0: MIT
-@radix-ui/react-focus-scope 1.3.1: MIT
-@radix-ui/react-id 1.1.4: MIT
-@radix-ui/react-menu 2.2.1: MIT
-@radix-ui/react-popover 1.3.1: MIT
-@radix-ui/react-popper 1.4.0: MIT
-@radix-ui/react-portal 1.2.0: MIT
-@radix-ui/react-presence 1.1.11: MIT
-@radix-ui/react-primitive 2.2.0: MIT
-@radix-ui/react-roving-focus 1.2.1: MIT
-@radix-ui/react-select 2.4.1: MIT
-@radix-ui/react-slot 1.5.0: MIT
-@radix-ui/react-switch 1.4.1: MIT
-@radix-ui/react-tabs 1.2.1: MIT
-@radix-ui/react-tooltip 1.4.1: MIT
-@radix-ui/react-use-callback-ref 1.1.5: MIT
-@radix-ui/react-use-controllable-state 1.3.0: MIT
-@radix-ui/react-use-effect-event 0.0.5: MIT
-@radix-ui/react-use-is-hydrated 0.1.3: MIT
-@radix-ui/react-use-layout-effect 1.1.4: MIT
-@radix-ui/react-use-rect 1.1.4: MIT
-@radix-ui/react-use-size 1.1.5: MIT
-@radix-ui/react-visually-hidden 1.2.13: MIT
-@radix-ui/rect 1.1.3: MIT
+@fontsource-variable/hanken-grotesk 5.3.1: OFL-1.1
+@fontsource-variable/outfit 5.3.1: OFL-1.1
+@radix-ui/react-accordion 1.3.4: MIT
+@radix-ui/react-arrow 1.1.20: MIT
+@radix-ui/react-collapsible 1.2.4: MIT
+@radix-ui/react-collection 1.2.3: MIT
+@radix-ui/react-compose-refs 1.1.7: MIT
+@radix-ui/react-context 1.3.2: MIT
+@radix-ui/react-context-menu 2.4.4: MIT
+@radix-ui/react-dialog 1.3.4: MIT
+@radix-ui/react-direction 1.2.2: MIT
+@radix-ui/react-dismissable-layer 1.2.4: MIT
+@radix-ui/react-dropdown-menu 2.2.4: MIT
+@radix-ui/react-focus-guards 1.2.2: MIT
+@radix-ui/react-focus-scope 1.3.4: MIT
+@radix-ui/react-id 1.1.6: MIT
+@radix-ui/react-menu 2.2.4: MIT
+@radix-ui/react-popover 1.3.4: MIT
+@radix-ui/react-popper 1.4.3: MIT
+@radix-ui/react-portal 1.2.3: MIT
+@radix-ui/react-presence 1.1.13: MIT
+@radix-ui/react-primitive 2.2.3: MIT
+@radix-ui/react-roving-focus 1.2.4: MIT
+@radix-ui/react-select 2.4.4: MIT
+@radix-ui/react-slot 1.5.3: MIT
+@radix-ui/react-switch 1.4.4: MIT
+@radix-ui/react-tabs 1.2.4: MIT
+@radix-ui/react-tooltip 1.4.4: MIT
+@radix-ui/react-use-callback-ref 1.1.7: MIT
+@radix-ui/react-use-controllable-state 1.3.3: MIT
+@radix-ui/react-use-effect-event 0.0.7: MIT
+@radix-ui/react-use-is-hydrated 0.1.5: MIT
+@radix-ui/react-use-layout-effect 1.1.6: MIT
+@radix-ui/react-use-size 1.1.7: MIT
+@radix-ui/react-visually-hidden 1.2.16: MIT
+@radix-ui/utils 0.0.5: MIT
 @svta/cml-608 1.1.0: Apache-2.0
 @svta/cml-cmcd 2.8.2: Apache-2.0
 @svta/cml-cmsd 1.1.1: Apache-2.0
@@ -57,17 +54,16 @@ JavaScript packages
 @svta/cml-structured-field-values 1.1.6: Apache-2.0
 @svta/cml-utils 1.6.1: Apache-2.0
 @svta/cml-xml 1.2.1: Apache-2.0
-@tabler/icons 3.55.0: MIT
-@tabler/icons-react 3.55.0: MIT
-@tanstack/react-virtual 3.14.31: MIT
-@tanstack/virtual-core 3.19.16: MIT
+@tabler/icons 3.57.0: MIT
+@tabler/icons-react 3.57.0: MIT
+@tanstack/react-virtual 3.14.34: MIT
+@tanstack/virtual-core 3.20.0: MIT
 @tauri-apps/api 2.13.0: Apache-2.0 OR MIT
 @tauri-apps/plugin-updater 2.14.1: MIT OR Apache-2.0
 @types/react 19.3.3: MIT
 @types/react-dom 19.3.0: MIT
 @ui-sdk/core 0.1.0-beta.13: Apache-2.0
 @ui-sdk/react 0.1.0-beta.13: Apache-2.0
-aria-hidden 1.2.6: MIT
 cmdk 1.1.1: MIT
 codem-isoboxer 0.3.10: MIT
 cookie 1.1.1: MIT
@@ -77,7 +73,7 @@ detect-node-es 1.1.0: MIT
 fast-deep-equal 3.1.3: MIT
 framer-motion 14.14.0: MIT
 get-nonce 1.0.1: MIT
-hls.js 1.7.4: Apache-2.0
+hls.js 1.7.5: Apache-2.0
 html-entities 2.6.0: MIT
 immediate 3.0.6: MIT
 imsc 1.1.5: BSD-2-Clause
@@ -183,8 +179,13 @@ event-listener 5.4.2: Apache-2.0 OR MIT
 event-listener-strategy 0.5.4: Apache-2.0 OR MIT
 fastrand 2.5.0: Apache-2.0 OR MIT
 fdeflate 0.3.7: MIT OR Apache-2.0
+fearless_simd 1.3.0: Apache-2.0 OR MIT
 field-offset 0.3.6: MIT OR Apache-2.0
 filetime 0.2.29: MIT/Apache-2.0
+filtra 0.1.1: Apache-2.0 OR MIT
+filtra_core 0.1.1: Apache-2.0 OR MIT
+filtra_kernels 0.1.1: Apache-2.0 OR MIT
+filtra_types 0.1.1: Apache-2.0 OR MIT
 flate2 1.1.11: MIT OR Apache-2.0
 float-cmp 0.9.0: MIT
 flume 0.12.0: Apache-2.0/MIT
@@ -324,7 +325,7 @@ regex 1.13.1: MIT OR Apache-2.0
 regex-automata 0.4.18: MIT OR Apache-2.0
 regex-syntax 0.8.11: MIT OR Apache-2.0
 reqwest 0.13.5: MIT OR Apache-2.0
-resvg 0.50.0: Apache-2.0 OR MIT
+resvg 0.51.0: Apache-2.0 OR MIT
 rgb 0.8.53: MIT
 ring 0.17.14: Apache-2.0 AND ISC
 roxmltree 0.21.2: MIT OR Apache-2.0
@@ -343,10 +344,10 @@ schemars_derive 0.8.22: MIT
 scopeguard 1.2.0: MIT OR Apache-2.0
 selectors 0.41.0: MPL-2.0
 semver 1.0.28: MIT OR Apache-2.0
-serde 1.0.229: MIT OR Apache-2.0
+serde 1.0.230: MIT OR Apache-2.0
 serde-untagged 0.1.9: MIT OR Apache-2.0
-serde_core 1.0.229: MIT OR Apache-2.0
-serde_derive 1.0.229: MIT OR Apache-2.0
+serde_core 1.0.230: MIT OR Apache-2.0
+serde_derive 1.0.230: MIT OR Apache-2.0
 serde_derive_internals 0.29.1: MIT OR Apache-2.0
 serde_json 1.0.157: MIT OR Apache-2.0
 serde_repr 0.1.21: MIT OR Apache-2.0
@@ -424,7 +425,7 @@ unicode-ident 1.0.27: (MIT OR Apache-2.0) AND Unicode-3.0
 untrusted 0.9.0: ISC
 url 2.5.9: MIT OR Apache-2.0
 urlpattern 0.6.0: MIT
-usvg 0.50.0: Apache-2.0 OR MIT
+usvg 0.51.0: Apache-2.0 OR MIT
 utf8_iter 1.0.4: Apache-2.0 OR MIT
 uuid 1.28.0: Apache-2.0 OR MIT
 walkdir 2.5.0: Unlicense/MIT
@@ -485,7 +486,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-@fontsource-variable/hanken-grotesk 5.3.0
+@fontsource-variable/hanken-grotesk 5.3.1
 ========================================================================
 Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk) HankenGrotesk-Italic[wght].ttf: Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk)
 
@@ -582,7 +583,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ========================================================================
-@fontsource-variable/outfit 5.3.0
+@fontsource-variable/outfit 5.3.1
 ========================================================================
 Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)
 
@@ -679,7 +680,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ========================================================================
-@radix-ui/number 1.1.3, @radix-ui/primitive 1.2.0, @radix-ui/react-accordion 1.3.1, @radix-ui/react-arrow 1.1.17, @radix-ui/react-collapsible 1.2.1, @radix-ui/react-collection 1.2.0, @radix-ui/react-compose-refs 1.1.5, @radix-ui/react-context 1.3.0, @radix-ui/react-context-menu 2.4.1, @radix-ui/react-dialog 1.3.1, @radix-ui/react-direction 1.2.0, @radix-ui/react-dismissable-layer 1.2.1, @radix-ui/react-dropdown-menu 2.2.1, @radix-ui/react-focus-guards 1.2.0, @radix-ui/react-focus-scope 1.3.1, @radix-ui/react-id 1.1.4, @radix-ui/react-menu 2.2.1, @radix-ui/react-popover 1.3.1, @radix-ui/react-popper 1.4.0, @radix-ui/react-portal 1.2.0, @radix-ui/react-presence 1.1.11, @radix-ui/react-primitive 2.2.0, @radix-ui/react-roving-focus 1.2.1, @radix-ui/react-select 2.4.1, @radix-ui/react-slot 1.5.0, @radix-ui/react-switch 1.4.1, @radix-ui/react-tabs 1.2.1, @radix-ui/react-tooltip 1.4.1, @radix-ui/react-use-callback-ref 1.1.5, @radix-ui/react-use-controllable-state 1.3.0, @radix-ui/react-use-effect-event 0.0.5, @radix-ui/react-use-is-hydrated 0.1.3, @radix-ui/react-use-layout-effect 1.1.4, @radix-ui/react-use-rect 1.1.4, @radix-ui/react-use-size 1.1.5, @radix-ui/react-visually-hidden 1.2.13, @radix-ui/rect 1.1.3
+@radix-ui/react-accordion 1.3.4, @radix-ui/react-arrow 1.1.20, @radix-ui/react-collapsible 1.2.4, @radix-ui/react-collection 1.2.3, @radix-ui/react-compose-refs 1.1.7, @radix-ui/react-context 1.3.2, @radix-ui/react-context-menu 2.4.4, @radix-ui/react-dialog 1.3.4, @radix-ui/react-direction 1.2.2, @radix-ui/react-dismissable-layer 1.2.4, @radix-ui/react-dropdown-menu 2.2.4, @radix-ui/react-focus-guards 1.2.2, @radix-ui/react-focus-scope 1.3.4, @radix-ui/react-id 1.1.6, @radix-ui/react-menu 2.2.4, @radix-ui/react-popover 1.3.4, @radix-ui/react-popper 1.4.3, @radix-ui/react-portal 1.2.3, @radix-ui/react-presence 1.1.13, @radix-ui/react-primitive 2.2.3, @radix-ui/react-roving-focus 1.2.4, @radix-ui/react-select 2.4.4, @radix-ui/react-slot 1.5.3, @radix-ui/react-switch 1.4.4, @radix-ui/react-tabs 1.2.4, @radix-ui/react-tooltip 1.4.4, @radix-ui/react-use-callback-ref 1.1.7, @radix-ui/react-use-controllable-state 1.3.3, @radix-ui/react-use-effect-event 0.0.7, @radix-ui/react-use-is-hydrated 0.1.5, @radix-ui/react-use-layout-effect 1.1.6, @radix-ui/react-use-size 1.1.7, @radix-ui/react-visually-hidden 1.2.16, @radix-ui/utils 0.0.5
 ========================================================================
 MIT License
 
@@ -1114,7 +1115,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-@tabler/icons 3.55.0, @tabler/icons-react 3.55.0
+@tabler/icons 3.57.0, @tabler/icons-react 3.57.0
 ========================================================================
 MIT License
 
@@ -1139,7 +1140,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-@tanstack/react-virtual 3.14.31, @tanstack/virtual-core 3.19.16
+@tanstack/react-virtual 3.14.34, @tanstack/virtual-core 3.20.0
 ========================================================================
 MIT License
 
@@ -1164,7 +1165,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-@tauri-apps/api 2.13.0, pdfjs-dist 6.5.438, fdeflate 0.3.7, field-offset 0.3.6, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, resvg 0.50.0, sync_wrapper 1.0.2, tauri 2.13.0, tauri-codegen 2.8.0, tauri-macros 2.8.0, tauri-plugin-updater 2.14.1, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, usvg 0.50.0
+@tauri-apps/api 2.13.0, pdfjs-dist 6.5.438, fdeflate 0.3.7, fearless_simd 1.3.0, field-offset 0.3.6, filtra 0.1.1, filtra_core 0.1.1, filtra_kernels 0.1.1, filtra_types 0.1.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, resvg 0.51.0, sync_wrapper 1.0.2, tauri 2.13.0, tauri-codegen 2.8.0, tauri-macros 2.8.0, tauri-plugin-updater 2.14.1, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, usvg 0.51.0
 ========================================================================
 Apache License
                            Version 2.0, January 2004
@@ -1623,31 +1624,6 @@ Apache License
    limitations under the License.
 
 ========================================================================
-aria-hidden 1.2.6, react-remove-scroll 2.7.2, react-style-singleton 2.2.3, use-callback-ref 1.3.3, use-sidecar 1.1.3
-========================================================================
-MIT License
-
-Copyright (c) 2017 Anton Korzunov
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-========================================================================
 cmdk 1.1.1
 ========================================================================
 MIT License
@@ -1866,7 +1842,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-hls.js 1.7.4
+hls.js 1.7.5
 ========================================================================
 Copyright (c) 2017 Dailymotion (http://www.dailymotion.com)
 
@@ -2242,6 +2218,31 @@ react 19.3.1, react-dom 19.3.1, scheduler 0.28.0
 MIT License
 
 Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
+react-remove-scroll 2.7.2, react-style-singleton 2.2.3, use-callback-ref 1.3.3, use-sidecar 1.1.3
+========================================================================
+MIT License
+
+Copyright (c) 2017 Anton Korzunov
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2813,7 +2814,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-adler2 2.0.1, anyhow 1.0.104, async-channel 2.5.0, atomic-waker 1.1.2, camino 1.2.6, cargo-platform 0.3.3, cargo_metadata 0.23.1, concurrent-queue 2.5.0, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flume 0.12.0, itoa 1.0.18, linux-raw-sys 0.12.1, once_cell 1.21.4, parking 2.2.1, pin-project-lite 0.2.19, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, rustix 1.1.6, semver 1.0.28, serde 1.0.229, serde-untagged 0.1.9, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, servo_arc 0.5.0, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, typeid 1.0.3, unicode-ident 1.0.27, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23
+adler2 2.0.1, anyhow 1.0.104, async-channel 2.5.0, atomic-waker 1.1.2, camino 1.2.6, cargo-platform 0.3.3, cargo_metadata 0.23.1, concurrent-queue 2.5.0, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flume 0.12.0, itoa 1.0.18, linux-raw-sys 0.12.1, once_cell 1.21.4, parking 2.2.1, pin-project-lite 0.2.19, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, servo_arc 0.5.0, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, typeid 1.0.3, unicode-ident 1.0.27, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23
 ========================================================================
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2916,7 +2917,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-anyhow 1.0.104, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, itoa 1.0.18, libc 0.2.191, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, semver 1.0.28, serde 1.0.229, serde-untagged 0.1.9, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, typeid 1.0.3, unicode-ident 1.0.27
+anyhow 1.0.104, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, itoa 1.0.18, libc 0.2.191, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, typeid 1.0.3, unicode-ident 1.0.27
 ========================================================================
 Apache License
                         Version 2.0, January 2004
@@ -7509,6 +7510,35 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
+fearless_simd 1.3.0, kurbo 0.13.1, polycool 0.4.0
+========================================================================
+Copyright (c) 2018 Raph Levien
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========================================================================
 field-offset 0.3.6
 ========================================================================
 MIT License
@@ -7532,6 +7562,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+========================================================================
+filtra 0.1.1, filtra_core 0.1.1, filtra_kernels 0.1.1, filtra_types 0.1.1
+========================================================================
+Copyright 2026 the filtra Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ========================================================================
 flate2 1.1.11
@@ -9982,35 +10041,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-kurbo 0.13.1, polycool 0.4.0
-========================================================================
-Copyright (c) 2018 Raph Levien
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
 libappindicator 0.10.0
 ========================================================================
 MIT License
@@ -11997,7 +12027,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-resvg 0.50.0, usvg 0.50.0
+resvg 0.51.0, usvg 0.51.0
 ========================================================================
 Copyright 2017 the Resvg Authors
 
