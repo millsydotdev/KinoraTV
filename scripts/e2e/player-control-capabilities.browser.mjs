@@ -38,15 +38,22 @@ const servedIndex = sha(Buffer.from(await entry.arrayBuffer()))
 const distIndex = sha(await readFile(path.resolve(process.env.KINORA_065_DIST_INDEX ?? 'dist/index.html')))
 assert.equal(servedIndex,distIndex,'The loopback page must serve the actual exact compiled artifact')
 const receipts = { head, reviewedSourceAnchors:anchors, sourceDiff:sha(execFileSync('git',['diff','--binary','HEAD','--','src','index.html','package*.json','vite.config.*'])), index:servedIndex, authored:{}, records:[], failures:[] }
+const qualityTiming = process.env.KINORA_065_SCENE === 'd11-quality-timing'
 const files = new Map()
 for (const file of (await readdir(fixture)).sort()){
-  if(!/^A-(master|video|english|german)(-init|-\d+)?\.(m3u8|mp4|m4s)$/.test(file)) continue
+  if(!/^A-(master|video|english|german)(-init|-\d+)?\.(m3u8|mp4|m4s)$/.test(file) &&
+     !(qualityTiming && /^B-video(-init|-\d+)?\.(m3u8|mp4|m4s)$/.test(file))) continue
   files.set(file,await readFile(path.join(fixture,file)))
 }
 for(const file of ['A-master.m3u8','A-video.m3u8','A-english.m3u8','A-german.m3u8','A-video-init.mp4','A-english-init.mp4','A-german-init.mp4','A-video-10.m4s'])assert.ok(files.get(file)?.length,file)
 const input = files.get('A-master.m3u8').toString('utf8')
 assert.equal(input.split('#EXT-X-STREAM-INF:').length,2)
 files.set('A-master.m3u8', Buffer.from(input.replace('#EXT-X-STREAM-INF:', '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="owned-sub",NAME="Owned captions",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI="A-caption.m3u8"\n#EXT-X-STREAM-INF:').replace(',AUDIO="owned-a"', ',AUDIO="owned-a",SUBTITLES="owned-sub"')))
+if(qualityTiming){
+ for(const file of ['B-video.m3u8','B-video-init.mp4','B-video-10.m4s'])assert.ok(files.get(file)?.length,file)
+ const manifest=files.get('A-master.m3u8').toString('utf8')
+ files.set('A-master.m3u8',Buffer.from(manifest+'#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=480x270,FRAME-RATE=24,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="owned-a",SUBTITLES="owned-sub"\nB-video.m3u8\n'))
+}
 const cue = 'C19 owned northern berth'
 files.set('A-caption.m3u8',Buffer.from('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:44\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:44.0,\nA-caption.vtt\n#EXT-X-ENDLIST\n'))
 files.set('A-caption.vtt',Buffer.from('WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:02.000 --> 00:00:42.000\n'+cue+'\n'))
@@ -60,7 +67,7 @@ const base='/__kinora065'
 const routeId='ms:'+server+':'+id
 const watch='/watch/movie:'+routeId
 const detail='/movies/'+encodeURIComponent(routeId)
-const available = [[1440,900,'normal'],[390,844,'denied'],[1440,900,'chapter-held'],[390,844,'chapter-held'],[1440,900,'eq'],[390,844,'eq']]
+const available = [[1440,900,'normal'],[390,844,'denied'],[1440,900,'chapter-held'],[390,844,'chapter-held'],[1440,900,'eq'],[390,844,'eq'],[1440,900,'d11-quality-timing'],[390,844,'d11-quality-timing']]
 const eqExpectation = process.env.KINORA_078_EXPECT ?? 'candidate'
 const fftMode = process.env.KINORA_078_FFT ?? 'off'
 assert.ok(['candidate','old-v394'].includes(eqExpectation))
@@ -72,7 +79,7 @@ const typeScenes=[[1440,900,'base'],[1440,900,'large-roles'],[390,844,'base'],[3
 const proofScenes = (typeProbe?typeScenes:testGeometry?geometryScenes:available).filter(([w,,s])=>{
   if(process.env.KINORA_065_WIDTH&&w!==Number(process.env.KINORA_065_WIDTH))return false
   if(testGeometry||typeProbe)return !process.env.KINORA_065_SCENE||s===process.env.KINORA_065_SCENE
-  return process.env.KINORA_065_SCENE ? s===process.env.KINORA_065_SCENE : (s!=='eq'&&(s!=='chapter-held'||w===1440))
+  return process.env.KINORA_065_SCENE ? s===process.env.KINORA_065_SCENE : (s!=='eq'&&s!=='d11-quality-timing'&&(s!=='chapter-held'||w===1440))
 })
 const holdExpectation = process.env.KINORA_065_CHAPTER_EXPECT ?? 'currently-unavailable'
 assert.ok(['observe','currently-unavailable','enabled-no-op'].includes(holdExpectation))
@@ -291,13 +298,86 @@ try{
     await save('chapter-held-before-seekability')
     releaseManifest()
    }
-   await p.waitForFunction(()=>Array.from(document.querySelectorAll('video')).some(v=>v.videoWidth===640&&v.videoHeight===360&&!v.paused&&v.currentTime>.7&&v.getVideoPlaybackQuality().totalVideoFrames>5))
-   await p.evaluate(()=>{
-    const video=Array.from(document.querySelectorAll('video')).find(v=>v.videoWidth===640&&v.videoHeight===360&&v.currentTime>.7&&!v.paused)
+   await p.waitForFunction(multi=>Array.from(document.querySelectorAll('video')).some(v=>(v.videoWidth===640&&v.videoHeight===360||multi&&v.videoWidth===480&&v.videoHeight===270)&&!v.paused&&v.currentTime>.7&&v.getVideoPlaybackQuality().totalVideoFrames>5),qualityTiming)
+   await p.evaluate(multi=>{
+    const video=Array.from(document.querySelectorAll('video')).find(v=>(v.videoWidth===640&&v.videoHeight===360||multi&&v.videoWidth===480&&v.videoHeight===270)&&v.currentTime>.7&&!v.paused)
     const x=window.c19decoder={video,src:video.currentSrc,events:[]}
     for(const name of ['seeking','seeked','ratechange','play','pause','emptied','enterpictureinpicture','leavepictureinpicture']) video.addEventListener(name,()=>x.events.push(name))
-   })
+   },qualityTiming)
    const initial=await measure('advance-owned-source')
+   if(qualityTiming){
+    const visual=await category('video')
+    const dims=()=>p.evaluate(()=>{const v=window.c19decoder.video;return {height:v.videoHeight,width:v.videoWidth,time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames}})
+    const levels=[]
+    await visual.getByRole('button',{name:'270p',exact:true}).waitFor()
+    await visual.getByRole('button',{name:'360p',exact:true}).waitFor()
+    const initialDims=await dims()
+    for(const target of initialDims.height===360?[270,360]:[360,270]){
+     const before=await dims()
+     const named=visual.getByRole('button',{name:target+'p',exact:true})
+     await hit(named)
+     await p.waitForFunction(({target,before})=>{
+      const v=window.c19decoder.video
+      return v.isConnected&&!v.paused&&v.videoHeight===target&&v.getVideoPlaybackQuality().totalVideoFrames>before.frames
+     },{target,before})
+     assert.equal(await named.getAttribute('aria-pressed'),'true','manual choice stays authoritative after actual rendition decode')
+     levels.push({requested:target,...await dims(),...await measure('decoded-quality-'+target)})
+    }
+    assert.ok(requests.some(r=>r.method==='GET'&&/^A-video-\d+\.m4s$/.test(r.leaf)))
+    assert.ok(requests.some(r=>r.method==='GET'&&/^B-video-\d+\.m4s$/.test(r.leaf)))
+    const submenu=await category('subtitles')
+    const add= submenu.getByRole('button',{name:'+250ms',exact:true})
+    const remove= submenu.getByRole('button',{name:'-250ms',exact:true})
+    await hit(submenu.getByRole('button',{name:'Owned captions',exact:true}))
+    await p.waitForFunction(text=>Array.from(window.c19decoder.video.textTracks).some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text===text)),cue)
+    assert.equal(await add.isDisabled(),true,'engine-owned HLS captions are real but not retimed by the file tool')
+    assert.equal(await remove.isDisabled(),true)
+    await hit(submenu.getByRole('button',{name:'Off',exact:true}))
+    const choose=p.waitForEvent('filechooser')
+    await hit(submenu.getByRole('button',{name:'Load .srt / .vtt File',exact:true}))
+    const file=await choose
+    const marker='D11 authored external timing boundary'
+    const caption=Buffer.from('WEBVTT\n\n00:00:06.875 --> 00:00:08.750\n'+marker+'\n\n')
+    receipts.authored.d11TimingCaption=sha(caption)
+    await file.setFiles({name:'d11-owned-sync.vtt',mimeType:'text/vtt',buffer:caption})
+    const read=()=>p.evaluate(text=>{
+     const v=window.c19decoder.video, t=[...v.textTracks].find(t=>t.label==='d11-owned-sync')
+     const cue=[...(t?.cues??[])].find(c=>c.text===text)
+     return cue?{start:cue.startTime,end:cue.endTime,active:[...(t.activeCues??[])].some(c=>c.text===text),clock:v.currentTime,mode:t.mode}:null
+    },marker)
+    await p.waitForFunction(()=>[...window.c19decoder.video.textTracks].some(t=>t.label==='d11-owned-sync'&&t.cues?.length&&t.mode==='showing'))
+    const original=await read()
+    assert.equal(original.start,6.875)
+    assert.equal(original.end,8.75)
+    assert.equal(await add.isEnabled(),true)
+    await hit(add)
+    await p.waitForFunction(()=>[...window.c19decoder.video.textTracks].some(t=>t.label==='d11-owned-sync'&&[...(t.cues??[])].some(c=>Math.abs(c.startTime-7.125)<.001)))
+    const delayed=await read()
+    assert.equal(delayed.end,9)
+    await closeHub()
+    await reveal()
+    const control=dock.getByRole('group',{name:'Primary playback',exact:true})
+    await hit(control.getByRole('button',{name:'Pause',exact:true}))
+    await p.waitForFunction(()=>window.c19decoder.video.paused)
+    const seek=dock.getByRole('slider',{name:'Resume point',exact:true})
+    await seek.fill('7')
+    await p.waitForFunction(()=>{const v=window.c19decoder.video;return !v.seeking&&Math.abs(v.currentTime-7)<.06})
+    assert.equal((await read()).active,false,'the delayed real cue is absent at 7s')
+    const resetSubmenu=await category('subtitles')
+    await hit(resetSubmenu.getByRole('button',{name:'-250ms',exact:true}))
+    await p.waitForFunction(text=>[...window.c19decoder.video.textTracks].some(t=>t.label==='d11-owned-sync'&&[...(t.activeCues??[])].some(c=>c.text===text&&Math.abs(c.startTime-6.875)<.001)),marker)
+    const restored=await read()
+    assert.equal(restored.end,8.75)
+    assert.equal(restored.mode,'showing')
+    assert.equal(restored.active,true,'same paused media point exposes the retimed cue only when its new interval covers it')
+    await save('actual-external-timing')
+    assert.equal(requests.filter(x=>x.leaf==='Items/'+id+'/PlaybackInfo').length,1)
+    assert.equal(requests.filter(x=>x.leaf==='A-master.m3u8').length,1)
+    assert.deepEqual(faults,[])
+    assert.deepEqual(unexpected,[])
+    receipts.records.push({width:w,scenario,initial,levels,caption:{original,delayed,restored},final:await measure('retained-media'),requests})
+    continue
+   }
    if(typeProbe){
     await reveal()
     const name=p.getByRole('heading',{name:title,exact:true})

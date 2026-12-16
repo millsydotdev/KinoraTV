@@ -2,7 +2,7 @@
 // Preserves stream playback across navigation with docked, minimized, and fullscreen modes.
 // Strictly adheres to zero em-dash typography standard.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Art, ChannelMark } from './ui'
@@ -44,6 +44,9 @@ export function PersistentPlayerDock() {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null)
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; moved: boolean } | null>(null)
   const suppressClickRef = useRef(false)
+  const dockMinimizeRef = useRef<HTMLButtonElement>(null)
+  const dockRestoreRef = useRef<HTMLButtonElement>(null)
+  const focusAfterModeChange = useRef<'minimized' | 'docked' | null>(null)
   const uiState = useOptionalUIState()
 
   let navigate: (to: string) => void = () => {}
@@ -81,6 +84,16 @@ export function PersistentPlayerDock() {
     setPipMode,
     retry,
   } = useUniversalPlayback()
+
+  useLayoutEffect(() => {
+    if (focusAfterModeChange.current !== pipMode) return
+    focusAfterModeChange.current = null
+    // Only the user's activated, now removed control assigns the successor.
+    const active = document.activeElement
+    if (active && active !== document.body && active.isConnected) return
+    const button = pipMode === 'minimized' ? dockRestoreRef.current : dockMinimizeRef.current
+    button?.focus({ preventScroll: true })
+  }, [pipMode])
 
   const store = useStore()
   const prefs = store?.prefs
@@ -176,6 +189,7 @@ export function PersistentPlayerDock() {
   }
 
   const isPlaying = playbackState.status === 'playing'
+  const isEnded = playbackState.status === 'ended'
   const isError = playbackState.status === 'error' || playbackState.status === 'unsupported'
   const isLoading = playbackState.status === 'loading' || playbackState.status === 'buffering'
 
@@ -360,7 +374,7 @@ export function PersistentPlayerDock() {
       />
 
       {/* Persistent status overlay in docked mode so loading/error states never look like a dead black box */}
-      {pipMode === 'docked' && (isLoading || isError) && (
+      {pipMode === 'docked' && (isLoading || isError || isEnded) && (
         <div className="pip-status-overlay" role="status" aria-live="polite">
           {activeStream?.channel && <ChannelMark channel={activeStream.channel} size={32} />}
           <span className={`pip-status-text${isError ? ' is-error' : ''}`}>
@@ -421,8 +435,10 @@ export function PersistentPlayerDock() {
                 className="pip-btn"
                 title="Minimize player"
                 aria-label="Minimize player"
+                ref={dockMinimizeRef}
                 onClick={(e) => {
                   e.stopPropagation()
+                  if (document.activeElement === e.currentTarget) focusAfterModeChange.current = 'minimized'
                   setTouchControlsOpen(false)
                   setPipMode('minimized')
                 }}
@@ -462,8 +478,8 @@ export function PersistentPlayerDock() {
               <button
                 type="button"
                 className="pip-btn pip-btn-primary"
-                title={isError ? 'Retry stream' : isPlaying ? 'Pause' : 'Play'}
-                aria-label={isError ? 'Retry stream' : isPlaying ? 'Pause' : 'Play'}
+                title={isError ? 'Retry stream' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
+                aria-label={isError ? 'Retry stream' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (isError) retry()
@@ -535,8 +551,11 @@ export function PersistentPlayerDock() {
             ) : null}
             {activeStream?.isLive && <span className="pip-live-dot">LIVE</span>}
             <span className="pip-min-title" title={activeStream?.title}>
-              {activeStream?.title || 'Playing Audio'}
+              {activeStream?.title || 'Media player'}
             </span>
+            {(isError || isLoading || isEnded) && <span className="pip-min-status" role="status">
+              {playbackText(playbackState)}
+            </span>}
           </div>
           <div className="pip-actions-cluster">
             <button
@@ -551,11 +570,12 @@ export function PersistentPlayerDock() {
             <button
               type="button"
               className="pip-btn"
-              title={isPlaying ? 'Pause' : 'Play'}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-              onClick={togglePlay}
+              title={isError ? playbackState.canRetry ? 'Retry stream' : 'Playback unavailable' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
+              aria-label={isError ? playbackState.canRetry ? 'Retry stream' : 'Playback unavailable' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
+              disabled={isError ? !playbackState.canRetry : !ready}
+              onClick={isError ? retry : togglePlay}
             >
-              <Icon name={isPlaying ? 'pause' : 'play'} size={14} />
+              <Icon name={isError ? 'refresh' : isPlaying ? 'pause' : 'play'} size={14} />
             </button>
             <button
               type="button"
@@ -571,7 +591,11 @@ export function PersistentPlayerDock() {
               className="pip-btn"
               title="Expand player"
               aria-label="Expand player"
-              onClick={() => setPipMode('docked')}
+              ref={dockRestoreRef}
+              onClick={(event) => {
+                if (document.activeElement === event.currentTarget) focusAfterModeChange.current = 'docked'
+                setPipMode('docked')
+              }}
             >
               <Icon name="fullscreen" size={14} />
             </button>

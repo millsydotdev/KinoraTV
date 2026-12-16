@@ -63,6 +63,15 @@ describe('saved preferences', () => {
     expect(sanitizePrefs({ ...defaultPrefs, soundFeedback: 'no' } as any).soundFeedback).toBe(true)
   })
 
+  it('fills incomplete subtitle preferences without changing actual selected display roles', () => {
+    expect(sanitizePrefs(JSON.parse('{"guideZoom":2}'))).toMatchObject({
+      subtitles: false, subtitleSize: 'medium', subtitleStyle: 'shadow', subtitleLanguage: 'English',
+    })
+    expect(sanitizePrefs({ ...defaultPrefs, subtitles: true, subtitleSize: 'large', subtitleStyle: 'boxed', subtitleLanguage: 'French' })).toMatchObject({
+      subtitles: true, subtitleSize: 'large', subtitleStyle: 'boxed', subtitleLanguage: 'French',
+    })
+  })
+
   it('defaults old background task detail and accepts only supported preference values', () => {
     expect(sanitizePrefs({ demoMode: true } as any).taskFeedbackDetail).toBe('detailed')
     expect(sanitizePrefs({ ...defaultPrefs, taskFeedbackDetail: 'unsupported' } as any).taskFeedbackDetail).toBe('detailed')

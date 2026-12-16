@@ -8,6 +8,7 @@ import fs from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { installBrowserFullscreenIpc, assertBrowserFullscreenReceipt } from './fixtures/browser-fullscreen-ipc.mjs'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(process.env.KINORA_APP_ROOT ?? fileURLToPath(new URL('../../', import.meta.url)))
@@ -19,6 +20,7 @@ const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromiu
 const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
+const d11MiniRetry = process.env.KINORA_D11_MINI_RETRY === '1'
 const guideCascade = process.env.KINORA_153_GUIDE_CASCADE
 if (guideCascade) {
   assert.ok(['baseline', 'candidate'].includes(guideCascade))
@@ -157,7 +159,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry }) {
   const boot = fixtureClock
   const day = (offset) => {
     const date = new Date(boot)
@@ -273,13 +275,29 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     versions:[version],features:[],pendingVersions:[],deferredVersions:[],
   }))
   localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({
-    version: 1, hiddenItems: ['channel:pl-replay-owned~replay-3'], ...(attempts ? {autoFallbackEnabled:false} : {}),
+    version: 1, hiddenItems: ['channel:pl-replay-owned~replay-3'], ...(attempts || miniRetry ? {autoFallbackEnabled:false} : {}),
   }))
   if (scene === 'tour-target') {
     // An unrelated, authored checkpoint must survive the actual Live TV tour.
     localStorage.setItem('kinora.guided_tour.v2.default.getting-started', JSON.stringify({
       step: 1, stepId: 'add-source', status: 'paused',
     }))
+  }
+  if(miniRetry) {
+    window.d11MiniTrace={releases:[], clicks:[], mediaErrors:[]}
+    document.addEventListener('click',event=>{
+      const button=event.target instanceof Element?event.target.closest('button'):null
+      if(button?.getAttribute('aria-label')==='Retry stream')window.d11MiniTrace.clicks.push({
+        trusted:event.isTrusted, at:performance.now(), admissions:admissions.length,
+        minimized:Boolean(button.closest('.pip-dock-container.is-minimized')),
+      })
+    },true)
+    document.addEventListener('error',event=>{
+      const video=event.target
+      if(video instanceof HTMLVideoElement)window.d11MiniTrace.mediaErrors.push({
+        code:video.error?.code, at:performance.now(), width:video.videoWidth, frames:video.getVideoPlaybackQuality().totalVideoFrames,
+      })
+    },true)
   }
   const mediaHandle = 'kstream://localhost/cccccccccccccccccccccccccccccccc'
   const tuneBHandle = 'kstream://localhost/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -295,6 +313,9 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     transformCallback: () => 0,
     convertFileSrc: (value) => value,
     async invoke(command, args = {}) {
+      if (window.kinoraD11WindowInvoke && (command === 'plugin:window|is_fullscreen' || command === 'plugin:window|set_fullscreen')) {
+        return window.kinoraD11WindowInvoke(command, args)
+      }
       switch (command) {
         case 'app_info': return { version, os: 'linux', arch: 'x86_64', tauriVersion: '2.0.0' }
         case 'load_sources': return {
@@ -444,7 +465,16 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           admissions.push({ command, ...args })
           if (args.streamUrl !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected replay' }
           return { url: mediaHandle, session: 32, format: 'direct' }
+        case 'close_stream':
+          if(miniRetry)window.d11MiniTrace.releases.push({session:args.session, at:performance.now()})
+          return null
         case 'open_stream':
+          if(miniRetry){
+            const session=80+admissions.length
+            if(args.url!=='https://fixture.invalid/rc-0.webm'||session>81)throw {code:'unsupported-stream',message:'Only one same-source Retry attempt is expected'}
+            admissions.push({command,url:args.url,session,at:performance.now()})
+            return {url:mediaHandle,session,format:'direct'}
+          }
           if (sportsCatalogue || guideRecordingBadges) {
             admissions.push({ command, url: args.url })
             throw { code: 'network', message: 'Opening an authored schedule must not tune a stream' }
@@ -978,7 +1008,36 @@ async function checkInterfaceLevels({ page, hit, capture }) {
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').soundFeedback===true)
   assert.equal(await level.isEnabled(),true)
   const restored=await observeGuide('master re-enabled',0.075)
-  return {halfway,silent,globalOff,restored}
+  if (process.env.KINORA_220_CATEGORY_LEVELS !== '1') return {halfway,silent,globalOff,restored}
+  await show('/settings/audio')
+  await hit(page.locator('summary').filter({hasText:'Levels by sound'}))
+  const tuning=page.getByRole('slider',{name:'Channel tuning sound level',exact:true})
+  const favourite=page.getByRole('slider',{name:'Guide favourites sound level',exact:true})
+  const navigation=page.getByRole('slider',{name:'TV navigation sound level',exact:true})
+  await tuning.press('Home')
+  await favourite.press('Home')
+  for(let step=0;step<4;step++) await favourite.press('PageUp')
+  assert.deepEqual(await Promise.all([tuning.inputValue(),favourite.inputValue(),navigation.inputValue()]),['0','40','100'])
+  await page.waitForFunction(()=>{
+    const {interfaceSoundCategories: levels}=JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}')
+    return levels?.tuning===0&&levels?.favourite===40&&levels?.navigation===100
+  })
+  await page.reload()
+  await hit(page.locator('summary').filter({hasText:'Levels by sound'}))
+  assert.deepEqual(await Promise.all([tuning.inputValue(),favourite.inputValue(),navigation.inputValue()]),['0','40','100'])
+  await capture('independent-cue-levels-after-reload')
+  const categoryTune=await observeGuide('tuning at zero only',null)
+  await hit(page.getByRole('button',{name:'Add Fixture Replay Station 000 to favourites',exact:true}))
+  await page.waitForFunction(()=>{
+    const tones=window.interfaceFeedbackEvidence.tones
+    return tones.length===2&&tones.every(tone=>tone.ended)
+  })
+  const favouritePeaks=await page.evaluate(()=>window.interfaceFeedbackEvidence.tones.map(tone=>
+    Math.max(...tone.envelope.map(x=>x.amplitude))))
+  assert.ok(Math.abs(favouritePeaks[0]-0.024)<0.0001)
+  assert.ok(Math.abs(favouritePeaks[1]-0.028)<0.0001)
+  assert.deepEqual((await receipt(page)).admissions.map(x=>x.owner),['A'])
+  return {halfway,silent,globalOff,restored, categoryTune,favouritePeaks}
 }
 
 async function checkInterfaceFavourite({ page, hit, capture }) {
@@ -1467,6 +1526,76 @@ async function checkPlayerHubLayout({ page, touch, hit, capture }) {
   return { geometry, spacingPixels, compactDismissElapsedMs, mappedTv, narrowScreenCentre:touch, sameDecoder: true, oneAdmission:true }
 }
 
+async function checkMinimizedRetry({page,touch,hit,capture,malformedRequested,releaseMalformed,assetAttempts}){
+  const station='pl-replay-owned~replay-0'
+  const button=page.locator('.guide-channel-tune').filter({hasText:'Fixture Replay Station 000'})
+  await hit(button)
+  await page.waitForURL(u=>u.pathname==='/live'&&u.searchParams.get('channel')===station)
+  let requestTimeout
+  try {
+    await Promise.race([malformedRequested,new Promise((_,reject)=>{
+      requestTimeout=setTimeout(()=>reject(Error('The first authored byte request did not reach the held fixture')),10000)
+    })])
+  } finally { clearTimeout(requestTimeout) }
+  const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+  const video=await dock.locator('video').elementHandle()
+  const identity=async()=>video.evaluate(v=>({
+    count:document.querySelectorAll('video.pip-video-element').length, same:document.querySelector('video.pip-video-element')===v,
+    src:v.currentSrc, ready:v.readyState, time:v.currentTime, frames:v.getVideoPlaybackQuality().totalVideoFrames,
+    paused:v.paused, width:v.videoWidth, code:v.error?.code??null,
+  }))
+  assert.deepEqual(await identity(),{count:1,same:true,src:'',ready:0,time:0,frames:0,paused:true,width:0,code:null})
+  if(touch)await dock.tap({position:{x:10,y:10}})
+  else await dock.hover()
+  await page.waitForFunction(()=>{
+    const overlay=document.querySelector('.pip-dock-container.is-docked .pip-dock-overlay')
+    return overlay&&getComputedStyle(overlay).pointerEvents==='auto'&&Number(getComputedStyle(overlay).opacity)>.95
+  })
+  const minimize=dock.getByRole('button',{name:'Minimize player',exact:true})
+  await minimize.focus()
+  await minimize.press('Enter')
+  const restore=dock.getByRole('button',{name:'Expand player',exact:true})
+  await restore.waitFor()
+  assert.equal(await restore.evaluate(el=>document.activeElement===el),true)
+  assert.equal(await dock.getByRole('button',{name:'Pause',exact:true}).count(),0)
+
+  // Malformed WebM is released only after a real minimize. React reacts to the
+  // browser's decoder error; the test injects no event or playback status.
+  releaseMalformed()
+  const retry=dock.getByRole('button',{name:'Retry stream',exact:true})
+  await retry.waitFor()
+  const failure=await dock.getByRole('status').innerText()
+  assert.match(failure,/could not be decoded/i)
+  assert.equal(await retry.isEnabled(),true)
+  assert.equal(await dock.getByRole('button',{name:'Pause',exact:true}).count(),0)
+  assert.equal(await dock.getByRole('button',{name:'Play',exact:true}).count(),0)
+  assert.equal((await receipt(page)).admissions.length,1,'automatic retry has not fired ahead of the user')
+  const stopped=await identity()
+  assert.ok(stopped.same&&stopped.count===1&&stopped.frames===0&&stopped.code>0,'actual malformed media generated a decoder error without frames')
+  await retry.focus()
+  await retry.press('Enter')
+  await page.waitForFunction(v=>v.isConnected&&!v.paused&&v.videoWidth===640&&v.currentTime>.35&&v.getVideoPlaybackQuality().totalVideoFrames>4,video)
+  const recovered=await identity()
+  assert.ok(recovered.same&&recovered.count===1&&recovered.code===null)
+  assert.notEqual(recovered.src,stopped.src,'retry replaced the failed blob, not the persistent element')
+  const success=await receipt(page)
+  assert.deepEqual(success.admissions.map(a=>[a.session,a.url]),[[80,'https://fixture.invalid/rc-0.webm'],[81,'https://fixture.invalid/rc-0.webm']])
+  const observations=await page.evaluate(()=>window.d11MiniTrace)
+  assert.equal(observations.clicks.length,1)
+  assert.deepEqual({trusted:observations.clicks[0].trusted,minimized:observations.clicks[0].minimized,admissions:observations.clicks[0].admissions},{trusted:true,minimized:true,admissions:1})
+  assert.ok(observations.mediaErrors.some(e=>e.code===stopped.code&&e.frames===0))
+  assert.ok(observations.clicks[0].at<=success.admissions[1].at,'actual human Retry control precedes the second admission')
+  assert.deepEqual(observations.releases.map(x=>x.session),[80],'failed attempt was retired before reporting successful playback')
+  assert.deepEqual(assetAttempts.map(x=>x.kind),['malformed','authored'])
+  assert.equal(new URL(page.url()).searchParams.get('channel'),station,'logical source and route do not move')
+  assert.equal(await dock.getByRole('button',{name:'Retry stream',exact:true}).count(),0)
+  const pause=dock.getByRole('button',{name:'Pause',exact:true})
+  await pause.waitFor()
+  assert.equal(await pause.isEnabled(),true)
+  await capture('d11-minimized-retry-recovered')
+  return {failure,stopped,recovered,observations,admissions:success.admissions,assets:assetAttempts}
+}
+
 async function checkPlayerHubFocus({ page, touch, hit, capture }) {
   const channel = 'pl-replay-owned~replay-0'
   await hit(page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }))
@@ -1533,8 +1662,47 @@ async function checkPlayerHubFocus({ page, touch, hit, capture }) {
   await hub.waitFor({ state: 'hidden' })
   assert.equal(await active(infoTrigger), true, 'clicking Close must return to exact header Info trigger')
   await advance('Close restores header opener')
+  let fullscreenReceipt
+  if (process.env.KINORA_D11_LIVE === '1') {
+    assert.equal(await page.getByTestId('vod-dual-timeline').count(),0,'live does not expose a fabricated VOD length')
+    await stage.getByRole('group',{name:'Programme schedule and channel playback',exact:true}).waitFor()
+    const full=stage.getByRole('button',{name:'Full screen',exact:true})
+    assert.equal(await page.evaluate(()=>document.fullscreenEnabled),true)
+    if(touch)await full.tap()
+    else await full.click()
+    await page.waitForFunction(()=>document.fullscreenElement===document.documentElement && document.querySelector('.player')?.classList.contains('is-fullscreen'))
+    await advance('real live browser fullscreen')
+    await page.waitForFunction(()=>document.querySelector('.player')?.classList.contains('controls-hidden'))
+    const {width,height}=page.viewportSize()
+    if(touch)await stage.tap({position:{x:width/2,y:height/2}})
+    else{await page.mouse.move(width/2,height/2);await page.mouse.move(width/2+1,height/2)}
+    await page.waitForFunction(()=>!document.querySelector('.player')?.classList.contains('controls-hidden'))
+    const exit=stage.getByRole('button',{name:'Exit full screen',exact:true})
+    if(touch)await exit.tap()
+    else await exit.click()
+    await page.waitForFunction(()=>document.fullscreenElement===null && !document.querySelector('.player')?.classList.contains('is-fullscreen') && window.kinoraD11WindowTrace.filter(entry=>entry.event==='fullscreenchange').length===2)
+    fullscreenReceipt=assertBrowserFullscreenReceipt(assert,await page.evaluate(()=>window.kinoraD11WindowTrace))
+    await advance('input restored live fullscreen controls')
+    await hit(stage.getByRole('button',{name:'Close player',exact:true}))
+    await page.waitForURL(u=>u.pathname==='/live')
+    await advance('live Guide still has the original docked decoder')
+    if (touch) await dock.tap({position:{x:10,y:10}})
+    else await dock.hover()
+    await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.pip-dock-overlay')).opacity)>.95)
+    const minimize=dock.getByRole('button',{name:'Minimize player',exact:true})
+    await minimize.focus()
+    await minimize.press('Enter')
+    const restore=dock.getByRole('button',{name:'Expand player',exact:true})
+    await restore.waitFor()
+    assert.equal(await active(restore),true,'live Restore has the focus formerly owned by Minimize')
+    await advance('live minimized decoder still advances')
+    await restore.press('Enter')
+    await minimize.waitFor()
+    assert.equal(await active(minimize),true,'live restore returns focus to Minimize')
+    await advance('live restored dock')
+  }
   assert.deepEqual((await receipt(page)).admissions, [{ command: 'open_stream', url: 'https://fixture.invalid/rc-0.webm' }])
-  return { phases, oneAdmission: true }
+  return { phases, oneAdmission: true, ...(fullscreenReceipt ? {fullscreenReceipt} : {}) }
 }
 
 async function checkSportsCatalogue({ page, hit, capture }) {
@@ -1669,6 +1837,95 @@ async function checkGuideCategoryKeys({ page, hit, capture }) {
   await waitOwner(1)
   const start = await decoder(480)
   assert.deepEqual(await trace(), ['A', 'B'])
+
+  if (process.env.KINORA_C14_TOOL_SCOPE === '1') {
+    const width=page.viewportSize().width
+    const geometry=()=>page.locator('.guide-scroll').evaluate(scroller=>{
+      const inner=scroller.querySelector('.guide-inner')
+      const starting=new Date(); starting.setHours(0,0,0,0)
+      const end=new Date(starting); end.setDate(end.getDate()+1)
+      const col=parseFloat(getComputedStyle(scroller).getPropertyValue('--col-w'))
+      const full=(end-starting)/60000
+      const ppm=(inner.clientWidth-col)/full
+      return {left:scroller.scrollLeft, width:scroller.clientWidth,col,ppm,
+       center:(scroller.scrollLeft+(scroller.clientWidth-col)/2)/ppm,
+       span:(scroller.clientWidth-col)/ppm}
+    })
+    const time=page.getByRole('button',{name:'Time jump and timeline zoom',exact:true})
+    const branches=[
+      ['Live TV tools','#guide-tools-menu','[role="menuitem"]:not(:disabled)'],
+      ['Time jump and timeline zoom','#guide-time-controls','.live-zoom-seg button'],
+      ['Open channel filters','#guide-filter-controls','button:not(:disabled)'],
+    ]
+    const checks=[]
+    for(const [name,id,control] of branches){
+      const opener=page.getByRole('button',{name,exact:true})
+      const menu=page.locator(id)
+      await opener.press('Enter')
+      await menu.waitFor()
+      const item=menu.locator(control).first()
+      await item.focus()
+      const inputScope = await item.evaluate(el=>({
+        focused:document.activeElement===el,
+        owner:el.closest('[data-guide-utility-owner]')?.getAttribute('data-guide-utility-owner'),
+        actualMenu:el.closest('.live-popover')?.id,
+      }))
+      assert.equal(inputScope.focused,true,name+' actual focused control')
+      assert.equal(inputScope.actualMenu,id.slice(1),name+' actual DOM owner')
+      for(const key of ['PageUp','PageDown','p','Alt+ArrowLeft']){
+        await page.keyboard.press(key)
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        assert.equal(new URL(page.url()).searchParams.get('channel'),routeOwner(1),name+': '+key+' must not tune')
+        assert.deepEqual(await trace(),['A','B'])
+        assert.equal(await menu.isVisible(),true,name+': '+key+' keeps the utility open')
+      }
+      const cancelledActions=await page.evaluate(()=>['channelUp','channelDown','recall'].map(action=>{
+        const event=new CustomEvent('kinora:input-action',{detail:{action},cancelable:true})
+        window.dispatchEvent(event)
+        return event.defaultPrevented
+      }))
+      assert.deepEqual(cancelledActions,[true,true,true],name+' declared canonical action ownership; not a physical input proxy')
+      const measure=await menu.evaluate(el=>{
+        const b=el.getBoundingClientRect()
+        return {x:b.x,right:b.right,bottom:b.bottom,width:innerWidth,height:innerHeight}
+      })
+      assert.ok(measure.x>=0&&measure.right<=measure.width+1&&measure.bottom<=measure.height+1,JSON.stringify(measure))
+      if(id==='#guide-tools-menu'){
+        const initial=await item.evaluate(el=>el===document.activeElement)
+        await page.keyboard.press('ArrowDown')
+        const later=await item.evaluate(el=>el===document.activeElement)
+        assert.ok(initial&&!later)
+        assert.equal(await menu.evaluate(el=>el.contains(document.activeElement)),true)
+      }
+      await page.keyboard.press('Escape')
+      await menu.waitFor({state:'hidden'})
+      assert.equal(await opener.evaluate(el=>el===document.activeElement),true,name+' exact Escape return')
+      checks.push({name,measure,inputScope,cancelledActions})
+    }
+    const during=await decoder(480,start)
+    assert.equal(during.src,start.src,'the currently tuned decoder advances throughout utility overlays')
+    const leftBeforeZoom=await geometry()
+    await time.press('Enter')
+    const zoom=page.getByRole('group',{name:'Hours visible',exact:true}).getByRole('button',{name:'2h',exact:true})
+    await zoom.press('Enter')
+    assert.equal(await zoom.getAttribute('aria-pressed'),'true')
+    await page.keyboard.press('Escape')
+    const zoomed=await geometry()
+    assert.ok(Math.abs(zoomed.span-120)<2 && Math.abs(zoomed.center-leftBeforeZoom.center)<2,JSON.stringify({zoomed,leftBeforeZoom}))
+    const height=width<600?720:768
+    const resizedWidth=width<600?320:1024
+    await page.setViewportSize({width:resizedWidth,height})
+    await page.waitForFunction(({prior})=>Math.abs(document.querySelector('.guide-scroll')?.clientWidth-prior)>20,{prior:zoomed.width})
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const resized=await geometry()
+    assert.ok(Math.abs(resized.span-120)<2&&Math.abs(resized.center-zoomed.center)<2,JSON.stringify({resized,zoomed}))
+    await capture('C14-time-zoom-and-utility-ownership')
+    await page.keyboard.press('PageUp')
+    await waitOwner(0)
+    const returned=await decoder(640)
+    assert.deepEqual(await trace(),['A','B','A'],'outside-scope key remains an actual tune')
+    return {width,resizedWidth,leftBeforeZoom,zoomed,resized,checks,during,returned,admissions:await trace()}
+  }
 
   const trigger = page.getByRole('button', { name: 'Open Category Drawer', exact: true })
   await trigger.focus()
@@ -2498,9 +2755,25 @@ try {
       const capture = (label) => page.screenshot({
         path: path.join(output, scene + '-' + width + '-' + label + '.png'), animations: 'disabled',
       })
+      const miniRetry = scene === playerHubFocusScene && d11MiniRetry
+      let observeMalformed, releaseMalformed
+      const malformedRequested = new Promise(resolve=>{observeMalformed=resolve})
+      const malformedHeld = new Promise(resolve=>{releaseMalformed=resolve})
+      const assetAttempts=[]
       try {
         await context.route('**/*', async (route) => {
           const url = route.request().url()
+          if(miniRetry && url===origin+videoRoute && route.request().method()==='GET'){
+            if(assetAttempts.length===0){
+              const invalid=Buffer.from('D11 deliberately malformed authored WebM bytes: not an EBML container')
+              assetAttempts.push({kind:'malformed',sha256:sha(invalid)})
+              observeMalformed()
+              await malformedHeld
+              return route.fulfill({status:200,contentType:'video/webm',body:invalid,headers:{'cache-control':'no-store'}})
+            }
+            assert.equal(assetAttempts.length,1,'only one explicit same-source Retry may fetch the fixture again')
+            assetAttempts.push({kind:'authored',sha256:sha(movie)})
+          }
           const opaque=(scene==='track-attempt'||scene==='settings-continuity')?url.match(/^http:\/\/kstream\.localhost\/([ab])\1{31}$/):null
           if(opaque){
             const phase=opaque[1]==='a'?'A':'B', index=phase==='A'?1:3
@@ -2519,7 +2792,10 @@ try {
         const fixtureClock = Date.parse(scene === miniMidnightScene ? '2026-12-12T23:45:00Z' : timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z')
         await page.clock.setFixedTime(new Date(fixtureClock))
         if (scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) await context.addInitScript(instrumentInterfaceFeedback)
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit })
+        if (scene === playerHubFocusScene && process.env.KINORA_D11_LIVE === '1') {
+          await context.addInitScript(installBrowserFullscreenIpc)
+        }
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
@@ -2543,13 +2819,14 @@ try {
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
+        const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceLevelScene ? checkInterfaceLevels : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? (miniRetry ? checkMinimizedRetry : checkPlayerHubFocus) : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene, malformedRequested, releaseMalformed, assetAttempts })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {
         report.failures.push({ scene, width, height, error: String(error), stack: error.stack, faults, trace: await receipt(page).catch(() => null) })
         await capture('failure').catch(() => {})
       } finally {
+        releaseMalformed()
         await context.close()
       }
     }

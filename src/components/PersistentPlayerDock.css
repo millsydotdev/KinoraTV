@@ -348,6 +348,19 @@
   overflow: hidden;
 }
 
+.pip-min-status {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs, .75rem);
+  color: var(--muted, #bac4d2);
+}
+
+.pip-min-info:has(.pip-min-status) .pip-min-title {
+  flex-shrink: 2;
+}
+
 .pip-min-title {
   font-size: 13px;
   font-weight: 600;

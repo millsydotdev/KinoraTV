@@ -25,12 +25,14 @@ const fetched = new Uint8Array(await (await fetch(origin)).arrayBuffer())
 assert.equal(sha(fetched), sha(index), 'exact built frontend was not served')
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
 const red = process.env.KINORA_239_COUNT_RED === '1'
+const refreshAudit=process.env.KINORA_239_REFRESH
+if(refreshAudit)assert.ok(!red && ['baseline','candidate'].includes(refreshAudit))
 const req = createRequire(pw)
 const { chromium } = req('playwright-core')
 const mod = process.env.KINORA_CHROMIUM ? null : req('@sparticuz/chromium')
 const binary = mod?.default ?? mod
 await mkdir(dir, { recursive: true })
-const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, observations: [], failures: [] }
+const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red, refreshAudit, observations: [], failures: [] }
 
 
 const guards={
@@ -39,7 +41,10 @@ const guards={
 }
 if (red || process.env.KINORA_239_EXACT_HISTORIC === '1') for(const [file,hash] of Object.entries(guards))assert.equal(sha(await readFile(path.join(root,file))),hash,file)
 report.actionSources=guards
-const states=[
+const states=refreshAudit ? [
+ {name:'file-only',nativeRefresh:'files',servers:0,sample:0,on:false},
+ {name:'mixed-bulk',nativeRefresh:'mixed',servers:0,sample:0,on:false},
+] : [
  {name:'empty',servers:0,sample:0,on:true},
  {name:'server-only',servers:1,sample:0,on:true},
  {name:'saved-tools-off',servers:1,sample:0,on:false},
@@ -75,6 +80,38 @@ try{
     put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
     put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
     put('kinora.media_servers.v1',s.servers?[{id:'fixture-239-instance',name:'Authored 239 Saved Media Server',serverType:'jellyfin',url:'https://server-239.fixture.invalid',authToken:'',libraries:[{id:'fixture-library',kind:'movies',name:'Film library',enabled:true}]}]:[])
+    if(s.nativeRefresh){
+     const started=Date.now()-60_000
+     const saved={sources:[{id:'pl-file239',name:'Owned file lineup',origin:'file',url:null,label:'lineup.m3u',
+      addedAt:started,lastSuccess:started,skipped:0,duplicates:0,channels:[
+       {key:'tvg:file239',tvgId:'file239',name:'Owned local lineup item',group:'Fixture',chno:1}
+      ]}],guides:[],mappings:[],xtreamSources:s.nativeRefresh==='mixed'?[false,true].map(enabled=>({
+       id:enabled?'xt-enabled239':'xt-disabled239',name:enabled?'Owned enabled service':'Owned disabled service',addedAt:started,
+       lastSuccess:null,movies:0,series:0,enabled,
+      })):[]}
+     const calls=window.sourceRefresh239={refresh:[],unexpected:[]}
+     window.isTauri=true
+     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
+     window.__TAURI_INTERNALS__={
+      metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
+      transformCallback(){return 1},unregisterCallback(){},convertFileSrc:v=>v,
+      async invoke(cmd,args){
+       if(cmd==='load_sources')return saved
+       if(cmd==='is_xtream_connected')return saved.xtreamSources.some(x=>x.id===args?.sourceId)
+       if(cmd==='load_xtream_catalogue')return null
+       if(cmd==='refresh_xtream'){
+        calls.refresh.push(args?.sourceId)
+        if(!saved.xtreamSources.some(x=>x.id===args?.sourceId))throw new Error('Unowned fixture source')
+        return {movies:[],series:[]}
+       }
+       if(cmd==='app_info')return {name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
+       if(cmd==='get_platform_mode')return {mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+       if(cmd==='plugin:event|listen')return 1
+       if(['fetch_playlist','fetch_guide','open_stream','remove_source'].includes(cmd))calls.unexpected.push(cmd)
+       return null
+      }
+     }
+    }
     put('kinora.sources.v1',{sources:s.sample?[{id:'sample-239',name:'Illustrative 239 sample',kind:'m3u',url:'https://sample-239.fixture.invalid/placeholder',addedAt:1,lastChecked:null,status:'pending',streams:null,scan:null,history:[],refreshInterval:'manual'}]:[]})
    },{version,s})
    await page.goto(new URL('/sources?tab=active',origin).href)
@@ -83,6 +120,56 @@ try{
     saved:localStorage.getItem('kinora.media_servers.v1'),sample:localStorage.getItem('kinora.sources.v1'),
     pref:localStorage.getItem('kinora.prefs.v2'),flags:localStorage.getItem('kinora.feature_flags.v1'),
    }))
+   if(s.nativeRefresh){
+    await page.getByRole('button',{name:/^Owned file lineup.*Open details$/}).waitFor()
+    const expectedCount=s.nativeRefresh==='mixed'?3:1
+    await page.getByText('Configured sources: '+expectedCount,{exact:true}).waitFor()
+    const bar=page.getByRole('region',{name:'Sources refresh controls',exact:true})
+    const attempt=bar.getByText(/^Last refresh attempt:/)
+    await bar.getByText('Last refresh attempt: Never',{exact:true}).waitFor()
+    const refresh=bar.getByRole('button',{name:'Refresh all',exact:true})
+    const facts=()=>page.evaluate(()=>({
+     stamp:localStorage.getItem('kinora.refresh.last_at.v1'),
+     calls:window.sourceRefresh239.refresh.slice(),
+     unexpected:window.sourceRefresh239.unexpected.slice(),
+    }))
+    if(s.nativeRefresh==='files'){
+     if(refreshAudit==='baseline'){
+      await hit(refresh)
+      await page.waitForFunction(()=>localStorage.getItem('kinora.refresh.last_at.v1')!==null)
+      assert.notEqual(await attempt.innerText(),'Last refresh attempt: Never')
+      assert.equal((await facts()).calls.length,0,'Old UI manufactured an attempt without any source request')
+     }else{
+      assert.equal(await refresh.isDisabled(),true)
+      assert.equal((await facts()).stamp,null)
+      assert.equal(await attempt.innerText(),'Last refresh attempt: Never')
+      const schedule=bar.getByRole('combobox',{name:'Refresh Schedule'})
+      await schedule.selectOption('4h')
+      await bar.getByText('Next: No eligible sources',{exact:true}).waitFor()
+      await schedule.selectOption('manual')
+      await bar.getByText('Next: Manual',{exact:true}).waitFor()
+      assert.equal((await facts()).stamp,null)
+     }
+    }else{
+     const disabled=page.getByRole('button',{name:/^Owned disabled service, IPTV provider/})
+     const enabled=page.getByRole('button',{name:/^Owned enabled service, IPTV provider/})
+     await disabled.getByText('Disabled',{exact:true}).waitFor()
+     await enabled.getByText('Credentials loaded',{exact:true}).waitFor()
+     assert.equal(await refresh.isEnabled(),true)
+     await hit(refresh)
+     await page.waitForFunction(()=>localStorage.getItem('kinora.refresh.last_at.v1')!==null)
+     assert.notEqual(await attempt.innerText(),'Last refresh attempt: Never')
+     assert.deepEqual((await facts()).calls,refreshAudit==='baseline'?['xt-disabled239','xt-enabled239']:['xt-enabled239'])
+     await disabled.getByText('Disabled',{exact:true}).waitFor()
+    }
+    const result=await facts()
+    assert.deepEqual(result.unexpected,[])
+    assert.deepEqual(blocked.filter(r=>r.type!=='image'),[])
+    assert.deepEqual(errors,[])
+    await snap('refresh')
+    report.observations.push({width,state:s.name,configuredCount:expectedCount,...result})
+    continue
+   }
    const total=s.servers+s.sample
    const tabs=page.getByRole('tablist',{name:'Sources',exact:true})
    const active=tabs.getByRole('tab',{name:red&&total?'Active Sources ('+total+')':'Active Sources',exact:true})
@@ -143,7 +230,7 @@ try{
   }finally{await ctx.close(); await browser.close()}
  }
 }finally{
- await writeFile(path.join(dir,'receipt-239-configured-count-'+(red?'red':'green')+'.json'),JSON.stringify(report,null,2)+'\n')
+ await writeFile(path.join(dir,'receipt-239-'+(refreshAudit?'bulk-refresh-'+refreshAudit:'configured-count-'+(red?'red':'green'))+'.json'),JSON.stringify(report,null,2)+'\n')
 }
 console.log(JSON.stringify(report))
 assert.deepEqual(report.failures,[])

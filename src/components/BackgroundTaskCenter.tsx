@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { DEFAULT_TASK_FEEDBACK_DETAIL, type TaskFeedbackDetail } from '../lib/taskFeedback'
 import { useProfiles } from '../state/profiles'
 import { Icon } from './Icon'
+import { Button } from './design-system/Button'
 import { ProgressBar } from './design-system/Feedback'
 import './BackgroundTaskCenter.css'
 
@@ -134,6 +135,62 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
   const [keepTrigger, setKeepTrigger] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const hasTrigger = tasks.length > 0 || keepTrigger
+
+  useLayoutEffect(() => {
+    if (!open || !hasTrigger) return
+    const owner = box.current
+    const anchor = trigger.current
+    const surface = panel.current
+    if (!owner || !anchor || !surface) return
+    const viewport = window.visualViewport
+    const place = () => {
+      const gap = 8
+      const app = getComputedStyle(document.documentElement)
+      const safe = (edge: string) => Number.parseFloat(app.getPropertyValue('--safe-' + edge)) || 0
+      const viewLeft = viewport?.offsetLeft ?? 0
+      const viewTop = viewport?.offsetTop ?? 0
+      const left = viewLeft + gap + safe('left')
+      const right = viewLeft + (viewport?.width ?? window.innerWidth) - gap - safe('right')
+      const top = viewTop + gap + safe('top')
+      const bottom = viewTop + (viewport?.height ?? window.innerHeight) - gap - safe('bottom')
+      const enclosing = owner.getBoundingClientRect()
+      const button = anchor.getBoundingClientRect()
+      surface.style.setProperty('--task-available-width', Math.max(0, right - left) + 'px')
+      const width = surface.getBoundingClientRect().width
+      const preferred = getComputedStyle(owner).direction === 'rtl' ? button.left : button.right - width
+      const x = Math.max(left, Math.min(preferred, right - width))
+      const below = Math.max(0, bottom - button.bottom - gap)
+      const above = Math.max(0, button.top - gap - top)
+      // A notification-sized list belongs below its trigger unless the other
+      // edge offers more room. Its own scroll area, not the header, shrinks.
+      const headerHeight = surface.firstElementChild?.getBoundingClientRect().height ?? 0
+      const listHeight = surface.lastElementChild?.scrollHeight ?? 0
+      const placeAbove = below < Math.min(160, headerHeight + listHeight) && above > below
+      surface.style.setProperty('--task-panel-left', (x - enclosing.left) + 'px')
+      surface.style.setProperty('--task-panel-top', placeAbove ? 'auto' : (button.bottom - enclosing.top + gap) + 'px')
+      surface.style.setProperty('--task-panel-bottom', placeAbove ? (enclosing.bottom - button.top + gap) + 'px' : 'auto')
+      surface.style.setProperty('--task-available-height', (placeAbove ? above : below) + 'px')
+    }
+    place()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    observer?.observe(anchor)
+    if (owner.parentElement) observer?.observe(owner.parentElement)
+    const header = owner.closest('.page-header')
+    if (header) observer?.observe(header)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    viewport?.addEventListener('resize', place)
+    viewport?.addEventListener('scroll', place)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+      viewport?.removeEventListener('resize', place)
+      viewport?.removeEventListener('scroll', place)
+    }
+  }, [open, hasTrigger, tasks.length])
 
   useEffect(() => {
     if (!open) return
@@ -155,7 +212,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
     }
   }, [open])
 
-  if (tasks.length === 0 && !keepTrigger) return null
+  if (!hasTrigger) return null
 
   return (
     <div className={`ds-task-center${open ? ' is-open' : ''}`} ref={box}>
@@ -172,11 +229,11 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
       </button>
 
       {open && (
-        <div className="ds-task-pop material-surface" data-material-surface="task" role="group" aria-label="Background Tasks">
+        <div ref={panel} className="ds-task-pop material-surface" data-material-surface="task" role="group" aria-label="Background Tasks">
           <div className="ds-task-pop-header">
             <strong>Background Tasks</strong>
             {tasks.some((t) => t.status !== 'running') && (
-              <button type="button" className="ds-task-clear-btn" onClick={() => {
+              <Button variant="ghost" size="small" className="ds-task-clear-btn" onClick={() => {
                 if (activeTasks.length === 0) {
                   // Preserve the return point without showing a task button before any actual work.
                   setKeepTrigger(true)
@@ -186,7 +243,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
                 clearCompleted()
               }}>
                 Clear finished
-              </button>
+              </Button>
             )}
           </div>
 

@@ -974,34 +974,6 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const subNudgeTimerRef = useRef<number | null>(null)
   const parsedCuesRef = useRef<ReturnType<typeof parseSubtitleText>>([])
 
-  const nudgeSubtitleSync = useCallback((deltaSec: number) => {
-    const current = subDelaySecs
-    const updated = Math.round((current + deltaSec) * 1000) / 1000
-    const clamped = Math.max(-10, Math.min(10, updated))
-    saveOffsets(audioDelayMs, clamped, true)
-
-    if (externalSubTrackRef.current && parsedCuesRef.current.length > 0) {
-      const nextBlobUrl = cuesToVttBlobUrl(parsedCuesRef.current, clamped)
-      if (externalSubBlobUrlRef.current) {
-        URL.revokeObjectURL(externalSubBlobUrlRef.current)
-      }
-      externalSubBlobUrlRef.current = nextBlobUrl
-      externalSubTrackRef.current.src = nextBlobUrl
-    }
-
-    const ms = Math.round(clamped * 1000)
-    const sign = ms > 0 ? `+${ms}ms` : ms < 0 ? `${ms}ms` : '0ms (Synced)'
-    setSubNudgeNotice(`Subtitles: ${sign}`)
-
-    if (subNudgeTimerRef.current !== null) {
-      window.clearTimeout(subNudgeTimerRef.current)
-    }
-    subNudgeTimerRef.current = window.setTimeout(() => {
-      setSubNudgeNotice(null)
-      subNudgeTimerRef.current = null
-    }, 1800)
-  }, [subDelaySecs, audioDelayMs, saveOffsets])
-
   const showTransientNotice = useCallback((msg: string) => {
     setTransientNotice(msg)
     if (transientNoticeTimerRef.current !== null) {
@@ -1311,6 +1283,43 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const activeCaptionMediaRef = useRef(activeStream?.ref)
   const localSubtitleRequest = useRef<{ scope: string; mediaRef: string; video: HTMLVideoElement; automaticKey?: string } | null>(null)
   const localSubtitlePickerScope = useRef<string | null>(null)
+
+  const canSyncSubtitleTiming = externalSubTitle !== null && activeStream?.ref === item?.ref && parsedCuesRef.current.length > 0
+  const updateSubtitleSync = useCallback((next: number, remember = true) => {
+    const track = externalSubTrackRef.current
+    if (!track?.isConnected || track.parentElement !== videoRef.current ||
+        liveExternalSubtitleScope.current !== externalSubtitleScope || activeStream?.ref !== item?.ref ||
+        parsedCuesRef.current.length === 0) {
+      toast('Subtitle timing requires a loaded .srt or .vtt file.')
+      return
+    }
+    const clamped = Math.max(-10, Math.min(10, Math.round(next * 1000) / 1000))
+    saveOffsets(audioDelayMs, clamped, remember)
+
+    {
+      const nextBlobUrl = cuesToVttBlobUrl(parsedCuesRef.current, clamped)
+      if (externalSubBlobUrlRef.current) {
+        URL.revokeObjectURL(externalSubBlobUrlRef.current)
+      }
+      externalSubBlobUrlRef.current = nextBlobUrl
+      track.src = nextBlobUrl
+    }
+
+    const ms = Math.round(clamped * 1000)
+    const sign = ms > 0 ? `+${ms}ms` : ms < 0 ? `${ms}ms` : '0ms (Synced)'
+    setSubNudgeNotice(`Subtitles: ${sign}`)
+
+    if (subNudgeTimerRef.current !== null) {
+      window.clearTimeout(subNudgeTimerRef.current)
+    }
+    subNudgeTimerRef.current = window.setTimeout(() => {
+      setSubNudgeNotice(null)
+      subNudgeTimerRef.current = null
+    }, 1800)
+  }, [activeStream?.ref, audioDelayMs, externalSubtitleScope, item?.ref, saveOffsets, toast, videoRef])
+  const nudgeSubtitleSync = useCallback((deltaSec: number) => {
+    updateSubtitleSync(subDelaySecs + deltaSec)
+  }, [subDelaySecs, updateSubtitleSync])
 
   const clearExternalSubtitleTrack = useCallback(() => {
     localSubtitleRequest.current = null
@@ -2227,6 +2236,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     </div>
   )
 
+  const playbackEnded = playback.state.status === 'ended'
   const hubStreamStatus: HubStreamStatus = !hasRealStream
     ? 'demo'
     : unavailable
@@ -2237,7 +2247,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           ? 'connecting'
           : playback.state.status === 'buffering'
             ? 'buffering'
-        : playback.state.status === 'paused'
+        : playback.state.status === 'paused' || playbackEnded
           ? 'paused'
             : playback.state.status === 'error' || playback.state.status === 'unsupported'
               ? 'failed'
@@ -2453,10 +2463,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             </div>
           </div>
 
-          {/* Non-obstructive status pill ONLY for sample streams or active-video buffering/paused */}
-          {!showCentralRecovery && hasRealStream && (playback.state.status === 'buffering' || playback.state.status === 'paused') && (
+          {/* Non-obstructive status for sample, buffering, paused or genuinely finished playback. */}
+          {!showCentralRecovery && hasRealStream && (playback.state.status === 'buffering' || playback.state.status === 'paused' || playbackEnded) && (
             <p className="player-status material-surface" data-material-surface="playerInfo" role="status">
-              <Icon name={playback.state.status === 'paused' ? 'pause' : 'activity'} size={14} />
+              <Icon name={playbackEnded ? 'check' : playback.state.status === 'paused' ? 'pause' : 'activity'} size={14} />
               <span>{playbackText(playback.state)}</span>
             </p>
           )}
@@ -2848,10 +2858,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   className="dock-hero-play play-btn"
                   disabled={!playback.ready}
                   onClick={playback.togglePlay}
-                  aria-label={!playback.ready ? 'Play, unavailable until the stream loads' : playback.state.status === 'paused' ? 'Play' : 'Pause'}
-                  data-tip={!playback.ready ? 'Loading' : playback.state.status === 'paused' ? 'Play (Space)' : 'Pause (Space)'}
+                  aria-label={!playback.ready ? 'Play, unavailable until the stream loads' : playbackEnded ? 'Replay' : playback.state.status === 'paused' ? 'Play' : 'Pause'}
+                  data-tip={!playback.ready ? 'Loading' : playbackEnded ? 'Replay (Space)' : playback.state.status === 'paused' ? 'Play (Space)' : 'Pause (Space)'}
                 >
-                  <Icon name={playback.ready && playback.state.status !== 'paused' ? 'pause' : 'play'} size={20} />
+                  <Icon name={playback.ready && playback.state.status !== 'paused' && !playbackEnded ? 'pause' : 'play'} size={20} />
                 </button>
               ) : (
                 <button type="button" className="dock-hero-play play-btn" disabled aria-label="Play, unavailable: no stream connected" data-tip="No stream connected">
@@ -3080,6 +3090,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
                     <div className="menu-divider" />
                     <p className="menu-label">Subtitle Timing Sync</p>
+                    {!canSyncSubtitleTiming && <p className="menu-label">Load a .srt or .vtt file to adjust timing. Stream timing is not adjustable here.</p>}
+                    {canSyncSubtitleTiming && <>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 12px 8px', gap: '8px' }}>
                       <button
                         type="button"
@@ -3106,8 +3118,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                         key={sec}
                         selected={subDelaySecs === sec}
                         onSelect={() => {
-                          setSubDelaySecs(sec)
-                          toast(`Subtitle sync: ${sec > 0 ? `+${sec}s` : `${sec}s`}`)
+                          updateSubtitleSync(sec)
                           close()
                         }}
                       >
@@ -3115,6 +3126,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       </MenuOption>
                     ))}
 
+                    </>}
                     <div className="menu-divider" />
                     <p className="menu-label">Subtitle Size</p>
                     {[100, 125, 150].map((pct) => (
@@ -3702,9 +3714,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 } catch {}
               }}
               subtitleSyncOffset={subDelaySecs}
+              canSyncSubtitleTiming={canSyncSubtitleTiming}
               onNudgeSubtitleSync={(delta) => nudgeSubtitleSync(delta)}
               onOpenSubtitleSearch={() => setSubtitleSearchOpen(true)}
-              onLoadExternalSubtitle={() => subFileInputRef.current?.click()}
+              onLoadExternalSubtitle={() => {
+                localSubtitlePickerScope.current = externalSubtitleScope
+                subFileInputRef.current?.click()
+              }}
               playbackRate={playbackSpeed}
               onSelectPlaybackRate={(rate) => {
                 setPlaybackSpeed(rate)
@@ -4059,6 +4075,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="faint">Subtitle Offset:</span>
+                    {!canSyncSubtitleTiming && <span className="faint">Load a .srt or .vtt file to adjust timing.</span>}
+                    {canSyncSubtitleTiming && (
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <button
                         type="button"
@@ -4066,8 +4084,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                         style={{ padding: '2px 8px', fontSize: '0.75rem' }}
                         onClick={() => {
                           const next = Math.max(-5, Number((subDelaySecs - 0.5).toFixed(1)))
-                          saveOffsets(audioDelayMs, next, rememberOffsets)
-                          toast(`Subtitle offset: ${next} s`)
+                          updateSubtitleSync(next, rememberOffsets)
                         }}
                       >
                         -0.5s
@@ -4079,8 +4096,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                         style={{ padding: '2px 8px', fontSize: '0.75rem' }}
                         onClick={() => {
                           const next = Math.min(5, Number((subDelaySecs + 0.5).toFixed(1)))
-                          saveOffsets(audioDelayMs, next, rememberOffsets)
-                          toast(`Subtitle offset: ${next} s`)
+                          updateSubtitleSync(next, rememberOffsets)
                         }}
                       >
                         +0.5s
@@ -4090,12 +4106,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                           type="button"
                           className="btn btn-ghost btn-small"
                           style={{ padding: '2px 6px', fontSize: '0.75rem' }}
-                          onClick={() => { saveOffsets(audioDelayMs, 0, rememberOffsets); toast('Subtitle offset reset') }}
+                          onClick={() => updateSubtitleSync(0, rememberOffsets)}
                         >
                           Reset
                         </button>
                       )}
                     </div>
+                    )}
                   </div>
 
                   <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 8 }}>

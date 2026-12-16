@@ -90,7 +90,7 @@ import { StoreProvider, useStore } from './state/store'
 import { useUniversalPlayback } from './state/playbackContext'
 import { LocalMediaProvider } from './state/localMedia'
 import { UpdaterProvider, useUpdater } from './state/updater'
-import { setInterfaceSoundLevel, setSoundFeedbackEnabled } from './lib/soundEffects'
+import { setInterfaceSoundLevel, setSoundCategoryLevels, setSoundFeedbackEnabled } from './lib/soundEffects'
 
 
 // Podcasts keeps the handheld scroll owner stable as docked/minimized video arrives and leaves.
@@ -488,7 +488,8 @@ function Shell() {
   useEffect(() => {
     setSoundFeedbackEnabled(prefs.soundFeedback !== false)
     setInterfaceSoundLevel(prefs.interfaceSoundLevel)
-  }, [prefs.soundFeedback, prefs.interfaceSoundLevel])
+    setSoundCategoryLevels(prefs.interfaceSoundCategories)
+  }, [prefs.soundFeedback, prefs.interfaceSoundLevel, prefs.interfaceSoundCategories])
 
   useEffect(() => {
     const unregRemote = initGlobalRemoteNav()

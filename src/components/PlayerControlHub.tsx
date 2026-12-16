@@ -56,6 +56,7 @@ export interface PlayerControlHubProps {
   subtitleAppearanceSize?: SubtitleCueSize
   onChangeSubStyles: (next: SubtitleStyleSettings) => void
   subtitleSyncOffset: number
+  canSyncSubtitleTiming?: boolean
   onNudgeSubtitleSync: (deltaSec: number) => void
   onOpenSubtitleSearch: () => void
   onLoadExternalSubtitle: () => void
@@ -488,11 +489,12 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
             <div className="pch-group-label">Subtitle Timing Sync</div>
             <div className="pch-row-between pch-card-box">
-              <button type="button" className="pch-pill-btn tnum" onClick={() => props.onNudgeSubtitleSync(-0.25)}>-250ms</button>
+              <button type="button" className="pch-pill-btn tnum" disabled={!props.canSyncSubtitleTiming} onClick={() => props.onNudgeSubtitleSync(-0.25)}>-250ms</button>
               <strong className="tnum">{props.subtitleSyncOffset >= 0 ? `+${props.subtitleSyncOffset.toFixed(2)}s` : `${props.subtitleSyncOffset.toFixed(2)}s`}</strong>
-              <button type="button" className="pch-pill-btn tnum" onClick={() => props.onNudgeSubtitleSync(0.25)}>+250ms</button>
+              <button type="button" className="pch-pill-btn tnum" disabled={!props.canSyncSubtitleTiming} onClick={() => props.onNudgeSubtitleSync(0.25)}>+250ms</button>
             </div>
 
+            {!props.canSyncSubtitleTiming && <p className="pch-note">Load a .srt or .vtt file to adjust timing. Stream timing is not adjustable here.</p>}
             <div className="pch-group-label">Live Subtitle Appearance Studio</div>
             <div className="pch-card-box">
               <div className="pch-sub-preview-stage">

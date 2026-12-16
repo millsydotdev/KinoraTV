@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Icon } from '../components/Icon'
+import { Art } from '../components/ui'
 import { inNativeShell } from '../lib/native'
 import {
   audiobookChapterTrack, continueAudiobookIndex, fetchFeedAudiobook, loadFeedAudiobooks,
@@ -122,9 +123,15 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
         </select>
       </>}
       {book && <div className="audiobook-chapters">
+        <div className="audiobook-edition-heading">
+          <Art key={book.id} src={book.artworkUrl ?? ''} alt={book.artworkUrl ? `Cover for ${book.title}` : ''}
+            fitMode="poster" className="audiobook-edition-cover" fallbackIcon="book" eager />
+          <div>
         <h3 ref={chapterHeading} tabIndex={-1}>{book.title}</h3>
         {(book.author || book.narrator) && <p className="faint">{[book.author && `Credited: ${book.author}`, book.narrator && `Narrated by ${book.narrator}`].filter(Boolean).join(' · ')}</p>}
         <p className="faint">{book.chapters.length} {book.chapters.length === 1 ? 'recording' : 'recordings'} · {new URL(book.feedUrl).host}</p>
+          </div>
+        </div>
         <div className="audiobook-shelf-actions">
           <button type="button" className="btn btn-secondary" onClick={() => playFrom(book, continueAudiobookIndex(book,
             (chapter) => getEpisodePlaybackProgress(`audiobook:${chapter.id}`, profileId)))}>

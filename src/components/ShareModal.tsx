@@ -1,3 +1,4 @@
+import { playCopyOutcomeSound } from '../lib/soundEffects'
 import { useEffect, useState, useRef } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
@@ -122,23 +123,32 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
   const imdbUrl = item.imdbId ? `https://www.imdb.com/title/${item.imdbId}/` : null
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
 
-  const copyImdb = async () => {
+  const copyWithFeedback = async (url: string, event: React.MouseEvent<HTMLButtonElement>) => {
+    const allowed = event.nativeEvent.isTrusted
+    const control = event.currentTarget
+    const dialog = dialogRef.current
+    const copied = await writeClipboardText(url)
+    // Retain existing visual feedback; do not emit stale/offscreen or synthetic audio.
+    if (allowed && dialog?.open && dialog.contains(control)) playCopyOutcomeSound(copied)
+    return copied
+  }
+  const copyImdb = async (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!imdbUrl) return
-    const copied = await writeClipboardText(imdbUrl)
+    const copied = await copyWithFeedback(imdbUrl, event)
     if (!copied) return toast('Could not access clipboard')
     setCopiedType('imdb')
     toast('IMDb link copied to clipboard')
   }
 
-  const copyKinora = async () => {
-    const copied = await writeClipboardText(webUrl)
+  const copyKinora = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    const copied = await copyWithFeedback(webUrl, event)
     if (!copied) return toast('Could not access clipboard')
     setCopiedType('kinora')
     toast('Kinora web link copied to clipboard')
   }
 
-  const copyAppScheme = async () => {
-    const copied = await writeClipboardText(appSchemeUrl)
+  const copyAppScheme = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    const copied = await copyWithFeedback(appSchemeUrl, event)
     if (!copied) return toast('Could not access clipboard')
     setCopiedType('app')
     toast('Kinora app link (kinora://) copied to clipboard')

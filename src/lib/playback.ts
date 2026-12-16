@@ -9,7 +9,7 @@ import { clientSyncManager } from './clientSync'
 import { languageName, trackLabel } from './languageNames'
 import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServer'
 
-export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'error' | 'unsupported'
+export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'unsupported'
 
 const receiverSources = new WeakMap<HTMLVideoElement, string>()
 
@@ -112,6 +112,7 @@ export function playbackText(s: PlaybackState): string {
   if (s.message) return s.message
   if (s.status === 'buffering') return 'Buffering…'
   if (s.status === 'paused') return 'Paused'
+  if (s.status === 'ended') return 'Playback finished'
   return 'Loading stream…'
 }
 
@@ -262,7 +263,7 @@ export interface PlaybackHistoryObservation {
 }
 
 /** Plays `streamUrl` (a playlist channel's address, held in memory only) into `video`. `null` plays nothing. */
-export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS, historyObservation?: PlaybackHistoryObservation): Playback {
+export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS, historyObservation?: PlaybackHistoryObservation, isLive = true): Playback {
   const [current, setCurrent] = useState<PlaybackState>(streamUrl ? LOADING : IDLE)
   const [trackSnapshot, setTrackSnapshot] = useState<{
     tracks: Tracks
@@ -359,7 +360,15 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       disarm()
       set(state('playing'))
     }
+    const onEnded = () => {
+      if (isLive || !el.ended) return
+      stalling = false
+      userPaused.current = false
+      disarm()
+      set(state('ended'))
+    }
     const onPause = () => {
+      if (!isLive && el.ended) return
       if (stalling && !userPaused.current) return
       stalling = false
       disarm()
@@ -441,7 +450,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     ]
     if (historyObservation) for (const [name, fn] of historyEvents) el.addEventListener(name, fn)
 
-    const events: [string, () => void][] = [['playing', onPlaying], ['pause', onPause], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
+    const events: [string, () => void][] = [['playing', onPlaying], ['pause', onPause], ['ended', onEnded], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
     for (const [name, fn] of events) el.addEventListener(name, fn)
 
     const start = async () => {
@@ -946,7 +955,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         void clientSyncManager.closeServerStream(remoteProxySessionKey)
       }
     }
-  }, [streamUrl, attempt, video, historyObservation])
+  }, [streamUrl, attempt, video, historyObservation, isLive])
 
   const setAudioTrack = useCallback((id: number) => {
     const h = hlsRef.current
@@ -1030,7 +1039,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     v.muted = level === 0
   }, [video])
 
-  const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'buffering'
+  const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'ended' || current.status === 'buffering'
   const hasCurrentTrackReport = trackSnapshot.owner?.streamUrl === streamUrl
     && trackSnapshot.owner?.attempt === attempt
 

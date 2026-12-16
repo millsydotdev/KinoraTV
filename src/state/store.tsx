@@ -1,3 +1,4 @@
+import { defaultSoundCategoryLevels, sanitizeSoundCategoryLevels, type SoundCategoryLevels } from '../lib/soundEffects'
 import { KPlayMark } from '../components/KPlayMark'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { hydrateMetadataCredentialsFromVault, loadMetadataConfig } from '../data/metadataProviders'
@@ -153,6 +154,7 @@ export interface Prefs {
   soundFeedback: boolean
   /** Feedback-only amplitude (0–100); not the media decoder volume. */
   interfaceSoundLevel: number
+  interfaceSoundCategories: SoundCategoryLevels
   /** Whether scheduled DVR recording events trigger notifications. */
   recordingAlerts: boolean
   /** Whether background source refresh completions trigger notifications. */
@@ -199,7 +201,7 @@ export const defaultPrefs: Prefs = {
   appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'balanced', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: SPATIAL_ENVIRONMENTS[0].secondary, environmentTint: SPATIAL_ENVIRONMENTS[0].tint }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
   customUserAgent: '', customReferrer: '', refreshSchedule: '12h',
-  reminderAlerts: true, recordingAlerts: true, refreshAlerts: false, soundFeedback: true, interfaceSoundLevel: 100,
+  reminderAlerts: true, recordingAlerts: true, refreshAlerts: false, soundFeedback: true, interfaceSoundLevel: 100, interfaceSoundCategories: defaultSoundCategoryLevels,
   taskFeedbackDetail: DEFAULT_TASK_FEEDBACK_DETAIL,
 }
 
@@ -341,10 +343,16 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     refreshSchedule: pick('refreshSchedule', ['4h', '8h', '12h', '24h', 'manual']),
     reminderAlerts: p.reminderAlerts !== false,
     soundFeedback: p.soundFeedback !== false,
+    interfaceSoundCategories: sanitizeSoundCategoryLevels(p.interfaceSoundCategories),
     interfaceSoundLevel: typeof p.interfaceSoundLevel === 'number' && Number.isFinite(p.interfaceSoundLevel)
       ? Math.max(0, Math.min(100, Math.round(p.interfaceSoundLevel))) : defaultPrefs.interfaceSoundLevel,
     recordingAlerts: p.recordingAlerts !== false,
     refreshAlerts: p.refreshAlerts === true,
+    subtitles: p.subtitles === true,
+    subtitleSize: pick('subtitleSize', ['small', 'medium', 'large']),
+    subtitleStyle: pick('subtitleStyle', ['shadow', 'outline', 'boxed']),
+    subtitleLanguage: typeof p.subtitleLanguage === 'string' && p.subtitleLanguage.trim()
+      ? p.subtitleLanguage : defaultPrefs.subtitleLanguage,
     taskFeedbackDetail: pick('taskFeedbackDetail', TASK_FEEDBACK_LEVELS),
     timeFormat: pick('timeFormat', ['12h', '24h']),
     guideZoom: pick('guideZoom', [1, 2, 3, 4]),
@@ -2013,11 +2021,21 @@ function useStoreValue(
     }
   }, [findChannel, guides, queueSourceRemoval, runOwnedGuideImport])
 
+  // The same eligibility owns both the bulk operation and its visible status. File
+  // imports, sample data and disabled/unconnected providers are not refreshed here.
+  const bulkRefreshSources = useMemo(() => ({
+    playlists: playlists.filter((p) => p.origin === 'url' && Boolean(p.url)),
+    guides: guides.filter((g) => g.origin === 'url' && Boolean(g.url)),
+    providers: xtreamSources.filter((x) => x.enabled !== false && x.connected),
+  }), [playlists, guides, xtreamSources])
+  const bulkRefreshEligibleCount = bulkRefreshSources.playlists.length + bulkRefreshSources.guides.length + bulkRefreshSources.providers.length
+
   // Scheduled source & guide refresh with backoff (Finding 18).
   const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(() => {
     try {
       const saved = localStorage.getItem('kinora.refresh.last_at.v1')
-      return saved ? Number(saved) : null
+      const time = Number(saved)
+      return Number.isFinite(time) && time > 0 ? time : null
     } catch {
       return null
     }
@@ -2047,50 +2065,52 @@ function useStoreValue(
   }, [])
 
   const refreshAllSources = useCallback(async () => {
-    if (isRefreshingRef.current) return
+    if (isRefreshingRef.current || bulkRefreshEligibleCount === 0) return
     isRefreshingRef.current = true
     const generation = ++refreshGeneration.current
     const isCurrent = () => refreshGeneration.current === generation
     setIsRefreshingAll(true)
 
     let anyErrors = false
+    let anyAttempt = false
     try {
-      for (const p of playlists) {
+      for (const p of bulkRefreshSources.playlists) {
         if (!isCurrent()) break
-        if (p.origin === 'url' && p.url) {
-          try {
-            const result = await playlistActions.refreshPlaylist(p)
-            if (!result.ok && !result.superseded) anyErrors = true
-          } catch {
-            anyErrors = true
+        try {
+          const result = await playlistActions.refreshPlaylist(p)
+          if (result.ok || !result.superseded) {
+            anyAttempt = true
+            if (!result.ok) anyErrors = true
           }
+        } catch {
+          anyAttempt = true
+          anyErrors = true
         }
       }
 
-      for (const g of guides) {
+      for (const g of bulkRefreshSources.guides) {
         if (!isCurrent()) break
-        if (g.origin === 'url' && g.url) {
-          try {
-            const result = await guideActions.refreshGuide(g)
-            if (result.kind === 'failed') anyErrors = true
-          } catch {
-            anyErrors = true
-          }
+        try {
+          const result = await guideActions.refreshGuide(g)
+          if (result.kind === 'applied' || result.kind === 'failed') anyAttempt = true
+          if (result.kind === 'failed') anyErrors = true
+        } catch {
+          anyAttempt = true
+          anyErrors = true
         }
       }
 
-      for (const x of xtreamSources) {
+      for (const x of bulkRefreshSources.providers) {
         if (!isCurrent()) break
-        if (x.connected) {
-          try {
-            await xtreamActions.refreshXtreamSource(x.id)
-          } catch {
-            anyErrors = true
-          }
+        anyAttempt = true
+        try {
+          await xtreamActions.refreshXtreamSource(x.id)
+        } catch {
+          anyErrors = true
         }
       }
 
-      if (isCurrent()) {
+      if (isCurrent() && anyAttempt) {
         const now = Date.now()
         setLastRefreshedAt(now)
         try {
@@ -2102,6 +2122,10 @@ function useStoreValue(
         } else {
           setBackoffAttempt(0)
         }
+      } else if (isCurrent() && prefs.refreshSchedule !== 'manual') {
+        // Every candidate was already owned elsewhere. Retry on backoff without
+        // creating a synthetic last-attempt time or leaving a spent timer on screen.
+        setBackoffAttempt((prev) => prev + 1)
       }
     } finally {
       if (isCurrent()) {
@@ -2109,7 +2133,7 @@ function useStoreValue(
         setIsRefreshingAll(false)
       }
     }
-  }, [playlists, guides, xtreamSources, playlistActions, guideActions, xtreamActions])
+  }, [bulkRefreshSources, bulkRefreshEligibleCount, playlistActions, guideActions, xtreamActions, prefs.refreshSchedule])
 
   useEffect(() => {
     if (refreshTimerRef.current) {
@@ -2118,7 +2142,7 @@ function useStoreValue(
     }
 
     const intervalMs = SCHEDULE_MS[prefs.refreshSchedule]
-    if (intervalMs === null) {
+    if (intervalMs === null || bulkRefreshEligibleCount === 0) {
       setNextRefreshScheduledAt(null)
       return
     }
@@ -2145,7 +2169,7 @@ function useStoreValue(
         refreshTimerRef.current = 0
       }
     }
-  }, [prefs.refreshSchedule, lastRefreshedAt, backoffAttempt, refreshAllSources])
+  }, [prefs.refreshSchedule, lastRefreshedAt, backoffAttempt, bulkRefreshEligibleCount, refreshAllSources])
 
   const keepHistory = prefs.keepHistory
   const setPref = useCallback(<K extends keyof Prefs>(key: K, value: Prefs[K]) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs])
@@ -2640,6 +2664,7 @@ function useStoreValue(
     clearStreamFailure,
     getStreamFailure,
     lastRefreshedAt,
+    bulkRefreshEligibleCount,
     nextRefreshScheduledAt,
     isRefreshingAll,
     refreshAllSources,

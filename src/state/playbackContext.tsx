@@ -296,7 +296,8 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     activeStream?.streamUrl ?? null,
     videoRef,
     combinedPrefs,
-    historyObservation
+    historyObservation,
+    Boolean(activeStream?.isLive),
   )
   const playbackRef = useRef(playback)
   playbackRef.current = playback

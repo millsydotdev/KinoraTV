@@ -168,6 +168,45 @@ describe('soundEffects', () => {
     expect(context.createGain.mock.results[3]!.value.gain.exponentialRampToValueAtTime).toHaveBeenCalledWith(0.07, 2.08)
   })
 
+  it('scales and silences each category independently without reserving a silent cue', async () => {
+    const { playChannelSwitchSound, playNavTickSound, playFavoriteSound, setInterfaceSoundLevel, setSoundCategoryLevels,
+      sanitizeSoundCategoryLevels } = await loadService()
+    expect(sanitizeSoundCategoryLevels({ tuning: -2, favourite: 140, navigation: '0' }))
+      .toEqual({ tuning: 0, favourite: 100, navigation: 100, confirm: 0, error: 0 })
+    setInterfaceSoundLevel(50)
+    setSoundCategoryLevels({ navigation: 0, tuning: 40, favourite: 20, confirm: 0, error: 0 })
+    playNavTickSound()
+    expect(AudioContextMock).not.toHaveBeenCalled()
+    playChannelSwitchSound()
+    expect(context.createGain.mock.results[0]!.value.gain.exponentialRampToValueAtTime)
+      .toHaveBeenCalledWith(expect.closeTo(0.03), 0.012)
+    context.currentTime = 1
+    playFavoriteSound()
+    expect(context.createGain.mock.results[1]!.value.gain.exponentialRampToValueAtTime)
+      .toHaveBeenCalledWith(expect.closeTo(0.012), 1.01)
+    expect(context.createOscillator).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not play copy feedback by default and reserves only enabled outcomes', async () => {
+    const { playCopyOutcomeSound, setSoundCategoryLevels, defaultSoundCategoryLevels,
+      setSoundFeedbackEnabled } = await loadService()
+    playCopyOutcomeSound(true)
+    playCopyOutcomeSound(false)
+    expect(AudioContextMock).not.toHaveBeenCalled()
+    setSoundCategoryLevels({ ...defaultSoundCategoryLevels, error: 50 })
+    playCopyOutcomeSound(true)
+    expect(AudioContextMock).not.toHaveBeenCalled()
+    playCopyOutcomeSound(false)
+    playCopyOutcomeSound(false)
+    expect(context.createOscillator).toHaveBeenCalledTimes(1)
+    expect(context.createGain.mock.results[0]!.value.gain.linearRampToValueAtTime)
+      .toHaveBeenCalledWith(0.03, 0.009)
+    context.currentTime = 1
+    setSoundFeedbackEnabled(false)
+    playCopyOutcomeSound(false)
+    expect(context.createOscillator).toHaveBeenCalledTimes(1)
+  })
+
   it('does not start an audio graph at zero and keeps global Off authoritative', async () => {
     const { playChannelSwitchSound, playNavTickSound, playFavoriteSound, setInterfaceSoundLevel, setSoundFeedbackEnabled } = await loadService()
     setInterfaceSoundLevel(0)

@@ -39,3 +39,13 @@
 }
 
 .audiobook-chapter-actions .btn { min-height: 2.5rem; }
+
+.audiobook-edition-heading {
+  display: grid;
+  grid-template-columns: clamp(3.5rem, 12vw, 5rem) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  margin-block-end: 0.75rem;
+}
+.audiobook-edition-heading p { margin-block: 0.25rem; }
+.audiobook-edition-cover { width: 100%; aspect-ratio: 2 / 3; }

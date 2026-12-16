@@ -179,6 +179,85 @@ async function verifyMaterialPropertyReset(page, origin, touch) {
   revertedOpacity:await opacity.inputValue(),durableBlur:await blur.inputValue(),othersUnchanged:true}))
 }
 
+async function verifySubtitleRegistry(page,origin,touch,variant) {
+ await page.goto(origin+'/settings/subtitles',{waitUntil:'domcontentloaded'})
+ const shell=touch?page.locator('.settings-mobile-nav'):page.getByRole('navigation',{name:'Settings sub navigation',exact:true})
+ const search=shell.getByRole('combobox',{name:'Find a setting',exact:true})
+ await search.waitFor()
+ const read=()=>page.evaluate(()=>Object.fromEntries([
+  'kinora.prefs.v2','kinora.prefs.v2.settings-other','kinora.active_profile.v1','kinora.sub_color.v1','kinora.sub_bg_opacity.v1',
+ ].map(key=>[key,localStorage.getItem(key)])))
+ const before=await read()
+ assert.ok(before['kinora.prefs.v2.settings-other'])
+ const activate=target=>touch?target.tap():target.press('Enter')
+ const studio=page.getByRole('button',{name:'Subtitle Styling Studio',exact:true})
+ assert.equal(await studio.getAttribute('aria-expanded'),'true')
+ await activate(studio)
+ assert.equal(await studio.getAttribute('aria-expanded'),'false')
+ await search.fill('caption box transparency')
+ if(variant==='baseline'){
+  await shell.getByRole('status').filter({hasText:'No matching settings.'}).waitFor()
+  const existing=page.locator('#set-background-box-opacity')
+  assert.equal(await existing.count(),1,'Actual unindexed control exists under the collapsed styling group')
+  assert.equal(await studio.getAttribute('aria-expanded'),'false')
+  assert.deepEqual(await read(),before)
+  console.log(JSON.stringify({scope:'202-subtitle-registry',variant,touch,actualControlUnindexed:true}))
+  return
+ }
+ async function route(query,label,id,description){
+  await search.fill(query)
+  const want=shell.getByRole('option',{name:label,exact:true})
+  await want.waitFor()
+  assert.equal(await want.getAttribute('aria-description'),description)
+  if(touch)await want.tap()
+  else await search.press('Enter')
+  await page.waitForURL(url=>url.pathname==='/settings/subtitles'&&url.searchParams.get('highlight')===id)
+  await page.waitForFunction(id=>document.activeElement?.id===id,id)
+ }
+ await route('caption box transparency','Subtitle background opacity','set-background-box-opacity',
+  'Default: Standard (75%). Only applies to the Boxed subtitle style.')
+ assert.equal(await studio.getAttribute('aria-expanded'),'true','deep link revealed the actual setting inside the collapsed Studio')
+ const opacity=page.getByRole('radiogroup',{name:'Background Box Opacity',exact:true})
+ const standard=opacity.getByRole('radio',{name:'Standard (75%)',exact:true})
+ assert.equal(await standard.getAttribute('aria-checked'),'true')
+ await page.keyboard.press('Tab')
+ assert.equal(await standard.evaluate(el=>document.activeElement===el),true)
+ const caption=page.locator('.subtitle-preview-box .sub-line')
+ await caption.waitFor()
+ const painted=()=>caption.evaluate(el=>({cls:el.className,background:getComputedStyle(el).backgroundColor}))
+ const shadow=await painted()
+ assert.match(shadow.cls,/\bsub-shadow\b/)
+ await route('subtitle style outline','Subtitle style','set-subtitle-style','Default: Shadow.')
+ const style=page.getByRole('radiogroup',{name:'Subtitle style',exact:true})
+ assert.equal(await style.getByRole('radio',{name:'Shadow',exact:true}).getAttribute('aria-checked'),'true')
+ await route('caption language sdh','Preferred subtitle language','set-subtitle-language',
+  'Default: English. Used when a stream offers subtitles in this language.')
+ const language=page.getByRole('combobox',{name:'Preferred subtitle language',exact:true})
+ assert.equal(await language.inputValue(),'English')
+ await page.keyboard.press('Tab')
+ assert.equal(await language.evaluate(el=>el===document.activeElement),true)
+ assert.deepEqual(await read(),before,'Resolving what owns each control changes neither preferences nor actions')
+ await activate(style.getByRole('radio',{name:'Boxed',exact:true}))
+ await page.waitForFunction(()=>document.querySelector('.subtitle-preview-box .sub-line')?.classList.contains('sub-boxed'))
+ assert.match((await painted()).background,/0\.75\)/,'Boxed preview uses the actual saved opacity default')
+ await activate(opacity.getByRole('radio',{name:'Soft (40%)',exact:true}))
+ assert.match((await painted()).background,/0\.4\)/,'Real opacity control changes the actual live preview pixels')
+ const after=await read()
+ assert.equal(after['kinora.sub_bg_opacity.v1'],'0.4')
+ assert.equal(after['kinora.prefs.v2.settings-other'],before['kinora.prefs.v2.settings-other'])
+ assert.equal(after['kinora.sub_color.v1'],before['kinora.sub_color.v1'])
+ await page.goto(origin+'/settings?highlight=set-background-box-opacity')
+ await page.waitForURL(url=>url.pathname==='/settings/subtitles'&&url.searchParams.get('highlight')==='set-background-box-opacity')
+ await page.waitForFunction(()=>document.activeElement?.id==='set-background-box-opacity')
+ assert.equal(await page.getByRole('radio',{name:'Soft (40%)',exact:true}).getAttribute('aria-checked'),'true')
+ assert.match((await painted()).background,/0\.4\)/)
+ assert.deepEqual(await read(),after)
+ console.log(JSON.stringify({scope:'202-subtitle-registry',variant,touch,threeExactTargets:true,progressiveReveal:true,
+  metadataWithoutWrites:true,preview:await painted(),canonicalAlias:true}))
+}
+
+const verifySubtitleSettings=process.env.KINORA_202_SUBTITLE_REGISTRY
+if(verifySubtitleSettings)assert.ok(['baseline','candidate'].includes(verifySubtitleSettings))
 const verifyScopedReset=process.env.KINORA_SETTINGS_222_RESET==='1'
 const host='127.0.0.1'
 const s=await preview({root,configFile:false,build:{outDir},preview:{host,port:0,strictPort:true,open:false}})
@@ -203,11 +282,12 @@ try{
      localStorage.setItem('kinora.prefs.v2.settings-other',JSON.stringify({theme:'light',guideZoom:4}))
      localStorage.setItem('kinora.prefs.v2',JSON.stringify({guideZoom:2}))
     }
-   },verifyScopedReset)
+   },verifyScopedReset||Boolean(verifySubtitleSettings))
    const p=await c.newPage()
    p.on('pageerror',e=>errors.push(e.message))
    p.setDefaultTimeout(7000)
-   await verifyOrderedSettingsRoutes(p,origin,touch)
+   if(verifySubtitleSettings)await verifySubtitleRegistry(p,origin,touch,verifySubtitleSettings)
+   else await verifyOrderedSettingsRoutes(p,origin,touch)
    if(verifyScopedReset) await verifyMaterialPropertyReset(p,origin,touch)
    assert.deepEqual(denied,[]);assert.deepEqual(errors,[])
    console.log(JSON.stringify({width,height,touch,index:hash(index),verified:true}))

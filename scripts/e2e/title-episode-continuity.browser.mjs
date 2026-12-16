@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {readFileSync,mkdirSync} from 'node:fs'
 import path from 'node:path'
+import { installBrowserFullscreenIpc, assertBrowserFullscreenReceipt } from './fixtures/browser-fullscreen-ipc.mjs'
 import {pathToFileURL} from 'node:url'
 const base=new URL(process.env.KINORA_E2E_ORIGIN??'http://127.0.0.1:4191').origin
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/)
@@ -23,7 +24,7 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume'].includes(surface))
+assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes'].includes(surface))
 const home=surface.startsWith('home')
 const savedLists=surface==='saved-lists'
 if(savedLists&&process.env.KINORA_272_LIBRARY_SHA){
@@ -183,6 +184,9 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
  }
  window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback(){return 0},unregisterCallback(){},convertFileSrc:v=>v,
   async invoke(cmd, args){
+      if (window.kinoraD11WindowInvoke && (cmd === 'plugin:window|is_fullscreen' || cmd === 'plugin:window|set_fullscreen')) {
+        return window.kinoraD11WindowInvoke(cmd, args)
+      }
    switch(cmd){
     case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
     case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
@@ -259,6 +263,7 @@ async function run(w,h,demo){
    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
+  if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
   await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined',audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
@@ -284,6 +289,139 @@ async function run(w,h,demo){
     return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
    },{ref,target})
    return frame.jsonValue()
+  }
+  if(surface==='d11-video-modes'){
+   assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+   const phases=[]
+   const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+   for(const [kind,id,detail] of [
+    ['film',ids.movie,'/movies/'+encodeURIComponent('local-movie:'+ids.movie)],
+    ['episode',ids.first,'/series/'+encodeURIComponent('local-series:'+ids.series)+'/episode/'+ids.first],
+   ]){
+    const ref=(kind==='film'?'local-movie:':'local-episode:')+id
+    await page.goto(base+detail)
+    const play=page.locator('header.detail-hero .detail-actions a.btn-primary')
+    await exactPlay(play,ref)
+    await act(play)
+    await moveVideo(id,.3)
+    const video=await dock.locator('video').elementHandle()
+    const info=()=>video.evaluate(v=>({
+     mode:v.closest('.pip-dock-container')?.className, src:v.currentSrc, time:v.currentTime,
+     frames:v.getVideoPlaybackQuality().totalVideoFrames, full:document.fullscreenElement!==null,
+     paused:v.paused, exact:document.querySelector('.pip-video-element')===v,
+    }))
+    let start=await info()
+    const advance=async(label,mode,{full=false}={})=>{
+     const before=await info()
+     assert.match(before.mode,new RegExp('is-'+mode+'( |$)'),label)
+     assert.equal(before.full,full,label)
+     assert.ok(before.exact&&!before.paused&&before.src===start.src,label)
+     await page.waitForFunction(({video,before})=>video.isConnected&&!video.paused&&video.currentSrc===before.src&&
+      video.currentTime>before.time+.16&&video.getVideoPlaybackQuality().totalVideoFrames>before.frames,{video,before})
+     phases.push({kind,label,...await info()})
+    }
+    await advance('normal routed Player','fullscreen')
+    const stage=page.locator('.player')
+    const reveal=async()=>{
+     if(!await stage.evaluate(el=>el.classList.contains('controls-hidden')))return
+     const {width,height}=page.viewportSize()
+     if(touch)await stage.tap({position:{x:width/2,y:height/2}})
+     else{await page.mouse.move(width/2,height/2);await page.mouse.move(width/2+1,height/2)}
+    }
+    await reveal()
+    const fullControl=stage.getByRole('button',{name:'Full screen',exact:true})
+    assert.equal(await page.evaluate(()=>document.fullscreenEnabled),true,'Browser supports real fullscreen for this fixture')
+    // A real click/tap is required to provide the browser's activation.
+    if(touch)await fullControl.tap()
+    else await fullControl.click()
+    await page.waitForFunction(()=>document.fullscreenElement===document.documentElement && document.querySelector('.player')?.classList.contains('is-fullscreen'))
+    await advance('browser fullscreen, same decoder','fullscreen',{full:true})
+    await page.waitForFunction(()=>document.querySelector('.player')?.classList.contains('controls-hidden'))
+    await reveal()
+    await page.waitForFunction(()=>!document.querySelector('.player')?.classList.contains('controls-hidden'))
+    const exit=stage.getByRole('button',{name:'Exit full screen',exact:true})
+    if(touch)await exit.tap()
+    else await exit.click()
+    await page.waitForFunction(()=>document.fullscreenElement===null && !document.querySelector('.player')?.classList.contains('is-fullscreen') && window.kinoraD11WindowTrace.filter(entry=>entry.event==='fullscreenchange').length===2)
+    const fullscreenReceipt=assertBrowserFullscreenReceipt(assert,await page.evaluate(()=>window.kinoraD11WindowTrace))
+    await advance('input restored and left fullscreen','fullscreen')
+    phases.at(-1).fullscreenReceipt=fullscreenReceipt
+    await reveal()
+    await act(stage.getByRole('button',{name:'Close player',exact:true}))
+    await page.waitForURL(u=>decodeURIComponent(u.pathname)===decodeURIComponent(detail))
+    await advance('routed detail with persistent dock','docked')
+
+    const showDock=async()=>{
+     if(touch){
+      if(!await dock.evaluate(el=>el.classList.contains('is-controls-open')))await dock.tap({position:{x:10,y:10}})
+     }else await dock.hover()
+     await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.pip-dock-overlay')).opacity)>.95)
+    }
+    await showDock()
+    const size=await dock.getAttribute('data-size')
+    await act(dock.getByRole('button',{name:size==='compact'?'Use standard player size':'Use compact player size',exact:true}))
+    assert.notEqual(await dock.getAttribute('data-size'),size)
+    const corner=await dock.getAttribute('data-corner')
+    await act(dock.getByRole('button',{name:'Move player corner',exact:true}))
+    assert.notEqual(await dock.getAttribute('data-corner'),corner)
+    if(touch&&!await dock.evaluate(el=>el.classList.contains('is-controls-open')))await showDock()
+    const minimize=dock.getByRole('button',{name:'Minimize player',exact:true})
+    await minimize.focus()
+    await minimize.press('Enter')
+    const restore=dock.getByRole('button',{name:'Expand player',exact:true})
+    await restore.waitFor()
+    assert.equal(await restore.evaluate(el=>el===document.activeElement),true)
+    await advance('minimized dock with continued playback','minimized')
+    await act(dock.getByRole('button',{name:'Pause',exact:true}))
+    await page.waitForFunction(v=>v.paused,video)
+    assert.equal((await info()).src,start.src)
+    await act(dock.getByRole('button',{name:'Play',exact:true}))
+    await page.waitForFunction(v=>!v.paused,video)
+    await restore.press('Enter')
+    await minimize.waitFor()
+    assert.equal(await minimize.evaluate(el=>el===document.activeElement),true)
+    await advance('restored dock focus and same media','docked')
+    const expand=dock.getByRole('button',{name:'Expand to full player',exact:true})
+    await act(expand)
+    await sameWatch(ref)
+    await advance('returned to exact routed Player','fullscreen')
+    if(process.env.KINORA_D11_COMPLETION==='1'){
+     await reveal()
+     const seek=stage.getByRole('slider',{name:'Resume point',exact:true})
+     await seek.waitFor()
+     const nearEnd=await seek.evaluate(el=>String(Math.max(0,Math.floor(Number(el.max))-2)))
+     // The actual app slider owns the seek. The browser, not the fixture,
+     // dispatches ended and the real video advances up to completion.
+     await seek.fill(nearEnd)
+     await page.waitForFunction(v=>v.ended&&v.paused,video)
+     await stage.getByText('Playback finished',{exact:true}).waitFor()
+     const replay=stage.getByRole('button',{name:'Replay',exact:true})
+     await act(replay)
+     await page.waitForFunction(v=>!v.paused&&!v.ended&&v.currentTime<3,video)
+     await advance('authentic end and replay on original source','fullscreen')
+     if(kind==='episode'){
+      const next=stage.getByRole('link',{name:/^Next episode, S2E4$/})
+      await next.waitFor()
+      await exactPlay(next,'local-episode:'+ids.later)
+      await act(next)
+      const nextMedia=await moveVideo(ids.later,.3)
+      assert.ok(nextMedia.frames>4 && served.includes(ids.later),'exact selected next episode decoded')
+      assert.notEqual((await info()).src,start.src,'explicit next changes media rather than replaying the old episode')
+      phases.push({kind,label:'exact next episode decoded',...nextMedia})
+     }
+    }
+    await reveal()
+    await act(stage.getByRole('button',{name:'Close player',exact:true}))
+    await page.waitForURL(u=>decodeURIComponent(u.pathname)===decodeURIComponent(detail))
+    await showDock()
+    await act(dock.getByRole('button',{name:'Close player',exact:true}))
+    await dock.waitFor({state:'hidden'})
+    assert.equal(await video.evaluate(v=>v.isConnected),false,'explicit Close releases the presentation and decoder')
+   }
+   assert.deepEqual(errors,[])
+   const unexpected=await page.evaluate(()=>window.kinora271.unexpected)
+   assert.deepEqual(unexpected,[])
+   return {w,scope:'D11 real film and episode normal/fullscreen/dock/minimized/return',phases}
   }
   if(surface==='vod-profile-resume'){
    const ref='local-episode:'+ids.later

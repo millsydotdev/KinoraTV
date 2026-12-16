@@ -1,4 +1,4 @@
-import { isSoundFeedbackAvailable } from '../lib/soundEffects'
+import { interfaceSoundCategories, isSoundFeedbackAvailable } from '../lib/soundEffects'
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
@@ -177,7 +177,27 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
   </div>
 }
 
-type SettingDirectLink = { label: string; section: string; rowId: string; keywords: string; description?: string }
+const SUBTITLE_OPACITY_DEFAULT = '0.75'
+const SUBTITLE_OPACITY_CHOICES = [
+  { value: '0', label: 'None (0%)' },
+  { value: '0.4', label: 'Soft (40%)' },
+  { value: SUBTITLE_OPACITY_DEFAULT, label: 'Standard (75%)' },
+  { value: '1', label: 'Opaque (100%)' },
+]
+const SUBTITLE_STYLE_CHOICES = [
+  { value: 'shadow', label: 'Shadow' },
+  { value: 'outline', label: 'Outline' },
+  { value: 'boxed', label: 'Boxed' },
+] as const
+const SUBTITLE_OPACITY_DEPENDENCY = 'Only applies to the Boxed subtitle style.'
+const SUBTITLE_LANGUAGE_DEPENDENCY = 'Used when a stream offers subtitles in this language.'
+
+type SettingDirectLink = {
+  label: string; section: string; rowId: string; keywords: string
+  description?: string; defaultValue?: string; dependency?: string
+}
+const settingDescription = ({ description, defaultValue, dependency }: SettingDirectLink) =>
+  [description, defaultValue ? `Default: ${defaultValue}.` : undefined, dependency].filter(Boolean).join(' ') || undefined
 const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look' },
   { label: 'Glass material controls', section: 'appearance', rowId: 'material-preset', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth', description: 'Choose a material preset, then fine-tune the surface controls below.' },
@@ -193,7 +213,10 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume' },
   { label: 'Interface sound level', section: 'audio', rowId: 'set-interface-sound-level', keywords: 'ui cues navigation chime channel tune favourites feedback volume', description: 'Set interface cue volume independently of the media player.' },
   { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
-  { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption color colour opacity box style shadow' },
+  { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption font text color colour white yellow cyan green' },
+  { label: 'Preferred subtitle language', section: 'subtitles', rowId: 'set-subtitle-language', keywords: 'subtitle caption language tracks sdh', defaultValue: defaultPrefs.subtitleLanguage, dependency: SUBTITLE_LANGUAGE_DEPENDENCY },
+  { label: 'Subtitle style', section: 'subtitles', rowId: 'set-subtitle-style', keywords: 'caption treatment shadow outline boxed subtitle', defaultValue: SUBTITLE_STYLE_CHOICES.find((choice) => choice.value === defaultPrefs.subtitleStyle)?.label },
+  { label: 'Subtitle background opacity', section: 'subtitles', rowId: 'set-background-box-opacity', keywords: 'caption box boxed backdrop opacity transparency subtitle', defaultValue: SUBTITLE_OPACITY_CHOICES.find((choice) => choice.value === SUBTITLE_OPACITY_DEFAULT)?.label, dependency: SUBTITLE_OPACITY_DEPENDENCY },
   { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
   { label: 'Broadcast Hub layout', section: 'epg', rowId: 'set-broadcast-hub-layout', keywords: 'player mini guide now next overlay panel size width position alignment details compact density banner timeout dismiss' },
   { label: 'TV Guide time format', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv timezone 24h clock zoom prime time channels' },
@@ -250,7 +273,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
   const matches = words.length
     ? SETTING_DIRECT_LINKS.filter((item) => {
         const section = sections.find((candidate) => candidate.id === item.section)
-        const text = `${item.label} ${item.description ?? ''} ${item.keywords} ${section?.label ?? ''}`.toLowerCase()
+        const text = `${item.label} ${settingDescription(item) ?? ''} ${item.keywords} ${section?.label ?? ''}`.toLowerCase()
         return words.every((word) => text.includes(word))
       })
     : []
@@ -354,7 +377,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
                     aria-selected={index === activeIndex}
                     className="settings-search-result"
                     aria-label={match.label}
-                    aria-description={match.description}
+                    aria-description={settingDescription(match)}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => openMatch(index)}
@@ -1607,7 +1630,7 @@ function SubtitlesSection({
     try { return localStorage.getItem('kinora.sub_color.v1') ?? '#ffffff' } catch { return '#ffffff' }
   })
   const [subBgOpacity, setSubBgOpacity] = useState(() => {
-    try { return localStorage.getItem('kinora.sub_bg_opacity.v1') ?? '0.75' } catch { return '0.75' }
+    try { return localStorage.getItem('kinora.sub_bg_opacity.v1') ?? SUBTITLE_OPACITY_DEFAULT } catch { return SUBTITLE_OPACITY_DEFAULT }
   })
 
   const updateSubColor = (c: string) => {
@@ -1632,7 +1655,7 @@ function SubtitlesSection({
     <>
       <Group title="Subtitle Preferences">
         {toggle('subtitles', 'Show subtitles by default')}
-        <Row title="Language" hint="Used when a stream offers subtitles." htmlFor="sub-lang">
+        <Row id="set-subtitle-language" title="Preferred subtitle language" hint={SUBTITLE_LANGUAGE_DEPENDENCY} htmlFor="sub-lang">
           <select id="sub-lang" className="select" value={prefs.subtitleLanguage} onChange={(e) => setPref('subtitleLanguage', e.target.value)}>
             {['English', 'English (SDH)', 'French', 'Spanish', 'German'].map((l) => <option key={l}>{l}</option>)}
           </select>
@@ -1643,8 +1666,8 @@ function SubtitlesSection({
         <Row title="Size">
           <Segmented label="Subtitle size" value={prefs.subtitleSize} onChange={(v) => setPref('subtitleSize', v)} options={[{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }]} />
         </Row>
-        <Row title="Style">
-          <Segmented label="Subtitle style" value={prefs.subtitleStyle} onChange={(v) => setPref('subtitleStyle', v)} options={[{ value: 'shadow', label: 'Shadow' }, { value: 'outline', label: 'Outline' }, { value: 'boxed', label: 'Boxed' }]} />
+        <Row id="set-subtitle-style" title="Subtitle style">
+          <Segmented label="Subtitle style" value={prefs.subtitleStyle} onChange={(v) => setPref('subtitleStyle', v)} options={[...SUBTITLE_STYLE_CHOICES]} />
         </Row>
         <Row title="Font Color" hint="Select color for subtitle caption text">
           <div style={{ display: 'flex', gap: 8 }}>
@@ -1667,17 +1690,12 @@ function SubtitlesSection({
             ))}
           </div>
         </Row>
-        <Row title="Background Box Opacity" hint="Opacity of background box behind caption text">
+        <Row id="set-background-box-opacity" title="Background Box Opacity" hint={SUBTITLE_OPACITY_DEPENDENCY}>
           <Segmented
             label="Background Box Opacity"
             value={subBgOpacity}
             onChange={updateSubOpacity}
-            options={[
-              { value: '0', label: 'None (0%)' },
-              { value: '0.4', label: 'Soft (40%)' },
-              { value: '0.75', label: 'Standard (75%)' },
-              { value: '1', label: 'Opaque (100%)' },
-            ]}
+            options={SUBTITLE_OPACITY_CHOICES}
           />
         </Row>
       </Group>
@@ -1894,6 +1912,23 @@ function Section({ id }: { id: string }) {
               onChange={(event) => setPref('interfaceSoundLevel', Number(event.target.value))} />
             <output htmlFor="interface-sound-level" aria-hidden="true">{prefs.interfaceSoundLevel}%</output>
           </Row>
+          <details>
+            <summary>Levels by sound</summary>
+            <p>Each supported cue can be quieter than the interface level, or silent at 0%. Programme and music volume are unchanged.</p>
+            {interfaceSoundCategories.map(({ id, title }) => {
+              const control = `interface-sound-${id}`
+              const level = prefs.interfaceSoundCategories[id]
+              return <Row key={id} id={`set-${control}`} title={`${title} sound level`} htmlFor={control}>
+                <input id={control} className="range" type="range" min={0} max={100} step={1}
+                  data-native-range-keys="true" aria-valuetext={`${level}%`}
+                  disabled={!prefs.soundFeedback || !isSoundFeedbackAvailable()} value={level}
+                  onChange={(event) => setPref('interfaceSoundCategories', {
+                    ...prefs.interfaceSoundCategories, [id]: Number(event.target.value),
+                  })} />
+                <output htmlFor={control} aria-hidden="true">{level}%</output>
+              </Row>
+            })}
+          </details>
         </Group>
       )
     case 'subtitles':

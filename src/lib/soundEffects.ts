@@ -8,6 +8,32 @@ let soundEnabled = true
 let soundLevel = 1
 let soundContextFailed = false
 
+export const interfaceSoundCategories = [
+  { id: 'navigation', title: 'TV navigation' },
+  { id: 'tuning', title: 'Channel tuning' },
+  { id: 'favourite', title: 'Guide favourites' },
+  { id: 'confirm', title: 'Copy confirmation' },
+  { id: 'error', title: 'Copy errors' },
+] as const
+export type SoundCategory = (typeof interfaceSoundCategories)[number]['id']
+export type SoundCategoryLevels = Record<SoundCategory, number>
+export const defaultSoundCategoryLevels: Readonly<SoundCategoryLevels> = Object.freeze({
+  navigation: 100, tuning: 100, favourite: 100, confirm: 0, error: 0,
+})
+export function sanitizeSoundCategoryLevels(value: unknown): SoundCategoryLevels {
+  const values = value && typeof value === 'object' ? value as Partial<SoundCategoryLevels> : {}
+  const read = (id: SoundCategory) => {
+    const level = values[id]
+    return typeof level === 'number' && Number.isFinite(level) ? Math.max(0, Math.min(100, Math.round(level))) : defaultSoundCategoryLevels[id]
+  }
+  return { navigation: read('navigation'), tuning: read('tuning'), favourite: read('favourite'),
+    confirm: read('confirm'), error: read('error') }
+}
+let soundCategoryLevels = defaultSoundCategoryLevels
+export function setSoundCategoryLevels(levels: SoundCategoryLevels): void {
+  soundCategoryLevels = sanitizeSoundCategoryLevels(levels)
+}
+
 type FeedbackKind = 'navigation' | 'action'
 let occupiedUntil = 0
 let nextNavigation = 0
@@ -35,14 +61,15 @@ export function isSoundFeedbackAvailable(): boolean {
   return !soundContextFailed && typeof getAudioContextConstructor() === 'function'
 }
 
-function withSoundContext(render: (context: AudioContext, level: number) => void): void {
-  if (!soundEnabled || soundLevel === 0 || !isSoundFeedbackAvailable()) return
+function withSoundContext(category: SoundCategory, render: (context: AudioContext, level: number) => void): void {
+  const level = soundLevel * soundCategoryLevels[category] / 100
+  if (!soundEnabled || level === 0 || !isSoundFeedbackAvailable()) return
   const AudioCtx = getAudioContextConstructor()
   if (!AudioCtx) return
   try {
     const context = audioContext ??= new AudioCtx()
     ensureRunningContext(context)
-    render(context, soundLevel)
+    render(context, level)
   } catch {
     // Optional feedback must never block a channel change, focus marker, or scroll.
     soundContextFailed = true
@@ -83,7 +110,7 @@ function ensureRunningContext(context: AudioContext): void {
  * Rising confirmation chime on channel switch (660 Hz to 990 Hz over 70ms).
  */
 export function playChannelSwitchSound(): void {
-  withSoundContext((context, level) => {
+  withSoundContext('tuning', (context, level) => {
     const now = reserveFeedback(context, 'action', 0.12)
     if (now === null) return
     const osc = context.createOscillator()
@@ -113,7 +140,7 @@ export function playChannelSwitchSound(): void {
  * Soft tactile micro-click for TV remote D-pad navigation.
  */
 export function playNavTickSound(): void {
-  withSoundContext((context, level) => {
+  withSoundContext('navigation', (context, level) => {
     const now = reserveFeedback(context, 'navigation', 0.02)
     if (now === null) return
     const osc = context.createOscillator()
@@ -143,7 +170,7 @@ export function playNavTickSound(): void {
  * Cheerful two-tone chime when starring or favoriting an item (C5 -> E5).
  */
 export function playFavoriteSound(): void {
-  withSoundContext((context, level) => {
+  withSoundContext('favourite', (context, level) => {
     const now = reserveFeedback(context, 'action', 0.17)
     if (now === null) return
 
@@ -179,6 +206,30 @@ export function playFavoriteSound(): void {
     osc2.addEventListener('ended', () => {
       osc2.disconnect()
       gain2.disconnect()
+    })
+  })
+}
+
+/** Optional outcome of an explicit, UI-owned copy action. Never used for background notifications. */
+export function playCopyOutcomeSound(copied: boolean): void {
+  withSoundContext(copied ? 'confirm' : 'error', (context, level) => {
+    const now = reserveFeedback(context, 'action', 0.09)
+    if (now === null) return
+    const oscillator = context.createOscillator()
+    const gain = context.createGain()
+    oscillator.type = 'sine'
+    oscillator.frequency.setValueAtTime(copied ? 440 : 320, now)
+    oscillator.frequency.exponentialRampToValueAtTime(copied ? 588 : 240, now + 0.055)
+    gain.gain.setValueAtTime(0.0001, now)
+    gain.gain.linearRampToValueAtTime(0.06 * level, now + 0.009)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08)
+    oscillator.connect(gain)
+    gain.connect(context.destination)
+    oscillator.start(now)
+    oscillator.stop(now + 0.09)
+    oscillator.addEventListener('ended', () => {
+      oscillator.disconnect()
+      gain.disconnect()
     })
   })
 }

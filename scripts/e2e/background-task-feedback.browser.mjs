@@ -10,11 +10,18 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 const git=args=>execFileSync('git',args,{encoding:'utf8'}).trim()
 const head=git(['rev-parse','HEAD'])
 assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
-const srcs=['src/components/BackgroundTaskCenter.tsx','src/components/PageHeader.tsx','src/screens/settings/SettingsSystemSections.tsx','src/screens/LocalMediaTab.tsx','src/state/localMedia.tsx','src/lib/native.ts','src/state/store.tsx','src/screens/Settings.tsx']
+const srcs=['src/components/BackgroundTaskCenter.tsx','src/components/PageHeader.tsx','src/screens/settings/SettingsSystemSections.tsx','src/screens/LocalMediaTab.tsx','src/state/localMedia.tsx','src/lib/native.ts','src/state/store.tsx','src/screens/Settings.tsx','src/components/BackgroundTaskCenter.css','src/components/design-system/Button.tsx','src/styles/global.css']
 const source=Object.fromEntries(srcs.map(p=>[p,git(['rev-parse',head+':'+p])]))
 const expectedBoundary={'src/state/localMedia.tsx':'839b2790d0b699985042524726e207d506b55bfc','src/lib/native.ts':'425279074d6cbfaaeae9fbea472fd956e1d6af89'}
 for(const [p,hash] of Object.entries(expectedBoundary))assert.equal(source[p],hash,'Review transport anchors before replay: '+p)
 const old=process.env.KINORA_098_TASK_OLD==='1'
+const taskAdoption=process.env.KINORA_189_TASK_ADOPTION
+const taskPlacement=process.env.KINORA_189_TASK_PLACEMENT
+if(taskPlacement)assert.ok(taskAdoption==='candidate' && ['baseline','candidate'].includes(taskPlacement))
+if(taskAdoption){
+ assert.ok(!old)
+ assert.ok(['baseline','candidate'].includes(taskAdoption))
+}
 if(old){
  assert.equal(source[srcs[0]],'9fe72631f326860aa573d29b528755594b60c410')
  assert.equal(source[srcs[2]],'b664ecb0c08db425a44ae13c7a0247bca84602c5')
@@ -36,7 +43,7 @@ const { chromium }=req('playwright-core')
 const bundled=process.env.KINORA_CHROMIUM?null:req('@sparticuz/chromium')
 const executable=bundled?.default??bundled
 const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await executable.executablePath(),args:executable?.args,headless:true})
-const summary={head,index,source,actualSource,old,records:[],failures:[]}
+const summary={head,index,source,actualSource,old,taskAdoption,taskPlacement,records:[],failures:[]}
 const owner='Owned Task Tester', guest='Guest Task Tester', guestId='qa-task-guest'
 const library={id:'lib_098_fd',name:'Owned Task Scan Folder',mediaType:'movies',folders:['/fixture-owned-task098/media'],lastScannedAt:null,autoScan:false,scanIntervalHours:24}
 const sentinel='owned-failure-private-sentinel'
@@ -226,6 +233,11 @@ try{
    await first.getByText('Indexing local media files',{exact:true}).waitFor()
    assert.equal(await first.getByText(/Operation ID:/).count(),0)
    await shot('initial-detailed-held')
+   if(taskAdoption){
+    assert.equal(await drawer.getAttribute('data-material-surface'),'task')
+    assert.equal(await drawer.evaluate(el=>el.matches(':modal')),false)
+    assert.equal(await button('Clear finished',drawer).count(),0,'No clearing action before a terminal task')
+   }
 
    if(old){
     await finish(1,'refused')
@@ -301,6 +313,97 @@ try{
     assert.equal(await ref(failed()),firstId)
     await log('genuine-accepted-zero-result-no-fabricated-percentage')
     await shot('fresh-reference-real-terminal-zero-result')
+
+    if(taskAdoption){
+     const clear=button('Clear finished',drawer)
+     if(taskPlacement){
+      const measure=()=>drawer.evaluate(surface=>{
+       const panel=surface.getBoundingClientRect()
+       const anchor=surface.parentElement.querySelector('button[aria-expanded]').getBoundingClientRect()
+       const view=window.visualViewport
+       const style=getComputedStyle(document.documentElement)
+       const safe=edge=>Number.parseFloat(style.getPropertyValue('--safe-'+edge))||0
+       const left=(view?.offsetLeft??0)+safe('left')
+       const top=(view?.offsetTop??0)+safe('top')
+       const right=(view?.offsetLeft??0)+(view?.width??innerWidth)-safe('right')
+       const bottom=(view?.offsetTop??0)+(view?.height??innerHeight)-safe('bottom')
+       const inset=panel.left>=left-1&&panel.right<=right+1&&panel.top>=top-1&&panel.bottom<=bottom+1
+       const contact=Math.min(panel.right,anchor.right)-Math.max(panel.left,anchor.left)>0
+       const adjacent=(panel.top>=anchor.bottom&&panel.top-anchor.bottom<=10)||(panel.bottom<=anchor.top&&anchor.top-panel.bottom<=10)
+       return {panel:panel.toJSON(),anchor:anchor.toJSON(),view:{left,top,right,bottom},inset,contact,adjacent}
+      })
+      if(taskPlacement==='baseline'){
+       assert.ok(touch,'Use the 390px viewport with the primitive-only baseline build')
+       const broken=await measure()
+       assert.equal(broken.inset,false,'Primitive-only baseline clips the task overlay')
+       assert.ok(broken.panel.left<broken.view.left)
+       phases.push({label:'189-prior-task-popover-clips-left',broken})
+       await shot('189-placement-negative')
+       summary.records.push({width,phases,blockedForeignOrigins:[...new Set(foreign)]})
+       continue
+      }
+      const within=async label=>{
+       await frame()
+       const actual=await measure()
+       assert.ok(actual.inset,label+' respects current visual viewport and safe area '+JSON.stringify(actual))
+       assert.ok(actual.contact&&actual.adjacent,label+' is anchored beside its own trigger '+JSON.stringify(actual))
+       phases.push({label,actual})
+      }
+      await within('189-current-owner-placement')
+      if(touch){
+       await page.setViewportSize({width:320,height:720}); await within('189-narrow-reflow')
+       await page.setViewportSize({width:667,height:375}); await within('189-rotate-reflow')
+       await page.setViewportSize({width:390,height:844}); await within('189-restored-reflow')
+      }
+      const view=(await measure()).view
+      const x=Math.floor(view.left+2), y=Math.floor(view.bottom-2)
+      if(touch)await page.touchscreen.tap(x,y)
+      else await page.mouse.click(x,y)
+      await drawer.waitFor({state:'hidden'})
+      await openTasks()
+     }
+     const actual=await clear.evaluate(el=>{
+      const style=getComputedStyle(el), r=el.getBoundingClientRect()
+      const material=el.closest('[data-material-surface]')
+      const panel=getComputedStyle(material)
+      const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+      return {buttons:el.tagName,size:[r.width,r.height],font:style.fontSize,
+       shared:el.classList.contains('ds-btn')&&el.classList.contains('ds-btn-ghost'),
+       hit:hit===el||el.contains(hit),
+       role:material.dataset.materialSurface,opacity:panel.getPropertyValue('--material-opacity-effective').trim(),
+       completed:material.querySelectorAll('.ds-task-item-completed').length,
+       failures:material.querySelectorAll('.ds-task-item-failed').length}
+     })
+     assert.equal(actual.buttons,'BUTTON')
+     assert.equal(actual.role,'task')
+     assert.ok(actual.opacity)
+     assert.equal(actual.hit,true,'Action is reachable without an overlay intercepting the tap')
+     assert.equal(actual.completed,1)
+     assert.equal(actual.failures,1)
+     assert.equal(actual.shared,taskAdoption==='candidate','Production terminal action uses the shared quiet Button')
+     if(taskAdoption==='candidate'){
+      assert.ok(actual.size[0]>=44)
+      assert.ok(actual.size[1]>=(touch?44:28),'Production rendered action meets its input target')
+     }else if(touch)assert.ok(actual.size[1]<44,'Legacy touch action is visually present but undersized')
+     const beforeClear=await facts()
+     if(touch)await hit(clear)
+     else {
+      await clear.focus()
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Tab')
+      assert.equal(await clear.evaluate(el=>el===document.activeElement),true)
+      if(taskAdoption==='candidate')assert.equal(await clear.evaluate(el=>getComputedStyle(el).outlineStyle),'solid')
+      await page.keyboard.press('Enter')
+     }
+     await drawer.waitFor({state:'hidden'})
+     assert.equal(await trigger.evaluate(el=>document.activeElement===el),true)
+     await openTasks()
+     await drawer.getByText('No background tasks.',{exact:true}).waitFor()
+     assert.equal(await button('Clear finished',drawer).count(),0)
+     assert.deepEqual(await facts(),beforeClear,'Clearing the sessions changes neither profiles nor live IPC')
+     phases.push({label:'task-role-and-real-terminal-clear',actual,focusRestored:true})
+     await shot('189-task-empty-after-user-clear')
+    }
 
     await closeTasks();await getSettings()
     await page.reload({waitUntil:'domcontentloaded'})

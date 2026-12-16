@@ -166,11 +166,11 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [profileId])
   const [sleepTimerState, setSleepTimerState] = useState(() => ({ profileId, remaining: null as number | null }))
   const sleepTimerRemaining = sleepTimerState.profileId === profileId ? sleepTimerState.remaining : null
-  const setSleepTimerRemaining = useCallback((update: number | null | ((previous: number | null) => number | null)) => {
-    setSleepTimerState((state) => ({
-      profileId,
-      remaining: typeof update === 'function' ? update(state.profileId === profileId ? state.remaining : null) : update,
-    }))
+  const sleepDeadline = useRef<{ profileId: string; wall: number; monotonic: number } | null>(null)
+  useLayoutEffect(() => {
+    return () => {
+      if (sleepDeadline.current?.profileId === profileId) sleepDeadline.current = null
+    }
   }, [profileId])
 
   useEffect(() => {
@@ -182,7 +182,7 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setIsAudioPlaying(false)
     setAudioError(null)
     setAudioHistory([])
-    setSleepTimerRemaining(null)
+    setSleepTimerState({ profileId, remaining: null })
     setAudioStateProfileId(profileId)
   }, [profileId])
 
@@ -217,27 +217,43 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     setAudioError(null)
   }, [])
 
+  const sleepTimerActive = sleepTimerRemaining !== null
   useEffect(() => {
-    if (sleepTimerRemaining === null || sleepTimerRemaining <= 0) return
-    const interval = window.setInterval(() => {
-      setSleepTimerRemaining((prev) => {
-        if (prev === null || prev <= 1) {
-          stopAudio()
-          return null
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => clearInterval(interval)
-  }, [sleepTimerRemaining, stopAudio])
+    if (!sleepTimerActive) return
+    const checkDeadline = () => {
+      const deadline = sleepDeadline.current
+      if (!deadline || deadline.profileId !== profileId) return
+      const remainingMs = Math.min(deadline.wall - Date.now(), deadline.monotonic - performance.now())
+      if (remainingMs <= 0) {
+        sleepDeadline.current = null
+        setSleepTimerState({ profileId, remaining: null })
+        stopAudio()
+        return
+      }
+      const remaining = Math.ceil(remainingMs / 1000)
+      setSleepTimerState((state) => state.profileId === profileId && state.remaining === remaining
+        ? state : { profileId, remaining })
+    }
+    const interval = window.setInterval(checkDeadline, 1000)
+    document.addEventListener('visibilitychange', checkDeadline)
+    window.addEventListener('focus', checkDeadline)
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', checkDeadline)
+      window.removeEventListener('focus', checkDeadline)
+    }
+  }, [sleepTimerActive, profileId, stopAudio])
 
   const setSleepTimer = useCallback((minutes: number | null) => {
-    if (minutes === null) {
-      setSleepTimerRemaining(null)
-    } else {
-      setSleepTimerRemaining(minutes * 60)
+    if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
+      sleepDeadline.current = null
+      setSleepTimerState({ profileId, remaining: null })
+      return
     }
-  }, [])
+    const elapsed = minutes * 60_000
+    sleepDeadline.current = { profileId, wall: Date.now() + elapsed, monotonic: performance.now() + elapsed }
+    setSleepTimerState({ profileId, remaining: Math.ceil(elapsed / 1000) })
+  }, [profileId])
 
   const addToQueue = useCallback((track: AudioTrackState) => {
     updateAudioQueue((prev) => [...prev, track])

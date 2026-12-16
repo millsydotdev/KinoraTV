@@ -363,6 +363,8 @@ export function Sources() {
                 <span className="faint">
                   {store.prefs.refreshSchedule === 'manual'
                     ? 'Next: Manual'
+                    : store.bulkRefreshEligibleCount === 0
+                    ? 'Next: No eligible sources'
                     : store.nextRefreshScheduledAt
                     ? `Next: ${store.nextRefreshScheduledAt <= now ? 'Due now' : relative(store.nextRefreshScheduledAt, now)}`
                     : 'Next: Not scheduled'}
@@ -397,6 +399,7 @@ export function Sources() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-small sources-refresh-all-btn"
+                    disabled={store.bulkRefreshEligibleCount === 0}
                     onClick={() => void store.refreshAllSources()}
                   >
                     <Icon name="refresh" size={14} />

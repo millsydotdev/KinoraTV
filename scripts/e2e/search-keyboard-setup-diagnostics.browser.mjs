@@ -35,6 +35,23 @@ try {
     localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
     localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
    })
+   const soundProof=name==='clipboard' && process.env.KINORA_220_COPY_FEEDBACK==='1'
+   if(soundProof) await context.addInitScript(()=>{
+    const records=[]
+    window.copyToneProof=records
+    const original=AudioContext.prototype.createOscillator
+    AudioContext.prototype.createOscillator=function(...args){
+     const oscillator=Reflect.apply(original,this,args)
+     const record={from:null,to:null,ended:false}
+     records.push(record)
+     const set=oscillator.frequency.setValueAtTime.bind(oscillator.frequency)
+     const ramp=oscillator.frequency.exponentialRampToValueAtTime.bind(oscillator.frequency)
+     oscillator.frequency.setValueAtTime=(frequency,...rest)=>{record.from=frequency;return set(frequency,...rest)}
+     oscillator.frequency.exponentialRampToValueAtTime=(frequency,...rest)=>{record.to=frequency;return ramp(frequency,...rest)}
+     oscillator.addEventListener('ended',()=>{record.ended=true},{once:true})
+     return oscillator
+    }
+   })
    const page=await context.newPage(),errors=[]
    page.on('pageerror',error=>errors.push(String(error)))
    page.setDefaultTimeout(6500)
@@ -150,6 +167,20 @@ try {
       const key='kinora.prefs.v2'
       localStorage.setItem(key,JSON.stringify({...JSON.parse(localStorage.getItem(key)??'{}'),demoMode:true}))
     })
+    if(soundProof){
+     await goto('/settings/audio')
+     await activate(page.locator('summary').filter({hasText:'Levels by sound'}))
+     for(const label of ['Copy confirmation sound level','Copy errors sound level']){
+      const range=page.getByRole('slider',{name:label,exact:true})
+      assert.equal(await range.inputValue(),'0')
+      await range.press('End')
+      assert.equal(await range.inputValue(),'100')
+     }
+     await page.waitForFunction(()=>{
+      const levels=JSON.parse(localStorage.getItem('kinora.prefs.v2')??'{}').interfaceSoundCategories
+      return levels?.confirm===100&&levels?.error===100
+     })
+    }
     await goto('/movies/sintel')
     const share=page.getByRole('button',{name:'Share Sintel',exact:true})
     await activate(share)
@@ -164,10 +195,21 @@ try {
     await page.getByText('Could not access clipboard',{exact:true}).waitFor()
     assert.equal(await modal.getByRole('button',{name:'Copied!',exact:true}).count(),0)
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'')
+    if(soundProof){
+     await page.waitForFunction(()=>window.copyToneProof.length===1&&window.copyToneProof[0].ended)
+     assert.deepEqual(await page.evaluate(()=>window.copyToneProof),[{from:320,to:240,ended:true}])
+    }
     await page.evaluate(()=>{delete navigator.clipboard.writeText})
     await activate(copy)
     await modal.getByRole('button',{name:'Copied!',exact:true}).waitFor()
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),link)
+    if(soundProof){
+     await page.waitForFunction(()=>window.copyToneProof.length===2&&window.copyToneProof[1].ended)
+     assert.deepEqual(await page.evaluate(()=>window.copyToneProof),[
+      {from:320,to:240,ended:true},{from:440,to:588,ended:true},
+     ])
+     if(!touch) await focused(modal.getByRole('button',{name:'Copied!',exact:true}))
+    }
    }else if(name==='diagnostics'){
     const privateSource='https://diag-source.fixture.invalid/private-epg?token=SOURCE-SECRET-212'
     const privateHistory='PRIVATE-PROGRAMME-212'

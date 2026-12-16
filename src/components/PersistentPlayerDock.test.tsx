@@ -30,6 +30,30 @@ describe('PersistentPlayerDock', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps focus on the mini player after its own Minimize and Restore actions', async () => {
+    let playback: UniversalPlaybackContextValue | undefined
+    function Harness() {
+      const ctx = useUniversalPlayback()
+      useEffect(() => { playback = ctx })
+      return null
+    }
+    await act(async () => root.render(<MemoryRouter initialEntries={['/']}>
+      <StoreProvider><PlaybackProvider><Harness /></PlaybackProvider></StoreProvider>
+    </MemoryRouter>))
+    await act(async () => {
+      playback!.playStream({ ref: 'local-movie:focus-fixture', streamUrl: 'https://example.invalid/video.webm', title: 'Owned focus test' })
+    })
+    const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+    const video = host.querySelector('video')
+    const minimize = button('Minimize player')
+    minimize.focus()
+    await act(async () => { minimize.click() })
+    expect(document.activeElement).toBe(button('Expand player'))
+    await act(async () => { button('Expand player').click() })
+    expect(document.activeElement).toBe(button('Minimize player'))
+    expect(host.querySelector('video')).toBe(video)
+  })
+
   it('does not crash on malformed percent-encoded /watch/ URLs and hides dock on invalid routes', async () => {
     await act(async () => {
       root.render(

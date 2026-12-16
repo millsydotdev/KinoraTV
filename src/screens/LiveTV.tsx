@@ -122,6 +122,11 @@ export function LiveTV() {
   const toolsMenuRef = useRef<HTMLDivElement>(null)
   const liveToolsTriggerRef = useRef<HTMLButtonElement>(null)
   const requestedPopoverFocus = useRef<'filters' | 'tools' | null>(null)
+  // Raw keydown and the unified window action have different targets. The
+  // latter dispatches from window, so its owner is the active element.
+  const ownsGuideUtilityInput = useCallback((focus: EventTarget | null) =>
+    openMenu !== null && focus instanceof Element &&
+    focus.closest('[data-guide-utility-owner]')?.getAttribute('data-guide-utility-owner') === openMenu, [openMenu])
   const [popoverPlacement, setPopoverPlacement] = useState<{ menu: NonNullable<typeof openMenu>; left: number; width: number; maxHeight: number; above: boolean } | null>(null)
   const activePopoverPlacement = popoverPlacement?.menu === openMenu ? popoverPlacement : null
   const popoverStyle = activePopoverPlacement
@@ -190,6 +195,16 @@ export function LiveTV() {
       }
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      // The global keyboard mapper sees Alt+Left as directional focus
+      // before the Guide's raw recall listener. Keep hardware/canonical
+      // handling below, but contain physical key aliases at capture.
+      if (ownsGuideUtilityInput(e.target) &&
+          (e.key === 'PageUp' || e.key === 'PageDown' ||
+            e.key.toLowerCase() === 'p' || (e.altKey && e.key === 'ArrowLeft'))) {
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -198,13 +213,23 @@ export function LiveTV() {
         setOpenMenu(null)
       }
     }
+    const retainUnifiedChannel = (event: Event) => {
+      if (event.defaultPrevented) return
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action
+      if (action !== 'channelUp' && action !== 'channelDown' && action !== 'recall') return
+      // The global input handler dispatches this event synchronously before
+      // invoking the command bus. A raw keydown guard alone is too late.
+      if (ownsGuideUtilityInput(document.activeElement)) event.preventDefault()
+    }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('kinora:input-action', retainUnifiedChannel)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('kinora:input-action', retainUnifiedChannel)
     }
-  }, [openMenu])
+  }, [openMenu, ownsGuideUtilityInput])
 
   const refreshBouquetConfig = () => {
     setBouquetConfig(loadBouquetConfig(profileId))
@@ -1431,6 +1456,7 @@ export function LiveTV() {
       <div
         className="live-popover-wrap"
         ref={timeMenuRef}
+        data-guide-utility-owner={openMenu === 'time' ? 'time' : undefined}
         onBlurCapture={(event) => {
           const next = event.relatedTarget
           if (!(next instanceof Node) || !event.currentTarget.contains(next)) setOpenMenu(null)
@@ -1730,7 +1756,7 @@ export function LiveTV() {
               )}
             </div>
 
-            <div className="live-popover-wrap" ref={filterMenuRef} data-preserve-route-focus={openMenu === 'filters' ? true : undefined}>
+            <div className="live-popover-wrap" ref={filterMenuRef} data-guide-utility-owner={openMenu === 'filters' ? 'filters' : undefined} data-preserve-route-focus={openMenu === 'filters' ? true : undefined}>
               <button
                 type="button"
                 ref={filterTriggerRef}
@@ -1866,7 +1892,7 @@ export function LiveTV() {
               )}
             </div>
 
-            <div className="live-popover-wrap" ref={toolsMenuRef} data-preserve-route-focus={openMenu === 'tools' ? true : undefined}>
+            <div className="live-popover-wrap" ref={toolsMenuRef} data-guide-utility-owner={openMenu === 'tools' ? 'tools' : undefined} data-preserve-route-focus={openMenu === 'tools' ? true : undefined}>
               <button
                 type="button"
                 className={`now-btn live-toolbar-extra${openMenu === 'tools' || manageMode ? ' is-open' : ''}`}
