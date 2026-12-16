@@ -77,6 +77,20 @@ function xtreamCredentialLabel(source: XtreamSource) {
   return source.connected ? 'Credentials loaded' : 'Credentials not loaded'
 }
 
+function xtreamAccountStatusText(value: string | null | undefined): string | null {
+  const status = value?.trim()
+  if (!status || status.toLowerCase() === 'unknown') return null
+  return status
+}
+
+function xtreamLastReportedAccountStatus(source: XtreamSource): string | null {
+  const reported = xtreamAccountStatusText(source.userInfo?.status)
+  if (reported) return reported
+  const saved = xtreamAccountStatusText(source.status)
+  // Older versions wrote "Active" even when the provider returned no account data.
+  return saved?.toLowerCase() === 'active' ? null : saved
+}
+
 export function Sources() {
   const now = useNow()
   const store = useStore()
@@ -770,7 +784,7 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
         <div><dt>Series</dt><dd className="tnum">{source.series} series</dd></div>
         <div><dt>EPG Guide</dt><dd>{source.hasEpg ? 'Supported' : 'Not reported'}</dd></div>
         <div><dt>Catch-up TV</dt><dd>{source.hasCatchup ? 'Supported' : 'Not reported'}</dd></div>
-        {source.status && <div><dt>Last reported account status</dt><dd>{source.status}</dd></div>}
+        <div><dt>Last reported account status</dt><dd>{xtreamLastReportedAccountStatus(source) ?? 'Not reported'}</dd></div>
         {source.expDate && <div><dt>Account Expiration</dt><dd>{source.expDate}</dd></div>}
         {source.serverInfo?.url && <div><dt>Server</dt><dd>{source.serverInfo.url}</dd></div>}
         {source.serverInfo?.timezone && <div><dt>Timezone</dt><dd>{source.serverInfo.timezone}</dd></div>}
@@ -1749,7 +1763,7 @@ export function AddSource() {
         hasSeries: Boolean(cat.capabilities?.hasSeries ?? cat.series.length > 0),
         hasEpg: Boolean(cat.capabilities?.hasEpg),
         hasCatchup: Boolean(cat.capabilities?.hasCatchup),
-        status: cat.userInfo?.status ?? 'Active',
+        status: xtreamAccountStatusText(cat.userInfo?.status),
         expDate: cat.userInfo?.expDate ?? null,
         capabilities: cat.capabilities ?? null,
         userInfo: cat.userInfo ?? null,
