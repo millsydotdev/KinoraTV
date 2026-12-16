@@ -3,7 +3,7 @@
 // Uses disposable seeded stores; never chooses a backup file or reads a credential.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {createHash} from 'node:crypto'
+import {createCipheriv,createHash,pbkdf2Sync,randomBytes} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import path from 'node:path'
@@ -13,9 +13,21 @@ const packed=requireBrowser('@sparticuz/chromium'); const binary=packed.default?
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert(['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname))
 const compact=process.env.KINORA_168_RESTORE_LAYOUT
+const phantom=process.env.KINORA_172_OPDS_SELECTION
+assert.ok(!phantom||(['baseline','candidate'].includes(phantom)&&!compact))
+const authoredPass='authored-loopback-172-only'
+const reading={'authored-172-book':{bookKey:'authored-172-book',title:'Authored 172 Reading',chapterIndex:1,totalChapters:4,percent:25,bookmarks:[],updatedAt:'2026-01-01T00:00:00.000Z'}}
+const vault=positive=>{
+ // Compatible older v2 envelope per committed encryptedBackup.ts.
+ const payload={app:'Kinora',version:2,exportedAt:'2026-01-01T00:00:00.000Z',prefs:{keepHistory:true},library:{},...(positive?{readingProgress:reading}:{})}
+ const salt=randomBytes(16), iv=randomBytes(12)
+ const key=pbkdf2Sync(authoredPass,salt,100000,32,'sha256')
+ const cipher=createCipheriv('aes-256-gcm',key,iv)
+ return Buffer.concat([Buffer.from('KINORA_BACKUP_V1'),salt,iv,cipher.update(JSON.stringify(payload)),cipher.final(),cipher.getAuthTag()])
+}
 let out,summary
-if(compact){
- assert.ok(['baseline','candidate'].includes(compact))
+if(compact||phantom){
+ assert.ok(['baseline','candidate'].includes(compact||phantom))
  const root=path.resolve(process.env.KINORA_APP_ROOT??'.')
  const dist=path.resolve(process.env.KINORA_APP_DIST??path.join(root,'dist'))
  const git=args=>execFileSync('git',args,{cwd:root})
@@ -27,12 +39,13 @@ if(compact){
  const sourceDelta=hash(git(['diff','--binary','HEAD','--','src','package.json','vite.config.*']))
  out=path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
  await mkdir(out,{recursive:true})
- summary={head,index,sourceDelta,mode:compact,cases:[]}
+ summary={head,index,sourceDelta,mode:compact||phantom,cases:[]}
+ if(phantom)assert.equal(sourceDelta,process.env.KINORA_172_PRODUCT_DELTA)
 }
 const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath(),args:binary.args.filter(arg=>arg!=='--single-process'),headless:true})
 try{
  const viewports=compact?[[320,640,true],[667,375,true]]:[[1440,900,false],[390,844,true]]
- for(const [width,height,touch] of viewports){
+ for(const [width,height,touch,positive] of phantom?viewports.flatMap(v=>[[...v,false],[...v,true]]):viewports){
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
   try{
    await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
@@ -58,6 +71,14 @@ try{
      else addEventListener('DOMContentLoaded',set,{once:true})
     },width)
    }
+   if(phantom)await p.addInitScript(()=>{
+     const seed=(k,v)=>{if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify(v))}
+     const library={favourites:[],watchlist:['movie:sintel'],progress:{},watched:[],history:[],collections:[],reminders:[],recentSearches:[]}
+     seed('kinora.library.v2',library)
+     seed('kinora.library.v2.fixture-unrelated',{...library,watchlist:['movie:big-buck-bunny']})
+     seed('kinora.prefs.v2.fixture-unrelated',{theme:'light',keepHistory:false})
+     seed('kinora.reading_progress.v1.fixture-unrelated',{'unrelated-172':{title:'Unrelated reading',percent:10}})
+   })
    let filePickers=0
    p.on('filechooser',()=>{filePickers++})
    const hit=l=>touch?l.tap():l.click()
@@ -77,6 +98,61 @@ try{
    assert.equal(JSON.parse(paused[setupKey]).step,'advanced')
    for(const key of Object.keys(original).filter(k=>k!==setupKey))assert.equal(paused[key],original[key])
    assert(await modal.evaluate(d=>d.contains(document.activeElement)),'restore disclosure focus escaped')
+   if(phantom){
+    const watchedKeys=['kinora.library.v2','kinora.library.v2.fixture-unrelated','kinora.prefs.v2.fixture-unrelated',
+     'kinora.onboarding.v2.fixture-unrelated','kinora.active_profile.v1','kinora.opds.catalogs.v1','kinora.sources.v1',
+     'kinora.reading_progress.v1.fixture-unrelated','kinora.reading_progress.v1','kinora.prefs.v2','kinora.backup_history.v1']
+    const capture=()=>p.evaluate(keys=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),watchedKeys)
+    const before=await capture()
+    const [chooser]=await Promise.all([p.waitForEvent('filechooser'),hit(modal.getByRole('button',{name:/^Browse for \.kinorabackup file/}))])
+    await chooser.setFiles({name:'authored-172.kinorabackup',mimeType:'application/octet-stream',buffer:vault(positive)})
+    await modal.getByLabel('Decryption Passphrase',{exact:true}).fill(authoredPass)
+    await hit(modal.getByRole('button',{name:'Inspect Backup & Continue',exact:true}))
+    await modal.getByText('Step 2 of 2: Pre-Flight Review & Migration',{exact:true}).waitFor()
+    assert.deepEqual(await capture(),before)
+    const opds=modal.getByRole('checkbox',{name:/^OPDS Book Catalogs and Reading Progress/})
+    const apply=modal.getByRole('button',{name:'Apply Restoration & Migrate',exact:true})
+    const others=modal.getByRole('checkbox')
+    for(const box of await others.all()){
+     if(await box.evaluate(e=>e.closest('label')?.textContent?.includes('OPDS Book Catalogs')))continue
+     if(await box.isEnabled()&&await box.isChecked())await hit(box)
+     assert.equal(await box.isChecked(),false)
+    }
+    if(!positive&&phantom==='baseline'){
+     assert.equal(await opds.isChecked(),true)
+     assert.equal(await apply.isEnabled(),true)
+     assert.deepEqual(await capture(),before)
+     summary.cases.push({width,positive,stockPhantom:true,applied:false})
+     continue
+    }
+    if(positive){
+     assert.equal(await opds.isEnabled(),true)
+     assert.equal(await opds.isChecked(),true)
+    }else{
+     assert.equal(await opds.isDisabled(),true)
+     assert.equal(await opds.isChecked(),false)
+     await modal.getByText('Select at least one section to restore.',{exact:true}).waitFor()
+     assert.equal(await apply.isDisabled(),true)
+     await hit(modal.getByRole('checkbox',{name:'Preferences, Themes, and Playback Calibration',exact:true}))
+    }
+    assert.equal(await apply.isEnabled(),true)
+    await hit(apply)
+    await modal.waitFor({state:'hidden'})
+    const after=await capture()
+    const changed=new Set(['kinora.backup_history.v1',positive?'kinora.reading_progress.v1':'kinora.prefs.v2'])
+    for(const k of watchedKeys.filter(k=>!changed.has(k)))assert.equal(after[k],before[k],k)
+    assert.notEqual(after['kinora.backup_history.v1'],before['kinora.backup_history.v1'])
+    if(positive)assert.deepEqual(JSON.parse(after['kinora.reading_progress.v1']),reading)
+    else {
+     const prior=JSON.parse(before['kinora.prefs.v2']), next=JSON.parse(after['kinora.prefs.v2'])
+     assert.equal(prior.keepHistory,false); assert.equal(next.keepHistory,true)
+     for(const k of Object.keys(prior).filter(k=>k!=='keepHistory'))assert.deepEqual(next[k],prior[k],k)
+    }
+    assert.equal(filePickers,1)
+    assert.deepEqual(exceptions,[])
+    summary.cases.push({width,positive,applied:true,unselectedBytesUnchanged:true})
+    continue
+   }
    if(compact){
     const actions=modal.locator('.enc-backup-footer')
     await actions.scrollIntoViewIfNeeded()
@@ -158,5 +234,5 @@ try{
  }
 }finally{
  await browser.close()
- if(summary)await writeFile(path.join(out,'restore-layout-'+compact+'.json'),JSON.stringify(summary,null,2)+'\n')
+ if(summary)await writeFile(path.join(out,phantom?'172-opds-'+phantom+'.json':'restore-layout-'+compact+'.json'),JSON.stringify(summary,null,2)+'\n')
 }

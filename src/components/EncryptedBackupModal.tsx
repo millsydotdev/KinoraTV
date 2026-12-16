@@ -92,6 +92,7 @@ export function EncryptedBackupModal({
     restoreStalker: true,
   })
 
+  const hasOpdsData = Boolean(decryptedPayload?.opdsCatalogs || decryptedPayload?.readingProgress)
   const hasRestoreSelection = Boolean(decryptedPayload) && (
     options.restorePrefs ||
     options.restoreLibrary ||
@@ -104,7 +105,7 @@ export function EncryptedBackupModal({
     options.restoreMediaServers !== false ||
     options.restorePodcasts !== false ||
     (decryptedPayload?.localMusicPlaylists !== undefined && options.restoreLocalMusicPlaylists !== false) ||
-    options.restoreOpds !== false ||
+    (hasOpdsData && options.restoreOpds !== false) ||
     options.restoreStalker !== false
   )
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -755,10 +756,11 @@ export function EncryptedBackupModal({
                 <label className="enc-checkbox-row">
                   <input
                     type="checkbox"
-                    checked={options.restoreOpds !== false}
+                    checked={hasOpdsData && options.restoreOpds !== false}
+                    disabled={!hasOpdsData}
                     onChange={(e) => setOptions({ ...options, restoreOpds: e.target.checked })}
                   />
-                  <span>OPDS Book Catalogs and Reading Progress</span>
+                  <span>OPDS Book Catalogs and Reading Progress{!hasOpdsData && " (not included in this backup)"}</span>
                 </label>
                 <label className="enc-checkbox-row">
                   <input
