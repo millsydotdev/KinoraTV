@@ -26,14 +26,14 @@ try {
     const context = await browser.newContext({ viewport:{width,height},hasTouch:touch,serviceWorkers:'block',reducedMotion:'reduce' })
     try {
       await context.route('**/*', route => new URL(route.request().url()).origin === origin.origin ? route.continue() : route.abort())
-      await context.addInitScript(tv => {
+      await context.addInitScript(({tv,case031}) => {
         if (localStorage.getItem('kinora.version.v1')) return
         localStorage.setItem('kinora.version.v1','0.6.2')
         localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
         localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
         localStorage.setItem('kinora.feature_flags.v1',JSON.stringify({dlnaCasting:true}))
-        localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',refreshSchedule:'manual'}))
-      },tv)
+        localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',refreshSchedule:'manual',...(case031?{demoMode:true}:{})}))
+      },{tv,case031:Boolean(process.env.KINORA_031_QUICK_FORMAT)})
       const page=await context.newPage()
       const errors=[]
       page.on('pageerror', error=>errors.push(error.message))
@@ -91,6 +91,69 @@ try {
           continue
         }
       }
+      const quickPhase=process.env.KINORA_031_QUICK_FORMAT
+      if(quickPhase){
+        assert.ok(['baseline','candidate'].includes(quickPhase))
+        const opener=header.getByRole('button',{name:'Open Quick Search Modal',exact:true})
+        const openQuick=async()=>{
+          await header.locator('#header-search-input').waitFor({state:'attached'})
+          if(await opener.isVisible()) await activate(opener)
+          else {
+            await header.getByRole('button',{name:'Open menu',exact:true}).waitFor()
+            await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+            await page.keyboard.press('/')
+          }
+          const d=page.getByRole('dialog',{name:'Quick Search',exact:true})
+          await d.waitFor()
+          return d
+        }
+        let d=await openQuick()
+        let input=d.getByLabel('Quick search query input',{exact:true})
+        await input.fill('a')
+        const options=d.getByRole('option')
+        await options.nth(1).waitFor()
+        await input.press('ArrowDown')
+        const state=await input.evaluate(el=>{
+          const id=el.getAttribute('aria-activedescendant')
+          const item=id?document.getElementById(id):null
+          const listId=el.getAttribute('aria-controls')
+          const list=listId?document.getElementById(listId):null
+          return {focused:el===document.activeElement,id,active:item?.getAttribute('aria-selected'),contained:Boolean(item&&list?.contains(item)),selected:el.closest('[role=dialog]')?.querySelectorAll('[role=option][aria-selected=true]').length}
+        })
+        assert.equal(state.focused,true);assert.equal(state.selected,1)
+        if(quickPhase==='candidate'){assert.ok(state.id);assert.equal(state.active,'true');assert.equal(state.contained,true)}
+        else assert.equal(state.id,null)
+        await input.fill('qanoresult031zz')
+        await options.first().waitFor({state:'hidden'})
+        assert.equal(await input.getAttribute('aria-activedescendant'),null)
+        await input.press('Escape')
+        await d.waitFor({state:'hidden'})
+        if(await opener.isVisible())assert.ok(await opener.evaluate(el=>el===document.activeElement))
+        d=await openQuick()
+        input=d.getByLabel('Quick search query input',{exact:true})
+        await input.fill('Sintel')
+        const match=d.getByRole('option').filter({hasText:'Sintel'}).first()
+        await match.waitFor()
+        if(touch) await match.tap()
+        else {
+          assert.equal(await match.getAttribute('aria-selected'),'true')
+          await input.press('Enter')
+        }
+        await page.waitForURL(u=>u.pathname==='/movies/sintel')
+        await d.waitFor({state:'hidden'})
+        await page.goBack()
+        await page.waitForURL(appRoute)
+        d=await openQuick()
+        await d.getByLabel('Quick search query input',{exact:true}).fill('a')
+        await d.getByRole('option').first().waitFor()
+        const unique=await d.getByRole('option').evaluateAll(items=>items.every(i=>i.id&&Array.from(document.querySelectorAll('[id]')).filter(el=>el.id===i.id).length===1))
+        assert.equal(unique,quickPhase==='candidate')
+        assert.deepEqual(errors,[])
+        console.log(JSON.stringify({sha,width,touch,quickPhase,state,unique}))
+        continue
+      }
+
+
       const suggestions=page.locator('#header-search-dropdown')
       const search=header.locator('#header-search-input')
       await search.fill('a')

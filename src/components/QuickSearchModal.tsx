@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { useStore } from '../state/store'
@@ -59,6 +59,8 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
   const [category, setCategory] = useState<CategoryFilter>('all')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listId = useId()
+  const optionId = (index: number) => `${listId}-option-${index}`
   const listRef = useRef<HTMLUListElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   useFocusTrap(dialogRef, open)
@@ -381,6 +383,11 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
             <input
               ref={inputRef}
               type="search"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={searchResults.length > 0}
+              aria-controls={searchResults.length > 0 ? listId : undefined}
+              aria-activedescendant={searchResults[selectedIndex] ? optionId(selectedIndex) : undefined}
               className="quick-search-input"
               placeholder="Quick search titles, channels, genres..."
               value={query}
@@ -423,12 +430,13 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
 
         <div className="quick-search-body">
           {searchResults.length > 0 ? (
-            <ul ref={listRef} className="quick-search-results-list" role="listbox">
+            <ul id={listId} ref={listRef} aria-label="Quick search results" className="quick-search-results-list" role="listbox">
               {searchResults.map((item, idx) => {
                 const isSelected = idx === selectedIndex
                 return (
                   <li
                     key={item.id}
+                    id={optionId(idx)}
                     role="option"
                     aria-selected={isSelected}
                     className={`quick-search-item ${isSelected ? 'is-selected' : ''}`}
