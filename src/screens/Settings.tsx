@@ -412,6 +412,33 @@ export function Settings() {
   const [settingsSearch, setSettingsSearch] = useState('')
   const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
   const activeGroupLabel = sectionGroups.find((group) => (group.ids as readonly string[]).includes(activeSectionId))?.label ?? 'Settings'
+  const [unavailableShortcut, setUnavailableShortcut] = useState<string | null>(null)
+  useEffect(() => {
+    if (!highlight || !activeSectionMeta) return
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(highlight)
+      const settingsContent = contentRef.current
+      if (!settingsContent) return
+      if (!target || !settingsContent.contains(target) || target.closest('[inert]')) {
+        setUnavailableShortcut(location.key)
+        if (focusContent) settingsContent.focus()
+        return
+      }
+      setUnavailableShortcut(null)
+      // Reveal only the native disclosures that contain the actual setting.
+      // Some items sit inside both a workspace and a detailed control group.
+      const closed: HTMLDetailsElement[] = []
+      for (let node = target.parentElement; node && node !== settingsContent; node = node.parentElement) {
+        if (node instanceof HTMLDetailsElement && !node.open) closed.push(node)
+      }
+      for (const disclosure of closed.reverse()) disclosure.open = true
+      if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ behavior: 'instant', block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [highlight, activeSectionMeta, focusContent, location.key])
+
   const searchNeedle = settingsSearch.trim().toLowerCase()
   const filteredSections = searchNeedle
     ? sections.filter((s) => s.id === activeSectionId || s.label.toLowerCase().includes(searchNeedle) || s.blurb.toLowerCase().includes(searchNeedle) || SETTING_DIRECT_LINKS.some((l) => l.section === s.id && (l.label.toLowerCase().includes(searchNeedle) || l.keywords.toLowerCase().includes(searchNeedle))))
@@ -482,6 +509,9 @@ export function Settings() {
                 <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Choose a Settings category or search for an option.'}</p>
               </div>
             </div>
+            {activeSectionMeta && highlight && unavailableShortcut === location.key && (
+              <p className="faint" role="status">This setting shortcut is no longer available here.</p>
+            )}
             {activeSectionMeta
               ? <Section id={activeSectionId} />
               : <Link to="/settings/appearance" className="btn btn-secondary">Open Appearance</Link>}
@@ -1726,30 +1756,6 @@ function Section({ id }: { id: string }) {
   const toast = useToast()
   const profileId = store.activeProfile?.id ?? 'default'
   const [bingeSettings, setBingeSettings] = useState(() => loadBingeSettings(profileId))
-  const [params] = useSearchParams()
-  const location = useLocation()
-  const highlight = params.get('highlight')
-
-  useEffect(() => {
-    if (!highlight) return
-    const frame = requestAnimationFrame(() => {
-      const target = document.getElementById(highlight)
-      const settingsContent = target?.closest('.settings-center-col')
-      if (!target || !settingsContent || target.closest('[inert]')) return
-      // Reveal only the native disclosures that contain the actual setting.
-      // Some items sit inside both a workspace and a detailed control group.
-      const closed: HTMLDetailsElement[] = []
-      for (let node = target.parentElement; node && node !== settingsContent; node = node.parentElement) {
-        if (node instanceof HTMLDetailsElement && !node.open) closed.push(node)
-      }
-      for (const disclosure of closed.reverse()) disclosure.open = true
-      if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
-      target.focus({ preventScroll: true })
-      target.scrollIntoView({ behavior: 'instant', block: 'center' })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [highlight, id, location.key])
-
   const { prefs, setPref } = store
   const toggle = (key: BoolPref, title: string, hint?: string, pending?: boolean) => (
     <Row title={title} hint={hint} pending={pending}>

@@ -9,9 +9,12 @@ import path from 'node:path'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
 const safeDataSearch=process.env.KINORA_222_DATA_SEARCH==='1'
-const revision=safeDataSearch?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
+const staleAnchor=process.env.KINORA_222_STALE_ANCHOR
+assert.ok(!staleAnchor || ['baseline','candidate'].includes(staleAnchor))
+assert.ok(!(safeDataSearch&&staleAnchor),'Use one opt-in per run')
+const revision=(safeDataSearch||staleAnchor)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
 const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
-if(safeDataSearch)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+if(safeDataSearch||staleAnchor)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
@@ -36,7 +39,7 @@ try {
         if(safeDataSearch)localStorage.setItem('kinora.prefs.v2',JSON.stringify({keepHistory:false,theme:'slate',subtitles:true,refreshSchedule:'manual'}))
         localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
         localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-      },safeDataSearch)
+      },safeDataSearch||Boolean(staleAnchor))
       const page=await context.newPage(), errors=[]
       page.on('pageerror', e=>errors.push(String(e)))
       page.setDefaultTimeout(6000)
@@ -111,6 +114,41 @@ try {
         }
         assert.deepEqual(errors,[])
         console.log(JSON.stringify({revision,width,height,input:touch?'touch':'keyboard',exactSearchOwners:cases.map(x=>x[2]),openedClosedGroups:true,reset:'cancel preserved data; explicit reset persisted preferences only',filePickers,downloads,libraryAndSetupUnchanged:true}))
+        continue
+      }
+      if(staleAnchor){
+        const address='/settings/appearance?highlight=set-retired-control-222'
+        await page.goto(origin+address,{waitUntil:'domcontentloaded'})
+        const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
+        await input.waitFor()
+        const before=await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
+        const notice=page.getByRole('status').filter({hasText:'This setting shortcut is no longer available here.'})
+        assert.ok(before)
+        if(staleAnchor==='candidate') await notice.waitFor()
+        else {
+          const appeared=await notice.waitFor({timeout:900}).then(()=>true,()=>false)
+          assert.equal(appeared,false)
+        }
+        assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,address)
+        await input.fill('Accent colour')
+        const option=page.getByRole('option',{name:'Accent colour',exact:true})
+        await option.waitFor()
+        if(touch)await option.tap()
+        else {
+          const id=await option.getAttribute('id')
+          for(let i=0;i<=await page.getByRole('option').count();i++){
+            if(await input.getAttribute('aria-activedescendant')===id)break
+            await input.press('ArrowDown')
+          }
+          assert.equal(await input.getAttribute('aria-activedescendant'),id)
+          await input.press('Enter')
+        }
+        await page.waitForURL(u=>u.pathname==='/settings/appearance'&&u.searchParams.get('highlight')==='set-accent-colour')
+        await page.waitForFunction(()=>document.activeElement?.id==='set-accent-colour')
+        await notice.waitFor({state:'detached'})
+        assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),before)
+        assert.deepEqual(errors,[])
+        console.log(JSON.stringify({revision,width,height,staleAnchorMode:staleAnchor,staleAnchorExplained:staleAnchor==='candidate',exactSearchRecovery:true,preferencesUnchanged:true}))
         continue
       }
       const destinations = [

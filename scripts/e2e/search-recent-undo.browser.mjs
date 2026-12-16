@@ -9,7 +9,10 @@ import { preview } from 'vite'
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const revision=execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
 const duplicateMode=process.env.KINORA_031_DUPLICATE_SAVED
-if(duplicateMode) assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+const groupMode=process.env.KINORA_031_EXPAND_GROUP
+assert.ok(!groupMode || ['baseline','candidate'].includes(groupMode))
+assert.ok(!(duplicateMode&&groupMode))
+if(duplicateMode||groupMode) assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 const tools=resolve(root,process.env.KINORA_BROWSER_TOOLS??'../.kinora-browser-tools/node_modules')
 const { chromium }=await import(pathToFileURL(resolve(tools,'playwright-core/index.mjs')))
 const bin=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(resolve(tools,'@sparticuz/chromium/build/esm/index.js')))).default
@@ -41,6 +44,38 @@ try{
    page.on('pageerror',e=>errors.push(String(e)))
    page.setDefaultTimeout(6500)
    const activate=loc=>touch?loc.tap():loc.press('Enter')
+   if(groupMode){
+    const group=page.locator('.result-group').filter({has:page.getByRole('button',{name:/^All \d+$/})}).first()
+    const more=group.getByRole('button',{name:/^All \d+$/})
+    for(const query of ['the','a','e','action','news']){
+     await page.goto(origin+'/search?q='+encodeURIComponent(query),{waitUntil:'domcontentloaded'})
+     if(await more.waitFor({timeout:1800}).then(()=>true,()=>false))break
+    }
+    await more.waitFor()
+    const headingId=await group.getByRole('heading').getAttribute('id')
+    const full=Number((await more.innerText()).match(/\d+/)[0])
+    assert.ok(full>8)
+    const stable=page.locator('section[aria-labelledby="'+headingId+'"]')
+    const rows=stable.locator('a[data-result]')
+    const hrefs=()=>rows.evaluateAll(els=>els.map(e=>e.getAttribute('href')))
+    const originalHrefs=await hrefs()
+    const historyCount=await page.evaluate(()=>history.length)
+    await activate(more)
+    await page.waitForURL(u=>u.searchParams.get('type')===headingId.slice(6))
+    await more.waitFor({state:'hidden'})
+    assert.equal(await rows.count(),full)
+    assert.deepEqual((await hrefs()).slice(0,originalHrefs.length),originalHrefs)
+    assert.equal(await page.evaluate(()=>history.length),historyCount)
+    const focused=await page.evaluate(()=>({id:document.activeElement?.id,tag:document.activeElement?.tagName,editable:document.activeElement?.matches('input,textarea,[contenteditable=true]')}))
+    if(groupMode==='candidate'){
+      assert.equal(focused.id,headingId)
+      if(!touch){await page.keyboard.press('Tab');assert.ok(await rows.first().evaluate(e=>document.activeElement===e))}
+    }else if(!touch){assert.notEqual(focused.id,headingId)}
+    assert.equal(Boolean(focused.editable),false)
+    assert.deepEqual(errors,[])
+    console.log(JSON.stringify({width,touch,revision,groupMode,actualAddress:new URL(page.url()).search,shown:full,focused}))
+    continue
+   }
    if(duplicateMode){
     const key='kinora.saved_searches.v1', guestKey=key+'.guest'
     const duplicate=JSON.stringify([{id:'duplicate',query:'Fixture A',savedAt:1},{id:'duplicate',query:'Fixture B',savedAt:2}])

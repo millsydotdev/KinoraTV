@@ -1480,9 +1480,13 @@ export function Search() {
           return (
             <section key={g} className="result-group" aria-labelledby={`group-${g}`}>
               <div className="section-head">
-                <h2 id={`group-${g}`} className="section-title"><Icon name={groupIcons[g]} size={18} />{groupLabels[g]}</h2>
+                <h2 id={`group-${g}`} className="section-title" tabIndex={-1}><Icon name={groupIcons[g]} size={18} />{groupLabels[g]}</h2>
                 {filter === 'all' && groups[g].length > PER_GROUP && (
-                  <button type="button" className="text-link" onClick={() => update('type', g)}>All {groups[g].length}<Icon name="right" size={16} /></button>
+                  <button type="button" className="text-link" onClick={(event) => {
+                    const heading = event.currentTarget.closest('section')?.querySelector<HTMLHeadingElement>('h2')
+                    heading?.focus({ preventScroll: true })
+                    update('type', g)
+                  }}>All {groups[g].length}<Icon name="right" size={16} /></button>
                 )}
               </div>
               <ul className={`results results-${g}`}>
