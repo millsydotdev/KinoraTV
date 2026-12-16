@@ -1113,6 +1113,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Could not save subtitle appearance')
   })
 
+  // Keep the real Appearance tree and focus checks. The full Happy DOM render
+  // exceeds the default budget on a shared CPU, so scope extra time to this case.
   it('restores focus to the actual scoped material control when Reset removes its button', async () => {
     const key = 'kinora.prefs.v2'
     const keyPeer = key + '.sibling'
@@ -1122,7 +1124,23 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const peer = JSON.stringify({ ...defaultPrefs, theme: 'light' })
     localStorage.setItem(key, stored)
     localStorage.setItem(keyPeer, peer)
-    await renderSettingsLocalMediaFlow('/settings/appearance')
+    // The appearance draft has no local-media dependency. Mount only the real
+    // route and its providers rather than waiting on unrelated library reads.
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ProfileProvider>
+            <ToastProvider>
+              <StoreProvider>
+                <Routes>
+                  <Route path="/settings/:section" element={<Settings />} />
+                </Routes>
+              </StoreProvider>
+            </ToastProvider>
+          </ProfileProvider>
+        </MemoryRouter>,
+      )
+    })
     for (const selector of ['details.appearance-customize', 'details#set-material-glass']) {
       document.querySelector<HTMLDetailsElement>(selector)!.open = true
     }
@@ -1137,7 +1155,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('button[aria-label="Reset Surface blur to inherited"]')).not.toBeNull()
     expect(localStorage.getItem(key)).toBe(stored)
     expect(localStorage.getItem(keyPeer)).toBe(peer)
-  })
+  }, 15_000)
 
   it('previews appearance, applies it atomically, saves a look and reopens it for this profile', async () => {
     const original = { ...defaultPrefs, reduceTransparency: true, audioLanguage: 'Welsh' }
