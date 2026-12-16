@@ -128,6 +128,8 @@ interface AudioPlayerBarProps {
   sleepTimerRemaining?: number | null
   onSetSleepTimer?: (mins: number | null) => void
   onRadioPlayback?: (track: AudioTrackState, confirmed: boolean, analyser?: AnalyserNode) => void
+  musicHistoryOccurrence?: object | null
+  onMusicHistoryPlayback?: (occurrence: object) => void
   onUpdateLyrics?: (lyrics: string) => void
 }
 
@@ -160,6 +162,8 @@ export function AudioPlayerBar({
   onSetSleepTimer,
   onUpdateLyrics,
   onRadioPlayback,
+  musicHistoryOccurrence = null,
+  onMusicHistoryPlayback,
 }: AudioPlayerBarProps) {
   const { activeStream, stopPlayback } = useUniversalPlayback()
   const cover = useAudioTrackArtwork(track)
@@ -1390,6 +1394,11 @@ export function AudioPlayerBar({
             if (playIntentRef.current) {
               startedAudioRef.current = { ready, occurrence: queuedMusicReplay }
               setConfirmedAudio(track)
+              const el = event.currentTarget
+              if (track.mediaType === 'music' && musicHistoryOccurrence && event.nativeEvent.isTrusted &&
+                  !el.paused && !el.ended && !el.error && el.currentSrc && el.readyState >= el.HAVE_CURRENT_DATA) {
+                onMusicHistoryPlayback?.(musicHistoryOccurrence)
+              }
             }
             setLoading(false)
             setPlaybackPhase(null)

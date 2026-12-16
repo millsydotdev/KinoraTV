@@ -1091,6 +1091,8 @@ function Shell() {
           onSetSleepTimer={mediaLibrary.setSleepTimer}
           onUpdateLyrics={mediaLibrary.updateAudioLyrics}
           onRadioPlayback={mediaLibrary.reportRadioPlayback}
+          musicHistoryOccurrence={mediaLibrary.musicHistoryOccurrence}
+          onMusicHistoryPlayback={mediaLibrary.reportMusicHistoryPlayback}
         />
       )}
       {paletteOpen && <Suspense fallback={null}><CommandPalette open onClose={closeCommandPalette} /></Suspense>}

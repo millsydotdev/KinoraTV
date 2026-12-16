@@ -135,14 +135,25 @@ export function usePersonalMediaLibrary(profileId = 'default') {
 
   // Audio playback state
   const [audioStateProfileId, setAudioStateProfileId] = useState(profileId)
-  const [currentAudio, setCurrentAudio] = useState<AudioTrackState | null>(null)
+  const [currentAudio, setCurrentAudio] = useState<{ track: AudioTrackState; occurrence: object } | null>(null)
   const [isAudioPlayingState, setIsAudioPlaying] = useState(false)
   const isAudioPlaying = audioStateProfileId === profileId && isAudioPlayingState
   const [audioVolume, setAudioVolume] = useState(0.8)
   const [heardStation, setHeardStation] = useState<{ profileId: string; station: AudioTrackState; analyser: AnalyserNode | null } | null>(null)
   const [audioErrorState, setAudioError] = useState<string | null>(null)
   const audioError = audioStateProfileId === profileId ? audioErrorState : null
-  const activeAudio = audioStateProfileId === profileId ? currentAudio : null
+  const activeSelection = audioStateProfileId === profileId ? currentAudio : null
+  const activeAudio = activeSelection?.track ?? null
+  const musicHistoryOccurrence = activeAudio?.mediaType === 'music' ? activeSelection?.occurrence ?? null : null
+  const currentMusicHistoryOccurrence = useRef<object | null>(null)
+  const heardMusicOccurrences = useRef(new WeakSet<object>())
+  useLayoutEffect(() => {
+    currentMusicHistoryOccurrence.current = musicHistoryOccurrence
+    return () => { currentMusicHistoryOccurrence.current = null }
+  }, [musicHistoryOccurrence])
+  const reportMusicHistoryPlayback = useCallback((occurrence: object) => {
+    if (currentMusicHistoryOccurrence.current === occurrence) heardMusicOccurrences.current.add(occurrence)
+  }, [])
   const [audioHistoryState, setAudioHistory] = useState<AudioTrackState[]>([])
   const audioHistory = audioStateProfileId === profileId ? audioHistoryState : []
   const [audioQueueState, setAudioQueueState] = useState(() => ({ profileId, tracks: loadAudioQueue(profileId) }))
@@ -279,16 +290,24 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [updateAudioQueue])
 
   const updateAudioLyrics = useCallback((lyrics: string) => {
-    setCurrentAudio((prev) => (prev ? { ...prev, lyrics } : null))
+    setCurrentAudio((prev) => (prev ? { ...prev, track: { ...prev.track, lyrics } } : null))
   }, [])
 
   const selectAudio = useCallback((track: AudioTrackState, queuedReplay = false) => {
+    const occurrence = {}
     setQueuedMusicReplay(queuedReplay ? { profileId, trackId: track.id, streamUrl: track.streamUrl } : null)
     setCurrentAudio((prev) => {
-      if (prev && prev.id !== track.id) {
-        setAudioHistory((hist) => [prev, ...hist.filter((h) => h.id !== prev.id)].slice(0, 25))
+      const previous = prev?.track
+      if (prev && previous && previous.id !== track.id &&
+          (previous.mediaType !== 'music' || heardMusicOccurrences.current.has(prev.occurrence))) {
+        setAudioHistory((hist) => [previous, ...hist.filter((h) => h.id !== previous.id)].slice(0, 25))
       }
-      return track
+      // An explicit duplicate queue occurrence can reuse the same active decoder.
+      if (prev && previous?.mediaType === 'music' && track.mediaType === 'music' &&
+          previous.id === track.id && previous.streamUrl === track.streamUrl) {
+        return { track, occurrence: prev.occurrence }
+      }
+      return { track, occurrence }
     })
     setHeardStation((previous) => previous?.station.id === track.id && previous.station.streamUrl === track.streamUrl ? previous : null)
     setIsAudioPlaying(true)
@@ -360,11 +379,13 @@ export function usePersonalMediaLibrary(profileId = 'default') {
       const [prevTrack, ...rest] = hist
       if (prevTrack) {
         setQueuedMusicReplay(null)
-        setCurrentAudio((cur) => {
+        const occurrence = {}
+        setCurrentAudio((selection) => {
+          const cur = selection?.track
           if (cur && cur.id !== prevTrack.id) {
             updateAudioQueue((q) => [cur, ...q.filter((item) => item.id !== cur.id)])
           }
-          return prevTrack
+          return { track: prevTrack, occurrence }
         })
         setIsAudioPlaying(true)
         setAudioError(null)
@@ -991,6 +1012,8 @@ export function usePersonalMediaLibrary(profileId = 'default') {
     audioError,
     audioQueue,
     audioHistory,
+    musicHistoryOccurrence,
+    reportMusicHistoryPlayback,
     audioShuffle,
     audioRepeatMode,
     queuedMusicReplay: queuedMusicReplay?.profileId === profileId ? queuedMusicReplay : null,

@@ -484,6 +484,40 @@ let currentProfileId = 'default'
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1.profile-child')).not.toContain(target.id)
   })
 
+  it('keeps Previous Music history limited to acknowledged selections without changing Up Next', async () => {
+    const makeMusic = (suffix: string): AudioTrackState => ({
+      id: 'la_history' + suffix, name: suffix, provider: 'Local Music',
+      streamUrl: 'http://kstream.localhost/local/la_history' + suffix + '/stream', mediaType: 'music',
+    })
+    const [heard, refused, next, queued] = [
+      makeMusic('Heard'), makeMusic('Refused'), makeMusic('Next'), makeMusic('Queued'),
+    ] as const
+    await act(async () => root.render(<TestHookComponent />))
+    await act(async () => currentLib.addToQueue(queued))
+    await act(async () => currentLib.playAudio(heard))
+    const acknowledged = currentLib.musicHistoryOccurrence!
+    await act(async () => currentLib.reportMusicHistoryPlayback(acknowledged))
+    // Same source can be selected again without a new native playing event.
+    await act(async () => currentLib.playAudio({ ...heard }))
+    expect(currentLib.musicHistoryOccurrence).toBe(acknowledged)
+    await act(async () => currentLib.updateAudioLyrics('local authored text'))
+    expect(currentLib.musicHistoryOccurrence).toBe(acknowledged)
+    await act(async () => currentLib.playAudio(refused))
+    const retired = currentLib.musicHistoryOccurrence!
+    await act(async () => currentLib.playAudio(next))
+    const live = currentLib.musicHistoryOccurrence!
+    expect(retired).not.toBe(live)
+    await act(async () => currentLib.reportMusicHistoryPlayback(retired))
+    await act(async () => currentLib.reportMusicHistoryPlayback(live))
+    expect(currentLib.audioHistory.map((track) => track.id)).toEqual([heard.id])
+    expect(currentLib.audioQueue.map((track) => track.id)).toEqual([queued.id])
+    await act(async () => currentLib.playPreviousTrack())
+    expect(currentLib.currentAudio?.id).toBe(heard.id)
+    expect(currentLib.musicHistoryOccurrence).not.toBe(acknowledged)
+    expect(currentLib.audioHistory).toEqual([])
+    expect(currentLib.audioQueue.map((track) => track.id)).toEqual([next.id, queued.id])
+  })
+
   it('shows the next profile audio queue immediately when switching profiles', async () => {
     const betaTrack: AudioTrackState = {
       id: 'beta-track', name: 'Beta Track', provider: 'Beta Library',
