@@ -3160,7 +3160,7 @@ export async function checkLocalMediaChanges(): Promise<LocalScanResult[]> {
   }
 }
 
-export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
+export async function getLocalMediaCatalogue(options?: { requireReceipt?: boolean }): Promise<LocalMediaCatalogue> {
   if (!isTauri()) {
     return {
       movies: [],
@@ -3170,6 +3170,11 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
   }
   try {
     const raw = await invoke<any>('get_local_media_catalogue')
+    if (options?.requireReceipt && (!Array.isArray(raw?.movies) ||
+        (!Array.isArray(raw?.series) && !Array.isArray(raw?.shows)) ||
+        (raw?.music !== undefined && !Array.isArray(raw.music)))) {
+      throw new Error('Local catalogue could not be verified.')
+    }
     const origin = kstreamOrigin()
     const mapLocalSubs = (mediaId: string, rawSubs: unknown): LocalSubtitleTrack[] =>
       Array.isArray(rawSubs)
@@ -3223,6 +3228,7 @@ export async function getLocalMediaCatalogue(): Promise<LocalMediaCatalogue> {
       totalMediaBytes: typeof raw?.totalMediaBytes === 'number' ? raw.totalMediaBytes : 0,
     }
   } catch {
+    if (options?.requireReceipt) throw new Error('Local catalogue could not be verified.')
     return { movies: [], series: [], totalMediaBytes: 0 }
   }
 }

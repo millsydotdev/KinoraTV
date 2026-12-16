@@ -13,7 +13,7 @@ import './LocalMusic.css'
 
 export function MusicScreen() {
   const store = useStore()
-  const { catalogue, libraries, loading } = useLocalMedia()
+  const { catalogue, libraries, loading, catalogueStatus, refreshCatalogue } = useLocalMedia()
   const filterId = useId()
   const [searchParams, setSearchParams] = useSearchParams()
   const folderId = searchParams.get('folder')
@@ -62,11 +62,21 @@ export function MusicScreen() {
             <Icon name="folder" size={16} /> Connect Music Folder
           </Link>
         </div>
-        {folderId && <p>{folder ? `From ${folder.name}` : 'This music folder is not connected.'} <Link to="/music">Show all local music</Link></p>}
-        {tracks.length > 0 || !folderId ? (
+        {folderId && <p>{folder ? `From ${folder.name}` : catalogueStatus === 'checking' ? 'Checking music folder details.' : 'Music folder details are unavailable.'} <Link to="/music">Show all local music</Link></p>}
+        <div className="local-music-browse">
+          <button type="button" className="btn btn-secondary btn-small" aria-disabled={catalogueStatus === 'checking'}
+            onClick={() => { if (catalogueStatus !== 'checking') void refreshCatalogue() }}>
+            Refresh music catalogue
+          </button>
+        </div>
+        {catalogueStatus === 'checking' && <p role="status">Checking the music catalogue…</p>}
+        {catalogueStatus === 'unavailable' && <p role="status">
+          Could not load the music catalogue.{tracks.length > 0 ? ' Showing the last checked tracks.' : ''} Use Refresh music catalogue to try again.
+        </p>}
+        {(catalogueStatus === 'ready' || tracks.length > 0) && (tracks.length > 0 || !folderId ? (
           <LocalMusicBrowser key={JSON.stringify([store.activeProfile.id, folderId])} tracks={tracks} allFolders={!folderId}
-            libraries={libraries} catalogueLoading={loading} />
-        ) : <p>No local music tracks indexed in this folder.</p>}
+            libraries={libraries} catalogueLoading={loading || catalogueStatus === 'checking'} catalogueUnavailable={catalogueStatus === 'unavailable'} />
+        ) : <p>No local music tracks indexed in this folder.</p>)}
       </section>
     )}
     </>
@@ -79,11 +89,12 @@ type BrowseMode = 'tracks' | 'artists' | 'albums' | 'playlists' | 'favourites'
 const countLabel = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
 const modeLabels: Record<BrowseMode, string> = { tracks: 'Tracks', artists: 'Artists', albums: 'Albums', playlists: 'Playlists', favourites: 'Favourites' }
 
-function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading }: {
+function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, catalogueUnavailable }: {
   tracks: readonly LocalMusicTrack[]
   allFolders: boolean
   libraries: readonly LocalLibrary[]
   catalogueLoading: boolean
+  catalogueUnavailable: boolean
 }) {
   const { mediaLibrary, activeProfile } = useStore()
   const filterId = useId()
@@ -196,11 +207,11 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading }: 
           {allArtistTracks ? 'Show artist albums' : 'Show all artist tracks'}
         </button>}
       </div>}
-      {favouritesMode && !catalogueLoading && unavailableFavourites > 0 && <p role="status" className="local-music-favourites-status">
+      {favouritesMode && !catalogueLoading && !catalogueUnavailable && unavailableFavourites > 0 && <p role="status" className="local-music-favourites-status">
         {countLabel(unavailableFavourites, 'saved track')} unavailable. Reconnect or rescan the original music folder to play {unavailableFavourites === 1 ? 'it' : 'them'}.
       </p>}
       {favouritesMode && catalogueLoading ? <p role="status">Checking connected music folders…</p>
-        : favouritesMode && !favouriteTracks.length ? (!unavailableFavourites && <p>No favourite tracks yet. Mark a track as a favourite to find it here.</p>)
+        : favouritesMode && !favouriteTracks.length ? (!unavailableFavourites && !catalogueUnavailable && <p>No favourite tracks yet. Mark a track as a favourite to find it here.</p>)
         : tracks.length === 0 ? <p>No local music tracks indexed yet. Connect a music folder to get started.</p> : <>
         <label htmlFor={filterId}>{favouritesMode ? 'Filter favourite tracks' : `Filter local ${label}`}</label>
         <input ref={filterInput} id={filterId} className="input" type="search" value={localFilter}

@@ -125,6 +125,33 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     host.remove()
   })
 
+  it('keeps the last checked music when a later read fails, then accepts a confirmed empty retry', async () => {
+    const old = { movies: [], series: [], music: [{ id: 'la_TestOne', libraryId: 'music-fixture', title: 'Owned tone', artist: null, album: null,
+      trackNumber: null, durationSecs: 12, streamUrl: 'kstream://localhost/local/la_TestOne/stream' }], totalMediaBytes: 0 }
+    const blank = { movies: [], series: [], music: [], totalMediaBytes: 0 }
+    mocks.getLocalMediaCatalogue.mockResolvedValueOnce(old).mockRejectedValueOnce(new Error('disposable read refused')).mockResolvedValueOnce(blank)
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer() { captured = useLocalMedia(); return null }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>) })
+      expect(captured!.catalogueStatus).toBe('ready')
+      expect(captured!.catalogue.music?.map(item => item.id)).toEqual(['la_TestOne'])
+      await act(async () => { await captured!.refreshCatalogue() })
+      expect(captured!.catalogueStatus).toBe('unavailable')
+      expect(captured!.catalogue.music?.map(item => item.id)).toEqual(['la_TestOne'])
+      await act(async () => { await captured!.refreshCatalogue() })
+      expect(captured!.catalogueStatus).toBe('ready')
+      expect(captured!.catalogue.music).toEqual([])
+      expect(mocks.getLocalMediaCatalogue.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ requireReceipt: true }]))
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
   it('settles startup loading when one native catalogue request rejects', async () => {
     mocks.getLocalLibraries.mockRejectedValueOnce(new Error('offline'))
     let captured: ReturnType<typeof useLocalMedia> | null = null
