@@ -13,30 +13,47 @@ import './LocalMusic.css'
 
 export function MusicScreen() {
   const store = useStore()
-  const { catalogue, libraries, loading, catalogueStatus, refreshCatalogue } = useLocalMedia()
+  const { catalogue, libraries, loading, catalogueStatus, librariesStatus, refreshCatalogue } = useLocalMedia()
   const filterId = useId()
   const [searchParams, setSearchParams] = useSearchParams()
   const folderId = searchParams.get('folder')
   const folder = folderId ? libraries.find((entry) => entry.id === folderId && entry.mediaType === 'music') : null
   const tracks = store.isKidsMode ? [] : (catalogue.music ?? []).filter((track) => !folderId || track.libraryId === folderId)
-  const openedTrackId = useRef<string | null>(null)
+  const openedTrackRequest = useRef<string | null>(null)
+  const [folderPlaybackNotice, setFolderPlaybackNotice] = useState<{ folderId: string; message: string } | null>(null)
   const requestedTrackId = searchParams.get('play')
   useEffect(() => {
     if (!requestedTrackId) {
-      openedTrackId.current = null
+      openedTrackRequest.current = null
       return
     }
-    if (openedTrackId.current === requestedTrackId) return
+    const request = JSON.stringify([folderId, requestedTrackId])
+    if (openedTrackRequest.current === request) return
+    const finish = () => {
+      openedTrackRequest.current = request
+      const next = new URLSearchParams(searchParams)
+      next.delete('play')
+      setSearchParams(next, { replace: true })
+    }
+    if (folderId && (librariesStatus === 'checking' || catalogueStatus === 'checking')) return
     const selection = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode, catalogue.music)
       .find((entry) => entry.routeId === requestedTrackId)
+    if (folderId) {
+      const checked = librariesStatus === 'ready' && catalogueStatus === 'ready'
+      if (!checked || !folder || selection?.localFile?.libraryId !== folder.id) {
+        setFolderPlaybackNotice({ folderId, message: checked
+          ? 'This track is not indexed in the selected music folder.'
+          : 'Could not verify this track in the selected music folder.' })
+        finish()
+        return
+      }
+    }
     if (!selection) return
-    openedTrackId.current = requestedTrackId
+    setFolderPlaybackNotice(null)
+    finish()
     if (selection.savedResource || selection.localFile) store.mediaLibrary.playAudio(selection.track)
     else store.mediaLibrary.promoteQueuedAudio(selection.track)
-    const next = new URLSearchParams(searchParams)
-    next.delete('play')
-    setSearchParams(next, { replace: true })
-  }, [requestedTrackId, searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, catalogue.music])
+  }, [requestedTrackId, folderId, folder, librariesStatus, catalogueStatus, searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, catalogue.music])
   const fromOnboarding = searchParams.get('onboarding') === 'music'
   const customHero = (
     <>
@@ -69,6 +86,7 @@ export function MusicScreen() {
             Refresh music catalogue
           </button>
         </div>
+        {folderPlaybackNotice && folderPlaybackNotice.folderId === folderId && <p role="status">{folderPlaybackNotice.message}</p>}
         {catalogueStatus === 'checking' && <p role="status">Checking the music catalogue…</p>}
         {catalogueStatus === 'unavailable' && <p role="status">
           Could not load the music catalogue.{tracks.length > 0 ? ' Showing the last checked tracks.' : ''} Use Refresh music catalogue to try again.
