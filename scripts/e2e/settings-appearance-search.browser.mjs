@@ -11,10 +11,12 @@ const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora
 const safeDataSearch=process.env.KINORA_222_DATA_SEARCH==='1'
 const staleAnchor=process.env.KINORA_222_STALE_ANCHOR
 assert.ok(!staleAnchor || ['baseline','candidate'].includes(staleAnchor))
-assert.ok(!(safeDataSearch&&staleAnchor),'Use one opt-in per run')
-const revision=(safeDataSearch||staleAnchor)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
+const soundMetadata=process.env.KINORA_202_SOUND_METADATA
+assert.ok(!soundMetadata||['baseline','candidate'].includes(soundMetadata))
+assert.ok([safeDataSearch,staleAnchor,soundMetadata].filter(Boolean).length<=1,'Use one opt-in per run')
+const revision=(safeDataSearch||staleAnchor||soundMetadata)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
 const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
-if(safeDataSearch||staleAnchor)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+if(safeDataSearch||staleAnchor||soundMetadata)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
@@ -27,7 +29,7 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
-  if(safeDataSearch)assert.deepEqual(Buffer.from(await (await fetch(origin+'/settings/data')).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
+  if(safeDataSearch||staleAnchor||soundMetadata)assert.deepEqual(Buffer.from(await (await fetch(origin+'/settings/data')).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
   browser = await chromium.launch({ headless: true, args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
   for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
     const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
@@ -149,6 +151,43 @@ try {
         assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),before)
         assert.deepEqual(errors,[])
         console.log(JSON.stringify({revision,width,height,staleAnchorMode:staleAnchor,staleAnchorExplained:staleAnchor==='candidate',exactSearchRecovery:true,preferencesUnchanged:true}))
+        continue
+      }
+      if(soundMetadata){
+        await page.addInitScript(({touch})=>{
+          const key='kinora.prefs.v2'
+          localStorage.setItem(key,JSON.stringify({...JSON.parse(localStorage.getItem(key)??'{}'), soundFeedback:touch}))
+          if(touch)Object.defineProperty(window,'AudioContext',{value:undefined,configurable:true})
+        },{touch})
+        await page.goto(origin+'/settings/appearance',{waitUntil:'domcontentloaded'})
+        const search=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
+        await search.waitFor()
+        const before=await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2'))
+        await search.fill('Interface sound level')
+        const option=page.getByRole('listbox',{name:'Matching settings'}).getByRole('option',{name:'Interface sound level',exact:true})
+        await option.waitFor()
+        const desc=await option.getAttribute('aria-description')
+        assert.equal(desc,'Set interface cue volume independently of the media player.'+(soundMetadata==='candidate'?' Default: 100%. Requires Interface sounds to be on and browser audio to be available.':''))
+        if(touch)await option.tap()
+        else {
+          for(let i=0;i<=await page.getByRole('option').count();i++){
+            if(await search.getAttribute('aria-activedescendant')===await option.getAttribute('id'))break;
+            await search.press('ArrowDown');
+          }
+          assert.equal(await search.getAttribute('aria-activedescendant'),await option.getAttribute('id'))
+          await search.press('Enter')
+        }
+        await page.waitForURL(u=>u.pathname==='/settings/audio'&&u.searchParams.get('highlight')==='set-interface-sound-level')
+        await page.waitForFunction(()=>document.activeElement?.id==='set-interface-sound-level')
+        const row=page.locator('#set-interface-sound-level')
+        const slider=row.getByRole('slider',{name:'Interface sound level',exact:true})
+        assert.equal(await slider.isDisabled(),true)
+        const hint=touch&&soundMetadata==='candidate'?'Interface sounds are unavailable in this session.':touch?'Changes interface cues only, not programme or music volume.':'Turn on Interface sounds to adjust this level.'
+        await row.getByText(hint,{exact:true}).waitFor()
+        assert.equal(await slider.getAttribute('aria-valuetext'),'100%')
+        assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),before)
+        assert.deepEqual(errors,[])
+        console.log(JSON.stringify({revision,width,height,soundMetadata,disabledBy:touch?'no authored AudioContext capability':'master off',exactOwner:true,searchDoesNotWrite:true}))
         continue
       }
       const destinations = [

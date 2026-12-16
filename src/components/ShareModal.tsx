@@ -292,10 +292,11 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
         <div className="share-section">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
             <h5 className="share-section-title" style={{ margin: 0 }}>Kinora Deep Link</h5>
-            <div className="share-link-format-pills" role="radiogroup" aria-label="Link format">
+            <div className="share-link-format-pills" role="group" aria-label="Link format">
               <button
                 type="button"
                 className={`share-pill-btn ${linkFormat === 'web' ? 'is-active' : ''}`}
+                aria-pressed={linkFormat === 'web'}
                 onClick={() => setLinkFormat('web')}
               >
                 Web (https)
@@ -303,6 +304,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
               <button
                 type="button"
                 className={`share-pill-btn ${linkFormat === 'app' ? 'is-active' : ''}`}
+                aria-pressed={linkFormat === 'app'}
                 onClick={() => setLinkFormat('app')}
               >
                 App (kinora://)

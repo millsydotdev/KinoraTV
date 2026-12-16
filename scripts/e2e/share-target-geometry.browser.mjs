@@ -8,6 +8,8 @@ const {preview}=await import(pathToFileURL(path.resolve('node_modules/vite/dist/
 const root=process.cwd()
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
 assert.equal(sha,process.env.KINORA_E2E_EXPECTED_SHA)
+const shareFormat=process.env.KINORA_039_SHARE_FORMAT
+assert.ok(!shareFormat||['baseline','candidate'].includes(shareFormat))
 const widthOnly=Number(process.env.KINORA_155_WIDTH)
 assert.ok([1440,390].includes(widthOnly))
 const tools=path.resolve(root,process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
@@ -66,11 +68,24 @@ async function shareGeometry(page,title,touch) {
  if(touch&&process.env.KINORA_155_SMALL_RED==='1')assert.ok([closeBox,webBox,appBox].some(x=>x.w<44||x.h<44));
  else if(touch)assert.ok([closeBox,webBox,appBox].every(x=>x.w>=43.99&&x.h>=43.99));
  assert.match(await input.inputValue(),/^https:/);
+ if(shareFormat){
+  const type=shareFormat==='candidate'?'group':'radiogroup';
+  const group=dialog.getByRole(type,{name:'Link format',exact:true});
+  assert.equal(await group.count(),1);
+  assert.equal(await group.getByRole('radio').count(),0);
+  assert.equal(await web.getAttribute('aria-pressed'),shareFormat==='candidate'?'true':null);
+  assert.equal(await app.getAttribute('aria-pressed'),shareFormat==='candidate'?'false':null);
+ }
  await hit(app);
  assert.match(await input.inputValue(),/^kinora:/);
+ if(shareFormat){
+  assert.equal(await web.getAttribute('aria-pressed'),shareFormat==='candidate'?'false':null);
+  assert.equal(await app.getAttribute('aria-pressed'),shareFormat==='candidate'?'true':null);
+ }
  await hit(web);
  assert.match(await input.inputValue(),/^https:/);
  await hit(close);
  await dialog.waitFor({state:'hidden'});
- return {closeBox,webBox,appBox};
+ if(shareFormat&&!touch)assert.ok(await opener.evaluate(el=>document.activeElement===el));
+ return {closeBox,webBox,appBox,shareFormat:shareFormat??null};
 }

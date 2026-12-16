@@ -176,6 +176,8 @@ const SUBTITLE_STYLE_CHOICES = [
 ] as const
 const SUBTITLE_OPACITY_DEPENDENCY = 'Only applies to the Boxed subtitle style.'
 const SUBTITLE_LANGUAGE_DEPENDENCY = 'Used when a stream offers subtitles in this language.'
+const INTERFACE_LEVEL_DEPENDENCY = 'Requires Interface sounds to be on and browser audio to be available.'
+const INTERFACE_LEVEL_UNAVAILABLE = 'Interface sounds are unavailable in this session.'
 
 type SettingDirectLink = {
   label: string; section: string; rowId: string; keywords: string
@@ -196,7 +198,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
   { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
   { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume' },
-  { label: 'Interface sound level', section: 'audio', rowId: 'set-interface-sound-level', keywords: 'ui cues navigation chime channel tune favourites feedback volume', description: 'Set interface cue volume independently of the media player.' },
+  { label: 'Interface sound level', section: 'audio', rowId: 'set-interface-sound-level', keywords: 'ui cues navigation chime channel tune favourites feedback volume', description: 'Set interface cue volume independently of the media player.', defaultValue: String(defaultPrefs.interfaceSoundLevel) + '%', dependency: INTERFACE_LEVEL_DEPENDENCY },
   { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
   { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption font text color colour white yellow cyan green' },
   { label: 'Preferred subtitle language', section: 'subtitles', rowId: 'set-subtitle-language', keywords: 'subtitle caption language tracks sdh', defaultValue: defaultPrefs.subtitleLanguage, dependency: SUBTITLE_LANGUAGE_DEPENDENCY },
@@ -1896,7 +1898,7 @@ function Section({ id }: { id: string }) {
             ? 'Plays short tones when changing channels, adding a channel to Favourites in the Guide or moving focus in TV mode. Turn it off to silence interface sounds.'
             : 'Interface sounds are unavailable in this session. Channel changes and focus still work, and your sound preference is kept.')}
           <Row id="set-interface-sound-level" title="Interface sound level" htmlFor="interface-sound-level"
-            hint={prefs.soundFeedback ? 'Changes interface cues only, not programme or music volume.' : 'Turn on Interface sounds to adjust this level.'}>
+            hint={!isSoundFeedbackAvailable() ? INTERFACE_LEVEL_UNAVAILABLE : prefs.soundFeedback ? 'Changes interface cues only, not programme or music volume.' : 'Turn on Interface sounds to adjust this level.'}>
             <input id="interface-sound-level" className="range" type="range" min={0} max={100} step={1}
               data-native-range-keys="true" aria-valuetext={`${prefs.interfaceSoundLevel}%`}
               disabled={!prefs.soundFeedback || !isSoundFeedbackAvailable()} value={prefs.interfaceSoundLevel}
