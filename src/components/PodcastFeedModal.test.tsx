@@ -94,7 +94,7 @@ describe('PodcastFeedModal', () => {
 
   it('keeps the declared WAV format on an extensionless downloadable episode', async () => {
     const title = 'Owned WAV enclosure'
-    const audioUrl = 'https://feeds.example.test/enclosure?id=disc-090'
+    const audioUrl = 'https://feeds.example.test/enclosure?id=disc-090&hint=playlist.m3u8'
     fetchPodcastFeed.mockResolvedValue({
       podcast: { id: 'fixture-wav-feed', feedUrl: podcast.url, title: podcast.name, episodesCount: 1 },
       episodes: [{
@@ -109,6 +109,37 @@ describe('PodcastFeedModal', () => {
     expect(startNativeDownload).toHaveBeenCalledTimes(1)
     expect(startNativeDownload.mock.calls[0]?.slice(0, 4)).toEqual([audioUrl, title, 'audio', 'wav'])
     expect(store.mediaLibrary.playAudio).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['known declared playlist', 'https://audio.example.test/episode?id=1', 'audio/x-mpegurl; charset=utf-8'],
+    ['known playlist path', 'https://audio.example.test/archive/episode.M3U8?version=2', 'audio/stream'],
+    ['known DASH playlist', 'https://audio.example.test/episode?kind=audio', 'application/dash+xml'],
+  ])('explains offline unavailability without disabling the playback and queue actions for %s', async (_case, audioUrl, mimeType) => {
+    const title = 'Owned podcast playlist'
+    fetchPodcastFeed.mockResolvedValue({
+      podcast: { id: 'fixture-playlist-feed', feedUrl: podcast.url, title: podcast.name, episodesCount: 1 },
+      episodes: [{
+        id: 'playlist-episode', podcastId: 'fixture-playlist-feed', guid: 'playlist-episode', title, description: '',
+        publishedDate: '2026-12-01', duration: '', audioUrl, mimeType,
+      }],
+    })
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={podcast} />))
+    const button = (name: string) => mount.querySelector<HTMLButtonElement>(`button[aria-label="${name} ${title}"]`)!
+    await vi.waitFor(() => expect(button('Download')?.disabled).toBe(true))
+    const explanation = document.getElementById(button('Download').getAttribute('aria-describedby')!)
+    expect(explanation?.textContent).toBe('Offline download unavailable for this playlist.')
+    expect(explanation?.closest('.podcast-episode-card')).toBe(button('Download').closest('.podcast-episode-card'))
+    expect(button('Play').disabled).toBe(false)
+    expect(button('Queue').disabled).toBe(false)
+    await act(async () => button('Download').click())
+    expect(startNativeDownload).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
+    await act(async () => button('Play').click())
+    await act(async () => button('Queue').click())
+    expect(store.mediaLibrary.playAudio).toHaveBeenCalledWith(expect.objectContaining({ name: title, streamUrl: audioUrl }))
+    expect(store.mediaLibrary.addToQueue).toHaveBeenCalledWith(expect.objectContaining({ name: title, streamUrl: audioUrl }))
+    expect(startNativeDownload).not.toHaveBeenCalled()
   })
 
   it('labels and starts a saved in-progress episode as a resume action', async () => {

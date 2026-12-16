@@ -1,5 +1,5 @@
 import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
@@ -18,6 +18,25 @@ import {
 } from '../state/podcastSubscriptions'
 import './PodcastFeedModal.css'
 
+const PODCAST_PLAYLIST_TYPES = new Set([
+  'application/vnd.apple.mpegurl',
+  'application/x-mpegurl',
+  'audio/mpegurl',
+  'audio/x-mpegurl',
+  'application/dash+xml',
+])
+const PODCAST_PLAYLIST_DOWNLOAD_HINT = 'Offline download unavailable for this playlist.'
+
+function isKnownPodcastPlaylist(episode: PodcastEpisode): boolean {
+  const mime = episode.mimeType?.split(';', 1)[0]?.trim().toLowerCase()
+  if (mime && PODCAST_PLAYLIST_TYPES.has(mime)) return true
+  try {
+    return /\.(m3u8?|mpd)$/i.test(new URL(episode.audioUrl).pathname)
+  } catch {
+    return false
+  }
+}
+
 export interface PodcastFeedModalProps {
   isOpen: boolean
   onClose: () => void
@@ -32,6 +51,7 @@ export function PodcastFeedModal(props: PodcastFeedModalProps) {
 
 function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeedModalProps & { profileId: string }) {
   const startDownload = useTrackedDownloadAdmission()
+  const downloadHintPrefix = useId()
   const store = useStore()
   const toast = useToast()
   const [searchQuery, setSearchQuery] = useState('')
@@ -179,7 +199,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   }
 
   const handleDownloadEpisode = async (ep: PodcastEpisode) => {
-    if (!ep.audioUrl) return
+    if (!ep.audioUrl || isKnownPodcastPlaylist(ep)) return
     try {
       const extMatch = new URL(ep.audioUrl).pathname.match(/\.([a-z0-9]{2,5})$/i)
       const mime = ep.mimeType?.split(';', 1)[0]?.trim().toLowerCase()
@@ -300,6 +320,8 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
           {filteredEpisodes.length > 0 ? (
             filteredEpisodes.map((ep, index) => {
               const epProgress = getEpisodePlaybackProgress(ep.id, profileId)
+              const isPlaylist = isKnownPodcastPlaylist(ep)
+              const downloadHintId = `${downloadHintPrefix}-playlist-${index}`
               return (
               <article key={ep.id} className="podcast-episode-card" tabIndex={0}>
                 <div className="podcast-episode-top">
@@ -343,9 +365,11 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                       <button
                         type="button"
                         className="btn btn-ghost btn-small"
-                        onClick={() => void handleDownloadEpisode(ep)}
+                        onClick={isPlaylist ? undefined : () => void handleDownloadEpisode(ep)}
+                        disabled={isPlaylist}
                         aria-label={`Download ${ep.title}`}
-                        title="Download episode for offline playback"
+                        aria-describedby={isPlaylist ? downloadHintId : undefined}
+                        title={isPlaylist ? undefined : 'Download episode for offline playback'}
                       >
                         <Icon name="download" size={14} />
                       </button>
@@ -360,7 +384,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                   <span>·</span>
                   <span>{ep.duration}</span>
                   <span>·</span>
-                  <span>Audio Enclosure</span>
+                  {isPlaylist ? <span id={downloadHintId}>{PODCAST_PLAYLIST_DOWNLOAD_HINT}</span> : <span>Audio Enclosure</span>}
                 </div>
               </article>
               )
