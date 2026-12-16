@@ -840,6 +840,25 @@ export function Home() {
               flag={demoTitles ? 'Sample' : undefined}
               itemRef={r.ref}
               onDismiss={() => {
+                const result = store.removeLocalResumeWithUndo(r.ref)
+                if (result.status === 'storage') {
+                  toast('Could not remove this resume point. Check storage and try again.')
+                  return
+                }
+                if (result.status === 'missing') return
+                if (result.status === 'saved') {
+                  toast(`Removed “${r.title}” from Jump Back In`, {
+                    label: 'Undo',
+                    run: () => {
+                      const restored = result.undo()
+                      toast(restored === 'saved' ? `Restored “${r.title}” to Jump Back In` : restored === 'storage'
+                        ? 'Could not restore this resume point.'
+                        : 'This resume removal can no longer be undone.')
+                    },
+                  })
+                  return
+                }
+                // Preserve paired-library handling; local storage is not its authority.
                 const saved = library.progress[r.ref]
                 store.removeProgress(r.ref)
                 toast(`Removed “${r.title}” from Jump Back In`, {

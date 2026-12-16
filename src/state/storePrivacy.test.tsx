@@ -179,6 +179,49 @@ describe('sample activity privacy', () => {
     expect(JSON.parse(localStorage.getItem(guestKey) ?? '{}').history).toEqual(guestOnly)
   })
 
+  it('does not let an old Home undo replace newer playback or cross profile ownership', async () => {
+    const key = 'kinora.library.v2'
+    const guestKey = key + '.guest'
+    const ref = 'movie:low-orbit'
+    const checkpoint = { pos: 20, dur: 90, at: 1300 }
+    const guestProgress = { [ref]: { pos: 41, dur: 90, at: 2000 } }
+    localStorage.setItem(key, JSON.stringify({ progress: { [ref]: checkpoint } }))
+    localStorage.setItem(guestKey, JSON.stringify({ progress: guestProgress }))
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'guest', name: 'Guest', avatarColor: '#10b981', avatarIcon: 'heart', isKids: false, createdAt: 2 },
+    ]))
+    let switchProfile: ReturnType<typeof useProfiles>['switchProfile'] | undefined
+    const ActiveProfileProbe = () => {
+      switchProfile = useProfiles().switchProfile
+      return null
+    }
+    await act(async () => {
+      root.render(<ProfileProvider><ActiveProfileProbe /><StoreProvider><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+    let undo: (() => 'saved' | 'storage' | 'stale') | undefined
+    await act(async () => {
+      const result = currentStore!.removeLocalResumeWithUndo(ref)
+      expect(result.status).toBe('saved')
+      if (result.status === 'saved') undo = result.undo
+    })
+    await act(async () => { currentStore!.setProgress(ref, 60, 90) })
+    expect(undo?.()).toBe('stale')
+    expect(currentStore?.library.progress[ref]?.pos).toBe(60)
+    await act(async () => {
+      const result = currentStore!.removeLocalResumeWithUndo(ref)
+      expect(result.status).toBe('saved')
+      if (result.status === 'saved') undo = result.undo
+    })
+    await act(async () => { switchProfile?.('guest') })
+    expect(currentStore?.activeProfile.id).toBe('guest')
+    expect(undo?.()).toBe('stale')
+    await act(async () => { switchProfile?.('default') })
+    expect(undo?.()).toBe('stale')
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}').progress).toEqual({})
+    expect(JSON.parse(localStorage.getItem(guestKey) ?? '{}').progress).toEqual(guestProgress)
+  })
+
   it('clears only local history and resume points while connected to another library owner', async () => {
     sync.state.status = 'connected'
     const ref = 'movie:elephants-dream'

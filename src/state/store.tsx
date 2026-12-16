@@ -1115,6 +1115,8 @@ function useStoreValue(
   }
   const libraryWriteOwner = useMemo(() => ({}), [profileId, demoActive])
   const historyUndos = useRef(new Map<Ref, object>())
+  const resumeUndos = useRef(new Map<Ref, object>())
+  const resumePaired = !demoActive && ['connecting', 'syncing', 'connected'].includes(clientSync.status)
   const collectionUndos = useRef(new Map<string, object>())
   const scopedLibraryWriter = useRef<{
     owner: object
@@ -1123,12 +1125,55 @@ function useStoreValue(
   } | null>(null)
   useLayoutEffect(() => () => {
     historyUndos.current.clear()
+    resumeUndos.current.clear()
     collectionUndos.current.clear()
     scopedLibraryWriter.current = null
   }, [libraryWriteOwner])
   useLayoutEffect(() => {
     scopedLibraryWriter.current = { owner: libraryWriteOwner, read: collectionWriteBase, write: persistCollectionChange }
   })
+  const resumePairedRef = useRef(resumePaired)
+  useLayoutEffect(() => {
+    resumePairedRef.current = resumePaired
+    if (resumePaired) resumeUndos.current.clear()
+  }, [resumePaired])
+  const removeLocalResumeWithUndo = (ref: Ref):
+    { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } |
+    { status: 'missing' | 'storage' | 'paired' } => {
+    const writer = scopedLibraryWriter.current
+    if (writer?.owner !== libraryWriteOwner) return { status: 'missing' }
+    if (resumePairedRef.current) return { status: 'paired' }
+    const base = writer.read()
+    const removed = base.progress[ref]
+    if (!removed) return { status: 'missing' }
+    if (!writer.write(base, (current) => {
+      // Never discard a later checkpoint scheduled by advancing playback.
+      const latest = current.progress[ref]
+      if (!latest || latest.at > removed.at) return current
+      const progress = { ...current.progress }
+      delete progress[ref]
+      return { ...current, progress }
+    })) return { status: 'storage' }
+    const token = {}
+    resumeUndos.current.delete(ref)
+    resumeUndos.current.set(ref, token)
+    if (resumeUndos.current.size > 20) {
+      const oldest = resumeUndos.current.keys().next()
+      if (!oldest.done) resumeUndos.current.delete(oldest.value)
+    }
+    return {
+      status: 'saved',
+      undo: () => {
+        const latest = scopedLibraryWriter.current
+        if (latest?.owner !== libraryWriteOwner || resumePairedRef.current || resumeUndos.current.get(ref) !== token) return 'stale'
+        resumeUndos.current.delete(ref)
+        const current = latest.read()
+        if (current.progress[ref]) return 'stale'
+        return latest.write(current, (state) => state.progress[ref] ? state
+          : { ...state, progress: { ...state.progress, [ref]: removed } }) ? 'saved' : 'storage'
+      },
+    }
+  }
   // A toast can outlive this render and the profile it belonged to. Never
   // replay a removal over older activity or restore through a stale writer.
   const removeHistoryWithUndo = (ref: Ref):
@@ -1169,6 +1214,7 @@ function useStoreValue(
     const writer = scopedLibraryWriter.current
     if (writer?.owner !== libraryWriteOwner || !writer.write(writer.read(), (current) => ({ ...current, history: [], progress: {} }))) return false
     historyUndos.current.clear()
+    resumeUndos.current.clear()
     return true
   }
   // A receipt-driven editor must not report a successful local write for a server-owned list.
@@ -2235,6 +2281,7 @@ function useStoreValue(
       }
     },
     setProgress: (ref: Ref, pos: number, dur: number) => {
+      resumeUndos.current.delete(ref)
       setLibrary((l) => ({ ...l, progress: { ...l.progress, [ref]: { pos, dur, at: Date.now() } } }))
       if (!demoActive && clientSync.status === 'connected') {
         void clientSync.syncWatchProgress(String(ref), String(ref), pos, dur)
@@ -2649,7 +2696,7 @@ function useStoreValue(
 
   return {
     library: effectiveLibrary, prefs, setPref, setViewMode, sources: demoActive ? src.sources : [], ...actions,
-    favouritesOwner, setLocalFavouriteChecked, removeHistoryWithUndo, clearHistory,
+    favouritesOwner, setLocalFavouriteChecked, removeHistoryWithUndo, clearHistory, removeLocalResumeWithUndo,
     hasLocalResumePoints: (visible: (ref: string) => boolean) => Object.keys(library.progress).some(visible),
     setupDone: !shouldOfferOnboarding(setup) || (setup.status === 'recovery_required' && continuedRecoveryProfile === profileId),
     setupStep: setup.step,

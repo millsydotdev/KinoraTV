@@ -22,7 +22,7 @@ import { loadMetadataConfig } from '../data/metadataProviders'
 import { resolve } from '../data/refs'
 import { getCustomArtwork } from '../state/customArtwork'
 
-export function useCardContextMenu(to: string, title: string, itemRef?: string) {
+export function useCardContextMenu(to: string, title: string, itemRef?: string, onDismiss?: () => void) {
   const store = useStore()
   const toast = useToast()
   const navigate = useNavigate()
@@ -220,6 +220,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
         label: 'Remove from Continue Watching',
         icon: 'close',
         run: () => {
+          if (onDismiss) { onDismiss(); return }
           const savedProgress = store.library.progress[ref!]
           store.removeProgress(ref!)
           toast(`Removed “${title}” from Continue Watching`, {
@@ -774,7 +775,7 @@ export function EpisodeCard({
 export function WideCard({ to, title, sub, backdropUrl, artworkKey, focus = 50, progress, flag, captionBelow = false, playable = false, eager = false, itemRef, onDismiss }: {
   to: string; title: string; sub?: string; art?: string; backdropUrl?: string; artworkKey?: string; focus?: number; progress?: number | null; flag?: ReactNode; captionBelow?: boolean; playable?: boolean; eager?: boolean; itemRef?: string; onDismiss?: () => void
 }) {
-  const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
+  const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef, onDismiss)
   const isSeries = to.startsWith('/series') || (itemRef && itemRef.startsWith('series:'))
   const artType: ArtworkType = isSeries ? 'series-backdrop' : 'movie-backdrop'
   const resolvedId = itemRef || (to.startsWith('/movies/') ? `movie:${to.slice(8)}` : to.startsWith('/series/') ? `series:${to.slice(8)}` : undefined)

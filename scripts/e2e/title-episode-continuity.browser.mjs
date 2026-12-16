@@ -42,6 +42,7 @@ const extrasRed=process.env.KINORA_264_EXTRAS_BASELINE==='1'
 const trailerRoles=surface==='b03-trailer-role'
 const trailerRolesRed=process.env.KINORA_264_TRAILER_ROLE_BASELINE==='1'
 const resumeHome=surface==='home-local-resume'
+const resumeRemovalProof=Boolean(process.env.KINORA_263_RESUME_REMOVAL)
 const home=surface.startsWith('home')&&!resumeHome
 const resumeRed=process.env.KINORA_263_HOME_RESUME_RED==='1'
 if(resumeHome){
@@ -133,7 +134,7 @@ if(surface==='s071-dock'){
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome,resumeRemovalProof}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -158,7 +159,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
   })
   return
  }
- const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:resumeHome?'tv':'mixed',autoScan:false,scanIntervalHours:24}
+ const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:resumeHome||resumeRemovalProof?'tv':'mixed',autoScan:false,scanIntervalHours:24}
  const makeEp=(id,title,seasonNumber,episodeNumber,durationSecs,resolution)=>({id,title,seasonNumber,episodeNumber,durationSecs,resolution,seriesId:ids.series,filePath:'/fixture-owned/d06/'+id+'.webm',container:'webm',fileSizeBytes:0,artPath:null})
  const catalogue={music:[],totalMediaBytes:0,
   movies:[{id:ids.movie,libraryId:library.id,title:names.movie,filePath:'/fixture-owned/d06/film.webm',year:null,edition:null,resolution:null,container:'webm',fileSizeBytes:0,durationSecs:null,artPath:null,backdropPath:null,discoveredAt:1,modifiedAt:1}],
@@ -168,7 +169,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    {seasonNumber:5,episodes:[]},
   ]}],
  }
- if(resumeHome)catalogue.movies[0].libraryId='lib-271-films'
+ if(resumeHome||resumeRemovalProof)catalogue.movies[0].libraryId='lib-271-films'
  if(localExtras){
   library.mediaType='movies'
   catalogue.series[0].libraryId='lib-271-tv'
@@ -338,7 +339,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
      window.kinora271.unexpected.push({cmd,args});throw{code:'blocked',message:'Unexpected authored provider fixture identity'}
     case 'get_local_libraries':
      if(localExtras&&sessionStorage.getItem('b03-index')==='folders-unavailable')throw{code:'storage',message:'Authored folder-read refusal'}
-     return localExtras?[library,{...library,id:'lib-271-tv',name:'Authored local series',mediaType:'tv'},{...library,id:'b03-bonus-north',name:'Authored North clips'},{...library,id:'b03-bonus-south',name:'Authored South clips'},{...library,id:'b03-bonus-cross',name:'Authored another copy'}]:resumeHome?[library,{...library,id:'lib-271-films',name:'Authored films',mediaType:'movies'}]:[library]
+     return localExtras?[library,{...library,id:'lib-271-tv',name:'Authored local series',mediaType:'tv'},{...library,id:'b03-bonus-north',name:'Authored North clips'},{...library,id:'b03-bonus-south',name:'Authored South clips'},{...library,id:'b03-bonus-cross',name:'Authored another copy'}]:resumeHome||resumeRemovalProof?[library,{...library,id:'lib-271-films',name:'Authored films',mediaType:'movies'}]:[library]
     case 'get_local_media_catalogue':window.kinora271.reads++;
      if(resumeHome){
       const mode=()=>sessionStorage.getItem('fixture-home-263-index')
@@ -459,7 +460,7 @@ async function run(w,h,demo){
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
   if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome,resumeRemovalProof})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -2067,6 +2068,48 @@ async function run(w,h,demo){
    const before=await saved()
    assert.ok(before.progress[ref].pos>=checkpoint.pos)
    const remove=page.getByRole('menuitem',{name:'Remove from Continue Watching',exact:true})
+   const resumeRemoval=process.env.KINORA_263_RESUME_REMOVAL
+   const resumeRemovalDelta=sha(execFileSync('git',['diff','--binary','HEAD','--','src/components/Tiles.tsx','src/screens/Home.tsx','src/state/store.tsx']))
+   if(resumeRemoval){
+    assert(['red','green'].includes(resumeRemoval))
+    assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+    assert.equal(resumeRemovalDelta,process.env.KINORA_263_RESUME_REMOVAL_DELTA)
+    if(resumeRemoval==='red')assert.equal(resumeRemovalDelta,sha(''))
+    const dismiss=rail.getByRole('button',{name:'Remove '+names.later+' from Continue Watching',exact:true})
+    await page.evaluate(()=>{
+     const original=Storage.prototype.setItem
+     window.resumeRefusals=0
+     Storage.prototype.setItem=function(k,v){
+      if(k==='kinora.library.v2'&&window.refuseResumeWrite){window.resumeRefusals++;throw new DOMException('Authored refusal','QuotaExceededError')}
+      return original.call(this,k,v)
+     }
+     window.refuseResumeWrite=true
+    })
+    if(touch){ await act(options); await act(remove) }
+    else await act(dismiss)
+    await page.waitForFunction(()=>window.resumeRefusals>0)
+    assert.deepEqual(await saved(),before)
+    const success=page.getByText(/Removed.*(?:Jump Back In|Continue Watching)/)
+    const failure=page.getByText('Could not remove this resume point. Check storage and try again.',{exact:true})
+    if(resumeRemoval==='red'){
+     await success.waitFor()
+     await options.waitFor({state:'hidden'})
+     return {w,scope:'Home resume removal',falseSuccess:true,durableUnchanged:true,ref}
+    }
+    await failure.first().waitFor()
+    await options.waitFor()
+    assert.equal(await success.count(),0)
+    if(!touch){
+     const refusals=await page.evaluate(()=>window.resumeRefusals)
+     await act(options)
+     await act(remove)
+     await page.waitForFunction(count=>window.resumeRefusals>count,refusals)
+     await options.waitFor()
+     assert.deepEqual(await saved(),before)
+     assert.equal(await success.count(),0)
+    }
+    await page.evaluate(()=>{window.refuseResumeWrite=false})
+   }
    await act(options)
    await remove.waitFor()
    assert.equal(await page.getByRole('menuitem',{name:/^Delete (?:Media|Episode|File)$/i}).count(),0)
