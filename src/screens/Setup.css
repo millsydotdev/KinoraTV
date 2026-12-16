@@ -650,6 +650,7 @@
   .setup-tv-actions > * > strong { font-size: 1.9rem; }
   .setup-tv-actions > * > span { font-size: 1.25rem; }
   .setup-tv-actions > * > svg:first-child { width: 42px; height: 42px; }
+  .setup-tv-actions > * > svg:last-child { top: 50%; transform: translateY(-50%); }
 }
 /* Keep this later TV step readable at viewing distance, independent of
    the Welcome artwork and the standard desktop/Full HD setup layout. */
