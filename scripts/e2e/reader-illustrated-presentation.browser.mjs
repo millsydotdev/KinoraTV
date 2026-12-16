@@ -107,8 +107,10 @@ async function run() {
   if(evidence) await mkdir(evidence,{recursive:true})
   const { preview } = await import('vite')
   const { chromium } = await import(pathToFileURL(path.join(browserTools,'playwright-core/index.mjs')).href)
+  const packedEntry=path.join(browserTools,'@sparticuz/chromium/build')
+  const legacyEntry=path.join(packedEntry,'index.js')
   const engine = process.env.KINORA_CHROMIUM ? null :
-    (await import(pathToFileURL(path.join(browserTools,'@sparticuz/chromium/build/index.js')).href)).default
+    (await import(pathToFileURL(await access(legacyEntry).then(()=>legacyEntry,()=>path.join(packedEntry,'esm/index.js'))).href)).default
   const server = await preview({root,configFile:false,preview:{host:'127.0.0.1',port:0,strictPort:true,open:false}})
   let browser
   try {
@@ -119,7 +121,7 @@ async function run() {
       args:engine?.args.filter(arg=>arg!=='--single-process'),
       headless:true,
     })
-    if(ownership || shortReader){
+    if(ownership || shortReader || process.env.KINORA_207_PDF_FIT_ROTATE==='1'){
       const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
       assert.equal(sha,process.env.KINORA_E2E_EXPECTED_SHA)
       const served=await fetch('http://127.0.0.1:'+address.port+'/books')
@@ -462,6 +464,7 @@ async function replay(browser,origin,width,height,touch) {
     }
 
     // Exercise PDF controls through the same modified Reader surface.
+    if(touch&&process.env.KINORA_207_PDF_FIT_ROTATE==='1')await page.setViewportSize({width:390,height:844})
     const textStream = text => {
       const payload = 'BT /F1 36 Tf 70 650 Td ('+text+') Tj ET'
       return '<< /Length '+Buffer.byteLength(payload)+' >>\nstream\n'+payload+'\nendstream'
@@ -515,6 +518,30 @@ async function replay(browser,origin,width,height,touch) {
     })
     const fitted=await dims()
     assert.equal(fitted.page,fitted.viewport)
+    if(touch&&process.env.KINORA_207_PDF_FIT_ROTATE==='1'){
+      const original=page.viewportSize()
+      const owner=await canvas.elementHandle()
+      await canvas.focus() // browser focuses existing real PDF page, no fake control
+      const widths=[]
+      for(const size of [{width:844,height:390},original]){
+        await page.setViewportSize(size)
+        await page.waitForFunction(node=>{
+          const v=node.closest('[data-testid="pdf-canvas-viewer"]')
+          if(!v||!node.isConnected||node.dataset.rendered!=='true')return false
+          const w=Math.floor(v.getBoundingClientRect().width)-24
+          return Math.abs(node.getBoundingClientRect().width-Math.floor(Math.max(306,Math.min(1530,w))))<=2
+        },owner)
+        const appearance=await dims()
+        assert.equal(appearance.page,appearance.viewport)
+        assert.equal(await canvas.evaluate((el,before)=>el===before&&el===document.activeElement,owner),true)
+        assert.match(await canvas.getAttribute('aria-label'),/^PDF page 2 of /)
+        assert.equal(await controls.getByRole('button',{name:'Fit PDF to width',exact:true}).getAttribute('aria-pressed'),'true')
+        widths.push({viewport:[size.width,size.height],width:appearance.width})
+        await snapshot('207-pdf-fit-'+size.width)
+      }
+      assert.ok(widths[0].width>widths[1].width+20,'authored viewport change reaches actual fit geometry')
+      console.log(JSON.stringify({scope:'207-real-pdf-fit-resize',widths,sameFocusedPage:true,nativeInset:false}))
+    }
     await snapshot('pdf-fit')
     assert.deepEqual(errors,[])
     console.log(JSON.stringify({width,touch,bookKey,appearances,measuredFonts,lines,measures,margins,reopened,
