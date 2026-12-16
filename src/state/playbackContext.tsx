@@ -196,6 +196,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const [activeStream, setActiveStream] = useState<ActiveStreamItem | null>(null)
   const activeStreamRef = useRef<ActiveStreamItem | null>(null)
+  const vodProfileRef = useRef<string | null>(null)
   activeStreamRef.current = activeStream
 
   const [pipMode, setPipMode] = useState<PipMode>(() => {
@@ -385,10 +386,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     storeRef.current.mediaLibrary?.stopAudio?.()
 
     const prev = activeStreamRef.current
-    const isSameStream = Boolean(prev && prev.streamUrl === item.streamUrl && prev.ref === item.ref)
+    const nextOwner = item.isLive ? null : storeRef.current.activeProfile.id
+    const isSameStream = Boolean(prev && prev.streamUrl === item.streamUrl && prev.ref === item.ref && vodProfileRef.current === nextOwner)
+    vodProfileRef.current = nextOwner
 
     setActiveStream((curr) => {
-      if (curr && curr.streamUrl === item.streamUrl && curr.ref === item.ref) {
+      if (isSameStream && curr) {
         return { ...curr, ...item }
       }
       return item
@@ -429,7 +432,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const stream = activeStreamRef.current
     const dur = durationRef.current
     const cur = currentTimeRef.current
-    if (stream && !stream.isLive && dur > 0) {
+    if (stream && !stream.isLive && dur > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
       const progress = Math.max(0, Math.min(100, (cur / dur) * 100))
       if (isFeatureEnabled('traktScrobble')) {
         void scrobbleMedia('stop', {
@@ -454,6 +457,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const empty = new Set<string>()
     attemptedServersRef.current = empty
     activeStreamRef.current = null
+    vodProfileRef.current = null
     lastScrobbleRef.current = null
     lastCurrentTimeRef.current = 0
     lastSavedProgressSecRef.current = -1
@@ -477,6 +481,15 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setPictureSettings(DEFAULT_PICTURE_SETTINGS)
     setAudioEnhancerSettingsState(DEFAULT_AUDIO_SETTINGS)
   }, [clearTimers, store.activeProfile.id])
+
+  useLayoutEffect(() => {
+    const stream = activeStreamRef.current
+    if (!stream || stream.isLive || vodProfileRef.current === store.activeProfile.id) return
+    // A retained decoder belongs to the profile that opened it. New activity
+    // must come from an explicit Play/Resume by the new profile.
+    videoRef.current?.pause()
+    stopPlayback()
+  }, [store.activeProfile.id, stopPlayback])
 
   const selectServer = useCallback((serverId: string) => {
     setActiveStream((prev) => {
@@ -736,7 +749,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           setTimeshiftOffsetSecs(lagSecs > 4 ? lagSecs : 0)
         }
       }
-      if (stream?.ref && !stream.isLive && el.duration > 0) {
+      if (stream?.ref && !stream.isLive && el.duration > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
         const pos = Math.floor(nextTime)
         const dur = Math.floor(el.duration)
         if (pos > 0 && pos % 5 === 0 && pos !== lastSavedProgressSecRef.current) {
@@ -779,7 +792,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
       setHasTimeshiftWindow(computeHasTimeshiftWindow())
       const stream = activeStreamRef.current
-      if (stream?.position && stream.position > 0) {
+      if (stream?.position && stream.position > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
         try {
           el.currentTime = stream.position
         } catch {
@@ -860,7 +873,8 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const seek = useCallback((toSecs: number) => {
     const v = videoRef.current
-    if (!v || (activeStreamRef.current && !activeStreamRef.current.isLive && v.seekable.length === 0)) return
+    const owner = activeStreamRef.current
+    if (!v || (owner && !owner.isLive && (v.seekable.length === 0 || vodProfileRef.current !== storeRef.current.activeProfile.id))) return
     const target = Math.max(0, toSecs)
     try {
       v.currentTime = target
@@ -1061,7 +1075,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   // Trakt scrobbling on start/pause transitions
   useEffect(() => {
-    if (!activeStream || activeStream.isLive || duration <= 0) return
+    if (!activeStream || activeStream.isLive || duration <= 0 || vodProfileRef.current !== store.activeProfile.id) return
     if (!isFeatureEnabled('traktScrobble')) return
 
     const progress = Math.max(0, Math.min(100, (currentTime / duration) * 100))

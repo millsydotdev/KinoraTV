@@ -5,10 +5,11 @@
 
 .broadcast-hub {
   position: absolute;
+  --bh-anchor-shift: -50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(var(--bh-anchor-shift));
   bottom: calc(var(--measured-bottom-hud-h, 126px) + 12px);
-  width: min(880px, calc(100% - 36px));
+  width: min(var(--bh-summary-width, 880px), calc(100% - 36px));
   z-index: 65;
 
   border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
@@ -38,7 +39,29 @@
 }
 
 .broadcast-hub.is-expanded {
-  width: min(980px, calc(100% - 36px));
+  width: min(var(--bh-expanded-width, 980px), calc(100% - 36px));
+}
+
+/* Use full viewport-safe geometry on touch/short screens; these caps only
+   change large layouts. They never scale text or interactive target sizes. */
+.broadcast-hub[data-hub-size='compact'] {
+  --bh-summary-width: 720px;
+  --bh-expanded-width: 760px;
+}
+
+.broadcast-hub[data-hub-size='wide'] {
+  --bh-summary-width: 1080px;
+  --bh-expanded-width: 1180px;
+}
+
+@media (min-width: 1024px) and (min-height: 501px) {
+  .broadcast-hub:is([data-hub-position='start'], [data-hub-position='end']) {
+    --bh-anchor-shift: 0px;
+    left: auto;
+  }
+
+  .broadcast-hub[data-hub-position='start'] { inset-inline-start: 18px; }
+  .broadcast-hub[data-hub-position='end'] { inset-inline-end: 18px; }
 }
 
 .broadcast-hub:is(.is-expanded, .is-level-now-next) {
@@ -48,9 +71,16 @@
   scrollbar-width: thin;
 }
 
+/* Density adjusts the spacing of repeated content, not font sizes or
+   control hit areas. Large touch and TV action targets keep their minima. */
+.broadcast-hub[data-hub-density='compact'] :is(.bh-channel-grid, .bh-grid-rows, .bh-list-view) { gap: 3px; }
+.broadcast-hub[data-hub-density='comfortable'] :is(.bh-channel-grid, .bh-grid-rows, .bh-list-view) { gap: 11px; }
+.broadcast-hub[data-hub-density='comfortable'] .bh-ch-card { padding-block: 10px; }
+.broadcast-hub[data-hub-density='comfortable'] .bh-list-row-main { padding-block: 10px; }
+
 @keyframes bh-slide-up {
-  from { opacity: 0; transform: translate(-50%, 12px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from { opacity: 0; transform: translate(var(--bh-anchor-shift), 12px); }
+  to { opacity: 1; transform: translate(var(--bh-anchor-shift), 0); }
 }
 
 /* L1 Compact Banner Layout */

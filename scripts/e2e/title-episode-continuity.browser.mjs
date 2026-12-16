@@ -23,7 +23,7 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock'].includes(surface))
+assert(['both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume'].includes(surface))
 const home=surface.startsWith('home')
 const savedLists=surface==='saved-lists'
 if(savedLists&&process.env.KINORA_272_LIBRARY_SHA){
@@ -56,12 +56,17 @@ wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.
 wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28)
 wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40)
 for(let i=44;i<wav.length;i+=2)wav.writeInt16LE(Math.round(800*Math.sin((i-44)*.12)),i)
+if(surface==='vod-profile-resume'){
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.equal(diffSha,process.env.KINORA_253_PRODUCT_DELTA??sha(''))
+ assert.ok([1440,390].includes(cases),'Use one viewport per video owner replay.')
+}
 if(surface==='s071-dock'){
  assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,audioDock,audioPath,audioHandle}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,audioDock,audioPath,audioHandle,vodOwner}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -97,6 +102,29 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    collections:[{id:'owner-guard-272',name:'Unaffected collection',createdAt:1,items:[later]}]})
   put('kinora.library.v2.guest_272',{...library,watchlist:[later],favourites:[later,first]})
   sessionStorage.setItem('fixture-d07-saved','1')
+ }
+ if(vodOwner){
+  if(sessionStorage.getItem('fixture-vod-owner-253')===null){
+   const profiles=[
+    {id:'default',name:'Resume Owner',avatarColor:'#e50d24',avatarIcon:'user',isKids:false,createdAt:1},
+    {id:'guest_253',name:'Resume Guest',avatarColor:'#2457a4',avatarIcon:'star',isKids:false,createdAt:2},
+   ]
+   put('kinora.profiles.v1',profiles)
+   localStorage.setItem('kinora.active_profile.v1','default')
+   const blank={favourites:[],watchlist:[],progress:{},watched:[],history:[],collections:[],reminders:[],recentSearches:[]}
+   put('kinora.library.v2',blank)
+   put('kinora.library.v2.guest_253',blank)
+   put('kinora.prefs.v2.guest_253',{demoMode:false,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
+   put('kinora.onboarding.v2.guest_253',{version:2,status:'completed',path:'easy',step:'done',interests:['films','series'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
+   put('kinora.whats_new_seen.v2.guest_253',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
+   sessionStorage.setItem('fixture-vod-owner-253','1')
+  }
+  window.vod253Seeks=[]
+  document.addEventListener('seeked',event=>{
+   const video=event.target
+   if(event.isTrusted&&video instanceof HTMLVideoElement&&video.matches('.pip-video-element'))
+   window.vod253Seeks.push({at:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames})
+  },true)
  }
  if(manualCollection&&!localStorage.getItem('kinora.library.v2'))put('kinora.library.v2',{
   collections:[{id:'d07-owned',name:'Owned field recordings',description:'Preserve this collection',createdAt:1765000000,items:[
@@ -231,7 +259,7 @@ async function run(w,h,demo){
    if(first)headers['Content-Range']='bytes '+lo+'-'+hi+'/'+clip.data.length
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined',audioDock:surface==='s071-dock',audioPath,audioHandle})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined',audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -256,6 +284,62 @@ async function run(w,h,demo){
     return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
    },{ref,target})
    return frame.jsonValue()
+  }
+  if(surface==='vod-profile-resume'){
+   const ref='local-episode:'+ids.later
+   const detail='/series/'+encodeURIComponent('local-series:'+ids.series)+'/episode/'+ids.later
+   const main=()=>page.locator('header.detail-hero .detail-actions a.btn-primary')
+   const dock=page.getByRole('complementary',{name:'Picture-in-picture player',exact:true})
+   const ownerKey='kinora.library.v2',guestKey=ownerKey+'.guest_253'
+   const progress=key=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)??'{}').progress,key)
+   const switchTo=async(from,to)=>{
+    await act(btn('Profile: '+from))
+    await act(page.getByRole('menuitem',{name:to,exact:true}))
+    await btn('Profile: '+to).waitFor()
+   }
+   await page.goto(base+detail)
+   await heading(names.series).waitFor()
+   await exactPlay(main(),ref)
+   await act(main())
+   const initial=await moveVideo(ids.later,5.2)
+   await page.waitForFunction(({ref,key})=>JSON.parse(localStorage.getItem(key)??'{}').progress?.[ref]?.pos>=5,{ref,key:ownerKey})
+   await page.goBack()
+   await dock.waitFor()
+   await page.waitForFunction(()=>document.querySelector('.pip-video-element')?.paused===false)
+   const checkpoint=(await progress(ownerKey))[ref]
+   assert(checkpoint.pos>=5&&checkpoint.dur>12)
+   await switchTo('Resume Owner','Resume Guest')
+   await dock.waitFor({state:'hidden'})
+   const retired=await page.evaluate(()=>({
+    stream:window.__kinoraPlayback?.activeStream??null,
+    playing:[...document.querySelectorAll('video.pip-video-element')].some(v=>!v.paused&&v.readyState>=2),
+   }))
+   assert.deepEqual(retired,{stream:null,playing:false})
+   assert.deepEqual(await progress(guestKey),{})
+   assert.deepEqual((await progress(ownerKey))[ref],checkpoint)
+   await exactPlay(main(),ref)
+   assert.doesNotMatch(await main().innerText(),/Resume/)
+   await act(main())
+   const guestStart=await moveVideo(ids.later,.2)
+   assert(guestStart.time<2,'Guest shared-title request must start from its own zero checkpoint')
+   await page.goBack()
+   await dock.waitFor()
+   await switchTo('Resume Guest','Resume Owner')
+   await dock.waitFor({state:'hidden'})
+   assert.deepEqual((await progress(ownerKey))[ref],checkpoint)
+   await page.reload({waitUntil:'domcontentloaded'})
+   await heading(names.series).waitFor()
+   await exactPlay(main(),ref)
+   assert.match(await main().innerText(),/Resume/)
+   await act(main())
+   const actual=await moveVideo(ids.later,checkpoint.pos)
+   const coldSeeks=await page.evaluate(()=>window.vod253Seeks)
+   assert.ok(coldSeeks.some(event=>Math.abs(event.at-checkpoint.pos)<1),JSON.stringify({actual,coldSeeks,checkpoint}))
+   assert.ok(actual.time<checkpoint.pos+2,JSON.stringify({actual,checkpoint}))
+   assert(served.includes(ids.later)&&!served.includes(ids.first))
+   assert.deepEqual(errors,[])
+   await screenshot('253-owner-cold-resume')
+   return {w,ref,scope:'decoded on-demand profile ownership and real cold seek',initial,checkpoint,retired,guestStart,actual,coldSeeks}
   }
   if(surface==='s071-dock'){
    const seriesPage='/series/'+encodeURIComponent('local-series:'+ids.series)+'/episode/'+ids.later

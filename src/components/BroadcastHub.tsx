@@ -10,6 +10,7 @@ import { ChannelMark, ProgrammeArt } from './ui'
 import { AgeRatingBadge } from './AgeRatingBadge'
 import { TechnicalBadge } from './TechnicalBadges'
 import { isCatchupSupportedChannel } from '../lib/xtreamCatchup'
+import { focusAndReveal } from '../lib/remoteNav'
 import './BroadcastHub.css'
 
 export type HubStreamStatus = 'playing' | 'paused' | 'connecting' | 'buffering' | 'reconnecting' | 'failed' | 'demo' | 'unconfirmed'
@@ -26,6 +27,12 @@ export interface BroadcastHubProps {
   isDelayed?: boolean
   timeshiftOffsetLabel?: string
   pinned?: boolean
+  panelSize?: 'compact' | 'standard' | 'wide'
+  panelPosition?: 'start' | 'center' | 'end'
+  showExtras?: boolean
+  panelDensity?: 'standard' | 'compact' | 'comfortable'
+  compactDismissMs?: 3500 | 8000 | 0
+  onCompactTimeout?: () => void
   now: number
   timeFormat: '24h' | '12h'
   programmeAt: (ch: Channel, at: number) => Programme | undefined
@@ -66,6 +73,12 @@ export function BroadcastHub({
   isDelayed = false,
   timeshiftOffsetLabel,
   pinned = false,
+  panelSize = 'standard',
+  panelPosition = 'center',
+  showExtras = true,
+  panelDensity = 'standard',
+  compactDismissMs = 3500,
+  onCompactTimeout,
   now,
   timeFormat,
   programmeAt,
@@ -93,6 +106,21 @@ export function BroadcastHub({
   const [browseLimit, setBrowseLimit] = useState(16)
   const [miniGuideMode, setMiniGuideMode] = useState<'grid' | 'list'>('grid')
   const [gridOffsetHours, setGridOffsetHours] = useState<number>(0)
+  const compactSection = useRef<HTMLElement>(null)
+  const [bannerInteraction, setBannerInteraction] = useState(0)
+  const restartCompactClock = () => {
+    if (level === 'compact') setBannerInteraction(value => value + 1)
+  }
+  useEffect(() => {
+    if (level !== 'compact' || !compactDismissMs || pinned || !onCompactTimeout) return
+    const timer = window.setTimeout(() => {
+      // Even a pending expiry must not remove a banner being activated.
+      const banner = compactSection.current
+      if (banner?.contains(document.activeElement) || banner?.matches(':hover')) return
+      onCompactTimeout()
+    }, compactDismissMs)
+    return () => window.clearTimeout(timer)
+  }, [activeChannel.id, level, pinned, bannerInteraction, compactDismissMs, onCompactTimeout])
   const nextDetailsRequested = useRef(false)
   const synopsisTitleRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -200,8 +228,22 @@ export function BroadcastHub({
 
   const onPreviewKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     const target = event.target instanceof HTMLElement ? event.target : null
+    const tab = target?.closest<HTMLElement>('[role="tab"]')
+    const tabList = tab?.closest<HTMLElement>('[role="tablist"]')
+    if (tab && tabList && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      const tabs = [...tabList.querySelectorAll<HTMLElement>('[role="tab"]:not(:disabled)')]
+      const index = tabs.indexOf(tab)
+      if (index < 0) return
+      const step = event.key === 'ArrowRight' ? 1 : -1
+      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + step + tabs.length) % tabs.length
+      event.preventDefault()
+      event.stopPropagation()
+      // Browse and Info do not open (or tune) until the focused tab is activated.
+      focusAndReveal(tabs[nextIndex]!, false, document.documentElement.dataset.mode === 'tv' ? 'remote' : 'keyboard')
+      return
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     if (!target?.closest('[data-bh-preview-navigation]')) return
     event.preventDefault()
     event.stopPropagation()
@@ -283,12 +325,20 @@ export function BroadcastHub({
 
   return (
     <section
+      ref={compactSection}
       className={`broadcast-hub material-surface is-level-${level}${isCompact ? ' is-compact' : ''}${isExpanded ? ' is-expanded' : ''}${!currentProg ? ' is-no-epg' : ''}`}
       data-material-surface="broadcastHub"
       role="region"
       aria-label="Now and Next Programme Mini Guide"
       data-testid="broadcast-hub"
       data-hub-level={level}
+      data-hub-size={panelSize}
+      data-hub-position={panelPosition}
+      data-hub-density={panelDensity}
+      onPointerLeave={(event) => { if (event.pointerType !== 'touch') restartCompactClock() }}
+      onBlurCapture={(event) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) restartCompactClock()
+      }}
       onKeyDown={onPreviewKeyDown}
       onClick={(e) => e.stopPropagation()}
     >
@@ -395,17 +445,19 @@ export function BroadcastHub({
                     {isRecording && !isPreviewingOther && <span className="badge-rec">REC</span>}
                   </div>
                 </div>
-                <div className="bh-id-sub">
-                  {previewChannel.group && <span>{previewChannel.group}</span>}
-                  {techBadges.map((b) => (
-                    <TechnicalBadge key={b} format={b} compact />
-                  ))}
-                  {isPreviewingOther && (
-                    <span className="bh-undisturbed-note">
-                      {activeChannelNote}
-                    </span>
-                  )}
-                </div>
+                {(showExtras || isPreviewingOther) && (
+                  <div className="bh-id-sub">
+                    {showExtras && previewChannel.group && <span>{previewChannel.group}</span>}
+                    {showExtras && techBadges.map((b) => (
+                      <TechnicalBadge key={b} format={b} compact />
+                    ))}
+                    {isPreviewingOther && (
+                      <span className="bh-undisturbed-note">
+                        {activeChannelNote}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -497,7 +549,7 @@ export function BroadcastHub({
               <div className="bh-slot bh-slot-now">
                 {currentProg ? (
                   <div className="bh-slot-media-row">
-                    {(currentProg.art || currentProg.icon) && (
+                    {showExtras && (currentProg.art || currentProg.icon) && (
                       <div className="bh-slot-thumb">
                         <ProgrammeArt programme={currentProg} channel={previewChannel} alt={currentProg.title} backdropOnly />
                       </div>
@@ -514,7 +566,7 @@ export function BroadcastHub({
                       <div className="bh-progress-track">
                         <div className="bh-progress-fill" style={{ width: `${progPct}%` }} />
                       </div>
-                      {currentProg.desc && (
+                      {showExtras && currentProg.desc && (
                         <p className="bh-slot-snippet">{currentProg.desc}</p>
                       )}
                     </div>

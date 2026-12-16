@@ -26,6 +26,71 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     host.remove()
   })
 
+  it('uses the selected compact timeout without taking away active keyboard focus', () => {
+    vi.useFakeTimers()
+    try {
+      const active = demoChannels[0]!
+      const expired = vi.fn()
+      const render = (compactDismissMs: 3500 | 8000 | 0, pinned = false) => act(() => root.render(
+        <BroadcastHub level="compact" activeChannel={active} channels={[active]}
+          recentChannelIds={[]} favouriteIds={[]} now={Date.now()} timeFormat="24h"
+          compactDismissMs={compactDismissMs} pinned={pinned} onCompactTimeout={expired}
+          programmeAt={() => undefined} nextProgramme={() => undefined} scheduleFor={() => []}
+          onTuneChannel={vi.fn()} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()}
+          onSetLevel={vi.fn()} onClose={vi.fn()} />
+      ))
+      const elapsed = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+      render(0)
+      elapsed(12000)
+      expect(expired).not.toHaveBeenCalled()
+      render(8000, true)
+      elapsed(8000)
+      expect(expired).not.toHaveBeenCalled()
+      render(8000)
+      const expand = host.querySelector<HTMLButtonElement>('[data-testid="bh-expand-btn"]')!
+      act(() => expand.focus())
+      elapsed(8000)
+      expect(expired).not.toHaveBeenCalled()
+      act(() => expand.blur())
+      elapsed(7999)
+      expect(expired).not.toHaveBeenCalled()
+      elapsed(1)
+      expect(expired).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hides at-a-glance extras without hiding the selected route or explicit programme detail', () => {
+    const active = demoChannels[0]!
+    const other = demoChannels[1]!
+    const now = Date.now()
+    const programme = { id: 'short-guide', title: 'Example schedule', desc: 'Synopsis still available', start: now - 1000, stop: now + 100000 } as Programme
+    const tune = vi.fn()
+    function Fixture() {
+      const [level, setLevel] = useState<Exclude<BroadcastHubLevel, 'hidden'>>('now-next')
+      return <BroadcastHub level={level} activeChannel={active} channels={[active, other]}
+        recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" streamStatus="playing"
+        showExtras={false} panelSize="wide" panelPosition="end"
+        programmeAt={() => programme} nextProgramme={() => undefined} scheduleFor={() => [programme]}
+        onTuneChannel={tune} onOpenFullGuide={vi.fn()} onOpenSources={vi.fn()}
+        onSetLevel={setLevel} onClose={vi.fn()} />
+    }
+    act(() => root.render(<Fixture />))
+    const hub = host.querySelector('[data-testid="broadcast-hub"]')!
+    expect(hub.getAttribute('data-hub-size')).toBe('wide')
+    expect(hub.getAttribute('data-hub-position')).toBe('end')
+    expect(host.textContent).toContain('Example schedule')
+    expect(host.textContent).not.toContain('Synopsis still available')
+    expect(host.querySelector('[data-testid="bh-live-badge"]')).not.toBeNull()
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Preview next channel"]')!.click())
+    expect(host.textContent).toContain('Currently watching: Northlight One')
+    expect(host.querySelector('[data-testid="bh-preview-badge"]')).not.toBeNull()
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-synopsis"]')!.click())
+    expect(host.textContent).toContain('Synopsis still available')
+    expect(tune).not.toHaveBeenCalled()
+  })
+
   it('browses other channels without interrupting playback until explicit Tune is clicked', async () => {
     const onTuneChannel = vi.fn()
     const onSetLevel = vi.fn()

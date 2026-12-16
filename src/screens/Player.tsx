@@ -334,6 +334,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
   // Centralised deterministic overlay state controller (12 modes, 6 layers, coordinated timers)
   const [overlay, dispatchOverlay] = useReducer(reducePlayerOverlay, INITIAL_PLAYER_OVERLAY_STATE)
+  const expireCompactBroadcastHub = useCallback(() => dispatchOverlay({ type: 'AUTO_DISMISS_COMPACT_HUB' }), [])
   const overlayRef = useRef(overlay)
   overlayRef.current = overlay
   const activeDrawer = overlay.drawer
@@ -1046,13 +1047,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const seek = useCallback((to: number) => {
     if (!canSeek || !videoRef.current?.seekable.length) return
     const target = Math.min(durationSec - 1, Math.max(0, to))
-    store.setProgress(ref, target, durationSec)
     contextSeek(target)
     if (!applyingSyncRef.current && syncPlayMode && syncPlayManager.getRoom()) {
       const stateStr = playback.state.status === 'playing' ? 'playing' : 'paused'
       syncPlayManager.sendAction('SEEK', target, stateStr)
     }
-  }, [canSeek, durationSec, store, ref, contextSeek, syncPlayMode, playback.state.status, videoRef])
+  }, [canSeek, durationSec, contextSeek, syncPlayMode, playback.state.status, videoRef])
 
   const seekRef = useRef(seek)
   seekRef.current = seek
@@ -4243,6 +4243,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             isDelayed={dockIsDelayed && (dockStreamStatus === 'playing' || dockStreamStatus === 'paused')}
             timeshiftOffsetLabel={dockIsDelayed ? `-${timecode(timeshiftOffsetSecs)}` : undefined}
             pinned={overlay.hubPinned}
+            panelSize={prefs.broadcastHubSize}
+            panelPosition={prefs.broadcastHubPosition}
+            showExtras={prefs.broadcastHubShowExtras}
+            panelDensity={prefs.broadcastHubDensity}
+            compactDismissMs={prefs.broadcastHubDismissMs}
+            onCompactTimeout={expireCompactBroadcastHub}
             now={now}
             timeFormat={prefs.timeFormat}
             programmeAt={(ch, at) => store.programmeAt(ch, at)}

@@ -63,6 +63,7 @@ export interface PlayerOverlayState {
 export type PlayerOverlayAction =
   | { type: 'SHOW_HUD' }
   | { type: 'AUTO_HIDE_HUD' }
+  | { type: 'AUTO_DISMISS_COMPACT_HUB' }
   | { type: 'SET_MODE'; mode: PlayerOverlayMode }
   | { type: 'TOGGLE_CINEMA' }
   | { type: 'OPEN_HUB'; level: Exclude<BroadcastHubLevel, 'hidden'> }
@@ -110,7 +111,11 @@ export function reducePlayerOverlay(
 
     case 'AUTO_HIDE_HUD':
       if (!shouldAutoHideHud(state)) return state
-      return { ...state, controlsVisible: false, hubLevel: state.hubLevel === 'compact' ? 'hidden' : state.hubLevel }
+      return { ...state, controlsVisible: false }
+
+    case 'AUTO_DISMISS_COMPACT_HUB':
+      if (state.hubLevel !== 'compact' || !shouldAutoHideHud(state)) return state
+      return { ...state, hubLevel: 'hidden', mode: 'standard' }
 
     case 'TOGGLE_CINEMA':
       if (state.mode === 'cinema') {

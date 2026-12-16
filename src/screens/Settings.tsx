@@ -194,6 +194,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
   { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption color colour opacity box style shadow' },
   { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
+  { label: 'Broadcast Hub layout', section: 'epg', rowId: 'set-broadcast-hub-layout', keywords: 'player mini guide now next overlay panel size width position alignment details compact density banner timeout dismiss' },
   { label: 'TV Guide time format', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv timezone 24h clock zoom prime time channels' },
   { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention disk directory' },
   { label: 'Default start padding', section: 'dvr', rowId: 'set-default-start-padding', keywords: 'dvr recording early beginning pre-roll minutes', description: 'Start a scheduled recording before the programme starts.' },
@@ -1718,6 +1719,7 @@ function ViewingHistoryPreference() {
 
 function Section({ id }: { id: string }) {
   const store = useStore()
+  const toast = useToast()
   const profileId = store.activeProfile?.id ?? 'default'
   const [bingeSettings, setBingeSettings] = useState(() => loadBingeSettings(profileId))
   const [params] = useSearchParams()
@@ -1903,6 +1905,7 @@ function Section({ id }: { id: string }) {
       )
     case 'epg':
       return (
+        <>
         <Group title="Live TV guide">
           <Row title="Time format">
             <Segmented label="Time format" value={prefs.timeFormat} onChange={(v) => setPref('timeFormat', v)} options={[{ value: '24h', label: '24-hour' }, { value: '12h', label: '12-hour' }]} />
@@ -1937,6 +1940,34 @@ function Section({ id }: { id: string }) {
             <span className="muted">{Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
           </Row>
         </Group>
+        <Group title="Broadcast Hub">
+          <Row id="set-broadcast-hub-layout" title="Broadcast Hub width" hint="Sets the maximum width of the expanded player overlay. It still fits smaller screens.">
+            <Segmented label="Broadcast Hub width" value={prefs.broadcastHubSize} onChange={(value) => {
+              if (!store.importPrefs({ broadcastHubSize: value })) toast('Could not save Broadcast Hub width')
+            }} options={[{ value: 'compact', label: 'Compact' }, { value: 'standard', label: 'Standard' }, { value: 'wide', label: 'Wide' }]} />
+          </Row>
+          <Row title="Broadcast Hub position" hint="Aligns the player overlay on larger screens. On narrower screens it stays centred.">
+            <Segmented label="Broadcast Hub position" value={prefs.broadcastHubPosition} onChange={(value) => {
+              if (!store.importPrefs({ broadcastHubPosition: value })) toast('Could not save Broadcast Hub position')
+            }} options={[{ value: 'start', label: 'Start' }, { value: 'center', label: 'Centre' }, { value: 'end', label: 'End' }]} />
+          </Row>
+          <Row title="Broadcast Hub spacing" hint="Changes spacing between listings without shrinking text or touch targets.">
+            <Segmented label="Broadcast Hub spacing" value={prefs.broadcastHubDensity} onChange={(value) => {
+              if (!store.importPrefs({ broadcastHubDensity: value })) toast('Could not save Broadcast Hub spacing')
+            }} options={[{ value: 'compact', label: 'Compact' }, { value: 'standard', label: 'Standard' }, { value: 'comfortable', label: 'Roomy' }]} />
+          </Row>
+          <Row title="Channel banner timeout" hint="Applies only to the compact channel banner, not the expanded Hub or a pinned banner.">
+            <Segmented label="Channel banner timeout" value={prefs.broadcastHubDismissMs} onChange={(value) => {
+              if (!store.importPrefs({ broadcastHubDismissMs: value })) toast('Could not save channel banner timeout')
+            }} options={[{ value: 3500, label: '3.5 sec' }, { value: 8000, label: '8 sec' }, { value: 0, label: 'Never' }]} />
+          </Row>
+          <Row title="Show extra programme information" hint="Show artwork, summaries and channel badges at a glance. Programme details and playback status stay available.">
+            <Switch label="Show extra programme information" checked={prefs.broadcastHubShowExtras} onChange={(value) => {
+              if (!store.importPrefs({ broadcastHubShowExtras: value })) toast('Could not save Broadcast Hub information')
+            }} />
+          </Row>
+        </Group>
+        </>
       )
     case 'sources':
       return (

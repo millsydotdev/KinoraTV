@@ -26,6 +26,7 @@ const guideRouteTuneScene = 'guide-route-tune-107'
 const interfaceFavouriteScene = 'interface-guide-favourite-220'
 const interfaceBurstScene = 'interface-feedback-burst-220'
 const guideCategoryKeysScene = 'guide-category-keys-107'
+const hubConfigScene = 'broadcast-hub-layout-077'
 const miniMidnightScene = 'mini-guide-midnight-077'
 const playerHubFocusScene = 'player-hub-focus-066'
 const guideLongGroupScene = 'guide-long-group-062'
@@ -40,9 +41,9 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
-const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : onlyScene === guideRecordingBadgeScene ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+  [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
@@ -89,13 +90,13 @@ if (scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategor
   report.alternateFixtureMediaSha256 = sha(tuneBMovie)
 }
 let movie
-if (scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
+if (scenes.includes(interfaceFavouriteScene) || scenes.includes(playerHubFocusScene) || scenes.includes(hubConfigScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene || scene === interfaceBurstScene)) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
     '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24',
     '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000',
-    '-t', '22', '-vf', 'drawgrid=w=12:h=12:t=1:c=white@0.36', '-pix_fmt', 'yuv420p',
+    '-t', scenes.includes(hubConfigScene) ? '34' : '22', '-vf', 'drawgrid=w=12:h=12:t=1:c=white@0.36', '-pix_fmt', 'yuv420p',
     '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '6', '-b:v', '0', '-crf', '32',
     '-c:a', 'libopus', '-b:a', '32k', clip,
   ], { stdio: 'inherit', timeout: 120_000 })
@@ -163,7 +164,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const guideRecordingBadges = scene === 'guide-dvr-markers-063'
   const sportsCatalogue = scene === 'sports-scheduled-content-274'
   const miniMidnight = scene === 'mini-guide-midnight-077'
-  const hubFocus = scene === 'player-hub-focus-066'
+  const hubFocus = scene === 'player-hub-focus-066' || scene === 'broadcast-hub-layout-077'
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
   const badges = scene === 'guide-catchup-badges-063'
@@ -248,8 +249,9 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     completedSteps: ['channels'], pendingOperations: [], unresolvedRequirements: [],
     startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
   }))
-  localStorage.setItem('kinora.prefs.v2', JSON.stringify({
-    demoMode: false, viewMode: scene === 'interface-feedback-burst-220' || ((sportsCatalogue || guideRecordingBadges) && fixtureView === 'tv') ? 'tv' : 'desktop',
+  // This scene checks preference reload; its fixture may seed only a fresh profile.
+  if (scene !== 'broadcast-hub-layout-077' || !localStorage.getItem('kinora.prefs.v2')) localStorage.setItem('kinora.prefs.v2', JSON.stringify({
+    demoMode: false, viewMode: scene === 'interface-feedback-burst-220' || ((sportsCatalogue || guideRecordingBadges || scene === 'broadcast-hub-layout-077') && fixtureView === 'tv') ? 'tv' : 'desktop',
     layoutMode: 'standard', refreshSchedule: 'manual',
     ...(scene === 'artwork-232' ? { guideArt: true } : {}),
     ...(continuity ? { reduceTransparency: false, contextualGuidance: false, soundFeedback: false } : {}),
@@ -1076,6 +1078,125 @@ async function checkGuideLongGroup({ page, touch, hit, capture }) {
   await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 001' }).waitFor()
   assert.deepEqual((await receipt(page)).admissions, [])
   return { metrics, proportions, focusOrder, noTune: true }
+}
+
+async function checkPlayerHubLayout({ page, touch, hit, capture }) {
+  await page.goto(new URL('/settings/epg', page.url()).href)
+  const widthControl = page.getByRole('radiogroup', { name: 'Broadcast Hub width', exact: true })
+  const positionControl = page.getByRole('radiogroup', { name: 'Broadcast Hub position', exact: true })
+  const extras = page.getByRole('switch', { name: 'Show extra programme information', exact: true })
+  const spacing = page.getByRole('radiogroup', { name: 'Broadcast Hub spacing', exact: true }).getByRole('radio', { name: 'Roomy', exact: true })
+  const timeout = page.getByRole('radiogroup', { name: 'Channel banner timeout', exact: true }).getByRole('radio', { name: '8 sec', exact: true })
+  await widthControl.waitFor()
+  await hit(widthControl.getByRole('radio', { name: 'Wide', exact: true }))
+  await hit(positionControl.getByRole('radio', { name: 'End', exact: true }))
+  await hit(spacing)
+  await hit(timeout)
+  assert.equal(await extras.getAttribute('aria-checked'), 'true')
+  await hit(extras)
+  await page.reload()
+  await widthControl.waitFor()
+  assert.equal(await widthControl.getByRole('radio', { name: 'Wide', exact: true }).getAttribute('aria-checked'), 'true')
+  assert.equal(await positionControl.getByRole('radio', { name: 'End', exact: true }).getAttribute('aria-checked'), 'true')
+  assert.equal(await extras.getAttribute('aria-checked'), 'false')
+  assert.equal(await spacing.getAttribute('aria-checked'), 'true')
+  assert.equal(await timeout.getAttribute('aria-checked'), 'true')
+
+  // Use the existing per-surface Appearance owner; no duplicate Hub opacity setting.
+  await page.goto(new URL('/settings/appearance', page.url()).href)
+  const fine = page.locator('details.appearance-customize')
+  const fineSummary = fine.locator(':scope > summary[data-tour="appearance-fine-tune"]')
+  await fineSummary.waitFor()
+  if (!await fine.evaluate(el => el.open)) await hit(fineSummary)
+  const glass = fine.locator('details#set-material-glass')
+  if (!await glass.evaluate(el => el.open)) await hit(glass.locator(':scope > summary'))
+  const getOpacity = role => page.evaluate(role => getComputedStyle(document.documentElement)
+    .getPropertyValue(`--material-${role}-opacity-effective`).trim(), role)
+  const priorHubOpacity = await getOpacity('broadcastHub')
+  const priorDrawerOpacity = await getOpacity('drawer')
+  assert.ok(parseFloat(priorHubOpacity) < 100 && priorDrawerOpacity, 'authored profile starts with a translucent Hub')
+  await glass.getByRole('combobox', { name:/^Application surface/ }).selectOption('broadcastHub')
+  await glass.getByRole('slider', { name:/^Surface opacity/ }).press('End')
+  await hit(page.locator('.appearance-draft-bar').getByRole('button', { name:'Apply changes', exact:true }))
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').material?.surfaces?.broadcastHub?.opacity === 1)
+  assert.equal(await getOpacity('drawer'), priorDrawerOpacity, 'only Broadcast Hub material changed')
+  await page.goto(new URL('/live', page.url()).href)
+  await hit(page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }))
+  const dock = page.getByRole('complementary', { name: 'Picture-in-picture player', exact: true })
+  const video = (await page.waitForFunction(() => Array.from(document.querySelectorAll('.pip-dock-container video'))
+    .find(v => v.videoWidth === 640 && !v.paused && v.currentTime > .4 && v.getVideoPlaybackQuality().totalVideoFrames > 4))).asElement()
+  assert.ok(video, 'authored live video advanced before entering the expanded Player')
+  if (touch) await dock.tap({ position: { x: 10, y: 10 } })
+  else await dock.hover()
+  await page.waitForFunction(() => {
+    const overlay = document.querySelector('.pip-dock-container.is-docked .pip-dock-overlay')
+    return overlay && getComputedStyle(overlay).pointerEvents === 'auto' && Number(getComputedStyle(overlay).opacity) > .95
+  })
+  await hit(dock.getByRole('button', { name: 'Expand to full player', exact: true }))
+  await page.waitForURL(u => decodeURIComponent(u.pathname) === '/watch/channel:pl-replay-owned~replay-0')
+  const hub = page.getByTestId('broadcast-hub')
+  await hit(page.getByTestId('dock-hub-btn'))
+  await hub.getByRole('heading', { name: 'Owned listing 2026-12-12 rc-0 11', exact: true }).waitFor()
+  assert.equal(await hub.getAttribute('data-hub-size'), 'wide')
+  assert.equal(await hub.getAttribute('data-hub-position'), 'end')
+  assert.equal(await hub.locator('.bh-id-sub').count(), 0, 'secondary adornments are hidden')
+  assert.equal(await hub.locator('.bh-slot-snippet').count(), 0, 'the compact surface does not render summary copy')
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-testid="broadcast-hub"]')
+    return panel && Number(getComputedStyle(panel).opacity) > .95
+  })
+  const geometry = await hub.evaluate(panel => {
+    const stage = panel.closest('.player').getBoundingClientRect()
+    const box = panel.getBoundingClientRect()
+    const style = getComputedStyle(panel)
+    return { panelWidth:box.width, stageWidth:stage.width, left:box.left-stage.left, right:stage.right-box.right,
+      backdropOpacity:style.getPropertyValue('--material-opacity-effective').trim(), contentOpacity: Number(style.opacity) }
+  })
+  assert.equal(geometry.backdropOpacity, '100%')
+  assert.ok(geometry.contentOpacity > .5, 'material appearance must not fade the text')
+  assert.ok(geometry.left >= 0 && geometry.right >= 0, JSON.stringify(geometry))
+  if (touch) assert.ok(Math.abs(geometry.left - geometry.right) < 3, 'touch fallback stays centred')
+  else assert.ok(geometry.panelWidth > 1010 && Math.abs(geometry.right-18) < 3 && geometry.left > 100, 'wide desktop option anchors to end')
+  await capture('profile-live-hub-layout')
+  const mappedTv=await page.locator('html').getAttribute('data-mode')==='tv'
+  if(mappedTv){
+    const opener=hub.getByTestId('bh-mode-synopsis')
+    await opener.focus()
+    await page.keyboard.press('ArrowRight')
+    await hub.locator('[data-tv-focused="true"]').waitFor()
+    assert.equal(await opener.evaluate(el=>document.activeElement===el),false)
+    assert.equal(await hub.evaluate(el=>el.contains(document.activeElement)),true)
+    await capture('mapped-tv-hub-focus')
+  }
+  await hit(hub.getByTestId('bh-mode-synopsis'))
+  await hub.getByTestId('bh-level-synopsis').getByRole('heading', { name: 'Owned listing 2026-12-12 rc-0 11', exact: true }).waitFor()
+  await hit(hub.getByTestId('bh-mode-browse'))
+  const spacingPixels = await hub.locator('.bh-channel-grid').evaluate(el => parseFloat(getComputedStyle(el).rowGap))
+  assert.equal(spacingPixels, 11, 'roomy mode changes actual listing geometry')
+  await hit(hub.getByTestId('bh-level-browse').locator('.bh-ch-card-select').filter({ hasText: 'Fixture Replay Station 001' }))
+  await hub.getByTestId('bh-preview-badge').waitFor()
+  assert.match(await hub.locator('.bh-undisturbed-note').innerText(), /Fixture Replay Station 000/)
+  const progress = await video.evaluate(v => ({ src: v.currentSrc, time:v.currentTime, frames: v.getVideoPlaybackQuality().totalVideoFrames }))
+  await page.waitForFunction(({ video,progress }) => video.isConnected && !video.paused && video.currentSrc === progress.src &&
+    video.currentTime > progress.time + .25 && video.getVideoPlaybackQuality().totalVideoFrames > progress.frames, { video,progress })
+  assert.deepEqual((await receipt(page)).admissions, [{ command: 'open_stream', url: 'https://fixture.invalid/rc-0.webm' }])
+  let compactDismissElapsedMs = null
+  if (!touch) {
+    await hit(hub.getByTestId('bh-collapse-btn'))
+    await hub.getByTestId('bh-compact-banner').waitFor()
+    await page.mouse.move(2, 2)
+    const started = performance.now()
+    // The former fixed HUD timer was 3500 ms. The banner must still be
+    // present beyond that while ordinary Player controls are free to hide.
+    await page.waitForTimeout(4100)
+    assert.equal(await hub.getByTestId('bh-compact-banner').isVisible(), true)
+    await hub.waitFor({ state:'hidden', timeout: 6500 })
+    compactDismissElapsedMs = Math.round(performance.now() - started)
+    assert.ok(compactDismissElapsedMs >= 7500, String(compactDismissElapsedMs))
+    assert.ok(await video.evaluate(v => v.isConnected && !v.paused && v.currentTime > 4))
+    assert.equal((await receipt(page)).admissions.length, 1, 'timer did not tune or restart playback')
+  }
+  return { geometry, spacingPixels, compactDismissElapsedMs, mappedTv, narrowScreenCentre:touch, sameDecoder: true, oneAdmission:true }
 }
 
 async function checkPlayerHubFocus({ page, touch, hit, capture }) {
@@ -2084,11 +2205,11 @@ try {
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
+        const run = await (scene === hubConfigScene ? checkPlayerHubLayout : scene === guideRecordingBadgeScene ? checkGuideRecordingBadges : scene === sportsCatalogueScene ? checkSportsCatalogue : scene === interfaceFavouriteScene ? checkInterfaceFavourite : scene === interfaceBurstScene ? checkInterfaceFeedbackBurst : scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {
-        report.failures.push({ scene, width, height, error: String(error), faults, trace: await receipt(page).catch(() => null) })
+        report.failures.push({ scene, width, height, error: String(error), stack: error.stack, faults, trace: await receipt(page).catch(() => null) })
         await capture('failure').catch(() => {})
       } finally {
         await context.close()

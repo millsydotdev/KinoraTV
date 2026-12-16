@@ -118,6 +118,11 @@ export interface Prefs {
   guidePrimeTimeHour: number
   guideShowOverview: boolean
   guideStart: 'now' | 'day'
+  broadcastHubSize: 'compact' | 'standard' | 'wide'
+  broadcastHubPosition: 'start' | 'center' | 'end'
+  broadcastHubShowExtras: boolean
+  broadcastHubDensity: 'standard' | 'compact' | 'comfortable'
+  broadcastHubDismissMs: 3500 | 8000 | 0
   /** Fictional sample content, only when the user asks for it and has no real source. */
   demoMode: boolean
   sidebarCollapsed: boolean
@@ -187,6 +192,7 @@ export const defaultPrefs: Prefs = {
   audioLanguage: 'English',
   subtitles: false, subtitleLanguage: 'English', subtitleSize: 'medium', subtitleStyle: 'shadow',
   timeFormat: '24h', guideZoom: 3, guideArt: true, guideColumnWidth: 'standard', guideShowMetadata: true, guidePrimeTimeHour: 20, guideShowOverview: true, guideStart: 'now', demoMode: false, sidebarCollapsed: false, homeHubCollapsed: false,
+  broadcastHubSize: 'standard', broadcastHubPosition: 'center', broadcastHubShowExtras: true, broadcastHubDensity: 'standard', broadcastHubDismissMs: 3500,
   layoutMode: 'standard', desktopLayoutMode: 'standard', viewMode: 'desktop', showArtworkBackgrounds: true, animatedTransitions: true, showMediaRatings: true, themeMode: 'slate',
   appearanceVersion: 3, appearance: { ...defaultAppearance, accentDistribution: 'balanced', accentIntensity: 0.62, secondaryAccentMode: 'custom', secondaryAccent: SPATIAL_ENVIRONMENTS[0].secondary, environmentTint: SPATIAL_ENVIRONMENTS[0].tint }, material: defaultSpatialMaterial,
   geometry: defaultGeometry, typography: defaultTypography, motion: defaultMotion,
@@ -343,6 +349,11 @@ export function sanitizePrefs(stored: Prefs & RemovedPrefs): Prefs {
     guidePrimeTimeHour: typeof p.guidePrimeTimeHour === 'number' && Number.isFinite(p.guidePrimeTimeHour) ? Math.min(23, Math.max(0, Math.floor(p.guidePrimeTimeHour))) : defaultPrefs.guidePrimeTimeHour,
     guideShowOverview: p.guideShowOverview !== false,
     guideStart: pick('guideStart', ['now', 'day']),
+    broadcastHubSize: pick('broadcastHubSize', ['compact', 'standard', 'wide']),
+    broadcastHubPosition: pick('broadcastHubPosition', ['start', 'center', 'end']),
+    broadcastHubShowExtras: p.broadcastHubShowExtras !== false,
+    broadcastHubDensity: pick('broadcastHubDensity', ['standard', 'compact', 'comfortable']),
+    broadcastHubDismissMs: pick('broadcastHubDismissMs', [3500, 8000, 0]),
   }
 }
 

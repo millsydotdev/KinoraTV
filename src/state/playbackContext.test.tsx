@@ -12,6 +12,7 @@ import {
 } from './playbackContext'
 import { dispatchKinoraCommand } from '../lib/commands'
 import { StoreProvider } from './store'
+import { ProfileProvider, useProfiles } from './profiles'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -77,6 +78,44 @@ describe('Universal PlaybackContext', () => {
 
     expect(currentContext?.activeStream).toEqual(sampleItem)
     expect(currentContext?.pipMode).toBe('docked')
+  })
+
+  it('retires only a previous profile’s on-demand decoder without giving it to the next profile', async () => {
+    const key = 'kinora.profiles.v1'
+    const activeKey = 'kinora.active_profile.v1'
+    const original = localStorage.getItem(key)
+    const originalActive = localStorage.getItem(activeKey)
+    localStorage.setItem(key, JSON.stringify([
+      { id: 'default', name: 'Owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'guest', name: 'Guest', avatarColor: '#10b981', avatarIcon: 'heart', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem(activeKey, 'default')
+    let profile: ReturnType<typeof useProfiles> | undefined
+    const ReadProfile = () => { profile = useProfiles(); return null }
+    try {
+      await act(async () => {
+        root.render(<ProfileProvider><ReadProfile /><StoreProvider><PlaybackProvider><TestConsumer withVideo /></PlaybackProvider></StoreProvider></ProfileProvider>)
+      })
+      const vod = { ref: 'movie:shared-title', streamUrl: 'blob:owned-video', title: 'Shared title' }
+      await act(async () => { currentContext?.playStream(vod) })
+      expect(currentContext?.activeStream?.ref).toBe(vod.ref)
+      await act(async () => { profile?.switchProfile('guest') })
+      expect(profile?.activeProfile.id).toBe('guest')
+      expect(currentContext?.activeStream).toBeNull()
+      expect(currentContext?.pipMode).toBe('hidden')
+      await act(async () => { currentContext?.playStream({ ...vod, position: 7 }) })
+      expect(currentContext?.activeStream).toMatchObject({ ref: vod.ref, position: 7 })
+      const live = { ...vod, isLive: true }
+      await act(async () => { currentContext?.playStream(live) })
+      await act(async () => { profile?.switchProfile('default') })
+      expect(profile?.activeProfile.id).toBe('default')
+      expect(currentContext?.activeStream).toMatchObject({ ref: vod.ref, isLive: true })
+    } finally {
+      if (original === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, original)
+      if (originalActive === null) localStorage.removeItem(activeKey)
+      else localStorage.setItem(activeKey, originalActive)
+    }
   })
 
   it('adjusts playback volume relatively and clamps at the media range', async () => {

@@ -97,13 +97,19 @@ describe('playerOverlayController (centralised 12-mode overlay state machine)', 
     expect(shouldAutoHideHud(withModal)).toBe(false)
     expect(allowsTransientFeedback(withModal)).toBe(false)
 
-    // Unpinned L1 compact channel banner auto-hides with HUD and does not trap Escape exit
+    // Unpinned L1 compact channel banner permits the independent HUD timer and does not trap Escape exit
     const compact = reducePlayerOverlay(INITIAL_PLAYER_OVERLAY_STATE, { type: 'OPEN_HUB', level: 'compact' })
     expect(shouldAutoHideHud(compact)).toBe(true)
+    const hudHidden = reducePlayerOverlay(compact, { type: 'AUTO_HIDE_HUD' })
+    expect(hudHidden).toMatchObject({ controlsVisible:false, hubLevel:'compact' })
+    expect(reducePlayerOverlay(hudHidden, { type:'AUTO_DISMISS_COMPACT_HUB' })).toMatchObject({ controlsVisible:false, hubLevel:'hidden' })
+    const expanded = reducePlayerOverlay(compact, { type:'OPEN_HUB', level:'now-next' })
+    expect(reducePlayerOverlay(expanded, { type:'AUTO_DISMISS_COMPACT_HUB' })).toBe(expanded)
     expect(hasOverlayToUnwind(compact)).toBe(false)
 
     // Pinning the hub holds HUD visible and registers as an active overlay to unwind on Escape
     const pinnedCompact = reducePlayerOverlay(compact, { type: 'TOGGLE_HUB_PIN' })
+    expect(reducePlayerOverlay(pinnedCompact, { type:'AUTO_DISMISS_COMPACT_HUB' })).toBe(pinnedCompact)
     expect(shouldAutoHideHud(pinnedCompact)).toBe(false)
     expect(hasOverlayToUnwind(pinnedCompact)).toBe(true)
   })
