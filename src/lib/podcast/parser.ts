@@ -86,6 +86,18 @@ function webUrl(value: string | undefined, base: string): string {
   }
 }
 
+function firstAudioEnclosure(nodes: Iterable<Element>, address: 'url' | 'href', feedUrl: string) {
+  for (const node of nodes) {
+    const audioUrl = webUrl(node.getAttribute(address)?.trim(), feedUrl)
+    const mimeType = node.getAttribute('type')?.trim() || ''
+    if (!audioUrl || !isAudioEnclosure(mimeType, audioUrl)) continue
+    const length = node.getAttribute('length')?.trim() ?? ''
+    const size = /^\d+$/.test(length) ? Number(length) : NaN
+    return { audioUrl, mimeType, fileSize: Number.isSafeInteger(size) && size >= 0 ? size : null }
+  }
+  return null
+}
+
 export function parsePodcastXml(xmlText: string, feedUrl: string): PodcastParseResult {
   feedUrl = webUrl(feedUrl, feedUrl)
   if (!feedUrl) throw new Error('Enter a valid HTTP or HTTPS podcast feed address.')
@@ -119,15 +131,11 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
   const itunesAuthor = channel.getElementsByTagName('itunes:author')[0]?.textContent?.trim()
   const author = itunesAuthor || channel.querySelector('managingEditor')?.textContent?.trim() || undefined
 
-  // Channel artwork: itunes:image href or <image><url>
-  let artworkUrl: string | null = null
+  // Resolve authored cover addresses against the feed, never against Kinora's page.
   const itunesImg = channel.getElementsByTagName('itunes:image')[0]
-  if (itunesImg && itunesImg.getAttribute('href')) {
-    artworkUrl = itunesImg.getAttribute('href')
-  } else {
-    const imgUrl = channel.querySelector('image > url')?.textContent?.trim()
-    if (imgUrl) artworkUrl = imgUrl
-  }
+  const artworkUrl = webUrl(itunesImg?.getAttribute('href')?.trim(), feedUrl)
+    || webUrl(channel.querySelector('image > url')?.textContent?.trim(), feedUrl)
+    || null
 
   const language = channel.querySelector('language')?.textContent?.trim()
   const lastBuildDate = channel.querySelector('lastBuildDate')?.textContent?.trim()
@@ -158,17 +166,9 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
     )
     const pubDate = item.querySelector('pubDate')?.textContent?.trim() || ''
 
-    // Enclosure
-    const enclosure = item.querySelector('enclosure')
-    const audioUrl = webUrl(enclosure?.getAttribute('url')?.trim(), feedUrl)
-    const mimeType = enclosure?.getAttribute('type')?.trim() || ''
-    const lengthStr = enclosure?.getAttribute('length')
-    const fileSize = lengthStr ? parseInt(lengthStr, 10) : null
-
-    // Require valid audio enclosure
-    if (!audioUrl || !isAudioEnclosure(mimeType, audioUrl)) {
-      return
-    }
+    const enclosure = firstAudioEnclosure(item.querySelectorAll('enclosure'), 'url', feedUrl)
+    if (!enclosure) return
+    const { audioUrl, mimeType, fileSize } = enclosure
 
     // Guid for deduplication
     const guid = item.querySelector('guid')?.textContent?.trim() || audioUrl
@@ -190,12 +190,8 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
     const episodeNumber = itunesEp ? parseInt(itunesEp, 10) : epIndex
     const seasonNumber = itunesSeason ? parseInt(itunesSeason, 10) : null
 
-    // Episode artwork
-    let epArt: string | null = null
     const itemItunesImg = item.getElementsByTagName('itunes:image')[0]
-    if (itemItunesImg && itemItunesImg.getAttribute('href')) {
-      epArt = itemItunesImg.getAttribute('href')
-    }
+    const epArt = webUrl(itemItunesImg?.getAttribute('href')?.trim(), feedUrl)
 
     episodes.push({
       id: `${podcastId}-ep-${identity(guid)}`,
@@ -241,7 +237,9 @@ function parseAtomFeed(doc: Document, feedUrl: string): PodcastParseResult {
   const description = cleanHtmlText(feed.querySelector('subtitle')?.textContent || '')
   const link = feed.querySelector('link[rel="alternate"]')?.getAttribute('href') || feedUrl
   const author = feed.querySelector('author > name')?.textContent?.trim() || undefined
-  const artworkUrl = feed.querySelector('logo')?.textContent?.trim() || feed.querySelector('icon')?.textContent?.trim() || null
+  const artworkUrl = webUrl(feed.querySelector('logo')?.textContent?.trim(), feedUrl)
+    || webUrl(feed.querySelector('icon')?.textContent?.trim(), feedUrl)
+    || null
 
   const podcastId = `pod-${identity(feedUrl)}`
   const entryNodes = feed.querySelectorAll('entry')
@@ -255,11 +253,10 @@ function parseAtomFeed(doc: Document, feedUrl: string): PodcastParseResult {
     const entryDesc = cleanHtmlText(entry.querySelector('summary')?.textContent || entry.querySelector('content')?.textContent || '')
     const pubDate = entry.querySelector('published')?.textContent?.trim() || entry.querySelector('updated')?.textContent?.trim() || ''
 
-    const enclosure = entry.querySelector('link[rel="enclosure"]')
-    const audioUrl = webUrl(enclosure?.getAttribute('href')?.trim(), feedUrl)
-    const mimeType = enclosure?.getAttribute('type')?.trim() || ''
-
-    if (!audioUrl || !isAudioEnclosure(mimeType, audioUrl)) return
+    const enclosure = firstAudioEnclosure(entry.querySelectorAll('link[rel="enclosure"]'), 'href', feedUrl)
+    if (!enclosure) return
+    const { audioUrl, mimeType, fileSize } = enclosure
+    const epArt = webUrl(entry.getElementsByTagName('itunes:image')[0]?.getAttribute('href')?.trim(), feedUrl)
 
     const guid = entry.querySelector('id')?.textContent?.trim() || audioUrl
     if (seenGuids.has(guid) || seenUrls.has(audioUrl)) return
@@ -277,8 +274,9 @@ function parseAtomFeed(doc: Document, feedUrl: string): PodcastParseResult {
       durationMs: null,
       audioUrl,
       mimeType: mimeType || 'application/octet-stream',
+      fileSize,
       episodeNumber: index,
-      artworkUrl,
+      artworkUrl: epArt || artworkUrl,
     })
     index++
   })

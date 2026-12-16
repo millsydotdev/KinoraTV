@@ -130,6 +130,52 @@ describe('Podcast RSS and Atom Parser', () => {
     expect(result.episodes[0]!.audioUrl).toBe('https://example.com/audio/gw.ogg')
   })
 
+  it('reads a supported RSS enclosure after attachments and resolves distinct show and episode covers', () => {
+    const xml = `<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+      <title>Observed RSS</title><itunes:image href="file:///outside.png"/>
+      <image><url>../art/show.png</url></image>
+      <item><title>Episode with attachments</title><guid>rss-a</guid>
+        <enclosure url="notes.pdf" type="application/pdf"/>
+        <enclosure url="../owned/episode.wav#part" type="audio/wav" length="800"/>
+        <enclosure url="../other/newer.wav" type="audio/wav"/>
+        <itunes:image href="../art/episode.png"/>
+      </item>
+      <item><title>Only a document</title><enclosure url="notes.pdf" type="application/pdf"/></item>
+    </channel></rss>`
+    const result = parsePodcastXml(xml, 'https://author.example/feeds/demo.xml')
+    expect(result.podcast.artworkUrl).toBe('https://author.example/art/show.png')
+    expect(result.episodes).toHaveLength(1)
+    expect(result.episodes[0]).toMatchObject({
+      guid: 'rss-a',
+      audioUrl: 'https://author.example/owned/episode.wav',
+      artworkUrl: 'https://author.example/art/episode.png',
+      fileSize: 800,
+    })
+  })
+
+  it('reads Atom audio after a declared image, uses the safe cover fallback, and rejects invalid sizes', () => {
+    const xml = `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+      <title>Observed Atom</title><logo>https://user@other.example/private.png</logo><icon>icons/podcast.png</icon>
+      <entry><id>urn:demo:pod-a</id><title>Episode with cover attachment</title>
+        <link rel="enclosure" href="picture.png" type="image/png"/>
+        <link rel="enclosure" href="../streams/episode.opus" type="audio/opus" length="12bad"/>
+        <itunes:image href="file:///outside.png"/>
+      </entry>
+      <entry><id>urn:demo:pod-non-audio</id><title>Image only</title>
+        <link rel="enclosure" href="picture.png" type="image/png"/>
+      </entry>
+    </feed>`
+    const result = parsePodcastXml(xml, 'https://author.example/feeds/demo.xml')
+    expect(result.podcast.artworkUrl).toBe('https://author.example/feeds/icons/podcast.png')
+    expect(result.episodes).toHaveLength(1)
+    expect(result.episodes[0]).toMatchObject({
+      guid: 'urn:demo:pod-a',
+      audioUrl: 'https://author.example/streams/episode.opus',
+      artworkUrl: 'https://author.example/feeds/icons/podcast.png',
+      fileSize: null,
+    })
+  })
+
   it('correctly validates audio enclosures and rejects non-audio links', () => {
     expect(isAudioEnclosure('audio/mpeg', 'https://example.com/audio.mp3')).toBe(true)
     expect(isAudioEnclosure('audio/x-m4a', 'https://example.com/audio.m4a')).toBe(true)
