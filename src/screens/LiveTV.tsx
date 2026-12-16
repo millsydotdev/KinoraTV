@@ -406,9 +406,9 @@ export function LiveTV() {
   const dismissedProgrammeRef = useRef<string | null>(null)
 
   const primeTimeHour = prefs.guidePrimeTimeHour
-  const [customJumpDraft, setCustomJumpDraft] = useState<{ profileId: string; day: number; hour: number } | null>(null)
-  const customJumpHour = customJumpDraft?.profileId === profileId && customJumpDraft.day === dayStart
-    ? customJumpDraft.hour : primeTimeHour
+  const [customJumpDraft, setCustomJumpDraft] = useState<{ profileId: string; day: number; value: string } | null>(null)
+  const customJumpValue = customJumpDraft?.profileId === profileId && customJumpDraft.day === dayStart
+    ? customJumpDraft.value : String(primeTimeHour)
   const pendingScrollTargetRef = useRef<number | null>(null)
   const [epgSearchOpen, setEpgSearchOpen] = useState(false)
   const [epgSearchQuery, setEpgSearchQuery] = useState('')
@@ -1447,12 +1447,31 @@ export function LiveTV() {
     if (event?.detail === 0) timeTriggerRef.current?.focus({ preventScroll: true })
   }
 
-  const customJumpInstant = openMenu === 'time' ? new Date(localTimeOnDay(dayStart, customJumpHour)) : null
-  const customHourExists = customJumpInstant?.getHours() === customJumpHour && customJumpInstant?.getMinutes() === 0
   function wallHourLabel(hour: number) {
     if (prefs.timeFormat === '24h') return String(hour).padStart(2, '0') + ':00'
     return (hour % 12 || 12) + ':00 ' + (hour < 12 ? 'am' : 'pm')
   }
+  const customJumpOptions = openMenu === 'time' && view === 'guide'
+    ? Array.from({ length: 24 }, (_, hour) => hour).flatMap<{ value: string; label: string; instant: number | null }>((hour) => {
+      const first = localTimeOnDay(dayStart, hour)
+      const civil = new Date(first)
+      if (civil.getHours() !== hour || civil.getMinutes() !== 0) {
+        return [{ value: String(hour), label: wallHourLabel(hour), instant: null }]
+      }
+      if (guideFold && first >= guideFold.first && first < guideFold.transition) {
+        const second = first + (guideFold.transition - guideFold.first)
+        const laterCivil = new Date(second)
+        if (second < dayEnd && second < guideFold.end && laterCivil.getHours() === hour && laterCivil.getMinutes() === 0) {
+          return [
+            { value: String(hour), label: gridClock(first), instant: first },
+            { value: String(hour) + '-later', label: gridClock(second), instant: second },
+          ]
+        }
+      }
+      return [{ value: String(hour), label: wallHourLabel(hour), instant: first }]
+    }) : []
+  const customJumpInstant = customJumpOptions.find((option) => option.value === customJumpValue)?.instant ?? null
+  const customHourExists = customJumpInstant !== null
 
   // Time jumps and zoom live beside search; date selection moves here when the overview is hidden.
   const guideActions = view === 'guide' && (
@@ -1560,12 +1579,12 @@ export function LiveTV() {
                 <select
                   id="custom-jump-hour"
                   className="live-filter-select"
-                  value={customJumpHour}
+                  value={customJumpValue}
                   aria-describedby={!customHourExists ? 'guide-jump-unavailable' : undefined}
-                  onChange={(e) => setCustomJumpDraft({ profileId, day: dayStart, hour: Number(e.target.value) })}
+                  onChange={(e) => setCustomJumpDraft({ profileId, day: dayStart, value: e.target.value })}
                 >
-                  {Array.from({ length: 24 }, (_, i) => (
-                    <option key={i} value={i}>{wallHourLabel(i)}</option>
+                  {customJumpOptions.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
                   ))}
                 </select>
                 <button
@@ -1573,8 +1592,8 @@ export function LiveTV() {
                   className="btn btn-secondary btn-small live-popover-jump"
                   disabled={!customHourExists}
                   onClick={(event) => {
-                    if (!customHourExists || !customJumpInstant) return
-                    const instant = customJumpInstant.getTime()
+                    if (customJumpInstant === null) return
+                    const instant = customJumpInstant
                     scrollToTime(instant, true)
                     closeTimeMenu(event)
                     toast(`Jumped to ${gridClock(instant)}`)
