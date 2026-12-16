@@ -215,6 +215,23 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     expect(mount.textContent).toContain('Episode-specific still unavailable (series backdrop shown)')
   })
 
+  it('labels a source backdrop alias rather than attributing it as an episode still', async () => {
+    const backdrop = 'https://images.example.test/target-series-backdrop.jpg'
+    await act(async () => root.render(
+      <MemoryRouter>
+        <EpisodeDetailModal open onClose={() => {}} seriesId="target-series" seriesTitle="Twin Show"
+          seriesBackdropUrl={backdrop}
+          seasonNumber={1} episodesInSeason={[{ id: 'target-episode', number: 1, title: 'Pilot', still: backdrop }]}
+          currentEpisodeId="target-episode" onSelectEpisode={() => {}} />
+      </MemoryRouter>,
+    ))
+    expect(currentStill().getAttribute('src')).toBe(backdrop)
+    expect(mount.textContent).not.toContain('series backdrop shown')
+    await loadStill()
+    expect(mount.textContent).toContain('Episode-specific still unavailable (series backdrop shown)')
+    expect(mount.querySelector('[aria-label="Artwork source"]')).toBeNull()
+  })
+
   it('credits a verified metadata provider only after decoding its still and not its fallback', async () => {
     artworkEngine.registerRecord({
       id: 'episode:still:target-series:1:1',

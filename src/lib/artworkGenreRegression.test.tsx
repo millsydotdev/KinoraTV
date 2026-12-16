@@ -1,3 +1,4 @@
+import { clearCustomArtworksForTesting, saveCustomArtwork } from '../state/customArtwork'
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -35,6 +36,7 @@ async function mount(node: ReactNode) {
 
 beforeEach(() => {
   localStorage.clear()
+  clearCustomArtworksForTesting()
 })
 
 afterEach(async () => {
@@ -65,6 +67,24 @@ describe('Series artwork framing and Art loading stability', () => {
     })
     expect(img!.className).toContain('is-loaded')
     expect(img!.parentElement?.className).not.toContain('is-aspect-contain')
+  })
+
+  it('falls through a failed custom image to a direct source, then branded fallback', async () => {
+    const custom = 'data:image/png;base64,YnJva2Vu'
+    expect(saveCustomArtwork({
+      contentId: 'podcast:owned-fixture', title: 'Owned feed', artworkType: 'podcast-artwork',
+      aspectRatio: '1:1', dataUrl: custom, fileName: 'authored.png', fileSize: 6, width: 240,
+      height: 240, mimeType: 'image/png',
+    })).toBeTruthy()
+    await mount(<Art src="/owned-cover.png" alt="Owned feed" contentId="podcast:owned-fixture"
+      artworkType="podcast-artwork" />)
+    const img = () => host!.querySelector<HTMLImageElement>('img')
+    expect(img()?.getAttribute('src')).toBe(custom)
+    await act(async () => { img()!.dispatchEvent(new Event('error')) })
+    expect(img()?.getAttribute('src')).toBe('/owned-cover.png')
+    await act(async () => { img()!.dispatchEvent(new Event('error')) })
+    expect(img()).toBeNull()
+    expect(host!.querySelector('.art-fallback-branded[role="img"]')).not.toBeNull()
   })
 
   it('protects badly proportioned landscape images in poster containers via is-aspect-contain', async () => {

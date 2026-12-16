@@ -94,7 +94,8 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
         r.name.toLowerCase().includes(q) ||
         r.description.toLowerCase().includes(q) ||
         r.provider.toLowerCase().includes(q) ||
-        r.tags.some((t) => t.toLowerCase().includes(q))
+        r.tags.some((t) => t.toLowerCase().includes(q)) ||
+        (categoryId === 'radio' && [r.country, r.region, r.language].some((value) => value?.toLowerCase().includes(q)))
       )
     }
 
@@ -106,7 +107,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
     })
 
     return list
-  }, [categoryResources, viewFilter, selectedSubcategory, statusFilter, searchQuery, sortBy, store.mediaLibrary])
+  }, [categoryResources, categoryId, viewFilter, selectedSubcategory, statusFilter, searchQuery, sortBy, store.mediaLibrary])
 
   const selectedResource = useMemo(() => {
     if (!selectedResourceId) return null

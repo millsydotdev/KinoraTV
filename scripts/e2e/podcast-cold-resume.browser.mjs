@@ -8,6 +8,10 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 
 const base=new URL(process.env.KINORA_E2E_ORIGIN).origin
+const offline245=process.env.KINORA_245_OFFLINE==='1'
+const ui=offline245?'http://tauri.localhost':base
+const downloadId='owned-podcast-245'
+const savedHandle='http://kstream.localhost/downloads/'+downloadId+'/video.wav'
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/)
 const sha=data=>createHash('sha256').update(data).digest('hex')
 const revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
@@ -45,23 +49,33 @@ const browser=await chromium.launch({headless:true,args:engine?.args.filter(arg=
 try{
  const context=await browser.newContext({viewport:{width,height:touch?844:900},hasTouch:touch,serviceWorkers:'block',reducedMotion:'reduce'})
  const responses=[],wrongNetwork=[], faults=[]
- await context.route('**/*',route=>{
+ await context.route('**/*',async route=>{
   const url=route.request().url()
-  if(/^http:\/\/kstream\.localhost\/0253[0-9a-f]{28}$/.test(url)){
+  if(offline245&&new URL(url).origin===ui){
+   const target=new URL(url)
+   return route.fulfill({response:await route.fetch({url:base+target.pathname+target.search,maxRedirects:0})})
+  }
+  if((offline245&&url===savedHandle)||/^http:\/\/kstream\.localhost\/0253[0-9a-f]{28}$/.test(url)){
    const [,a,b]=route.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)||[]
    const start=Number(a??0),end=Math.min(b?Number(b):wav.length-1,wav.length-1)
-   const headers={'Access-Control-Allow-Origin':base,'Accept-Ranges':'bytes','Cache-Control':'no-store'}
+   const headers={'Access-Control-Allow-Origin':ui,'Accept-Ranges':'bytes','Cache-Control':'no-store'}
+   if(route.request().method()==='HEAD'){
+    assert.equal(url,savedHandle)
+    responses.push({url,method:'HEAD'})
+    return route.fulfill({status:200,headers:{...headers,'Content-Length':String(wav.length)},contentType:'audio/wav'})
+   }
+   assert.equal(route.request().method(),'GET')
    if(start>end)return route.fulfill({status:416,headers:{...headers,'Content-Range':'bytes */'+wav.length}})
    if(a)headers['Content-Range']=`bytes ${start}-${end}/${wav.length}`
    responses.push({url,start,size:end-start+1})
    return route.fulfill({status:a?206:200,headers,contentType:'audio/wav',body:wav.subarray(start,end+1)})
   }
-  if(url.startsWith('data:')||url.startsWith('blob:'+base+'/')||new URL(url).origin===base)return route.continue()
+  if(url.startsWith('data:')||url.startsWith('blob:'+ui+'/')||new URL(url).origin===base)return route.continue()
   if(url.startsWith(fixture)||url.includes('kstream.localhost'))wrongNetwork.push(url)
   return route.abort()
  })
- await context.addInitScript(({version,feed,enclosure,rss})=>{
-  if(location.hostname!=='127.0.0.1')return
+ await context.addInitScript(({version,feed,enclosure,rss,offline245,downloadId,title,waveBytes})=>{
+  if(location.hostname!==(offline245?'tauri.localhost':'127.0.0.1'))return
   const write=(key,value)=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(value))}
   const owner={id:'default',name:'Podcast Owner',avatarColor:'#335775',avatarIcon:'user',isKids:false,createdAt:1}
   const guest={...owner,id:'podcast-guest-253',name:'Podcast Guest'}
@@ -77,6 +91,21 @@ try{
   }
   const trace={feed:[],open:[],close:[],wrong:[],seeked:[]}
   window.resume253=trace
+  const downloadKey='fixture-245-offline-status'
+  const downloads=()=> {
+   const status=localStorage.getItem(downloadKey)
+   if(!status)return []
+   return [{id:downloadId,url:enclosure,title,kind:'audio',extension:'wav',artworkUrl:null,status,
+    downloadedBytes:status==='completed'?waveBytes:0,totalBytes:waveBytes,speedBps:0,etaSeconds:null,errorMessage:null,
+    filePath:status==='completed'?'/fixture/owned-episode.wav':null,createdAt:1,completedAt:status==='completed'?2:null}]
+  }
+  window.offline245Trace={
+   reads:[], starts:[],
+   complete(){
+    if(localStorage.getItem(downloadKey)!=='queued')throw Error('No admitted queue item to complete.')
+    localStorage.setItem(downloadKey,'completed')
+   }
+  }
   document.addEventListener('seeked',event=>{
    if(event.target instanceof HTMLAudioElement)trace.seeked.push({time:event.target.currentTime,trusted:event.isTrusted,url:event.target.currentSrc})
   },true)
@@ -92,7 +121,20 @@ try{
      case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
      case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,activeConnections:0,trustedDevicesCount:0}
      case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[],notice:null}
-     case 'get_local_libraries':case 'get_downloads':case 'dvr_get_recordings':case 'dvr_get_rules':return[]
+     case 'get_local_libraries':case 'dvr_get_recordings':case 'dvr_get_rules':return[]
+     case 'get_downloads': {
+      const items=offline245?downloads():[]
+      window.offline245Trace.reads.push(items[0]?.status??'none')
+      return items
+     }
+     case 'get_download_storage_capacity': return {status:'unsupported'}
+     case 'start_download': {
+      if(!offline245||args.url!==enclosure||args.title!==title||args.kind!=='audio'||args.extension!=='wav'||
+        localStorage.getItem('kinora.active_profile.v1')!=='default'||downloads().length)return deny(cmd,args)
+      window.offline245Trace.starts.push({url:args.url,title:args.title})
+      localStorage.setItem(downloadKey,'queued')
+      return downloads()[0]
+     }
      case 'load_podcast_profile':
       if(!valid(args.profileId))return deny(cmd,args)
       return localStorage.getItem(key(args.profileId))
@@ -107,7 +149,7 @@ try{
       return rss
      case 'open_stream':{
       const profile=localStorage.getItem('kinora.active_profile.v1')
-      if(args.url!==enclosure||!valid(profile))return deny(cmd,args)
+      if(offline245||args.url!==enclosure||!valid(profile))return deny(cmd,args)
       const serial=Number(localStorage.getItem('fixture-253-open-serial')??'0')+1
       localStorage.setItem('fixture-253-open-serial',String(serial))
       const session=25300+serial, url='http://kstream.localhost/0253'+serial.toString(16).padStart(28,'0')
@@ -123,7 +165,7 @@ try{
     }
    }
   }
- },{version,feed,enclosure,rss})
+ },{version,feed,enclosure,rss,offline245,downloadId,title,waveBytes:wav.length})
  let page
  const btn=(name,scope=page)=>scope.getByRole('button',{name,exact:typeof name==='string'})
  const hit=loc=>touch?loc.tap():loc.press('Enter')
@@ -134,7 +176,7 @@ try{
   page=await context.newPage()
   page.setDefaultTimeout(9000)
   page.on('pageerror',error=>faults.push(error.message))
-  await page.goto(base+'/podcasts')
+  await page.goto(ui+'/podcasts')
  }
  const capture=async label=>{if(out)await page.screenshot({path:path.join(out,`podcast-${label}-${width}.png`),animations:'disabled'})}
  const subscribe=async()=>{
@@ -167,8 +209,85 @@ try{
  }
  await fresh()
  await subscribe()
+ if(offline245){
+  await hit(btn('Authored Resume Show (2)'))
+  const sheet=page.getByRole('dialog',{name:'Authored Resume Show',exact:true})
+  await hit(btn('Download '+title,sheet))
+  await page.waitForFunction(()=>window.offline245Trace.starts.length===1)
+  const admission=await page.evaluate(()=>window.offline245Trace.starts)
+  assert.deepEqual(admission,[{url:enclosure,title}])
+  assert.deepEqual((await trace()).wrong,[],'Only the exact Podcast download is admitted')
+  // Native modal owns the top layer; a global toast behind it must not be used
+  // as an input target. Close the show, then open Downloads from the Library.
+  await hit(btn('Close',sheet))
+  await sheet.waitFor({state:'hidden'})
+  await page.goto(ui+'/library')
+  await hit(btn('Downloads'))
+  const downloads=()=>page.getByRole('dialog',{name:'Downloads & Offline Playback',exact:true})
+  await downloads().waitFor()
+  await page.waitForFunction(()=>window.offline245Trace.reads.includes('queued'))
+  const row=()=>downloads().locator('.download-row').filter({has:page.getByText(title,{exact:true})})
+  await row().waitFor()
+  assert.equal(await downloads().getByText(siblingTitle,{exact:true}).count(),0)
+  assert.equal(await btn('Play',downloads()).count(),0,'Queued is not ready to play.')
+  assert.equal(responses.length,0)
+  await capture('245-queued-not-playable')
+  await page.evaluate(()=>window.offline245Trace.complete())
+  await row().getByText(/Ready for offline playback/).waitFor()
+  await hit(btn('Play',row()))
+  await downloads().waitFor({state:'hidden'})
+  const record=await at(.45,4)
+  assert.equal(record.handle,savedHandle)
+  assert.ok(record.bytes>0)
+  assert.deepEqual((await trace()).open,[],'Saved playback must not open the online enclosure or sibling.')
+  assert.deepEqual((await trace()).wrong,[])
+  const first=await page.evaluate(()=>window.offline245Trace)
+  assert.deepEqual(first.starts,[],'Library navigation must not redownload the queued file')
+  assert.ok(first.reads.includes('queued')&&first.reads.includes('completed'))
+  assert.ok(responses.some(event=>event.url===savedHandle&&event.method==='HEAD'))
+  assert.ok(responses.some(event=>event.url===savedHandle&&event.size>0))
+  await capture('245-completed-decoded-exact-owner')
+  await page.close()
+  page=await context.newPage()
+  page.on('pageerror',error=>faults.push(error.message))
+  page.setDefaultTimeout(12000)
+  await page.goto(ui+'/library')
+  await hit(btn('Downloads'))
+  await downloads().getByText(title,{exact:true}).waitFor()
+  await hit(btn('Play',downloads()))
+  const reopened=await at(.45,4)
+  assert.equal(reopened.handle,savedHandle)
+  assert.deepEqual((await trace()).open,[])
+  assert.deepEqual((await trace()).feed,[])
+  const warm=await page.evaluate(()=>window.offline245Trace)
+  assert.deepEqual(warm.starts,[])
+  assert.ok(warm.reads.includes('completed'))
+  assert.deepEqual(wrongNetwork,[])
+  assert.deepEqual(faults,[])
+  const receipt={revision,compiled,productDelta,width,ownedSavedWaveSha256:sha(wav),savedHandle,admission,record,reopened,first,warm,responses,nativeEngine:false,realProvider:false}
+  if(out)writeFileSync(path.join(out,`podcast-offline-245-${width}.json`),JSON.stringify(receipt,null,2)+'\n')
+  console.log(JSON.stringify(receipt))
+ }else{
  const owner=await play()
  assert.equal(owner.profile,'default')
+ if(process.env.KINORA_245_SPEED==='1'){
+  const scope=touch ? page.getByRole('dialog') : bar()
+  if(touch){
+   await hit(btn('Open Now Playing: '+title,bar()))
+   await hit(scope.locator('summary').filter({hasText:'Listening tools'}))
+  }
+  await hit(btn(touch?'Playback speed: 1×':'Playback speed 1x',scope))
+  await btn(touch?'Playback speed: 1.25×':'Playback speed 1.25x',scope).waitFor()
+  await page.waitForFunction(handle=>{
+   const audio=document.querySelector('.audio-player-bar audio')
+   return audio?.currentSrc===handle&&audio.playbackRate===1.25&&!audio.paused&&audio.webkitAudioDecodedByteCount>0
+  },owner.url)
+  await capture('245-actual-speed')
+  if(touch){
+   await page.keyboard.press('Escape')
+   await scope.waitFor({state:'hidden'})
+  }
+ }
  if(touch){
   await hit(btn('Open Now Playing: '+title,bar()))
   const player=page.getByRole('dialog')
@@ -220,4 +339,5 @@ try{
   untouchedSibling:true,ownerUnaffected:true,nativeEngine:false,realProvider:false}
  if(out)writeFileSync(path.join(out,`podcast-resume-${width}.json`),JSON.stringify(receipt,null,2)+'\n')
  console.log(JSON.stringify(receipt))
+ }
 }finally{await browser.close()}

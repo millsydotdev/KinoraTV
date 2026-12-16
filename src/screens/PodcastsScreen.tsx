@@ -113,11 +113,29 @@ export function PodcastsScreen() {
       }
       let added = 0
       let failed = 0
+      let skipped = 0
+      const feedIdentity = (url: string) => {
+        const parsed = new URL(url)
+        parsed.hash = ''
+        return parsed.href
+      }
       for (const entry of entries) {
         try {
+          const existing = getPodcastSubscriptions(profileId)
+          if (existing.some((subscription) => {
+            try { return feedIdentity(subscription.feedUrl) === feedIdentity(entry.feedUrl) } catch { return false }
+          })) {
+            skipped++
+            continue
+          }
           const result = await fetchPodcastFeed(entry.feedUrl)
-          if (await savePodcastSubscription(result.podcast, result.episodes, profileId)) added++
-          else failed++
+          if (getPodcastSubscriptions(profileId).some((subscription) => subscription.id === result.podcast.id)) {
+            skipped++
+          } else if (await savePodcastSubscription(result.podcast, result.episodes, profileId)) {
+            added++
+          } else {
+            failed++
+          }
         } catch {
           failed++
         }
@@ -125,11 +143,12 @@ export function PodcastsScreen() {
       setSubscriptions(getPodcastSubscriptions(profileId))
       setInboxVersion((v) => v + 1)
       if (added > 0) completeOnboardingStep(profileId)
-      toast(
-        failed > 0
-          ? `Imported ${added} podcast ${added === 1 ? 'feed' : 'feeds'} (${failed} could not be fetched).`
-          : `Imported ${added} podcast ${added === 1 ? 'feed' : 'feeds'} from OPML.`,
-      )
+      const results = [
+        `Imported ${added} podcast ${added === 1 ? 'feed' : 'feeds'} from OPML`,
+        skipped ? `${skipped} already subscribed` : '',
+        failed ? `${failed} could not be imported` : '',
+      ].filter(Boolean)
+      toast(results.join('; ') + '.')
     } catch {
       toast('Could not read the selected OPML file.')
     } finally {

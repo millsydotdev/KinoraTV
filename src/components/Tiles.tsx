@@ -608,7 +608,11 @@ export function EpisodeCard({
     episodeNumber,
     autoEnrich: false,
   })
-  const resolvedStill = resolvedEp.src || undefined
+  // A feed can reuse its show backdrop in the episode image field. Treat an
+  // exact alias as the explicitly labelled series fallback, not a verified still.
+  const episodeCandidates = [resolvedEp.src, ...(resolvedEp.candidateSrcs ?? [])]
+    .filter((src): src is string => Boolean(src && src !== seriesBackdropUrl))
+  const resolvedStill = episodeCandidates[0]
 
   const isFallback = !resolvedStill && !artworkKey && Boolean(seriesBackdropUrl)
   const displayStill = resolvedStill || seriesBackdropUrl || ''
@@ -640,7 +644,7 @@ export function EpisodeCard({
                 alt={episodeTitle}
                 contentId={ref}
                 artworkType="episode-still"
-                candidateSrcs={resolvedEp.candidateSrcs}
+                candidateSrcs={episodeCandidates}
                 className="card-media episode-card-art"
                 fallbackIcon="series"
               />
@@ -667,7 +671,7 @@ export function EpisodeCard({
             {artworkKey ? (
               <XtreamArt artworkKey={artworkKey} alt={episodeTitle} contentId={ref} artType="episode-still" autoEnrich={false} className="card-media episode-card-art" fallbackTitle={`Episode ${episodeNumber}`} fallbackIcon="series" />
             ) : (
-            <Art src={displayStill} alt={episodeTitle} contentId={ref} artworkType="episode-still" candidateSrcs={resolvedEp.candidateSrcs} className="card-media episode-card-art" fallbackIcon="series" />
+            <Art src={displayStill} alt={episodeTitle} contentId={ref} artworkType="episode-still" candidateSrcs={episodeCandidates} className="card-media episode-card-art" fallbackIcon="series" />
             )}
             <span className="episode-still-badge">{epCode}</span>
             {isFallback && <span className="episode-fallback-tag" title="Deliberate series artwork fallback">Still unavailable</span>}

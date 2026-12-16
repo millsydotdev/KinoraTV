@@ -27,7 +27,7 @@ describe('EpisodeCard artwork identity and fallback', () => {
     host.remove()
   })
 
-  const renderCard = async (episodeNumber: number) => {
+  const renderCard = async (episodeNumber: number, stillUrl?: string) => {
     await act(async () => root.render(
       <MemoryRouter>
         <StoreProvider initialDemo>
@@ -41,6 +41,7 @@ describe('EpisodeCard artwork identity and fallback', () => {
                 episodeTitle={`Fixture Episode ${episodeNumber}`}
                 seasonNumber={2}
                 episodeNumber={episodeNumber}
+                stillUrl={stillUrl}
                 seriesBackdropUrl="https://images.example.test/fixture-series-backdrop.jpg"
               />
             </ToastProvider>
@@ -49,6 +50,13 @@ describe('EpisodeCard artwork identity and fallback', () => {
       </MemoryRouter>,
     ))
   }
+
+  it("does not present the feed's series backdrop alias as a verified episode still", async () => {
+    const backdrop = 'https://images.example.test/fixture-series-backdrop.jpg'
+    await renderCard(3, backdrop)
+    expect(host.querySelector<HTMLImageElement>('.episode-card-art img')?.getAttribute('src')).toBe(backdrop)
+    expect(host.textContent).toContain('Still unavailable')
+  })
 
   it('uses the exact episode still and the series backdrop when that episode has no still', async () => {
     artworkEngine.registerRecord({

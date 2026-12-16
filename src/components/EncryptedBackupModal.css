@@ -8,8 +8,11 @@
   inset: 0;
   margin: auto;
   padding: 0;
-  width: min(540px, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
+  inset-block: var(--safe-top, 0px) var(--safe-bottom, 0px);
+  inset-inline: var(--safe-left, 0px) var(--safe-right, 0px);
+  width: min(540px, calc(100% - max(1rem, var(--safe-left, 0px)) - max(1rem, var(--safe-right, 0px))));
+  max-height: calc(100dvh - max(1rem, var(--safe-top, 0px)) - max(1rem, var(--safe-bottom, 0px)));
+  box-sizing: border-box;
   overflow-y: auto;
   overscroll-behavior: contain;
   background-color: var(--panel, #12141a);
@@ -22,6 +25,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
   padding: 1.25rem 1.5rem;
   border-bottom: 1px solid var(--border, #2a2e3d);
 }
@@ -33,7 +37,15 @@
   font-size: 1.1rem;
   font-weight: 600;
   color: var(--fg, #ffffff);
+  min-width: 0;
 }
+
+.enc-backup-title > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.enc-backup-title > svg { flex: none; }
 
 .enc-backup-close {
   display: flex;
@@ -67,21 +79,37 @@
   color: var(--fg-dim, #9ca3af);
   line-height: 1.5;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .enc-backup-field {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  min-inline-size: 0;
 }
+
+.enc-backup-file.btn {
+  align-self: start;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  white-space: normal;
+  text-align: start;
+}
+.enc-backup-file > svg { flex: none; }
+.enc-backup-file > span { min-inline-size: 0; overflow-wrap: anywhere; }
 
 .enc-backup-label {
   font-size: 0.85rem;
   font-weight: 500;
   color: var(--fg, #ffffff);
+  overflow-wrap: anywhere;
 }
 
 .enc-backup-input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
   padding: 0.6rem 0.85rem;
   border-radius: var(--radius-sm, 6px);
   background-color: rgb(255 255 255 / 0.04);
@@ -174,8 +202,19 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.75rem;
   padding: 1rem 1.5rem;
   border-top: 1px solid var(--border, #2a2e3d);
   background-color: rgb(0 0 0 / 0.2);
+}
+
+/* Keep Cancel and the explicit action in the real dialog at narrow widths.
+   Labels may wrap; prevent the action group from forcing horizontal scrolling. */
+.enc-backup-footer > button {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }

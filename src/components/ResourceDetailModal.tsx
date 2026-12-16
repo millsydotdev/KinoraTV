@@ -210,6 +210,9 @@ export function ResourceDetailModal({
 
         {/* Description & Overview */}
         <p className="res-detail-desc">{resource.description}</p>
+        {resource.category === 'radio' && resource.playbackType === 'audio' && resource.playbackUrl && (
+          <p className="faint">Station listing and schedule do not confirm live playback. Play Stream attempts to tune this station.</p>
+        )}
 
         {/* Grid of Key Properties */}
         <div className="res-detail-props-grid">

@@ -563,11 +563,11 @@ export function EncryptedBackupModal({
                 />
                 <button
                   type="button"
-                  className="btn btn-secondary btn-small"
+                  className="btn btn-secondary btn-small enc-backup-file"
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Icon name="folder" size={16} />
-                  {selectedFile ? selectedFile.name : 'Browse for .kinorabackup file...'}
+                  <span>{selectedFile ? selectedFile.name : 'Browse for .kinorabackup file...'}</span>
                 </button>
               </div>
 

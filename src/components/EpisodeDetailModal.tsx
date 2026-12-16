@@ -382,17 +382,19 @@ function EpisodeStill({ episode, episodeRef, seriesId, seasonNumber, seriesBackd
   seriesBackdropUrl?: string
 }) {
   const [rendered, setRendered] = useState<RenderedArtwork>({ status: 'loading' })
-  const matchedStill = !episode.still
+  const providedStill = episode.still !== seriesBackdropUrl ? episode.still : undefined
+  const matchedStill = !providedStill
     ? artworkEngine.getArtwork(`episode:still:${seriesId}:${seasonNumber}:${episode.number}`, 'episode-still')
     : null
-  const episodeStill = episode.still || matchedStill?.sourceUrl
+  const matchedEpisodeSource = matchedStill?.sourceUrl !== seriesBackdropUrl ? matchedStill?.sourceUrl : undefined
+  const episodeStill = providedStill || matchedEpisodeSource
   const customStill = getCustomArtwork(episodeRef, 'episode-still')?.dataUrl
   const source = rendered.status === 'loaded' ? rendered.sourceUrl : null
   const providerName = matchedStill?.sourceProvider === 'tvmaze' ? 'TVmaze'
     : matchedStill?.sourceProvider === 'tmdb' ? 'TMDB'
     : matchedStill?.sourceProvider === 'tvdb' ? 'TheTVDB'
     : null
-  const showProvider = Boolean(source && source === matchedStill?.sourceUrl && providerName)
+  const showProvider = Boolean(source && source === matchedEpisodeSource && providerName)
   const showSeriesBackdrop = Boolean(source && source === seriesBackdropUrl && source !== episodeStill && source !== customStill)
   const showUnavailable = rendered.status === 'unavailable'
 

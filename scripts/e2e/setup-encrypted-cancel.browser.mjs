@@ -3,25 +3,63 @@
 // Uses disposable seeded stores; never chooses a backup file or reads a credential.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
+import {createHash} from 'node:crypto'
+import {execFileSync} from 'node:child_process'
+import {mkdir,readFile,writeFile} from 'node:fs/promises'
+import path from 'node:path'
 const requireBrowser=createRequire(process.env.PW_REQUIRE)
 const {chromium}=requireBrowser('playwright-core')
 const packed=requireBrowser('@sparticuz/chromium'); const binary=packed.default??packed
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert(['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname))
-const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath(),args:binary.args,headless:true})
+const compact=process.env.KINORA_168_RESTORE_LAYOUT
+let out,summary
+if(compact){
+ assert.ok(['baseline','candidate'].includes(compact))
+ const root=path.resolve(process.env.KINORA_APP_ROOT??'.')
+ const dist=path.resolve(process.env.KINORA_APP_DIST??path.join(root,'dist'))
+ const git=args=>execFileSync('git',args,{cwd:root})
+ const hash=b=>createHash('sha256').update(b).digest('hex')
+ const head=git(['rev-parse','HEAD']).toString().trim()
+ assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
+ const index=hash(await readFile(path.join(dist,'index.html')))
+ assert.equal(index,hash(Buffer.from(await (await fetch(origin+'/setup')).arrayBuffer())))
+ const sourceDelta=hash(git(['diff','--binary','HEAD','--','src','package.json','vite.config.*']))
+ out=path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
+ await mkdir(out,{recursive:true})
+ summary={head,index,sourceDelta,mode:compact,cases:[]}
+}
+const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath(),args:binary.args.filter(arg=>arg!=='--single-process'),headless:true})
 try{
- for(const [width,height,touch] of [[1440,900,false],[390,844,true]]){
+ const viewports=compact?[[320,640,true],[667,375,true]]:[[1440,900,false],[390,844,true]]
+ for(const [width,height,touch] of viewports){
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
   try{
    await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
    const p=await ctx.newPage();p.setDefaultTimeout(6500)
    const exceptions=[];p.on('pageerror',e=>exceptions.push(e.message))
-   await p.addInitScript(()=>{
+   await p.addInitScript(compact=>{
       const set=(key,data)=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(data))}
       set('kinora.onboarding.v2',{version:2,status:'in_progress',path:'advanced',step:'advanced',interests:['tv'],completedSteps:[],unresolvedRequirements:['guide'],pendingOperations:[],startedAt:1,updatedAt:1,completedAt:null,legacyConfigured:false})
       set('kinora.onboarding.v2.fixture-unrelated',{version:2,status:'paused',step:'books',interests:['books']})
-      set('kinora.prefs.v2',{keepHistory:false,theme:'slate',refreshSchedule:'manual'})
-   })
+      set('kinora.prefs.v2',{keepHistory:false,theme:'slate',refreshSchedule:'manual',
+      ...(compact?{textSize:'large',typography:{version:1,textScale:150}}:{})})
+   },Boolean(compact))
+   if(compact){
+    // Browser-only safe-area emulation uses the existing platform CSS tokens, not test-only product selectors.
+    await ctx.addInitScript(width=>{
+     const set=()=>{
+      document.documentElement.style.setProperty('--safe-top',width===320?'24px':'8px')
+      document.documentElement.style.setProperty('--safe-bottom','16px')
+      document.documentElement.style.setProperty('--safe-left',width===320?'0px':'26px')
+      document.documentElement.style.setProperty('--safe-right',width===320?'0px':'26px')
+     }
+     if(document.documentElement)set()
+     else addEventListener('DOMContentLoaded',set,{once:true})
+    },width)
+   }
+   let filePickers=0
+   p.on('filechooser',()=>{filePickers++})
    const hit=l=>touch?l.tap():l.click()
    const read=()=>p.evaluate(()=>Object.fromEntries(['kinora.onboarding.v2','kinora.onboarding.v2.fixture-unrelated','kinora.prefs.v2','kinora.library.v2'].map(key=>[key,localStorage.getItem(key)])))
    const setupKey='kinora.onboarding.v2'
@@ -39,6 +77,62 @@ try{
    assert.equal(JSON.parse(paused[setupKey]).step,'advanced')
    for(const key of Object.keys(original).filter(k=>k!==setupKey))assert.equal(paused[key],original[key])
    assert(await modal.evaluate(d=>d.contains(document.activeElement)),'restore disclosure focus escaped')
+   if(compact){
+    const actions=modal.locator('.enc-backup-footer')
+    await actions.scrollIntoViewIfNeeded()
+    const measured=await actions.evaluate(footer=>{
+     const dialog=footer.closest('dialog')
+     const toRect=el=>el.getBoundingClientRect().toJSON()
+     const d=toRect(dialog)
+     const buttons=[...footer.querySelectorAll('button')].map(el=>({
+      box:toRect(el),label:el.textContent.trim(),disabled:el.disabled,
+     }))
+     const top=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top'))||0
+     const bottom=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom'))||0
+     const body=dialog.querySelector('.enc-backup-body')
+     const fields=[...body.querySelectorAll('button,input,label')].filter(el=>el.getBoundingClientRect().width>0)
+     const idOf=el=>[el.tagName,el.getAttribute('class')||el.getAttribute('type')||''].join(' ').trim()
+     const offenders=[...dialog.querySelectorAll('*')].map(el=>{
+      const box=toRect(el)
+      const scrollRight=box.left+(el instanceof HTMLElement && getComputedStyle(el).overflowX==='visible'?el.scrollWidth:box.width)
+      const end=Math.max(box.right,scrollRight)
+      return {node:idOf(el),box,overrun:Math.max(d.left-box.left,end-d.right,0)}
+     }).filter(({box,overrun})=>box.width>0 && overrun>1).sort((a,b)=>b.overrun-a.overrun).slice(0,10)
+     return {dialog:d,footer:toRect(footer),buttons,overhang:dialog.scrollWidth-dialog.clientWidth,
+      fieldBoxes:fields.map(el=>({node:idOf(el),box:toRect(el)})),offenders,
+      topBottomSafe:d.top>=top-1&&d.bottom<=innerHeight-bottom+1,
+      inlineSafe:d.left>=0&&d.right<=innerWidth,
+      fit:buttons.every(({box})=>box.left>=d.left-1&&box.right<=d.right+1),
+      wrap:getComputedStyle(footer).flexWrap,modal:dialog.matches(':modal')}
+    })
+    assert.equal(measured.modal,true)
+    assert.equal(await actions.getByRole('button',{name:'Inspect Backup & Continue',exact:true}).isDisabled(),true)
+    summary.cases.push({width,height,measured})
+    if(compact==='baseline'){
+     assert.equal(measured.wrap,'nowrap')
+     if(width===320)assert.ok(measured.overhang>1||!measured.fit,'Current compact footer exceeds visible modal width')
+    }else{
+     assert.equal(measured.wrap,'wrap')
+     assert.ok(measured.overhang<=1 && measured.fit && measured.topBottomSafe && measured.inlineSafe, JSON.stringify(measured))
+     assert.ok(measured.fieldBoxes.every(({box})=>box.left>=measured.dialog.left-1&&box.right<=measured.dialog.right+1),
+      'File picker and passphrase rows stay inside the actual compact modal '+JSON.stringify(measured))
+     const browse=modal.getByRole('button',{name:/^Browse for \.kinorabackup file/})
+     await browse.scrollIntoViewIfNeeded()
+     assert.equal(await browse.evaluate(el=>{
+      const r=el.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+      return h===el||el.contains(h)
+     }),true,'Real file button is reachable without opening the picker')
+     for(const {box} of measured.buttons)assert.ok(box.width>=44 && box.height>=44,JSON.stringify(measured))
+     const cancel=actions.getByRole('button',{name:'Cancel',exact:true})
+     await cancel.scrollIntoViewIfNeeded()
+     assert.equal(await cancel.evaluate(el=>{
+      const r=el.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+      return h===el||el.contains(h)
+     }),true,'Footer Cancel remains reachable while the dialog owns vertical scrolling')
+    }
+    assert.equal(await modal.locator('input[type=password]').inputValue(),'')
+    await p.screenshot({path:path.join(out,width+'-restore-footer.png'),animations:'disabled'})
+   }
    if(touch)await modal.getByRole('button',{name:'Cancel',exact:true}).tap()
    else await p.keyboard.press('Escape')
    await p.waitForURL(origin+'/settings/data')
@@ -58,7 +152,11 @@ try{
    for(const key of Object.keys(paused).filter(k=>k!==setupKey))assert.equal(returned[key],paused[key])
    assert.equal(await modal.count(),0)
    assert.deepEqual(exceptions,[])
+   assert.equal(filePickers,0,'Safe cancellation never opens a file picker')
    console.log(JSON.stringify({width,exactCheckpointReturned:true,siblingAndLibraryUnchanged:true,filesSelected:0}))
   }finally{await ctx.close()}
  }
-}finally{await browser.close()}
+}finally{
+ await browser.close()
+ if(summary)await writeFile(path.join(out,'restore-layout-'+compact+'.json'),JSON.stringify(summary,null,2)+'\n')
+}

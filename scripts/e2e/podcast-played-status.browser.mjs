@@ -23,18 +23,31 @@ assert(!origin.username&&!origin.password&&origin.pathname==='/'&&!origin.search
 const {chromium}=await import(pathToFileURL(path.join(root,'playwright-core/index.mjs')))
 const lambda=process.env.KINORA_CHROMIUM?null:(await import(pathToFileURL(path.join(root,'@sparticuz/chromium/build/esm/index.js')))).default
 const feedUrl='https://fixture.invalid/owned-podcast.xml'
+const opmlMode=process.env.KINORA_245_OPML==='1'
+const atomUrl='https://fixture.invalid/owned-atom.xml'
+const atomCover='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAAB6klEQVR4nO3SQQkAIADAQFtY13ymsoN7iHBwAfbYmGvDtfG8gK8ZiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEcgD52JubIrAtGAAAAABJRU5ErkJggg=='
+const atom='<feed xmlns="http://www.w3.org/2005/Atom"><title>Owned Atom digest</title><logo>'+atomCover+'</logo>'+
+ '<entry><id>owned-atom-entry</id><title>Owned Atom episode</title><updated>2026-12-09T12:00:00Z</updated>'+
+ '<link rel="enclosure" href="https://fixture.invalid/owned-atom.wav" type="audio/wav"/></entry></feed>'
 const enclosure='https://fixture.invalid/owned-episode.wav'
 const title='Owned test episode'
 const width=Number(process.env.KINORA_083_WIDTH ?? 390)
 assert([390,1440].includes(width))
 const old=process.env.KINORA_083_EXPECT_OLD==='1'
 const admission=process.env.KINORA_089_PODCAST_ADMISSION==='1'
-if(admission){
+const artwork=process.env.KINORA_266_ARTWORK
+assert.ok(!artwork||['baseline','candidate'].includes(artwork))
+const cover='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAAB6klEQVR4nO3SQQkAIADAQFtY13ymsoN7iHBwAfbYmGvDtfG8gK8ZiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEcgD52JubIrAtGAAAAABJRU5ErkJggg=='
+const broken='data:image/png;base64,YnJva2Vu'
+let feedHash=0xcbf29ce484222325n
+for(const byte of new TextEncoder().encode(feedUrl)) feedHash=BigInt.asUintN(64,(feedHash ^ BigInt(byte))*0x100000001b3n)
+const artworkId='podcast:pod-'+feedHash.toString(36)
+if(admission||artwork||opmlMode){
  assert.ok(!old&&process.env.KINORA_E2E_EXPECTED_SHA)
  const served=await fetch(origin.origin+'/podcasts')
  assert.equal(sha(Buffer.from(await served.arrayBuffer())),build.indexSha256)
 }
-const rss='<?xml version="1.0"?><rss version="2.0"><channel><title>Owned progress fixture</title><link>'+origin.origin+'</link><description>Authored feed</description><item><title>'+title+'</title><guid isPermaLink="false">owned-played-mark</guid><pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate><enclosure url="'+enclosure+'" length="80000" type="audio/wav"/></item></channel></rss>'
+const rss='<?xml version="1.0"?><rss version="2.0"><channel><title>Owned progress fixture</title><link>'+origin.origin+'</link><description>Authored feed</description>'+(artwork?'<image><url>'+cover+'</url></image>':'')+'<item><title>'+title+'</title><guid isPermaLink="false">owned-played-mark</guid><pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate><enclosure url="'+enclosure+'" length="80000" type="audio/wav"/></item></channel></rss>'
 const b=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await lambda.executablePath(),args:lambda?.args,headless:true})
 try{
  const p=await b.newPage({viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'})
@@ -46,13 +59,18 @@ try{
   if(url.startsWith(origin.origin+'/')||url.startsWith('blob:'+origin.origin+'/'))return r.continue()
   return r.abort()
  })
- await p.addInitScript(({feedUrl,rss,admission,enclosure,title})=>{
+ await p.addInitScript(({feedUrl,rss,admission,enclosure,title,artwork,artworkId,broken,opmlMode,atomUrl,atom})=>{
    const seed=(k,v)=>{if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify(v))}
    seed('kinora.profiles.v1',[{id:'default',name:'Owned Podcast QA',avatarColor:'#e32643',avatarIcon:'user',isKids:false,createdAt:1}])
    localStorage.setItem('kinora.active_profile.v1','default')
    seed('kinora.prefs.v2',{themeMode:'dark',demoMode:false})
    seed('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[]})
-   seed('kinora.whats_new_seen.v2.default',{versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]})
+   if(artwork)seed('kinora.custom_artwork.v1',{[artworkId]:{
+    contentId:artworkId,id:'owned-broken-art',title:'Owned progress fixture',artworkType:'podcast-artwork',
+    aspectRatio:'1:1',dataUrl:broken,fileName:'owned-broken.png',fileSize:6,width:192,height:192,
+    mimeType:'image/png',assignedAt:1,updatedAt:1,
+   }})
+   seed('kinora.whats_new_seen.v2.default' ,{versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]})
    window.isTauri=true
    window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
    const vaultKey=profileId=>'fixture-083-vault:'+profileId
@@ -71,6 +89,7 @@ try{
    window.__083vault={reads:0,writes:0,matchedReadbacks:0,subscribed:false,unexpected:[]}
    let awaitingReadback=null
    window.__089start={attempts:[],release:null}
+   window.__245={calls:[],recover:false}
    window.__TAURI_INTERNALS__={
     metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
     transformCallback(){return 1},unregisterCallback(){},
@@ -91,6 +110,12 @@ try{
       window.__083vault.writes++
       awaitingReadback=args.profileId
       return null
+     }
+     if(cmd==='fetch_feed_xml'&&opmlMode){
+      const state=window.__245
+      state.calls.push(args.url)
+      if(args.url===atomUrl && state.recover) return atom
+      if(args.url!==feedUrl) throw Error('Authored Feed request unavailable until explicitly retried.')
      }
      if(cmd==='fetch_feed_xml'&&args.url===feedUrl)return rss
      if(cmd==='start_download'&&admission){
@@ -115,7 +140,7 @@ try{
      return null
     },
    }
- },{feedUrl,rss,admission,enclosure,title})
+ },{feedUrl,rss,admission,enclosure,title,artwork,artworkId,broken,opmlMode,atomUrl,atom})
  const hit=loc=>width===390?loc.tap():loc.click()
  const saved=()=>p.evaluate(()=>({owner:localStorage.getItem('kinora.podcast.progress.v1'),guest:localStorage.getItem('kinora.podcast.progress.v1.guest')}))
  const denied=()=>p.evaluate(()=>window.__083denied.length)
@@ -135,7 +160,80 @@ try{
  await hit(p.getByRole('button',{name:'Subscribe Feed',exact:true}))
  await p.waitForFunction(()=>window.__083vault.subscribed&&window.__083vault.matchedReadbacks>0)
  await markInbox.waitFor()
- if(admission){
+ if(artwork){
+  await hit(show)
+  const frame=sheet.locator('.podcast-feed-cover.art')
+  await frame.waitFor()
+  if(artwork==='baseline'){
+   await frame.locator('.art-fallback-branded').waitFor()
+   assert.equal(await frame.locator('img').count(),0)
+  }else{
+   const img=frame.locator('img.is-loaded')
+   await img.waitFor()
+   const decoded=await img.evaluate(async el=>{
+    await el.decode()
+    const box=el.parentElement.getBoundingClientRect()
+    return {src:el.currentSrc,w:el.naturalWidth,h:el.naturalHeight,frameRatio:box.width/box.height}
+   })
+   assert.deepEqual([decoded.src,decoded.w,decoded.h],[cover,192,192])
+   assert.ok(Math.abs(decoded.frameRatio-1)<0.02,JSON.stringify(decoded))
+   assert.equal(await frame.locator('.art-fallback-branded').count(),0)
+  }
+  const retained=await p.evaluate(id=>JSON.parse(localStorage.getItem('kinora.custom_artwork.v1')??'{}')[id]?.dataUrl,artworkId)
+  assert.equal(retained,broken,'Runtime fallback must not silently delete the assignment')
+  assert.deepEqual(errors,[])
+  await snapshot('266-authored-artwork-'+artwork)
+  console.log(JSON.stringify({build,width,artwork,authoredCover:sha(cover),customRetained:retained===broken,externalMediaRequests:mediaRequests}))
+ }else if(opmlMode){
+  const importFile=async entries=>{
+   const selected=p.waitForEvent('filechooser')
+   await hit(p.getByRole('button',{name:'Import OPML',exact:true}))
+   const chooser=await selected
+   const xml='<opml version="2.0"><body><outline text="Owned feeds">'+
+    entries.map(url=>'<outline type="rss" xmlUrl="'+url+'" />').join('')+'</outline></body></opml>'
+   await chooser.setFiles({name:'owned-list.opml',mimeType:'text/x-opml',buffer:Buffer.from(xml)})
+  }
+  await importFile([feedUrl+'#duplicate',atomUrl,'file:///not-a-feed'])
+  await t('Imported 0 podcast feeds from OPML; 1 already subscribed; 1 could not be imported.').waitFor()
+  assert.deepEqual(await p.evaluate(()=>window.__245.calls),[feedUrl,atomUrl])
+  await p.evaluate(()=>{window.__245.recover=true})
+  await importFile([atomUrl])
+  await t('Imported 1 podcast feed from OPML.').waitFor()
+  await p.getByRole('button',{name:'Mark Owned Atom episode as played',exact:true}).waitFor()
+  assert.deepEqual(await p.evaluate(()=>window.__245.calls),[feedUrl,atomUrl,atomUrl])
+  const download=p.waitForEvent('download')
+  await hit(p.getByRole('button',{name:'Export OPML',exact:true}))
+  const exported=await download
+  assert.equal(exported.suggestedFilename(),'kinora-podcasts.opml')
+  const xml=await readFile(await exported.path(),'utf8')
+  const urls=await p.evaluate(text=>Array.from(new DOMParser().parseFromString(text,'application/xml')
+    .querySelectorAll('outline[xmlUrl]'),node=>node.getAttribute('xmlUrl')),xml)
+  assert.deepEqual([...urls].sort(),[atomUrl,feedUrl].sort())
+  await p.reload()
+  const atomShow=p.getByRole('button',{name:'Owned Atom digest (1)',exact:true})
+  await hit(atomShow)
+  const atomSheet=p.getByRole('dialog',{name:'Owned Atom digest',exact:true})
+  const atomArt=atomSheet.locator('.podcast-feed-cover img.is-loaded')
+  await atomArt.waitFor()
+  assert.deepEqual(await atomArt.evaluate(async img=>{
+   await img.decode()
+   return [img.naturalWidth,img.naturalHeight,img.currentSrc]
+  }),[192,192,atomCover])
+  await hit(atomSheet.getByRole('button',{name:'Queue Owned Atom episode',exact:true}))
+  await t('Added to queue: Owned Atom episode').waitFor()
+  const queue=()=>JSON.parse(sessionStorage.getItem('fixture-083-vault:default')??'{}').queue??[]
+  await p.waitForFunction(()=>JSON.parse(sessionStorage.getItem('fixture-083-vault:default')??'{}').queue?.length===1)
+  const queued=await p.evaluate(queue)
+  assert.deepEqual(queued.map(item=>[item.name,item.mediaType,item.streamUrl]),
+    [['Owned Atom episode','podcast','https://fixture.invalid/owned-atom.wav']])
+  await p.reload()
+  await p.getByRole('button',{name:'Owned Atom digest (1)',exact:true}).waitFor()
+  assert.deepEqual(await p.evaluate(queue),queued)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(mediaRequests,[])
+  await snapshot('245-atom-feed-and-queue')
+  console.log(JSON.stringify({build,width,ownedShowArt:sha(atomCover),urls,partialImportRecovery:true,atomQueueAction:true}))
+ }else if(admission){
   const trigger=p.getByRole('button',{name:/^Background tasks, \d+ running$/})
   const tasks=p.getByRole('group',{name:'Background Tasks',exact:true})
   const startTask=()=>tasks.locator('.ds-task-item').filter({has:p.getByText('Start download',{exact:true})}).first()

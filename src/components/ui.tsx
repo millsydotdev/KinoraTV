@@ -48,7 +48,7 @@ export function Art({
 }) {
   type ImageState = 'loading' | 'loaded' | 'error'
   const custom = contentId && artworkType ? getCustomArtwork(contentId, artworkType) : undefined
-  const candidates = [...new Set([custom?.dataUrl || src, ...candidateSrcs].filter((value): value is string => Boolean(value)))]
+  const candidates = [...new Set([custom?.dataUrl, src, ...candidateSrcs].filter((value): value is string => Boolean(value)))]
   const candidateKey = candidates.join('\u0000')
   const [failedCandidates, setFailedCandidates] = useState<{ key: string; urls: string[] }>({ key: '', urls: [] })
   const failedUrls = failedCandidates.key === candidateKey ? failedCandidates.urls : []
@@ -60,7 +60,7 @@ export function Art({
   const markCandidateFailed = (url: string) => {
     setFailedCandidates((current) => ({
       key: candidateKey,
-      urls: current.key === candidateKey && !current.urls.includes(url) ? [...current.urls, url] : [url],
+      urls: current.key === candidateKey ? [...new Set([...current.urls, url])] : [url],
     }))
     setImageState(candidates.some((candidate) => candidate !== url && !failedUrls.includes(candidate)) ? 'loading' : 'error')
   }
