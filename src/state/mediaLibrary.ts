@@ -210,6 +210,12 @@ export function usePersonalMediaLibrary(profileId = 'default') {
   }, [recentlyPlayedState, profileId])
 
   const stopAudio = useCallback(() => {
+    const stoppedDeadline = sleepDeadline.current
+    if (stoppedDeadline) {
+      sleepDeadline.current = null
+      setSleepTimerState((state) => state.profileId === stoppedDeadline.profileId && state.remaining !== null
+        ? { ...state, remaining: null } : state)
+    }
     setQueuedMusicReplay(null)
     setIsAudioPlaying(false)
     setHeardStation(null)

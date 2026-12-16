@@ -261,6 +261,47 @@ try{
  await bar.waitFor({state:'hidden'})
  assert.deepEqual(await ownedDecoder.evaluate(a=>({paused:a.paused,connected:a.isConnected})),{paused:true,connected:false})
  await shot('sleep-deadline-retired-decoder')
+ if(process.env.KINORA_091_STOP_DEADLINE==='1'){
+  // Previous case proves a timer stops its own loaded decoder. Now exercise a real
+  // Stop while a different countdown is still armed, then start a different chapter.
+  await hit(saved)
+  const realA=await healthy(first.handle,.4)
+  const stoppedAudio=await page.locator('.audio-player-bar audio').elementHandle()
+  await showTimer()
+  await hit(btn('15 minutes'))
+  const armObservedAt=await page.evaluate(()=>Date.now())
+  await page.clock.fastForward(870_000)
+  assert.ok(await stoppedAudio.evaluate(a=>a.isConnected&&!a.paused&&!a.ended&&a.webkitAudioDecodedByteCount>0))
+  if(touch){
+   await hit(btn('More audio controls',bar))
+   await hit(bar.getByRole('menuitem',{name:'Stop playback',exact:true}))
+  }else{
+   await hit(btn('Stop playback',bar))
+  }
+  await bar.waitFor({state:'hidden'})
+  assert.deepEqual(await stoppedAudio.evaluate(a=>({paused:a.paused,connected:a.isConnected})),{paused:true,connected:false})
+  await hit(btn('Play '+second.name,shelf))
+  const realB=await healthy(second.handle,.35)
+  const nextDecoder=await page.locator('.audio-player-bar audio').elementHandle()
+  assert.ok(await nextDecoder.evaluate((element,prior)=>element!==prior,stoppedAudio))
+  const beforeOldDeadline=await page.evaluate(()=>Date.now())
+  assert.ok(beforeOldDeadline-armObservedAt<900_000,'B must start before the old would-be deadline.')
+  await page.clock.fastForward(36_000)
+  const afterOldDeadline=await page.evaluate(()=>Date.now())
+  assert.ok(afterOldDeadline-armObservedAt>=900_000)
+  const stillPlaying=await nextDecoder.evaluate(a=>({src:a.currentSrc,playing:!a.paused&&!a.ended,connected:a.isConnected,
+   bytes:a.webkitAudioDecodedByteCount,time:a.currentTime}))
+  const newSession={armObservedAt,beforeOldDeadline,afterOldDeadline,realA,realB,stillPlaying}
+  if(out)writeFileSync(path.join(out,`091-audio-stop-deadline-${width}.json`),JSON.stringify({revision,productDelta,compiled,width,...newSession},null,2)+'\n')
+  await shot('091-new-session-after-old-timer')
+  assert.deepEqual([stillPlaying.src,stillPlaying.playing,stillPlaying.connected],[second.handle,true,true],
+   'A closed audio session must not stop the different B decoder.')
+  assert.ok(stillPlaying.bytes>0)
+  assert.ok((await healthy(second.handle,stillPlaying.time+.18)).time>stillPlaying.time,'The same B clock continues after the retired deadline.')
+  assert.deepEqual((await trace()).unexpected,[])
+  assert.deepEqual(outside,[])
+  assert.deepEqual(faults,[])
+ }
  const receipt={revision,productDelta,compiled,width,touch,chapterAsha:sha(mp3A),chapterBsha:sha(mp3B),
   race:{headCount,before,after,firstRetiredDidNotDecode:true,latestSecondDecoded:true,explicitSavedDecoded:true},
   authorAndNarrator:true,exactChapterOrder:true,bookmarkSaved:true,ownerSpeed:1.25,armedAndCancelledSleepTimer:true,sleepDeadlineRetiredRealDecoder:true,

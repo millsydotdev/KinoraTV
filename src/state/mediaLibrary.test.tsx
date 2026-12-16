@@ -308,6 +308,33 @@ let currentProfileId = 'default'
     expect(currentLib.isAudioPlaying).toBe(false)
   })
 
+  it('keeps the sleep timer through Pause and audio continuation but not a subsequent session after Stop', async () => {
+    const chapter = (id: string): AudioTrackState => ({
+      id, name: id, provider: 'Owned fixture', streamUrl: `https://fixture.invalid/${id}.wav`, mediaType: 'audiobook',
+    })
+    const first = chapter('first'), second = chapter('second'), nextSession = chapter('new-session')
+    vi.useFakeTimers()
+    try {
+      await act(async () => { currentLib.playAudio(first); currentLib.setSleepTimer(1) })
+      expect(currentLib.sleepTimerRemaining).toBe(60)
+      await act(async () => currentLib.toggleAudioPlay())
+      expect(currentLib.isAudioPlaying).toBe(false)
+      expect(currentLib.sleepTimerRemaining).toBe(60)
+      await act(async () => currentLib.playAudio(second))
+      expect(currentLib.sleepTimerRemaining).toBe(60)
+      await act(async () => currentLib.stopAudio())
+      expect(currentLib.currentAudio).toBeNull()
+      expect(currentLib.sleepTimerRemaining).toBeNull()
+      await act(async () => currentLib.playAudio(nextSession))
+      await act(async () => { vi.advanceTimersByTime(61_000) })
+      expect(currentLib.currentAudio?.id).toBe(nextSession.id)
+      expect(currentLib.isAudioPlaying).toBe(true)
+      expect(currentLib.sleepTimerRemaining).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps custom radio URLs in memory but out of persisted station history', async () => {
     const customStation = {
       id: 'custom-radio-test',
