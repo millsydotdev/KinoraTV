@@ -82,6 +82,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   const [capacity, setCapacity] = useState<CapacityView>({ status: 'checking' })
   const capacityInFlight = useRef(false)
   const descriptionId = useId()
+  const resultsId = useId()
   const refreshSequence = useRef(0)
   const viewGeneration = useRef(0)
   const actionsInFlight = useRef(new Map<string, string>())
@@ -211,7 +212,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
         const style = window.getComputedStyle(element)
         return (
           !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
-          style.display !== 'none' &&
+          element.tabIndex >= 0 && style.display !== 'none' &&
           style.visibility !== 'hidden'
         )
       })
@@ -433,34 +434,38 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
           )}
         </section>
 
-        <div ref={filterTabsRef} className="downloads-filter-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'all'}
-            className={`downloads-tab ${filter === 'all' ? 'active' : ''}`}
-            onClick={() => selectFilter('all')}
-          >
-            All ({items.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'queue'}
-            className={`downloads-tab ${filter === 'queue' ? 'active' : ''}`}
-            onClick={() => selectFilter('queue')}
-          >
-            Queue ({queueCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'completed'}
-            className={`downloads-tab ${filter === 'completed' ? 'active' : ''}`}
-            onClick={() => selectFilter('completed')}
-          >
-            Completed ({completedCount})
-          </button>
+        <div ref={filterTabsRef} className="downloads-filter-tabs" role="tablist" aria-label="Download status">
+          {([
+            ['all', 'All', items.length],
+            ['queue', 'Queue', queueCount],
+            ['completed', 'Completed', completedCount],
+          ] as const).map(([id, label, count], index, tabs) => (
+            <button
+              key={id}
+              id={`${resultsId}-${id}`}
+              type="button"
+              role="tab"
+              aria-controls={resultsId}
+              aria-selected={filter === id}
+              tabIndex={filter === id ? 0 : -1}
+              className={`downloads-tab ${filter === id ? 'active' : ''}`}
+              onClick={() => selectFilter(id)}
+              onKeyDown={(event) => {
+                let next: FilterTab
+                if (event.key === 'Home') next = 'all'
+                else if (event.key === 'End') next = 'completed'
+                else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                  const delta = event.key === 'ArrowLeft' ? -1 : 1
+                  next = tabs[(index + delta + tabs.length) % tabs.length]![0]
+                } else return
+                event.preventDefault()
+                selectFilter(next)
+                document.getElementById(`${resultsId}-${next}`)?.focus()
+              }}
+            >
+              {label} ({count})
+            </button>
+          ))}
         </div>
 
         <div className="downloads-title-search">
@@ -493,7 +498,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
           )}
         </div>
 
-        <div className="downloads-modal-body">
+        <div className="downloads-modal-body" id={resultsId} role="tabpanel" aria-labelledby={`${resultsId}-${filter}`}>
           {actionError && (
             <div className="downloads-load-error" role="alert">
               <p>{actionError}</p>

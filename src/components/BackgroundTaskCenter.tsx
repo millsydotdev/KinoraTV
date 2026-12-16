@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { DEFAULT_TASK_FEEDBACK_DETAIL, type TaskFeedbackDetail } from '../lib/taskFeedback'
 import { useProfiles } from '../state/profiles'
@@ -135,6 +135,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
   const [keepTrigger, setKeepTrigger] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
   const panel = useRef<HTMLDivElement>(null)
   const hasTrigger = tasks.length > 0 || keepTrigger
 
@@ -222,6 +223,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
         className={`icon-btn ds-task-btn ${activeTasks.length > 0 ? 'is-active' : ''}`}
         aria-label={`Background tasks, ${activeTasks.length} running`}
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(!open)}
       >
         <Icon name="radar" size={18} className={activeTasks.length > 0 ? 'ds-task-spin' : ''} />
@@ -229,7 +231,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
       </button>
 
       {open && (
-        <div ref={panel} className="ds-task-pop material-surface" data-material-surface="task" role="group" aria-label="Background Tasks">
+        <div ref={panel} id={panelId} className="ds-task-pop material-surface" data-material-surface="task" role="group" aria-label="Background Tasks">
           <div className="ds-task-pop-header">
             <strong>Background Tasks</strong>
             {tasks.some((t) => t.status !== 'running') && (

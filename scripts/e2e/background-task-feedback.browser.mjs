@@ -162,6 +162,10 @@ try{
      await hit(page.getByRole('tab',{name:'Local Media',exact:true}))
      await page.waitForURL(u=>u.pathname==='/library'&&u.searchParams.get('tab')==='local')
     }
+    if(process.env.KINORA_189_DISCLOSURE){
+     await hit(page.getByRole('link',{name:'Manage local folders in Sources',exact:true}))
+     await page.waitForURL(u=>u.pathname==='/sources'&&u.searchParams.get('section')==='local-folders')
+    }
     await scan().waitFor()
    }
    const getSettings=async()=>{
@@ -230,6 +234,28 @@ try{
    await hit(scan())
    await waitPending(1)
    const first=await assertHeld('initial-detailed-operation-held')
+   if(process.env.KINORA_189_DISCLOSURE){
+    const mode=process.env.KINORA_189_DISCLOSURE
+    const id=await trigger.getAttribute('aria-controls')
+    if(mode==='baseline')assert.equal(id,null)
+    else{
+     assert.ok(id)
+     assert.equal(await drawer.getAttribute('id'),id)
+     assert.equal(await drawer.evaluate((el,id)=>document.getElementById(id)===el,id),true)
+    }
+    await closeTasks()
+    assert.equal(await trigger.getAttribute('aria-expanded'),'false')
+    assert.equal(await trigger.getAttribute('aria-controls'),null)
+    assert.equal(await drawer.count(),0)
+    await openTasks()
+    assert.equal(await trigger.getAttribute('aria-controls'),id)
+    if(id)assert.equal(await drawer.getAttribute('id'),id)
+    assert.deepEqual((await facts()).pending,[1])
+    assert.equal((await facts()).calls.length,1)
+    await shot('same-pending-task-disclosure-reopened')
+    summary.records.push({width,touch,disclosure:mode,controls:id,sameTask:true})
+    continue
+   }
    await first.getByText('Indexing local media files',{exact:true}).waitFor()
    assert.equal(await first.getByText(/Operation ID:/).count(),0)
    await shot('initial-detailed-held')
