@@ -79,7 +79,7 @@ export function DocumentariesScreen() {
           <DocumentaryShelf key={`films:${needle}`} name="Documentary films" items={film} />
           <DocumentaryShelf key={`series:${needle}`} name="Documentary series" items={television} />
         </> : (
-          <section className="documentary-empty material-surface" data-material-surface="dialog" aria-label="Documentary results">
+          <section className="documentary-empty material-surface" data-material-surface="content" aria-label="Documentary results">
             <p role="status">{needle ? 'No documentaries match this search.' : 'No documentary films or series are available in your connected sources.'}</p>
             {needle && <button type="button" className="btn btn-secondary" onClick={(event) => {
               setQuery('')

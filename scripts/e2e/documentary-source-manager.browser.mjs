@@ -95,6 +95,11 @@ try{
    await page.goto(new URL('/documentaries',origin).href)
    await heading('Documentaries').waitFor()
    await result.getByText('No documentary films or series are available in your connected sources.',{exact:true}).waitFor()
+   if(process.env.KINORA_189_DOCUMENTARY==='1'){
+    assert.equal(await result.getAttribute('data-material-surface'),'content')
+    assert.equal(await result.evaluate(node=>Boolean(node.closest('dialog, [aria-modal="true"]'))),false)
+    assert.ok(await manage.evaluate(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.height>0}))
+   }
    await page.waitForFunction(id=>window.fixture226?.catalogue.includes(id),source.id)
    assert.equal(await page.getByRole('link',{name:'Find documentary sources',exact:true}).getAttribute('href'),'/sources?tab=discovery')
    const target=await manage.getAttribute('href')

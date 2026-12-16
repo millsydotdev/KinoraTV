@@ -22,6 +22,8 @@ const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const guideBadgeScene = 'guide-catchup-badges-063'
 const guideRouteTuneScene = 'guide-route-tune-107'
 const guideCategoryKeysScene = 'guide-category-keys-107'
+const guideLongGroupScene = 'guide-long-group-062'
+const longGuideGroup = 'Regional Premium · Cinema · Documentary · International · Children’s Learning and Education · Local Culture · Live Events and Regional Public Service · Community Specials and Simulcasts · International Satellite and Terrestrial Backup'
 const timeCases = {
   'record-admission-089': { clock: '2026-12-12T12:00:00Z', startRoute: '/live' },
   'artwork-232': { clock: '2026-12-12T12:00:00Z', startRoute: '/live?guideDay=-1' },
@@ -32,9 +34,9 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
-const sizes = [[1440, 900], [390, 844]].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+  [guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+const sizes = [[1440, 900], [390, 844], ...(onlyScene === guideLongGroupScene ? [[320, 720]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
@@ -139,7 +141,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup }) {
   const boot = fixtureClock
   const day = (offset) => {
     const date = new Date(boot)
@@ -155,11 +157,12 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock }) {
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
   const badges = scene === 'guide-catchup-badges-063'
+  const longGroup = scene === 'guide-long-group-062'
   const routeTune = scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107'
-  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune) ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
-    group: routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
+    group: longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
     streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
     catchup: badges && i === 2 ? 'none' : 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
@@ -277,7 +280,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock }) {
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
-          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission || delayedGuide || badges) {
+          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission || delayedGuide || badges || longGroup) {
             entry.phase = 'ready'
             const date = new Date(args.from).toISOString().slice(0,10)
             return args.queries.map(query => ({
@@ -286,7 +289,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock }) {
               programmes: query.ids.flatMap(id => [11,13].map(hour => ({
                 ...programme(id,args.from),
                 start: args.from + hour*3600000 + (badges && id !== 'rc-2' ? 45*60000 : 0),
-                stop: args.from + (hour+(badges ? 1 : 2))*3600000,
+                stop: args.from + (hour+(badges || (longGroup && hour === 13) ? 1 : 2))*3600000,
                 title: 'Owned listing '+date+' '+id+' '+hour,
                 ...(scene === 'artwork-232' && id === 'rc-0' && hour === 11 ? { icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIKl4KRAwQCgAoWgXpgxIHoAAAAABJRU5ErkJggg==' } : {}),
               }))),
@@ -717,6 +720,64 @@ async function checkGuideRouteTune({ page, hit, capture }) {
   assert.equal(await station(1).getAttribute('aria-current'), 'true')
   await capture('alternate-category-decoder-and-route-agree')
   return { firstA, firstB, finalB, admissions: (await receipt(page)).admissions }
+}
+
+async function checkGuideLongGroup({ page, touch, hit, capture }) {
+  const viewport = page.viewportSize()
+  const rail = page.getByRole('group', { name: 'Channel category', exact: true })
+  const categories = rail.getByRole('button', { name: 'Open Category Drawer', exact: true })
+  const drawer = page.getByRole('dialog', { name: 'Channel Categories and Bouquets' })
+  await hit(categories)
+  const search = drawer.getByRole('textbox', { name: 'Search categories and bouquets' })
+  await search.fill('Community Specials')
+  const longChoice = drawer.getByRole('button').filter({ has: page.getByText(longGuideGroup, { exact: true }) })
+  await longChoice.waitFor()
+  await capture('search-full-provider-category')
+  await hit(longChoice)
+  await drawer.waitFor({ state: 'hidden' })
+  await page.waitForURL(url => url.searchParams.get('group') === longGuideGroup)
+  const selected = rail.getByRole('button', { name: longGuideGroup, exact: true })
+  await selected.waitFor()
+  assert.equal(await selected.getAttribute('aria-pressed'), 'true')
+  const first = page.getByRole('gridcell', { name: /^Owned listing 2026-12-12 rc-0 11,/ })
+  const second = page.getByRole('gridcell', { name: /^Owned listing 2026-12-12 rc-0 13,/ })
+  await first.waitFor()
+  await second.waitFor()
+  const measure = () => rail.evaluate(el => {
+    const bounds = el.getBoundingClientRect()
+    const current = el.querySelector('.chip[aria-pressed="true"]')
+    const label = current?.querySelector('span')
+    const chip = current.getBoundingClientRect()
+    const guard = el.closest('.main').getBoundingClientRect()
+    const lead = document.elementFromPoint(chip.x + 13, chip.y + chip.height / 2)
+    return { left: chip.left, right: chip.right, top: chip.top, height: chip.height, containerLeft: bounds.left,
+      containerRight: bounds.right, workspaceRight: guard.right,
+      labelWidth: label.clientWidth, labelScrollWidth: label.scrollWidth, hit: lead && current.contains(lead) }
+  })
+  const metrics = await measure()
+  await capture('provider-category-selected')
+  assert.ok(metrics.left >= metrics.containerLeft - 1 && metrics.right <= metrics.containerRight + 1 &&
+    metrics.right <= Math.min(viewport.width, metrics.workspaceRight) + 1, 'selected category must fit fully inside the rail and visible workspace: ' + JSON.stringify(metrics))
+  assert.equal(metrics.hit, true)
+  if (touch) assert.ok(metrics.height >= 44, 'the selected category remains a full-height touch target')
+  const proportions = await Promise.all([first,second].map(c => c.evaluate(el => ({ width: el.getBoundingClientRect().width }))))
+  assert.ok(Math.abs(proportions[0].width - 2 * proportions[1].width) < 4, 'overflow fix must not alter the programme duration geometry')
+  assert.equal(await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 001' }).count(), 0)
+
+  await categories.focus()
+  const focusOrder = []
+  for (const target of ['All', 'Favourites', longGuideGroup]) {
+    await page.keyboard.press('Tab')
+    const button = rail.getByRole('button', { name: target, exact: true })
+    assert.equal(await button.evaluate(el => el === document.activeElement), true, 'visible focus must reach ' + target)
+    focusOrder.push(target)
+  }
+  await capture('provider-category-keyboard-focus')
+  await hit(rail.getByRole('button', { name: 'All', exact: true }))
+  await page.waitForURL(url => !url.searchParams.has('group'))
+  await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 001' }).waitFor()
+  assert.deepEqual((await receipt(page)).admissions, [])
+  return { metrics, proportions, focusOrder, noTune: true }
 }
 
 async function checkGuideCategoryKeys({ page, hit, capture }) {
@@ -1530,7 +1591,7 @@ try {
         })
         const fixtureClock = Date.parse(timeCases[scene]?.clock ?? '2026-12-12T12:00:00Z')
         await page.clock.setFixedTime(new Date(fixtureClock))
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock })
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         await page.goto(origin + (scene === 'tour-target' ? '/help' : timeCases[scene]?.startRoute ?? '/live'))
@@ -1540,7 +1601,7 @@ try {
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
+        const run = await (scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

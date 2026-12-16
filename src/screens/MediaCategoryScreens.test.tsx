@@ -257,6 +257,8 @@ describe('Media Category Screens', () => {
   it('routes documentary empty-state recovery to the actual connected sources manager', async () => {
     await mount(<DocumentariesScreen />, '/documentaries')
     const empty = host.querySelector<HTMLElement>('section[aria-label="Documentary results"]')
+    expect(empty?.dataset.materialSurface).toBe("content")
+    expect(empty?.closest("dialog, [aria-modal='true']")).toBeNull()
     expect(empty?.textContent).toContain('No documentary films or series are available in your connected sources.')
     const manage = Array.from(empty?.querySelectorAll('a') ?? []).find((link) => link.textContent?.trim() === 'Manage connected sources')
     expect(manage?.getAttribute('href')).toBe('/sources?tab=active')

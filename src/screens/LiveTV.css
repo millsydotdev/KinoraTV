@@ -584,6 +584,7 @@
   display: flex;
   width: auto;
   min-width: 0;
+  max-inline-size: 100%;
   flex-wrap: wrap;
   overflow: visible;
   gap: 6px 8px;
@@ -592,8 +593,17 @@
 
 .live-chips .chip {
   flex: none;
+  max-inline-size: 100%;
 }
 
+.live-chips .chip > svg { flex-shrink: 0; }
+
+.live-chips .chip > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .chip-action-btn {
   display: inline-flex;

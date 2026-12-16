@@ -2092,6 +2092,7 @@ export function LiveTV() {
                   key={g}
                   type="button"
                   className={isBouquet ? 'chip chip-bouquet' : 'chip'}
+                  title={label}
                   aria-pressed={group === g}
                   onClick={() => setGroup(g)}
                 >
