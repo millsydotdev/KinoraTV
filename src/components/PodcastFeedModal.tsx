@@ -181,8 +181,10 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   const handleDownloadEpisode = async (ep: PodcastEpisode) => {
     if (!ep.audioUrl) return
     try {
-      const extMatch = ep.audioUrl.split('?')[0]?.match(/\.([a-z0-9]{2,5})$/i)
-      const ext = extMatch?.[1]?.toLowerCase() ?? 'mp3'
+      const extMatch = new URL(ep.audioUrl).pathname.match(/\.([a-z0-9]{2,5})$/i)
+      const mime = ep.mimeType?.split(';', 1)[0]?.trim().toLowerCase()
+      const declaredWave = mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave' || mime === 'audio/vnd.wave'
+      const ext = extMatch?.[1]?.toLowerCase() ?? (declaredWave ? 'wav' : 'mp3')
       const item = await startDownload(ep.audioUrl, ep.title, 'audio', ext, ep.artworkUrl || feedArt)
       if (item) {
         toast(`Downloading episode: ${ep.title}`, {

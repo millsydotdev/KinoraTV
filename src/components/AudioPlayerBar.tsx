@@ -11,6 +11,7 @@ import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
 import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { moveAudioQueueOccurrence, type QueueMove } from '../lib/audioQueueOrder'
+import { isNativeSavedWav, readNativeSavedWav, SavedWavOpenError } from '../lib/downloadPlayback'
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
@@ -853,6 +854,7 @@ export function AudioPlayerBar({
     if (!audioRef.current) return
 
     let active = true
+    let ownedSavedWavUrl: string | null = null
     const currentTrack = track
     releaseActiveSession()
     const previousElement = audioRef.current
@@ -939,6 +941,31 @@ export function AudioPlayerBar({
             el.src = src
           }
         } else {
+          if (native && /\bLinux\b/i.test(navigator.userAgent) && isNativeSavedWav(currentTrack)) {
+            const controller = new AbortController()
+            let readTimedOut = false
+            const timeout = window.setTimeout(() => {
+              readTimedOut = true
+              controller.abort()
+            }, 12000)
+            engineCleanupRef.current = () => {
+              window.clearTimeout(timeout)
+              controller.abort()
+              if (ownedSavedWavUrl) URL.revokeObjectURL(ownedSavedWavUrl)
+              ownedSavedWavUrl = null
+            }
+            try {
+              const bytes = await readNativeSavedWav(currentTrack, controller.signal)
+              if (!active || controller.signal.aborted) return
+              ownedSavedWavUrl = URL.createObjectURL(bytes)
+              src = ownedSavedWavUrl
+            } catch (error) {
+              if (readTimedOut) throw new SavedWavOpenError('The saved audio took too long to open. Check your download storage, then try again.')
+              throw error
+            } finally {
+              window.clearTimeout(timeout)
+            }
+          }
           el.src = src
         }
 
@@ -953,7 +980,16 @@ export function AudioPlayerBar({
             if (active) setLoading(false)
           } catch {
             if (active && sourceReadyRef.current?.element === el) {
-              handlePlayFailure(el.error ? audioDecodeRefusal(el.error) : undefined)
+              const refusal = el.error ? audioDecodeRefusal(el.error) : undefined
+              if (ownedSavedWavUrl) {
+                sourceReadyRef.current = null
+                if (el.getAttribute('src') === ownedSavedWavUrl) {
+                  el.removeAttribute('src')
+                  el.load()
+                }
+                releaseActiveSession()
+              }
+              handlePlayFailure(refusal)
             }
           }
         } else {
@@ -965,7 +1001,7 @@ export function AudioPlayerBar({
         }
       } catch (error) {
         if (active) {
-          const refusal = audioOpenRefusal(error)
+          const refusal = error instanceof SavedWavOpenError ? error.message : audioOpenRefusal(error)
           setLoading(false)
           setPlaybackPhase(null)
           if (transport === 'dash') failDash(refusal ?? 'The MPEG-DASH audio could not open through Kinora’s protected stream player.')

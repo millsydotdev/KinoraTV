@@ -1285,6 +1285,8 @@ impl DownloadEngine {
             "audio/mpeg"
         } else if file_name.ends_with(".m4a") {
             "audio/mp4"
+        } else if item.extension == "wav" {
+            "audio/wav"
         } else {
             "application/octet-stream"
         };
@@ -2433,6 +2435,54 @@ mod tests {
         let bad_path = format!("/downloads/{}/../secret.txt", item.id);
         let bad_res = engine.serve("GET", &bad_path, None, &[]).await;
         assert_eq!(bad_res.status, 403);
+    }
+
+    #[tokio::test]
+    async fn saved_wav_head_and_range_identify_the_recorded_audio_format_after_engine_reload() {
+        let temp = TempDir::new("saved-wav-mime-reload");
+        let engine = DownloadEngine::new(Some(temp.path().into()));
+        let item = engine
+            .queue_download(
+                "https://example.com/enclosure?id=local-test",
+                "Owned PCM",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let directory = temp.path().join("downloads").join(&item.id);
+        fs::create_dir_all(&directory).unwrap();
+        let audio = directory.join("video.wav");
+        let mut wave = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x08\0\0\0".to_vec();
+        wave.extend_from_slice(&[1, 0, 2, 0, 3, 0, 4, 0]);
+        fs::write(&audio, &wave).unwrap();
+        engine.update_status(&item.id, DownloadStatus::Downloading, None);
+        engine.mark_completed(&item.id, audio.to_str().unwrap(), wave.len() as u64);
+        drop(engine);
+
+        let restored = DownloadEngine::new(Some(temp.path().into()));
+        assert_eq!(
+            restored.get(&item.id).unwrap().status,
+            DownloadStatus::Completed
+        );
+        let path = format!("/downloads/{}/video.wav", item.id);
+        let head = restored.serve("HEAD", &path, None, &[]).await;
+        assert_eq!(head.status, 200);
+        assert!(head.body.is_empty());
+        assert!(head.headers.contains(&("Content-Type", "audio/wav".into())));
+        assert!(head.headers.contains(&("Accept-Ranges", "bytes".into())));
+        assert!(head
+            .headers
+            .contains(&("Content-Length", wave.len().to_string())));
+        let range = restored.serve("GET", &path, None, &["bytes=44-47"]).await;
+        assert_eq!(range.status, 206);
+        assert_eq!(range.body, wave[44..48]);
+        assert!(range
+            .headers
+            .contains(&("Content-Type", "audio/wav".into())));
+        assert!(range
+            .headers
+            .contains(&("Content-Range", "bytes 44-47/52".into())));
     }
 
     #[tokio::test]

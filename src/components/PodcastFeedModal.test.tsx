@@ -6,7 +6,7 @@ import type { PodcastEpisode, PodcastSubscription } from '../lib/podcast'
 import type { MediaResource } from '../data/personalLibrary'
 import { PodcastFeedModal } from './PodcastFeedModal'
 
-const { store, fetchPodcastFeed, getProgress, toast, saveSubscription, getSubscriptions, getEpisodes } = vi.hoisted(() => ({
+const { store, fetchPodcastFeed, getProgress, toast, saveSubscription, getSubscriptions, getEpisodes, startNativeDownload } = vi.hoisted(() => ({
   store: {
     activeProfile: { id: 'profile-1' },
     prefs: { demoMode: true },
@@ -14,6 +14,7 @@ const { store, fetchPodcastFeed, getProgress, toast, saveSubscription, getSubscr
     mediaLibrary: { playAudio: vi.fn(), addToQueue: vi.fn() },
   },
   fetchPodcastFeed: vi.fn(),
+  startNativeDownload: vi.fn(),
   getProgress: vi.fn((): { positionMs: number; isFinished: boolean } | null => null),
   toast: vi.fn(),
   saveSubscription: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('../state/podcastSubscriptions', () => ({
   getPodcastSubscriptions: getSubscriptions,
   removePodcastSubscription: vi.fn(),
 }))
-vi.mock('../lib/native', () => ({ startDownload: vi.fn() }))
+vi.mock('../lib/native', () => ({ startDownload: startNativeDownload }))
 vi.mock('./Dialog', () => ({ Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
 vi.mock('./Icon', () => ({ Icon: () => null }))
 vi.mock('./ui', () => ({ Art: () => null }))
@@ -64,6 +65,7 @@ describe('PodcastFeedModal', () => {
     store.mediaLibrary.playAudio.mockReset()
     getProgress.mockReset().mockReturnValue(null)
     toast.mockReset()
+    startNativeDownload.mockReset()
     saveSubscription.mockReset().mockResolvedValue(true)
     getSubscriptions.mockReset().mockReturnValue([])
     getEpisodes.mockReset().mockReturnValue([])
@@ -88,6 +90,25 @@ describe('PodcastFeedModal', () => {
     expect(mount.textContent).toContain('No episodes are available.')
     expect(mount.textContent).not.toContain('Origins and Ancient Crossings')
     expect(mount.querySelector('[aria-label^="Play "]')).toBeNull()
+  })
+
+  it('keeps the declared WAV format on an extensionless downloadable episode', async () => {
+    const title = 'Owned WAV enclosure'
+    const audioUrl = 'https://feeds.example.test/enclosure?id=disc-090'
+    fetchPodcastFeed.mockResolvedValue({
+      podcast: { id: 'fixture-wav-feed', feedUrl: podcast.url, title: podcast.name, episodesCount: 1 },
+      episodes: [{
+        id: 'wav-episode', podcastId: 'fixture-wav-feed', guid: 'wav-episode', title, description: '',
+        publishedDate: '2026-12-01', duration: '', audioUrl, mimeType: 'audio/x-wav; codecs=1',
+      }],
+    })
+    startNativeDownload.mockResolvedValue({ id: 'dl-0123456789ab', status: 'queued', url: audioUrl, kind: 'audio', extension: 'wav' })
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={podcast} />))
+    await vi.waitFor(() => expect(mount.querySelector('[aria-label="Download Owned WAV enclosure"]')).not.toBeNull())
+    await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Download Owned WAV enclosure"]')?.click())
+    expect(startNativeDownload).toHaveBeenCalledTimes(1)
+    expect(startNativeDownload.mock.calls[0]?.slice(0, 4)).toEqual([audioUrl, title, 'audio', 'wav'])
+    expect(store.mediaLibrary.playAudio).not.toHaveBeenCalled()
   })
 
   it('labels and starts a saved in-progress episode as a resume action', async () => {

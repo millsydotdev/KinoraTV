@@ -124,6 +124,62 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
   }
 
+  it('feeds only trusted saved WAV to the owned Blob, aborts a replaced read and revokes the exact private decoder URL', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
+    const saved = (id: string): AudioTrackState => ({
+      id: `download:${id}`, mediaType: 'stream', name: 'Saved audio', provider: 'Saved download',
+      streamUrl: `kstream://localhost/downloads/${id}/video.wav`,
+    })
+    const first = saved('dl-a00000000000')
+    const held = saved('dl-b00000000000')
+    const second = saved('dl-c00000000000')
+    const final = saved('dl-d00000000000')
+    const headers = { 'content-type': 'audio/wav', 'content-length': '72' }
+    const request = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      if (input === held.streamUrl && init?.method === 'HEAD') {
+        return new Promise(resolve => {
+          init.signal?.addEventListener('abort', () => resolve(new Response(null, { headers })), { once: true })
+        })
+      }
+      return new Response(init?.method === 'HEAD' ? null : new Uint8Array(72), { headers })
+    })
+    vi.stubGlobal('fetch', request)
+    const create = vi.spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:owned-first').mockReturnValueOnce('blob:owned-next').mockReturnValueOnce('blob:owned-final')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const render = (track: AudioTrackState | null, profileId: string) => act(async () => root.render(
+      <AudioPlayerBar track={track} profileId={profileId} isPlaying volume={0.8}
+        onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    const media = () => host.querySelector('audio')!
+    await render(first, 'profile-a')
+    await settle()
+    expect(media().getAttribute('src')).toBe('blob:owned-first')
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls.map(([url]) => url)).toEqual([first.streamUrl, first.streamUrl])
+    await render(held, 'profile-a')
+    expect(revoke.mock.calls).toEqual([['blob:owned-first']])
+    const oldSignal = request.mock.calls.find(([input]) => input === held.streamUrl)?.[1]?.signal
+    expect(oldSignal?.aborted).toBe(false)
+    await render(second, 'profile-b')
+    await settle()
+    expect(oldSignal?.aborted).toBe(true)
+    expect(media().getAttribute('src')).toBe('blob:owned-next')
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls.filter(([input]) => input === held.streamUrl)).toHaveLength(1)
+    Object.defineProperty(media(), 'error', { value: { code: 4 }, configurable: true })
+    await act(async () => { media().dispatchEvent(new Event('error')) })
+    expect(revoke.mock.calls).toEqual([['blob:owned-first'], ['blob:owned-next']])
+    expect(host.textContent).toContain('This audio format or source isn’t supported.')
+    Reflect.deleteProperty(media(), 'error')
+    await render(final, 'profile-b')
+    await settle()
+    expect(media().getAttribute('src')).toBe('blob:owned-final')
+    await render(null, 'profile-b')
+    expect(revoke.mock.calls).toEqual([['blob:owned-first'], ['blob:owned-next'], ['blob:owned-final']])
+    expect(native.openStream).not.toHaveBeenCalled()
+  })
+
   it('uses the exact saved cover in compact and expanded views, then clears it without leaking to a same-title track', async () => {
     const title = 'Quiet Map'
     const custom = 'data:image/png;base64,Q1VTVE9N'
