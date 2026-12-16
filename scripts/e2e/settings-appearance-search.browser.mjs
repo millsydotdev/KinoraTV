@@ -11,12 +11,14 @@ const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora
 const safeDataSearch=process.env.KINORA_222_DATA_SEARCH==='1'
 const staleAnchor=process.env.KINORA_222_STALE_ANCHOR
 assert.ok(!staleAnchor || ['baseline','candidate'].includes(staleAnchor))
+const castAvailability=process.env.KINORA_202_CAST_AVAILABILITY
+assert.ok(!castAvailability||['baseline','candidate'].includes(castAvailability))
 const soundMetadata=process.env.KINORA_202_SOUND_METADATA
 assert.ok(!soundMetadata||['baseline','candidate'].includes(soundMetadata))
-assert.ok([safeDataSearch,staleAnchor,soundMetadata].filter(Boolean).length<=1,'Use one opt-in per run')
-const revision=(safeDataSearch||staleAnchor||soundMetadata)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
+assert.ok([safeDataSearch,staleAnchor,soundMetadata,castAvailability].filter(Boolean).length<=1,'Use one opt-in per run')
+const revision=(safeDataSearch||staleAnchor||soundMetadata||castAvailability)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
 const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
-if(safeDataSearch||staleAnchor||soundMetadata)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+if(safeDataSearch||staleAnchor||soundMetadata||castAvailability)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
@@ -29,7 +31,7 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
-  if(safeDataSearch||staleAnchor||soundMetadata)assert.deepEqual(Buffer.from(await (await fetch(origin+'/settings/data')).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
+  if(safeDataSearch||staleAnchor||soundMetadata||castAvailability)assert.deepEqual(Buffer.from(await (await fetch(origin+'/settings/data')).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
   browser = await chromium.launch({ headless: true, args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
   for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
     const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
@@ -151,6 +153,50 @@ try {
         assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),before)
         assert.deepEqual(errors,[])
         console.log(JSON.stringify({revision,width,height,staleAnchorMode:staleAnchor,staleAnchorExplained:staleAnchor==='candidate',exactSearchRecovery:true,preferencesUnchanged:true}))
+        continue
+      }
+      if(castAvailability){
+        let externalRequests=0
+        page.on('request',request=>{if(new URL(request.url()).origin!==origin)externalRequests++})
+        await page.goto(origin+'/settings')
+        const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
+        await input.waitFor()
+        const storage=()=>page.evaluate(()=>Object.fromEntries(Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(key=>key.startsWith('kinora.')&&!key.startsWith('kinora.settings.group.')&&(key.includes('flag')||key.includes('prefs')||key.includes('source'))).sort().map(key=>[key,localStorage.getItem(key)])))
+        const before=await storage()
+        await input.fill('DLNA discovery')
+        const list=page.getByRole('listbox',{name:'Matching settings'})
+        const result=list.getByRole('option',{name:'DLNA discovery',exact:true})
+        await result.waitFor()
+        if(touch)await result.tap()
+        else {
+          const id=await result.getAttribute('id')
+          const count=await list.getByRole('option').count()
+          for(let i=0;i<=count;i++){
+            if(await input.getAttribute('aria-activedescendant')===id)break
+            await input.press('ArrowDown')
+          }
+          assert.equal(await input.getAttribute('aria-activedescendant'),id)
+          await input.press('Enter')
+        }
+        const rowId='set-dlna-upnp-av'
+        await page.waitForURL(u=>u.pathname==='/settings/casting'&&u.searchParams.get('highlight')===rowId)
+        await page.waitForFunction(id=>document.activeElement?.id===id,rowId)
+        const row=page.locator('#'+rowId)
+        assert.equal(await row.count(),1)
+        const scan=page.getByRole('button',{name:'Scan Network',exact:true})
+        await scan.waitFor()
+        const disabled=await scan.isDisabled()
+        assert.equal(disabled,castAvailability==='candidate')
+        if(disabled){
+          await row.getByText('Unavailable in this browser',{exact:true}).waitFor()
+          await page.getByText('Receiver discovery is unavailable in this browser. Open the desktop app to look for receivers.',{exact:true}).waitFor()
+        }else{
+          await row.getByText('Supported (UPnP AV)',{exact:true}).waitFor()
+        }
+        assert.equal(externalRequests,0)
+        assert.deepEqual(await storage(),before)
+        assert.deepEqual(errors,[])
+        console.log(JSON.stringify({revision,width,height,castAvailability,disabled,correctSettingsTarget:true,savedSettingsUntouched:true,externalRequests}))
         continue
       }
       if(soundMetadata){

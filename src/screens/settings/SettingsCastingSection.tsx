@@ -1,11 +1,13 @@
 import { Icon } from '../../components/Icon'
 import { useCasting } from '../../lib/casting/manager'
 import { setFeatureFlag, useFeatureFlag } from '../../lib/featureFlags'
+import { isTauri } from '../../lib/native'
 import { Group, Row } from './SettingsPrimitives'
 
 export function CastingSettings() {
   const { isScanning, devices, session, error, startDiscovery, connect, disconnect, setVolume } = useCasting()
   const isCastingEnabled = useFeatureFlag('dlnaCasting')
+  const canDiscoverCastTargets = isTauri()
 
   return (
     <div className="settings-panel">
@@ -71,12 +73,16 @@ export function CastingSettings() {
 
       <Group title="Discovered Receivers">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <span className="faint">Find supported receivers on your local network.</span>
+          <span className="faint">
+            {canDiscoverCastTargets
+              ? 'Find supported receivers on your local network.'
+              : 'Receiver discovery is unavailable in this browser. Open the desktop app to look for receivers.'}
+          </span>
           <button
             type="button"
             className="btn btn-ghost btn-small"
             onClick={() => startDiscovery()}
-            disabled={isScanning}
+            disabled={isScanning || !canDiscoverCastTargets}
           >
             {isScanning ? 'Scanning...' : 'Scan Network'}
           </button>
@@ -131,7 +137,7 @@ export function CastingSettings() {
 
       <Group title="Discovery Protocols">
         <Row title="DLNA / UPnP AV" hint="Discover DLNA MediaRenderer devices and network media streamers on your local network.">
-          <span className="muted">Supported (UPnP AV)</span>
+          <span className="muted">{canDiscoverCastTargets ? 'Supported (UPnP AV)' : 'Unavailable in this browser'}</span>
         </Row>
         <Row title="Google Cast (Chromecast)" hint="Start HLS video in Kinora, then select your receiver from the Cast menu.">
           <span className="muted">HLS video</span>
