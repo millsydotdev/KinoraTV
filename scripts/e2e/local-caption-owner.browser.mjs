@@ -24,6 +24,7 @@ const red = process.env.KINORA_079_OLD === '1'
 const hubMode = process.env.KINORA_147_HUB === '1'
 const calibrationMode = process.env.KINORA_078_SUBTITLE_CALIBRATION === '1'
 const inventoryMode = process.env.KINORA_078_DIRECT_INVENTORY === '1'
+const retireDirectMode = process.env.KINORA_079_DIRECT_RETIREMENT === '1'
 const revealMode = hubMode && process.env.KINORA_147_REVEAL === '1'
 const reducedReveal = revealMode && process.env.KINORA_147_TRANSITION_REDUCED === '1'
 const inactivityMode = process.env.KINORA_158_ACTIVATION
@@ -41,7 +42,7 @@ const report = {
   sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
   indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
 }
-const scenes = calibrationMode || inventoryMode ? ['sidecar-offset'] : hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const scenes = retireDirectMode ? ['direct-retirement'] : calibrationMode || inventoryMode ? ['sidecar-offset'] : hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
 const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
 assert.ok(scenes.length && sizes.length)
 const seriesId = 'ls_caption_owned'
@@ -55,7 +56,7 @@ const vtt = sidecarMarkers.map((text) => 'WEBVTT\n\n00:00:00.500 --> 00:00:38.00
 const srt = pickerMarkers.map((text) => '1\n00:00:00,500 --> 00:00:38,000\n' + text + '\n\n')
 report.captionFixtureSha256 = { vtt: vtt.map(sha), srt: srt.map(sha) }
 
-function seed({ seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize, focusMode }) {
+function seed({ seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize, focusMode, retireDirectMode }) {
   const date = 1765000000
   const lib = { lastScannedAt: date, autoScan: false, scanIntervalHours: 24 }
   const libraries = [{ ...lib, id: 'lib-owned-series', name: 'Owned Series Folder', mediaType: 'tv', folders: ['/fixture-owned/series'] }]
@@ -89,8 +90,15 @@ function seed({ seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize, f
     const candidate = typeof input === 'string' ? input : input?.url ?? input?.href
     for (const [id, file] of Object.entries(clipUrls)) {
       if (candidate === 'kstream://localhost/local/' + id + '/stream') {
-        window.kinora079Trace.push({ operation: 'local-stream', id })
-        return normalFetch.call(window, location.origin + file, init)
+        window.kinora079Trace.push({ operation: 'local-stream', id, suppliedSignal: Boolean(init?.signal) })
+        if (!retireDirectMode) return normalFetch.call(window, location.origin + file, init)
+        // Observations only: register the application's real signal and use the
+        // real browser network promise; this does not abort or resolve it.
+        init?.signal?.addEventListener('abort', () => window.kinora079Trace.push({ operation: 'direct-signal-aborted', id }), { once: true })
+        return normalFetch.call(window, location.origin + file, init).catch(error => {
+          window.kinora079Trace.push({ operation: 'direct-fetch-rejected', id, name: error.name })
+          throw error
+        })
       }
     }
     for (const [i, id] of episodeIds.entries()) {
@@ -156,6 +164,12 @@ try {
     const receipts = [], faults = []
     page.on('pageerror', (e) => faults.push(e.message))
     const isHoldA = scene === 'sidecar-next' || scene === 'sidecar-off'
+    const heldDirect = gate()
+    const startedDirect = gate()
+    const retiredFailures = []
+    page.on('requestfailed', request => {
+      if (request.url() === origin + clipUrls[episodeIds[0]]) retiredFailures.push(request.failure()?.errorText)
+    })
     await context.route('**/*', async (route) => {
       const raw = route.request().url()
       if (raw.startsWith('data:') || raw.startsWith('blob:' + origin + '/')) return route.continue()
@@ -166,6 +180,13 @@ try {
       const i = Number(fixture[1])
       assert.equal(route.request().method(), 'GET')
       receipts.push(url.pathname)
+      if (retireDirectMode && i === 0 && fixture[2] === 'webm') {
+        startedDirect.release()
+        await heldDirect.proof
+        // The cancelled request never receives bytes. An unaffected B response
+        // below still uses real local media bytes and Chromium's own decoder.
+        return
+      }
       if (i === 0 && fixture[2] === 'vtt' && isHoldA) {
         readyA.release()
         await heldA.proof
@@ -177,7 +198,7 @@ try {
       })
       if (i === 0 && fixture[2] === 'vtt' && isHoldA) deliveredA.release()
     })
-    await context.addInitScript(seed, { seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize: clips[0].length, focusMode })
+    await context.addInitScript(seed, { seriesId, episodeIds, seriesTitle, titles, clipUrls, clipSize: clips[0].length, focusMode, retireDirectMode })
     const captionSelect = async (name) => {
       const caption = page.locator('.control-family-advanced').getByRole('button', { name: 'Subtitles', exact: true })
       await hit(caption)
@@ -211,7 +232,7 @@ try {
     }, options)).jsonValue()
     try {
       const documentResponse = await page.goto(origin + (focusMode ? '/series/ninth-ward' : '/series/' + encodeURIComponent('local-series:' + seriesId)), { waitUntil: 'domcontentloaded' })
-      if (incidental || inactivityMode === 'timeout' || inventoryMode) {
+      if (incidental || inactivityMode === 'timeout' || inventoryMode || retireDirectMode) {
         assert.equal(documentResponse?.status(), 200)
         assert.equal(sha(await documentResponse.body()), report.indexSha256, 'Serve the exact locally built preview')
       }
@@ -245,6 +266,38 @@ try {
       }
       await hit(page.locator('.detail-actions').getByRole('link', { name: 'Play S1 E1', exact: true }))
       await page.waitForURL((url) => decodeURIComponent(url.pathname) === '/watch/local-episode:' + episodeIds[0])
+      if (retireDirectMode) {
+        const started = await Promise.race([
+          startedDirect.proof.then(() => true),
+          new Promise(resolve => setTimeout(() => resolve(false), 6000)),
+        ])
+        assert.ok(started, 'Alpha binary request reached the held fixture')
+        await page.evaluate(() => {
+          const v = document.querySelector('.player-video')
+          if (!(v instanceof HTMLVideoElement) || v.readyState >= 2) throw new Error('Alpha must not have decoded')
+          window.kinora079RetiringVideo = v
+        })
+        await hit(page.getByRole('link', { name: /^Next episode,/i }))
+        await page.waitForURL(url => decodeURIComponent(url.pathname) === '/watch/local-episode:' + episodeIds[1])
+        const beta = await sample()
+        const trace = await page.evaluate(() => window.kinora079Trace)
+        const alphaFetch = trace.find(r => r.id === episodeIds[0] && r.operation === 'local-stream')
+        assert.ok(alphaFetch?.suppliedSignal, 'pending local decoder bytes must be cancellable')
+        await page.waitForFunction(id => window.kinora079Trace.some(r =>
+          r.id === id && r.operation === 'direct-fetch-rejected' && r.name === 'AbortError'), episodeIds[0])
+        const after = await sample({ identity: true, last: beta.time })
+        const finalTrace = await page.evaluate(() => window.kinora079Trace)
+        assert.equal(finalTrace.filter(r => r.id === episodeIds[0] && r.operation === 'direct-signal-aborted').length, 1)
+        assert.equal(finalTrace.filter(r => r.id === episodeIds[1] && r.operation === 'direct-signal-aborted').length, 0)
+        assert.equal(await page.evaluate(() => window.kinora079Video === window.kinora079RetiringVideo), true)
+        assert.ok(after.frames > beta.frames && after.sameVideo)
+        assert.deepEqual(receipts, [clipUrls[episodeIds[0]], clipUrls[episodeIds[1]]])
+        assert.deepEqual(faults, [])
+        heldDirect.release()
+        await capture('retired-direct-request-next-episode-decoding')
+        report.records.push({ w, h, scene, beta, after, trace: finalTrace, retiredFailures, receipts })
+        continue
+      }
       const a = await sample()
       assert.ok(a.frames > 0)
       assert.equal(a.tracks.length, 0, 'Fixture must start without auto-selected captions')
@@ -617,6 +670,7 @@ try {
       await capture('fails').catch(() => {})
     } finally {
       heldA.release()
+      heldDirect.release()
       await context.close()
     }
   }

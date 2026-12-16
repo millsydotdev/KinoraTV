@@ -607,6 +607,28 @@ describe('nothing waits forever', () => {
   const useTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
+  it('aborts a pending direct-media response at the watchdog deadline and preserves the real timeout', async () => {
+    useTimers()
+    const url = 'kstream://localhost/0123456789abcdef0123456789abcdef'
+    native.openStream.mockResolvedValueOnce({ url, session: 42, format: 'direct' })
+    let rejectBytes!: (error: Error) => void
+    const request = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(new Promise((_resolve, reject) => {
+      rejectBytes = reject
+    }))
+    await mount(watch(one.id))
+    const signal = request.mock.calls.find(([address]) => address === url)?.[1]?.signal
+    expect(signal?.aborted).toBe(false)
+    await later(START_TIMEOUT_MS)
+    expect(signal?.aborted).toBe(true)
+    expect(text()).toContain('did not start within 30 seconds')
+    expect(native.closeStream.mock.calls).toEqual([[42]])
+
+    await act(async () => { rejectBytes(new DOMException('direct stream timed out', 'AbortError')); await Promise.resolve() })
+    expect(text()).toContain('did not start within 30 seconds')
+    expect(native.closeStream.mock.calls).toEqual([[42]])
+    expect(FakeHls.instances).toHaveLength(0)
+  })
+
   it('does not attach a stream that opens after its start timeout', async () => {
     useTimers()
     let resolveOpen!: (value: OpenedStream) => void
@@ -620,6 +642,34 @@ describe('nothing waits forever', () => {
     expect(FakeHls.instances).toHaveLength(0)
     expect(native.closeStream).toHaveBeenCalledWith(88)
     expect(text()).toContain('did not start within 30 seconds')
+  })
+
+  it('clears the reconnect countdown on cancellation and never retries until explicitly asked', async () => {
+    useTimers()
+    native.openStream.mockResolvedValueOnce(opened(1)).mockResolvedValueOnce(opened(2))
+    await mount(watch(one.id))
+    const first = latest()
+    await act(async () => {
+      first.emit('hlsError', { fatal: true, type: 'networkError', details: 'manifestLoadError', response: { code: 504, text: '' } })
+    })
+    expect(text()).toContain('Retrying in 1s')
+    const button = () => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Cancel Recovery')
+    expect(button()).toBeDefined()
+    await click(button()!)
+    expect(text()).not.toContain('Retrying in')
+    expect(button()).toBeUndefined()
+    await later(20_000)
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('The stream server did not answer in time.')
+
+    await click([...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Retry')!)
+    await settle()
+    expect(native.openStream).toHaveBeenCalledTimes(2)
+    expect(latest().source).toBe(opened(2).url)
+    await media('playing')
+    await later(3_000)
+    expect(text()).not.toContain('Retrying in')
+    expect(native.openStream).toHaveBeenCalledTimes(2)
   })
 
   it('a stream that never starts stops loading, says so, closes its session and can be retried', async () => {
@@ -726,6 +776,40 @@ describe('language and quality choices', () => {
 })
 
 describe('direct media playback', () => {
+  const directUrl = 'kstream://localhost/0123456789abcdef0123456789abcdef'
+
+  it('aborts selected direct bytes on replacement and a late rejection closes only the original session once', async () => {
+    native.openStream.mockResolvedValueOnce({ url: directUrl, session: 42, format: 'direct' })
+      .mockResolvedValueOnce(opened(43))
+    let rejectBody!: (error: Error) => void
+    let settleBody!: () => void
+    const bodyStarted = new Promise<void>((resolve) => { settleBody = resolve })
+    const body = new Promise<Blob>((_resolve, reject) => { rejectBody = reject })
+    const response = new Response()
+    vi.spyOn(response, 'blob').mockImplementationOnce(() => {
+      settleBody()
+      return body
+    })
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response)
+    const allocate = vi.spyOn(URL, 'createObjectURL')
+
+    await mount(watch(one.id))
+    await bodyStarted
+    const signal = request.mock.calls.find(([url]) => url === directUrl)?.[1]?.signal
+    expect(signal?.aborted).toBe(false)
+    await act(async () => { go(watch(two.id)) })
+    await settle()
+    expect(signal?.aborted).toBe(true)
+    expect(native.closeStream.mock.calls).toEqual([[42]])
+    expect(latest().source).toBe(opened(43).url)
+
+    await act(async () => { rejectBody(new DOMException('old bytes stopped', 'AbortError')); await Promise.resolve() })
+    await settle()
+    expect(allocate).not.toHaveBeenCalled()
+    expect(native.closeStream.mock.calls).toEqual([[42]])
+    expect(latest().source).toBe(opened(43).url)
+  })
+
   it('plays guarded direct media through a blob URL and revokes it when the channel changes', async () => {
     native.openStream.mockResolvedValueOnce({
       url: 'kstream://localhost/0123456789abcdef0123456789abcdef',
@@ -742,7 +826,7 @@ describe('direct media playback', () => {
     await settle()
     const v = video()
     expect(v).not.toBeNull()
-    expect(fetch).toHaveBeenCalledWith('kstream://localhost/0123456789abcdef0123456789abcdef')
+    expect(fetch).toHaveBeenCalledWith('kstream://localhost/0123456789abcdef0123456789abcdef', { signal: expect.any(AbortSignal) })
     expect(v?.src).toBe('blob:kinora-direct-test')
     expect(FakeHls.instances).toHaveLength(0)
 

@@ -308,6 +308,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let hls: { destroy: () => void } | null = null
     let dash: import('dashjs').MediaPlayerClass | null = null
     let directCleanup: (() => void) | null = null
+    let directFetchController: AbortController | null = null
     let stalling = false
     let stallAt = 0
     let directObjectUrl: string | null = null
@@ -322,7 +323,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     // One watchdog: armed while the stream should be making progress, cleared when it does.
     let timer = 0
     const disarm = () => window.clearTimeout(timer)
+    const cancelDirectFetch = () => {
+      const controller = directFetchController
+      directFetchController = null
+      controller?.abort()
+    }
     const stopAttempt = () => {
+      cancelDirectFetch()
       historyAttached = false
       resetHistoryDecoder()
       receiverSources.delete(el)
@@ -567,24 +574,30 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       if (opened.format === 'direct') {
         let sourceUrl = opened.url
         if (sourceUrl.startsWith('kstream://localhost/')) {
+          const controller = new AbortController()
+          directFetchController = controller
           try {
-            const response = await fetch(sourceUrl)
+            const response = await fetch(sourceUrl, { signal: controller.signal })
             if (!live) return
             if (!response.ok) {
               set(BY_STATUS[response.status] ?? state('error', 'Direct media could not be loaded.', true))
+              live = false
               stopAttempt()
               return
             }
-            directObjectUrl = URL.createObjectURL(await response.blob())
-            if (!live) {
-              URL.revokeObjectURL(directObjectUrl)
-              return
-            }
+            const bytes = await response.blob()
+            if (!live) return
+            directObjectUrl = URL.createObjectURL(bytes)
             sourceUrl = directObjectUrl
           } catch {
-            if (live) set(state('error', 'Direct media could not be loaded.', true))
+            // A superseded read must not clean up the current attempt's shared decoder refs.
+            if (!live || controller.signal.aborted) return
+            set(state('error', 'Direct media could not be loaded.', true))
+            live = false
             stopAttempt()
             return
+          } finally {
+            if (directFetchController === controller) directFetchController = null
           }
         }
         const videoWithTracks = el as VideoWithNativeTracks
@@ -882,7 +895,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
               frameRate,
             }
           }),
-          levelId: player.autoLevelEnabled ? -1 : player.currentLevel,
+          // Manual choice owns selection; decoded quality may briefly be the
+          // previous level until buffered frames switch to the requested one.
+          levelId: player.manualLevel,
           activeLevelId: player.currentLevel,
         })
       }
@@ -942,6 +957,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
 
     return () => {
       live = false
+      cancelDirectFetch()
       receiverSources.delete(el)
       directCleanup?.()
       directCleanup = null
