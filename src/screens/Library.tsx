@@ -492,7 +492,7 @@ function ItemGrid({
 }: {
   items: Resolved[]
   onRemove: (r: Resolved) => void
-  onReorder?: (fromIdx: number, toIdx: number) => void
+  onReorder?: (fromIdx: number, toIdx: number) => boolean
   bindSavedItemIdentity?: boolean
   selectMode?: boolean
   selectedRefs?: string[]
@@ -503,8 +503,7 @@ function ItemGrid({
   const moveItem = (index: number, direction: 'up' | 'down') => {
     if (!onReorder) return
     const target = index + (direction === 'up' ? -1 : 1)
-    rememberFocus(target, direction)
-    onReorder(index, target)
+    if (onReorder(index, target)) rememberFocus(target, direction)
   }
 
   return (
@@ -1113,17 +1112,11 @@ function Collections() {
             onReorder={(fromIdx, toIdx) => {
               const fromRef = items[fromIdx]?.ref
               const toRef = items[toIdx]?.ref
-              if (!fromRef || !toRef || fromRef === toRef) return
-              const realFrom = open.items.indexOf(fromRef)
-              const realTo = open.items.indexOf(toRef)
-              if (realFrom < 0 || realTo < 0) return
-              const nextRefs = [...open.items]
-              const [moved] = nextRefs.splice(realFrom, 1)
-              if (moved) {
-                nextRefs.splice(realTo, 0, moved)
-                store.reorderCollectionItems(open.id, nextRefs)
-                toast('Updated collection order')
-              }
+              if (!fromRef || !toRef || fromRef === toRef) return false
+              const result = store.moveCollectionItem(open.id, fromRef, toRef)
+              if (result === 'storage') toast('Could not save the collection order. Check storage and try again.')
+              if (result === 'saved') toast('Updated collection order')
+              return result === 'saved'
             }}
           />
         )}

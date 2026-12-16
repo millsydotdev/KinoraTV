@@ -2306,8 +2306,25 @@ function useStoreValue(
       })),
     removeCollectionItem: (id: string, ref: Ref) =>
       setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: c.items.filter((item) => item !== ref) } : c)) })),
-    reorderCollectionItems: (id: string, items: Ref[]) =>
-      setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items } : c)) })),
+    moveCollectionItem: (id: string, from: Ref, to: Ref): 'saved' | 'missing' | 'storage' => {
+      const base = collectionWriteBase()
+      const collection = base.collections.find((entry) => entry.id === id)
+      if (from === to || !collection?.items.includes(from) || !collection.items.includes(to)) return 'missing'
+      const reorder = (current: Library): Library => {
+        const owner = current.collections.find((entry) => entry.id === id)
+        if (!owner) return current
+        const items = [...owner.items]
+        const fromIndex = items.indexOf(from)
+        const toIndex = items.indexOf(to)
+        if (fromIndex < 0 || toIndex < 0) return current
+        // The two visible cards trade slots. Retain any unavailable titles
+        // between them and every other item in the latest saved collection.
+        items[fromIndex] = to
+        items[toIndex] = from
+        return { ...current, collections: current.collections.map((entry) => entry === owner ? { ...owner, items } : entry) }
+      }
+      return persistCollectionChange(base, reorder) ? 'saved' : 'storage'
+    },
     toggleReminder: (programmeId: string) => setLibrary((l) => ({ ...l, reminders: toggleIn(l.reminders, programmeId) })),
     addRecentSearch: (q: string) =>
       setLibrary((l) => ({ ...l, recentSearches: [q, ...l.recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 8) })),

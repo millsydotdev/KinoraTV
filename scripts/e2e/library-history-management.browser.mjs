@@ -15,7 +15,9 @@ assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
 const delta = sha(execFileSync('git', ['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 assert.equal(delta, process.env.KINORA_272_PRODUCT_DELTA ?? sha(''))
 const collectionMode = process.env.KINORA_272_COLLECTION_DELETE === '1'
-const route = collectionMode ? '/library?tab=collections' : '/library?tab=history'
+const collectionReorder = process.env.KINORA_272_COLLECTION_REORDER === '1'
+assert(!(collectionMode && collectionReorder))
+const route = collectionMode || collectionReorder ? '/library?tab=collections' : '/library?tab=history'
 const indexHash = sha(readFileSync(path.join(process.env.KINORA_APP_DIST ?? 'dist','index.html')))
 const preview = await fetch(origin + route, { redirect: 'error' })
 assert.equal(preview.status,200)
@@ -40,7 +42,8 @@ const pick = ({ref,at}) => ({ref,at})
 const ownerHistory = [a,b].map(pick), guestHistory = [g].map(pick)
 const continuePoint = { [b.ref]:{ pos:18, dur:120, at:b.at } }
 const watchlist = [b.ref]
-const collection = { id:'owned-272',name:'Watch later together',items:[b.ref],createdAt:1 }
+const unavailableRef = 'local-movie:owned-272-retired'
+const collection = { id:'owned-272',name:'Watch later together',items:collectionReorder?[b.ref,unavailableRef,a.ref]:[b.ref],createdAt:1 }
 const receipts = {}, screenshots = {}
 const browser = await chromium.launch({ headless:true, args:engine?.args.filter(arg=>arg!=='--single-process'), executablePath:process.env.KINORA_CHROMIUM ?? await engine.executablePath() })
 try {
@@ -108,7 +111,60 @@ try {
       await named('Profile: '+to).waitFor()
     }
     await page.goto(origin+route,{waitUntil:'domcontentloaded'})
-    if (collectionMode) {
+    if (collectionReorder) {
+      const card = page.locator('[data-collection-card="owned-272"]')
+      await activate(card)
+      await page.waitForURL(url => url.searchParams.get('c') === collection.id)
+      const move = named('Move '+b.title+' down')
+      await move.waitFor()
+      await page.locator('.collection-head').getByText(/^2 titles available · 1 unavailable/).waitFor()
+      const actualOrder = () => page.locator('.item-grid button[data-move-direction="up"]').evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('aria-label')))
+      const beforeOrder = ['Move '+b.title+' up','Move '+a.title+' up']
+      assert.deepEqual(await actualOrder(),beforeOrder)
+      await checkOwner(ownerHistory)
+      const initial = await read(ownerKey)
+      const guestInitial = await page.evaluate(key=>localStorage.getItem(key),guestKey)
+      await refuse(true)
+      await activate(move)
+      if(process.env.KINORA_272_REORDER_BASELINE==='1'){
+        await toast('Updated collection order').waitFor()
+        assert.deepEqual(await actualOrder(),[beforeOrder[1],beforeOrder[0]])
+        assert.deepEqual(await read(ownerKey),initial)
+        assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>0)
+        await page.reload({waitUntil:'domcontentloaded'})
+        await move.waitFor()
+        assert.deepEqual(await actualOrder(),beforeOrder)
+        assert.deepEqual(await read(ownerKey),initial)
+        assert.equal(await page.evaluate(key=>localStorage.getItem(key),guestKey),guestInitial)
+        receipts.collectionReorder='baseline: falsely updated visible order and confirmation; durable order returns after reload'
+      }else{
+      await toast('Could not save the collection order').waitFor()
+      assert.equal(await toast('Updated collection order').count(),0)
+      assert.deepEqual(await actualOrder(),beforeOrder)
+      if (!touch) assert.equal(await move.evaluate(node=>document.activeElement===node),true)
+      assert.deepEqual(await read(ownerKey),initial)
+      assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>0)
+      await shot('collection-reorder-refused')
+      await refuse(false)
+      await activate(move)
+      await toast('Updated collection order').waitFor()
+      const newOrder = [beforeOrder[1],beforeOrder[0]]
+      assert.deepEqual(await actualOrder(),newOrder)
+      const movedUp = named('Move '+b.title+' up')
+      if (!touch) assert.equal(await movedUp.evaluate(node=>document.activeElement===node),true)
+      const expected = {...initial,collections:[{...collection,items:[a.ref,unavailableRef,b.ref]}]}
+      assert.deepEqual(await read(ownerKey),expected)
+      await page.reload({waitUntil:'domcontentloaded'})
+      await movedUp.waitFor()
+      assert.deepEqual(await actualOrder(),newOrder)
+      assert.deepEqual(await read(ownerKey),expected)
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),guestKey),guestInitial)
+      assert.deepEqual(errors,[])
+      await shot('collection-reorder-reloaded')
+      receipts.collectionReorder='real move refused safely, committed only on retry; keys of both visible slots swapped, unavailable entry retained, exact owner/Guest checked against reload'
+      }
+    } else if (collectionMode) {
       const card = page.locator('[data-collection-card="owned-272"]')
       const open = async () => {
         await activate(card)
