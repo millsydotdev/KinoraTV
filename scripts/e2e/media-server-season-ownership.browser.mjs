@@ -13,6 +13,9 @@ const anchors=['src/screens/SeriesDetail.tsx','src/screens/SeriesDetailLoading.t
 const sources=Object.fromEntries(anchors.map(p=>[p,execFileSync('git',['rev-parse',head+':'+p],{encoding:'utf8'}).trim()]))
 const diff=sha(execFileSync('git',['diff','--binary','HEAD','--',...anchors]))
 const red=process.env.KINORA_097_SEASON_OLD==='1'
+const runtimeMode=process.env.KINORA_097_EPISODE_RUNTIME??''
+assert.ok(['','red','green'].includes(runtimeMode))
+assert.ok(!(runtimeMode&&red),'The old season-selection race and the episode-runtime comparison use separate baselines.')
 if(red)assert.equal(sources[anchors[0]],'caa1ba4ed842bb63a693f95a412d6d03fc0ba3fe')
 const served=await fetch(origin+'/')
 assert.ok(served.ok)
@@ -27,7 +30,7 @@ const out=path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
 const widths=[1440,390].filter(w=>!process.env.KINORA_097_WIDTH||w===Number(process.env.KINORA_097_WIDTH))
 assert.ok(widths.length)
 await mkdir(out,{recursive:true})
-const result={head,index,sources,diff,red,records:[],failures:[]}
+const result={head,index,sources,diff,red,...(runtimeMode?{runtimeMode}:{}),records:[],failures:[]}
 const prefix='/__kinora097'
 const owner='owned-097-server', series='owned-097-series', title='Field Relay (authored server catalogue)'
 const seasonId=n=>'s-owned-'+n
@@ -35,6 +38,13 @@ const episodeId=n=>'ep-owned-'+n
 const seasons=[1,2,3].map(n=>({Id:seasonId(n),IndexNumber:n,Name:'Season '+n,ChildCount:n===3?0:1}))
 const episodes={1:{Id:episodeId(1),Name:'First relay',ParentIndexNumber:1,IndexNumber:1,Overview:'Authored A',RunTimeTicks:6000000000,UserData:{}},
  2:{Id:episodeId(2),Name:'Second relay',ParentIndexNumber:2,IndexNumber:1,Overview:'Authored B',RunTimeTicks:6400000000,UserData:{}}}
+const runtimeEpisodes=[
+ {...episodes[1],Name:'Known ten-minute relay'},
+ {Id:'ep-runtime-missing',Name:'Relay without a runtime',ParentIndexNumber:1,IndexNumber:2,Overview:'No length from server',UserData:{}},
+ {Id:'ep-runtime-zero',Name:'Relay reporting zero',ParentIndexNumber:1,IndexNumber:3,RunTimeTicks:0,UserData:{}},
+ {Id:'ep-runtime-negative',Name:'Relay reporting a negative length',ParentIndexNumber:1,IndexNumber:4,RunTimeTicks:-600000000,UserData:{}},
+ {Id:'ep-runtime-malformed',Name:'Relay with a malformed length',ParentIndexNumber:1,IndexNumber:5,RunTimeTicks:'invalid',UserData:{}},
+]
 const location='/series/'+encodeURIComponent('ms:'+owner+':'+series)
 const target=n=>'/watch/episode:ms:'+owner+':'+series+'/'+episodeId(n)
 const settle=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise}}
@@ -71,7 +81,8 @@ try{
     if(method==='GET'&&p==='/Shows/'+series+'/Seasons'){
      requests.push('season-index')
      if(++seenSeasons===1){seasonsHeld.resolve();await releaseSeasons.promise}
-     return route.fulfill({json:{Items:seasons},headers:{'cache-control':'no-store'}})
+     const rows=runtimeMode?seasons.map(row=>row.Id===seasonId(1)?{...row,ChildCount:runtimeEpisodes.length}:row):seasons
+     return route.fulfill({json:{Items:rows},headers:{'cache-control':'no-store'}})
     }
     if(method==='GET'&&p==='/Shows/'+series+'/Episodes'&&[1,2,3].some(n=>selected===seasonId(n))){
      requests.push('episodes:'+selected)
@@ -81,9 +92,10 @@ try{
       return route.fulfill({status:503,json:{message:'Owned season temporarily unavailable'},headers:{'cache-control':'no-store'}})
      }
      const n=[1,2,3].find(n=>selected===seasonId(n))
-     return route.fulfill({json:{Items:n===3?[]:[episodes[n]]},headers:{'cache-control':'no-store'}})
+     const rows=runtimeMode&&n===1?runtimeEpisodes:n===3?[]:[episodes[n]]
+     return route.fulfill({json:{Items:rows},headers:{'cache-control':'no-store'}})
     }
-    if(method==='GET'&&/^\/Items\/ep-owned-[12]\/Images\/Primary$/.test(p))return route.fulfill({status:404})
+    if(method==='GET'&&/^\/Items\/(?:ep-owned-[12]|ep-runtime-(?:missing|zero|negative|malformed))\/Images\/Primary$/.test(p))return route.fulfill({status:404})
     routeFaults.push({method,p});return route.abort()
    })
    await page.goto(origin+location,{waitUntil:'domcontentloaded'})
@@ -112,6 +124,32 @@ try{
    assert.equal(load.href,null)
    await save('held-season-index')
    releaseSeasons.resolve()
+
+   if(runtimeMode){
+    const expects=runtimeMode==='red' ? [['10 min'],['45 min'],['45 min'],['1 min'],['45 min']] : [['10 min'],[],[],[],[]]
+    const rows=[]
+    for(const [i,episode] of runtimeEpisodes.entries()){
+     const card=page.locator('.episodes-grid .episode-card').filter({has:page.getByRole('heading',{name:episode.Name,exact:true})})
+     await card.waitFor()
+     const metadata=(await card.locator('.episode-meta-text').allTextContents()).map(value=>value.trim())
+     assert.deepEqual(metadata,expects[i],episode.Id)
+     const play=card.getByRole('link',{name:'Play '+episode.Name,exact:true})
+     assert.equal(decodeURIComponent(await play.getAttribute('href')),'/watch/episode:ms:'+owner+':'+series+'/'+episode.Id)
+     rows.push({id:episode.Id,metadata,route:decodeURIComponent(await play.getAttribute('href'))})
+    }
+    assert.equal(await tab(1).getAttribute('aria-selected'),'true')
+    assert.equal(await href(),target(1),'Owner of the first selected season Play action did not change')
+    assert.equal(await skeleton.count(),0)
+    assert.deepEqual(requests,['season-index','episodes:'+seasonId(1)])
+    assert.equal(page.url(),origin+location)
+    assert.deepEqual(routeFaults,[],'No outside HTTP or playback transport')
+    assert.deepEqual(faults,[])
+    const layout=await observe('runtime-same-selected-season')
+    assert.equal(layout.geom.scrollWidth,layout.geom.width)
+    await save('runtime-same-season-'+runtimeMode)
+    result.records.push({width,phases,requests,rows,blockedForeignOrigins:[...new Set(foreign)]})
+    continue
+   }
 
    await page.getByRole('heading',{name:'First relay',exact:true}).waitFor()
    assert.equal(await href(),target(1))
@@ -164,6 +202,7 @@ try{
   }finally{releaseSeasons.resolve();releaseB.resolve();await browser.close()}
  }
 }finally{
- await writeFile(path.join(out,'097-selected-season-http.json'),JSON.stringify(result,null,2)+'\n')
+ const receipt=runtimeMode?'097-episode-runtime-'+runtimeMode+'.json':'097-selected-season-http.json'
+ await writeFile(path.join(out,receipt),JSON.stringify(result,null,2)+'\n')
 }
 assert.deepEqual(result.failures,[])

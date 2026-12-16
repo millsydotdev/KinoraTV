@@ -176,6 +176,40 @@ describe('SeriesDetail dimensional skeletons, async race safety, and retry', () 
     expect(document.body.textContent).not.toContain('Docking Bay')
   })
 
+  it('shows only a finite positive known runtime on media-server episode cards', async () => {
+    const sample = season1Episodes[0]!
+    const fixtures: Array<{ id: string; name: string; durationMs: number | null | undefined }> = [
+      { id: 'known', name: 'Ten minutes', durationMs: 600_000 },
+      { id: 'short', name: 'Short but known', durationMs: 5_000 },
+      { id: 'unknown', name: 'No duration property', durationMs: undefined },
+      { id: 'null', name: 'Null duration', durationMs: null },
+      { id: 'zero', name: 'Zero duration', durationMs: 0 },
+      { id: 'negative', name: 'Negative duration', durationMs: -60_000 },
+      { id: 'nan', name: 'Unreadable duration', durationMs: Number.NaN },
+      { id: 'infinity', name: 'Nonfinite duration', durationMs: Number.POSITIVE_INFINITY },
+    ]
+    vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue(seasonsFixture)
+    vi.spyOn(mediaServerManager, 'getEpisodes').mockResolvedValue(fixtures.map(({ id, name, durationMs }, index) => {
+      const episode: MediaServerEpisode = { ...sample, id, name, episodeNumber: index + 1 }
+      if (durationMs === undefined) delete episode.durationMs
+      else episode.durationMs = durationMs
+      return episode
+    }))
+    await mountSeries()
+
+    const cards = Array.from(document.querySelectorAll('.episodes-grid .episode-card'))
+    expect(cards).toHaveLength(fixtures.length)
+    for (const [index, { id, name }] of fixtures.entries()) {
+      const card = cards[index]!
+      expect(card.querySelector('h3')?.textContent).toBe(name)
+      const metadata = Array.from(card.querySelectorAll('.episode-meta-text'), (node) => node.textContent?.trim())
+      expect(metadata).toEqual(index === 0 ? ['10 min'] : index === 1 ? ['1 min'] : [])
+      expect(card.querySelector('a.episode-btn-play')?.getAttribute('href')).toBe(
+        '/watch/' + encodeURIComponent(mediaServerEpisodeRef('srv-1', 'show-1', id)),
+      )
+    }
+  })
+
   it('distinguishes a successfully empty season list from a loader or a failed series', async () => {
     vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue([])
     const getEpisodes = vi.spyOn(mediaServerManager, 'getEpisodes')

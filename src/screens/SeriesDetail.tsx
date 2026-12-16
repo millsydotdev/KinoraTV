@@ -1436,7 +1436,8 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                         episodeNumber={ep.episodeNumber}
                         stillUrl={ep.stillUrl || ''}
                         seriesBackdropUrl={item.backdropUrl || ''}
-                        runtimeMin={ep.durationMs ? Math.max(1, Math.round(ep.durationMs / 60_000)) : 45}
+                        runtimeMin={typeof ep.durationMs === 'number' && Number.isFinite(ep.durationMs) && ep.durationMs > 0
+                          ? Math.max(1, Math.round(ep.durationMs / 60_000)) : undefined}
                         synopsis={ep.overview || ''}
                         progress={prog}
                         playable
