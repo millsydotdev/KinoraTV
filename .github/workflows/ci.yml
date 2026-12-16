@@ -219,7 +219,7 @@ jobs:
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" | grep -F "package: name='io.github.millsydotdev.kinora'"
 
       - name: Upload KinoraTV Android debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kinoratv-android-universal-debug
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
@@ -320,7 +320,7 @@ jobs:
         run: npm run tauri:build -- --no-sign
 
       - name: Upload CI Packages Artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kinora-packages-ci
           path: src-tauri/target/release/bundle/*/*.*
