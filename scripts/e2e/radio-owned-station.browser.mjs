@@ -32,7 +32,9 @@ const version=JSON.parse(readFileSync('package.json','utf8')).version
 const baseKey='kinora.personalMediaLibrary.v1',recentKey='kinora.recently_played_stations.v1'
 const owner={id:'owner-station-244',name:'Authored Owner Station',profile:'default',url:base+'/__244-owner.wav',handle:'http://kstream.localhost/'+('0244'.repeat(8)),schedule:'https://radio-fixture.invalid/api/station/owner/schedule',art:base+'/__244-owner.png'}
 const guest={id:'guest-station-244',name:'Authored Guest Station',profile:'radio-guest-244',url:base+'/__244-guest.wav',handle:'http://kstream.localhost/'+('2440'.repeat(8)),art:base+'/__244-guest.png'}
-const records=[owner,guest]
+const homeMode=process.env.KINORA_263_HOME_RADIO==='1'
+const replacement={...owner,url:base+'/__263-owner-replacement.wav',handle:'http://kstream.localhost/'+('0263'.repeat(8))}
+const records=homeMode?[owner,guest,replacement]:[owner,guest]
 const bitmaps={owner:'iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAB80lEQVR4nO3cy1FEMQwF0cmEBRGQHxmRI0UCMJ/HtS21uqp3XlzVCcC397cP29Dt+AVDElpoVkILzUpooVkJLTQroYVmJbTQrIQWmpXQQrMSWmhWQgvNSmihWQktNCuhhWYltNCshBaaldBCsxJaaFZC74L+/vo8fsSF2p29Dzo71O7se9CVadqdXQL6wlC7sy9CH6dpd3Z16L+e2p2dh95D0+7smzQ06HY02aF70MNpgNA1abJDF6En0MyCPkiTfcpDY2jy0NLQoHvRZIceQE+mYUIXpMkOXYfG04yDPkWTfVoCzaBZAi0NDboRTXboMfRYGix0NZrs0L+g2TQToY/QZJ9WQQNoVkFLQ4PuQpMdegp6Jg0ZuhRNdui/0GCaodD7abJPC6G70yyEloYG3YImO/Qs9EAaOHQdmuxQAJpKMxd6M032aS10a5q10NLQoOvTZIdegJ5Gw4cuQpMdykAjaUZD76TJnr0cui9Nduj3H2ikQUEXp8kOvQY9imYEdAWa7FMMmkczHXrbUD/opjTZoT8/GJQGBV2ZJjv0MvQcminQx2myT0loGI3Q9yp79iboOE27s6/8H12Bpt3Z56GvDbU7O/wjemXos2eXht7WhrP9439TQgvNSmihWQktNCuhhWYltNCshBaaldBCsxJ6Uz8c7NaT0FKRhQAAAABJRU5ErkJggg==',guest:'iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAB9ElEQVR4nO3cy1FEMQwF0UmDQNiSLQGQEaGQAMzncW1Lra7qnRdXdQLw7e39wzZ0O37BkIQWmpXQQrMSWmhWQgvNSmihWQktNCuhhWYltNCshBaaldBCsxJaaFZCC81KaKFZCS00K6GFZiW00KyEFpqV0Lugv74/jx9xoXZn74PODrU7+x50ZZp2Z5eAvjDU7uyL0Mdp2p1dHfqvp3Zn56H30LQ7+yYNDbodTXboHvRwGiB0TZrs0EXoCTSzoA/SZJ/y0BiaPLQ0NOheNNmhB9CTaZjQBWmyQ9eh8TTjoE/RZJ+WQDNolkBLQ4NuRJMdegw9lgYLXY0mO/QvaDbNROgjNNmnVdAAmlXQ0tCgu9Bkh56CnklDhi5Fkx36LzSYZij0fprs00Lo7jQLoaWhQbegyQ49Cz2QBg5dhyY7FICm0syF3kyTfVoL3ZpmLbQ0NOj6NNmhF6Cn0fChi9BkhzLQSJrR0Dtpsmcvh+5Lkx36/QcaaVDQxWmyQ69Bj6IZAV2BJvsUg+bRTIfeNtQPuilNdujPDwalQUFXpskOvQw9h2YK9HGa7FMSGkYj9L3Knr0JOk7T7uwr/0dXoGl39nnoa0Ptzg7/iF4Z+uzZpaG3teFs//jflNBCsxJaaFZCC81KaKFZCS00K6GFZiW00KyE3tQPnwc67cr2KBMAAAAASUVORK5CYII='}
 const pcm=(frequency)=>{
  const wav=Buffer.alloc(44+16000*15)
@@ -44,6 +46,7 @@ const pcm=(frequency)=>{
 }
 const waves=new Map([[owner.handle,pcm(415)],[guest.handle,pcm(665)]])
 assert.notEqual(sha(waves.get(owner.handle)),sha(waves.get(guest.handle)))
+if(homeMode)waves.set(replacement.handle,pcm(535))
 const browser=await chromium.launch({headless:true,args:engine?.args.filter(arg=>arg!=='--single-process'),executablePath:process.env.KINORA_CHROMIUM??await engine.executablePath()})
 try{
  const context=await browser.newContext({viewport:{width,height:touch?844:900},hasTouch:touch,serviceWorkers:'block',reducedMotion:'reduce'})
@@ -69,7 +72,7 @@ try{
    if(new URL(raw).origin!==base||records.some(record=>record.url===raw||record.art===raw))return route.abort()
    return route.continue()
   })
-  await context.addInitScript(({version,owner,guest,bitmaps,baseKey,recentKey})=>{
+  await context.addInitScript(({version,owner,guest,bitmaps,baseKey,recentKey,homeMode,replacement})=>{
    if(location.hostname!=='127.0.0.1')return
    const write=(key,value)=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(value))}
    const suffix=profile=>profile==='default'?'':'.'+profile
@@ -92,7 +95,9 @@ try{
     write('kinora.onboarding.v2'+ext,defaults)
     write('kinora.whats_new_seen.v2.'+record.profile,{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
     const current=[record,...(record===owner?[disabled,changed]:[])]
-    const catalogue=Object.fromEntries(current.map(item=>[item.id,resource(item)]))
+    if(homeMode&&record===owner)current.push({id:'home-directory-263',name:'Authored radio directory only',url:location.origin+'/__263-not-a-stream'})
+    const catalogue=Object.fromEntries(current.map(item=>[item.id,resource(item,item.id==='home-directory-263'?{resourceType:'archive'}:{})]))
+
     write(baseKey+ext,{version:1,customResources:catalogue,lastUpdated:1,items:Object.fromEntries(current.map(item=>[item.id,{
      resourceId:item.id,addedAt:1,enabled:item!==disabled,isFavourite:false,customResource:catalogue[item.id],radioScheduleUrl:item.schedule,
     }]))})
@@ -124,11 +129,11 @@ try{
        trace.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected schedule fixture'}
       }
       case 'open_stream':{
-       const record=[owner,guest].find(item=>item.url===args.url&&item.profile===localStorage.getItem('kinora.active_profile.v1'))
+       const record=(homeMode?[owner,guest,replacement]:[owner,guest]).find(item=>item.url===args.url&&item.profile===localStorage.getItem('kinora.active_profile.v1'))
        if(!record){trace.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected station fixture'}}
        const session=++next
        sessions.set(session,record.id)
-       trace.open.push({id:record.id,session})
+       trace.open.push(homeMode?{id:record.id,session,url:record.url}:{id:record.id,session})
        return {url:record.handle,session,format:'direct'}
       }
       case 'close_stream':
@@ -140,7 +145,7 @@ try{
      }
     }
    }
-  },{version,owner,guest,bitmaps,baseKey,recentKey})
+  },{version,owner,guest,bitmaps,baseKey,recentKey,homeMode,replacement})
   const page=await context.newPage()
   page.setDefaultTimeout(10000)
   const faults=[]
@@ -167,6 +172,60 @@ try{
   const stationPage=(record)=>base+'/radio?station='+encodeURIComponent(record.id)
   const sourceCard=(record)=>page.locator('.res-card').filter({has:button('Open details for '+record.name)})
   const saveShot=async(label)=>{if(out)await page.screenshot({path:path.join(out,label+'-'+width+'.png'),animations:'disabled'})}
+  if(homeMode){
+   const rail=page.locator('[data-rail-id="radio-audio"]')
+   const ownerName=owner.name+', Authored Radio'
+   const station=state=>button(ownerName+(state?', '+state:''),rail)
+   await page.goto(base+'/',{waitUntil:'domcontentloaded'})
+   await station().waitFor()
+   if(process.env.KINORA_263_HOME_BASELINE==='1'){
+    const disabledCount=await rail.getByRole('button',{name:/Disabled retired station/}).count()
+    const directoryCount=await rail.getByRole('button',{name:/Authored radio directory only/}).count()
+    assert.ok(disabledCount+directoryCount>0,'The prior build must expose an ineligible action')
+    assert.equal((await coldTrace()).open.length,0)
+    console.log(JSON.stringify({revision,width,homeRadioBaseline:true,disabledCount,directoryCount}))
+   }else{
+    assert.equal(await rail.getByRole('button',{name:/Disabled retired station/}).count(),0)
+    assert.equal(await rail.getByRole('button',{name:/Authored radio directory only/}).count(),0)
+    assert.equal((await coldTrace()).open.length,0)
+    await hit(station())
+    await station('tuning').waitFor()
+    assert.equal(await station('playing').count(),0)
+    releaseOwner();ownerPending=false
+    const before=await decoder(owner)
+    await station('playing').waitFor()
+    const nav=page.locator('[data-tour="nav-sources"]:visible').first()
+    if(!await nav.isVisible())await hit(page.locator('[data-tour="nav-toggle"]:visible').first())
+    await hit(nav)
+    await page.waitForURL(url=>url.pathname==='/sources')
+    await hit(page.getByRole('tab',{name:/^My Sources/}))
+    const card=sourceCard(owner)
+    await hit(card.getByRole('button',{name:'Open details for '+owner.name,exact:true}))
+    const details=dialog(owner.name)
+    await hit(button('Edit Source Config',details))
+    await details.getByPlaceholder('https://... direct audio or video stream',{exact:true}).fill(replacement.url)
+    await hit(button('Save Changes',details))
+    await page.waitForFunction(({baseKey,owner,replacement})=>{
+     const state=JSON.parse(localStorage.getItem(baseKey)??'{}')
+     return state.customResources?.[owner.id]?.playbackUrl===replacement.url ||
+       state.items?.[owner.id]?.customResource?.playbackUrl===replacement.url
+    },{baseKey,owner,replacement})
+    await close(details)
+    await page.goBack()
+    await page.waitForURL(base+'/')
+    await station().waitFor()
+    assert.equal(await station('playing').count(),0,'Replaced card must not borrow the old Playing state.')
+    assert.deepEqual((await coldTrace()).open.map(item=>item.url),[owner.url])
+    await hit(station())
+    const after=await decoder(replacement)
+    await station('playing').waitFor()
+    assert.deepEqual((await coldTrace()).open.map(item=>item.url),[owner.url,replacement.url])
+    assert.deepEqual((await coldTrace()).unexpected,[])
+    assert.deepEqual(faults,[])
+    await saveShot('home-radio-replacement')
+    console.log(JSON.stringify({revision,productDelta,compiled,width,before,after,disabledAndDirectoryExcluded:true,heldDecodeNotPlaying:true,realEditedExactReplacement:true}))
+   }
+  }else{
   await page.goto(base+'/radio')
   const search=page.getByRole('searchbox',{name:'Search media and sources',exact:true})
   const ownerCard=sourceCard(owner)
@@ -258,5 +317,6 @@ try{
   assert.deepEqual(faults,[])
   await saveShot('radio-guest-now-playing')
   console.log(JSON.stringify({revision,productDelta,compiled,width,ownerAudio,guestAudio,confirmedOwnerAndGuest:true,ownerIsolation:true,ownedScheduleWithoutTune:true,observedStationGenreAndRegionSearch:true,observedFavouritesCollection:true,realProviderContact:false}))
+  }
  }finally{releaseOwner();await context.close()}
 }finally{await browser.close()}

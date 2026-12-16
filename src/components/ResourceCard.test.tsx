@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,6 +69,35 @@ describe('ResourceCard interaction semantics', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('.res-card-fav-btn')!.click() })
     expect(onToggleFavourite).toHaveBeenCalledOnce()
     expect(onOpenDetails).toHaveBeenCalledOnce()
+  })
+
+  it.each(['compact', 'wide'] as const)('exposes the same controlled enable switch in %s cards', async (variant) => {
+    const onOpenDetails = vi.fn()
+    const onToggleLibrary = vi.fn()
+    const onToggleEnabled = vi.fn()
+    function Card() {
+      const [enabled, setEnabled] = useState(true)
+      return <ResourceCard resource={resource} variant={variant} inLibrary isFavourite={false}
+        isEnabled={enabled} onToggleLibrary={onToggleLibrary} onToggleFavourite={vi.fn()}
+        onOpenDetails={onOpenDetails} onToggleEnabled={() => {
+          onToggleEnabled()
+          setEnabled((value) => !value)
+        }} />
+    }
+    await act(async () => root.render(<MemoryRouter><StoreProvider initialDemo><ToastProvider>
+      <Card />
+    </ToastProvider></StoreProvider></MemoryRouter>))
+    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"]')!
+    expect(toggle.getAttribute('aria-label')).toBe('Enable Radio Browser')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    toggle.focus()
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(toggle.getAttribute('aria-label')).toBe('Enable Radio Browser')
+    expect(document.activeElement).toBe(toggle)
+    expect(onToggleEnabled).toHaveBeenCalledOnce()
+    expect(onOpenDetails).not.toHaveBeenCalled()
+    expect(onToggleLibrary).not.toHaveBeenCalled()
   })
 
   it.each([

@@ -9,9 +9,33 @@ import {
 } from './homeFeed'
 import { movies, series } from '../data/catalog'
 import { channels } from '../data/channels'
+import type { MediaResource } from '../data/personalLibrary'
 import type { Movie, XtreamTitle } from '../data/types'
 
 describe('homeFeed data preparation and deduplication pipeline', () => {
+  it('shows only eligible radio stations as tunable Home cards', () => {
+    const source = (id: string, extra: Partial<MediaResource> = {}): MediaResource => ({
+      id, name: id, category: 'radio', subcategory: 'music-radio-stations', provider: 'Owner station',
+      description: 'Owned radio listing', resourceType: 'stream', url: 'https://radio.fixture.invalid/page',
+      playbackType: 'audio', playbackUrl: 'https://radio.fixture.invalid/direct.wav', tags: ['personal'],
+      verificationStatus: 'discovered', dateDiscovered: '2026-01-01', lastVerified: 'Not checked',
+      provides: 'Authored audio', discoveryUrl: 'https://radio.fixture.invalid/directory', supportedByKinora: true, ...extra,
+    })
+    const feed = buildHomeFeed({
+      now: Date.now(), demoTitles: false, isKidsMode: false,
+      library: { progress: {}, history: [], favourites: [], watchlist: [], watched: [], reminders: [], collections: [], recentSearches: [] },
+      channels: [], findChannel: () => undefined, programmeAt: () => undefined, nextProgramme: () => undefined,
+      allMovies: [], allSeries: [], xtreamCatalogue: { movies: [], series: [] },
+      mediaLibrary: { allResources: [
+        source('allowed'), source('disabled'), source('requires-setup', {verificationStatus:'requires-configuration'}),
+        source('directory', {resourceType:'archive'}), source('not-present', {verificationStatus:'unavailable'}),
+        source('page-only', {playbackUrl:undefined}), source('hidden'),
+      ], mySources: [], isSourceEnabled: id => id !== 'disabled' },
+      mediaServerItems: [], stalkerVodItems: [], userPreferences: { hiddenItems: ['hidden'] },
+    })
+    expect(feed.audioItems.map(r => r.id)).toEqual(['allowed'])
+  })
+
   it('counts every Home channel by genre without reclassifying repeated category vectors', () => {
     const categories = [
       { categories: ['Animation'], group: 'Action' },

@@ -7,7 +7,7 @@ import type { Resolved } from '../data/refs'
 import { mediaServerMovieRef, mediaServerSeriesRef, movieRef, seriesRef, channelRef, stalkerVodRef } from '../data/refs'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { continueWatching } from './library'
-import { isExternalItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
+import { isResourceKidSafe, isExternalItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
 import {
   selectFeaturedSlides,
   hasGenuineProgrammeArt,
@@ -21,6 +21,7 @@ import type { TechnicalFormat } from '../components/TechnicalBadges'
 import { PARENT_GENRES, type GenreDefinition } from '../data/genreTaxonomy'
 import { classifyMovie, classifySeries, classifyChannel } from './genreClassifier'
 import { isHomeArchiveSource } from './homeArchiveSource'
+import { canLinkRadioStation } from './radioStationLinks'
 
 export type { FeaturedSlide } from './featuredSelection'
 
@@ -778,7 +779,8 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
 
   // 8. Live Radio & Spoken Audio
   const audioItems = mediaLibrary.allResources.filter(
-    (r) => r.category === 'radio' && r.playbackUrl && !hiddenItems.includes(r.id),
+    (r) => !hiddenItems.includes(r.id) && (!isKidsMode || isResourceKidSafe(r)) &&
+      canLinkRadioStation(r, id => mediaLibrary.isSourceEnabled?.(id) !== false),
   )
 
   // 9. Favourite Channels (excluding channels already visible in Live TV Right Now)

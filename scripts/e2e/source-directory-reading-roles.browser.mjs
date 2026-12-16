@@ -85,7 +85,7 @@ for(const [w,h] of [[1440,900],[390,844]])if(!width||width===w){
    const trace=()=>p.evaluate(()=>window.__sourceRoles)
    await p.goto(ui+'/sources?tab=discovery')
    await active(p.getByRole('button',{name:'All Media Directory',exact:true}))
-   for(const [name,role] of publicRecords){
+   for(const [name,role] of (process.env.KINORA_151_ENABLE ? publicRecords.slice(0,1) : publicRecords)){
     const d=await openRef(name)
     const old=d.getByRole('button',{name:'Open Book Reader',exact:true})
     if(mode==='misleading-reader'){
@@ -113,6 +113,43 @@ for(const [w,h] of [[1440,900],[390,844]])if(!width||width===w){
      assert.equal(await d.locator('.res-provenance-pill').textContent(),'Personal Source')
     }
     await dismiss(d)
+   }
+   if(process.env.KINORA_151_ENABLE) {
+    assert.equal(mode,'typed')
+    const name=publicRecords[0][0]
+    const red=process.env.KINORA_151_ENABLE==='baseline'
+    assert.ok(red||process.env.KINORA_151_ENABLE==='candidate')
+    await active(p.getByRole('tab',{name:/^My Sources \(/}))
+    const card=p.locator('article.res-card').filter({has:p.getByRole('heading',{name,exact:true})})
+    await card.waitFor();
+    const value=()=>p.evaluate(id=>{
+      const all=JSON.parse(localStorage.getItem('kinora.personalMediaLibrary.v1')??'{}').items??{};
+      const row=all[id];
+      return row?.resourceId===id?row.enabled!==false:null;
+    },'res-boo-open-library')
+    assert.equal(await value(),true)
+    if(red){
+      assert.equal(await card.getByRole('switch').count(),0)
+      await active(card.getByRole('button',{name:'Active',exact:true}))
+      await card.getByRole('button',{name:'Disabled',exact:true}).waitFor()
+    }else{
+      const toggle=card.getByRole('switch',{name:'Enable '+name,exact:true})
+      await toggle.waitFor()
+      assert.equal(await toggle.getAttribute('aria-checked'),'true')
+      if(w===390)await toggle.tap();else await toggle.press('Space')
+      await card.getByRole('switch',{name:'Enable '+name,checked:false,exact:true}).waitFor()
+      if(w!==390)assert.ok(await toggle.evaluate(e=>e===document.activeElement))
+    }
+    assert.equal(await value(),false)
+    await p.reload()
+    await card.waitFor()
+    assert.equal(await value(),false)
+    if(!red)await card.getByRole('switch',{name:'Enable '+name,checked:false,exact:true}).waitFor()
+    assert.deepEqual((await trace()).feed,[])
+    assert.deepEqual((await trace()).unexpected,[])
+    assert.deepEqual(errors,[])
+    console.log(JSON.stringify({head,w,scope:'151-wide-source-enable',red,savedAfterReload:true}))
+    continue
    }
    assert.deepEqual((await trace()).feed,[])
    if(mode==='misleading-reader')continue

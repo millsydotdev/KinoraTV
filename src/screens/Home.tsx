@@ -589,10 +589,12 @@ function HomeAudioCard({
   resource,
   onPlay,
   isPlaying,
+  isTuning,
 }: {
   resource: MediaResource
   onPlay: (r: MediaResource) => void
   isPlaying: boolean
+  isTuning: boolean
 }) {
   const isLogo = isLogoArtwork(resource)
   return (
@@ -600,7 +602,7 @@ function HomeAudioCard({
       type="button"
       className={`card channel-card home-audio-card${isPlaying ? ' is-selected' : ''}`}
       onClick={() => onPlay(resource)}
-      aria-label={`${resource.name}, ${resource.provider || 'Radio'}${isPlaying ? ', playing' : ''}`}
+      aria-label={`${resource.name}, ${resource.provider || 'Radio'}${isPlaying ? ', playing' : isTuning ? ', tuning' : ''}`}
     >
       <div
         className="card-media card-shade home-audio-card-media"
@@ -630,6 +632,7 @@ function HomeAudioCard({
           </span>
           <span className="card-top-badges">
             {isPlaying && <span className="badge badge-live">Playing</span>}
+            {isTuning && <span className="badge">Tuning…</span>}
           </span>
         </span>
         <span className="card-overlay home-audio-card-caption">
@@ -637,7 +640,7 @@ function HomeAudioCard({
           <span className="faint">{resource.provider || 'Live Broadcast'}</span>
         </span>
         <span className="home-audio-play-badge" aria-hidden="true">
-          <Icon name={isPlaying ? 'pause' : 'play'} size={16} />
+          <Icon name={isPlaying || isTuning ? 'pause' : 'play'} size={16} />
         </span>
       </div>
     </button>
@@ -983,8 +986,8 @@ export function Home() {
           key="radio-audio"
           id="radio-audio"
           icon="radio"
-          title="Live Radio &amp; Spoken Audio"
-          sub="Personal Media Library"
+          title="Radio stations"
+          sub="Select a station to tune in"
           viewAll="/radio"
           layout="wide"
         >
@@ -992,22 +995,9 @@ export function Home() {
             <HomeAudioCard
               key={r.id}
               resource={r}
-              onPlay={(res) => {
-                if (mediaLibrary.currentAudio?.id === res.id) {
-                  mediaLibrary.toggleAudioPlay()
-                } else {
-                  mediaLibrary.playAudio({
-                    id: res.id,
-                    name: res.name,
-                    provider: res.provider,
-                    streamUrl: res.playbackUrl ?? res.url,
-                    artworkUrl: res.artworkUrl,
-                    accentHue: res.accentHue,
-                    mediaType: 'radio',
-                  })
-                }
-              }}
-              isPlaying={mediaLibrary.currentAudio?.id === r.id && mediaLibrary.isAudioPlaying}
+              onPlay={mediaLibrary.toggleResourcePlayback}
+              isPlaying={mediaLibrary.isResourcePlaying(r) && mediaLibrary.radioPlaybackConfirmed}
+              isTuning={mediaLibrary.isResourcePlaying(r) && !mediaLibrary.radioPlaybackConfirmed}
             />
           ))}
         </ContentRail>

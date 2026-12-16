@@ -222,7 +222,9 @@ export function ResourceCard({
                 e.stopPropagation()
                 onToggleEnabled()
               }}
-              aria-label={isEnabled ? 'Disable source' : 'Enable source'}
+              role="switch"
+              aria-checked={isEnabled}
+              aria-label={`Enable ${resource.name}`}
               title={isEnabled ? 'Source enabled in Kinora: click to disable' : 'Source disabled: click to enable'}
             >
               <span className="res-switch-track"><span className="res-switch-thumb" /></span>
@@ -365,6 +367,9 @@ export function ResourceCard({
                 e.stopPropagation()
                 onToggleEnabled()
               }}
+              role="switch"
+              aria-checked={isEnabled}
+              aria-label={`Enable ${resource.name}`}
               title={isEnabled ? 'Source active in Kinora: click to disable' : 'Source disabled: click to enable'}
             >
               <span className="res-switch-track"><span className="res-switch-thumb" /></span>
