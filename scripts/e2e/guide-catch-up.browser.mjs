@@ -187,7 +187,14 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157 }) {
+  if(logo157){
+    window.logo157=logo157
+    window.logo157Errors=[]
+    document.addEventListener('error',event=>{
+      if(event.isTrusted && event.target instanceof HTMLImageElement && event.target.closest('.guide-channel-tune .channel-mark')) window.logo157Errors.push(event.target.currentSrc || event.target.src)
+    },true)
+  }
   if(channelWideLogo){
     window.channel266ImageErrors=[]
     document.addEventListener('error',event=>{
@@ -222,7 +229,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const stations = Array.from({ length: (scene === 'guide-residency' || noRange || customTime || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: noOwnerDates && i===2 ? null : 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
-    group: noOwnerDates && i===2 ? 'No XMLTV Owner' : sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
+    group: noOwnerDates && i===2 ? 'No XMLTV Owner' : sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: logo157 && i < 2 ? logo157[i] : scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
     streamUrl: 'https://fixture.invalid/rc-' + i + '.webm', streamDisplay: 'Owned test',
     catchup: badges && i === 2 ? 'none' : 'default', catchupDays: i === 1 ? null : i === 2 ? 1 : 7,
     catchupSource: '?start=${start}',
@@ -655,6 +662,45 @@ async function checkGuideArtwork({page,touch,capture}) {
  const name='Authored #232 programme artwork'
  const identity=await listing.getAttribute('data-pid')
  assert(identity?.startsWith(station+'@'),String(identity))
+ if(process.env.KINORA_157_GUIDE_LOGO==='1'){
+   const names=['Watch 1 Fixture Replay Station 000','Watch 2 Fixture Replay Station 001']
+   const [first,second]=names.map(name=>page.getByRole('button',{name,exact:true}))
+   const firstMark=first.locator('.channel-mark')
+   const secondMark=second.locator('.channel-mark')
+   await first.scrollIntoViewIfNeeded()
+   await page.waitForFunction(()=>window.logo157Errors.includes(window.logo157[0]))
+   assert.equal(await firstMark.locator('img').count(),0)
+   assert.equal((await firstMark.innerText()).trim(),'FR')
+   assert.equal(await firstMark.getAttribute('aria-hidden'),'true')
+   assert.equal(await secondMark.getAttribute('aria-hidden'),'true')
+   await second.scrollIntoViewIfNeeded()
+   const pixels=await secondMark.locator('img').evaluate(async img=>{
+     const read=async image=>{
+       await image.decode()
+       const canvas=document.createElement('canvas')
+       canvas.width=image.naturalWidth; canvas.height=image.naturalHeight
+       const ctx=canvas.getContext('2d')
+       ctx.drawImage(image,0,0)
+       return [...ctx.getImageData(0,0,canvas.width,canvas.height).data]
+     }
+     const reference=new Image()
+     reference.src=window.logo157[1]
+     return {src:img.currentSrc,expected:reference.src,actual:await read(img),reference:await read(reference)}
+   })
+   assert.equal(pixels.src,pixels.expected)
+   assert.ok(pixels.reference.length)
+   assert.deepEqual(pixels.actual,pixels.reference)
+   await press(listing)
+   await panel.waitFor()
+   if(touch) await panel.getByRole('button',{name:'Close',exact:true}).tap()
+   else await page.keyboard.press('Escape')
+   await panel.waitFor({state:'hidden'})
+   assert.equal(await first.count(),1)
+   assert.equal(await second.count(),1)
+   assert.equal((await firstMark.innerText()).trim(),'FR')
+   assert.equal(await secondMark.locator('img').evaluate(img=>img.currentSrc),pixels.expected)
+   return {scope:'157-guide-logo-fallback',names,first:'FR',rgba:pixels.actual,touch}
+ }
  const baselineLogo=await decode(logo)
  await press(listing)
  await panel.waitFor()
@@ -3554,7 +3600,9 @@ try {
         }
         const channelWideLogo=process.env.KINORA_266_CHANNEL_ROLE?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAA8CAIAAABATAfQAAAAsElEQVR4nO3SQRFAUABAQQ2kMgrooYpGQrjLIsGb78zObISd7nMdmreDj7mWfWiS45/kIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUGSgyQHSQ6SHCQ5SHKQ5CDJQZKDJAdJDpIcJDlIcpDkIMlBkoMkB0kOkhwkOUhykOQgyUF6k+MB7adUNWRPraUAAAAASUVORK5CYII=':undefined
         const guideRoleOpacity=guideRole ? (touch ? .94 : .88) : null
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle })
+        const logo157=process.env.KINORA_157_GUIDE_LOGO==='1' && scene==='artwork-232' ? ['data:image/png;base64,bm90IGEgcG5n','data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIKl4KRAwQCgAoWgXpgxIHoAAAAABJRU5ErkJggg=='] : null
+        if(logo157) assert.equal(sha(await fs.readFile(path.join(dist,'index.html'))),report.distIndexSha256)
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157 })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
