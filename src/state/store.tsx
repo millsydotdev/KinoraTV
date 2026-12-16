@@ -2294,10 +2294,24 @@ function useStoreValue(
       }))) return { ok: false, reason: 'storage' }
       return { ok: true }
     },
-    toggleInCollection: (id: string, ref: Ref) => {
-      // A subsequent explicit edit owns the item; it supersedes an older Undo.
+    setCollectionMembership: (id: string, createdAt: number, ref: Ref, included: boolean): 'saved' | 'unchanged' | 'missing' | 'storage' => {
+      const writer = scopedLibraryWriter.current
+      if (writer?.owner !== libraryWriteOwner) return 'missing'
+      const base = writer.read()
+      const owns = (entry: Library['collections'][number]) => entry.id === id && entry.createdAt === createdAt
+      const collection = base.collections.find(owns)
+      if (!collection) return 'missing'
+      if (collection.items.includes(ref) === included) return 'unchanged'
+      const update = (state: Library): Library => ({
+        ...state, collections: state.collections.map((entry) => {
+          if (!owns(entry) || entry.items.includes(ref) === included) return entry
+          return { ...entry, items: included ? [...entry.items, ref] : entry.items.filter(item => item !== ref) }
+        }),
+      })
+      if (!writer.write(base, update)) return 'storage'
+      // Only a committed membership change supersedes an earlier Undo.
       collectionUndos.current.delete(JSON.stringify([id, ref]))
-      setLibrary((l) => ({ ...l, collections: l.collections.map((c) => (c.id === id ? { ...c, items: toggleIn(c.items, ref) } : c)) }))
+      return 'saved'
     },
     removeCollectionItem: (id: string, ref: Ref):
       { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } | { status: 'missing' | 'storage' } => {

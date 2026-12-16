@@ -192,10 +192,13 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string) 
           const inCol = col.items.includes(ref!)
           return {
             id: `collection-${col.id}`,
-            label: inCol ? `In ${col.name}` : `Add to ${col.name}`,
+            label: inCol ? `Remove from ${col.name}` : `Add to ${col.name}`,
             icon: (inCol ? 'check' : 'folder') as IconName,
             run: () => {
-              store.toggleInCollection(col.id, ref!)
+              const outcome = store.setCollectionMembership(col.id, col.createdAt, ref!, !inCol)
+              if (outcome === 'storage') { toast('Could not save the membership change. The collection is unchanged.'); return }
+              if (outcome === 'missing') { toast('This collection is no longer available.'); return }
+              if (outcome !== 'saved') return
               toast(inCol ? `Removed ${title} from ${col.name}` : `Added ${title} to ${col.name}`)
             },
           }

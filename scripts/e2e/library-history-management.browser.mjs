@@ -17,8 +17,10 @@ assert.equal(delta, process.env.KINORA_272_PRODUCT_DELTA ?? sha(''))
 const collectionMode = process.env.KINORA_272_COLLECTION_DELETE === '1'
 const collectionReorder = process.env.KINORA_272_COLLECTION_REORDER === '1'
 const collectionRemove = process.env.KINORA_272_COLLECTION_REMOVE === '1'
-assert([collectionMode,collectionReorder,collectionRemove].filter(Boolean).length<=1)
-const route = collectionMode || collectionReorder || collectionRemove ? '/library?tab=collections' : '/library?tab=history'
+const collectionMembership=process.env.KINORA_272_COLLECTION_MEMBERSHIP
+if(collectionMembership)assert(['red','green'].includes(collectionMembership))
+assert([collectionMode,collectionReorder,collectionRemove,collectionMembership].filter(Boolean).length<=1)
+const route = collectionMembership ? '/movies/elephants-dream' : collectionMode || collectionReorder || collectionRemove ? '/library?tab=collections' : '/library?tab=history'
 const indexHash = sha(readFileSync(path.join(process.env.KINORA_APP_DIST ?? 'dist','index.html')))
 const preview = await fetch(origin + route, { redirect: 'error' })
 assert.equal(preview.status,200)
@@ -44,7 +46,7 @@ const ownerHistory = [a,b].map(pick), guestHistory = [g].map(pick)
 const continuePoint = { [b.ref]:{ pos:18, dur:120, at:b.at } }
 const watchlist = [b.ref]
 const unavailableRef = 'local-movie:owned-272-retired'
-const collection = { id:'owned-272',name:'Watch later together',items:(collectionReorder||collectionRemove)?[b.ref,unavailableRef,a.ref]:[b.ref],createdAt:1 }
+const collection = { id:'owned-272',name:'Watch later together',items:(collectionReorder||collectionRemove)?[b.ref,unavailableRef,a.ref]:collectionMembership?[b.ref,unavailableRef]:[b.ref],createdAt:1 }
 const receipts = {}, screenshots = {}
 const browser = await chromium.launch({ headless:true, args:engine?.args.filter(arg=>arg!=='--single-process'), executablePath:process.env.KINORA_CHROMIUM ?? await engine.executablePath() })
 try {
@@ -54,7 +56,7 @@ try {
       const url = route.request().url()
       return url.startsWith('data:') || url.startsWith('blob:' + origin + '/') || new URL(url).origin === origin ? route.continue() : route.abort()
     })
-    await context.addInitScript(({version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection,collectionRemove}) => {
+    await context.addInitScript(({version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection,collectionRemove,collectionMembership}) => {
       if (location.hostname !== '127.0.0.1') return
       const setItem = Storage.prototype.setItem
       window.kinora272Storage = { deny:false, refusals:0 }
@@ -78,8 +80,8 @@ try {
         put('kinora.whats_new_seen.v2.'+id,seen)
       }
       put(ownerKey,{history:ownerHistory,progress:continuePoint,watchlist,collections:[collection]})
-      put(guestKey,{favourites:[],watchlist:[],progress:{},watched:[],history:guestHistory,collections:collectionRemove?[{...collection,name:'Guest exact-ID collection',items:['movie:sintel']}]:[],reminders:[],recentSearches:[]})
-    }, {version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection,collectionRemove})
+      put(guestKey,{favourites:[],watchlist:[],progress:{},watched:[],history:guestHistory,collections:collectionRemove||collectionMembership?[{...collection,name:'Guest exact-ID collection',items:['movie:sintel']}]:[],reminders:[],recentSearches:[]})
+    }, {version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection,collectionRemove,collectionMembership})
     const page = await context.newPage(), errors = []
     page.on('pageerror', error => errors.push(error.message))
     page.setDefaultTimeout(6500)
@@ -112,7 +114,109 @@ try {
       await named('Profile: '+to).waitFor()
     }
     await page.goto(origin+route,{waitUntil:'domcontentloaded'})
-    if (collectionRemove) {
+    if(collectionMembership){
+      const red=collectionMembership==='red'
+      const launcher=named('Add to a collection')
+      const picker=page.getByRole('dialog',{name:'Add to a collection',exact:true})
+      const member=picker.getByRole('checkbox',{name:/^Watch later together/})
+      const guest=await page.evaluate(key=>localStorage.getItem(key),guestKey)
+      const changeError='Could not save the membership change. The collection is unchanged.'
+      const inspectCollection=async()=>{
+        await page.goto(origin+'/library?tab=collections',{waitUntil:'domcontentloaded'})
+        await activate(page.locator('[data-collection-card="owned-272"]'))
+        await page.waitForURL(u=>u.searchParams.get('c')===collection.id)
+      }
+      await checkOwner(ownerHistory)
+      await activate(launcher)
+      await picker.waitFor()
+      assert.equal(await member.getAttribute('aria-checked'),'false')
+      const original=await read(ownerKey)
+      const afterAdd={...original,collections:[{...collection,items:[...collection.items,a.ref]}]}
+      await refuse(true)
+      await activate(member)
+      assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>0)
+      assert.deepEqual(await read(ownerKey),original)
+      if(red){
+        await picker.getByRole('checkbox',{name:/^Watch later together/,checked:true}).waitFor()
+        assert.equal(await picker.getByRole('alert').count(),0)
+        await shot('membership-picker-red')
+        await page.reload({waitUntil:'domcontentloaded'})
+        await activate(launcher)
+        await picker.getByRole('checkbox',{name:/^Watch later together/,checked:false}).waitFor()
+      }else{
+        await picker.getByText(changeError,{exact:true}).waitFor()
+        assert.equal(await member.getAttribute('aria-checked'),'false')
+        await shot('membership-picker-refused')
+        if(!touch)assert.equal(await member.evaluate(el=>el===document.activeElement),true)
+        await refuse(false)
+        await activate(member)
+        await picker.getByRole('checkbox',{name:/^Watch later together/,checked:true}).waitFor()
+        assert.equal(await picker.getByRole('alert').count(),0)
+        assert.deepEqual(await read(ownerKey),afterAdd)
+      }
+      await activate(named('Done',picker))
+      await picker.waitFor({state:'hidden'})
+      if(!touch)assert.equal(await launcher.evaluate(el=>el===document.activeElement),true)
+      await inspectCollection()
+      const movieA=page.locator('.item-grid a[href="/movies/elephants-dream"]')
+      const movieB=page.locator('.item-grid a[href="/movies/big-buck-bunny"]')
+      await movieB.waitFor()
+      if(!red)await movieA.waitFor()
+      assert.equal(await movieA.count(),red?0:1)
+      const menu=page.getByRole('menu',{name:'Options for '+b.title,exact:true})
+      const submenu=page.getByRole('menu',{name:'Add to Collection... submenu',exact:true})
+      const manage=()=>menu.getByRole('menuitem',{name:'Add to Collection...',exact:true})
+      const leaf=()=>submenu.getByRole('menuitem',{name:(red?'In ':'Remove from ')+collection.name,exact:true})
+      const openQuick=async()=>{
+        await movieB.scrollIntoViewIfNeeded()
+        const bounds=await movieB.boundingBox()
+        assert.ok(bounds)
+        const offset={x:Math.min(52,bounds.width/2),y:Math.min(42,bounds.height/2)}
+        if(touch){
+          const cdp=await context.newCDPSession(page)
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:Math.round(bounds.x+offset.x),y:Math.round(bounds.y+offset.y)}]})
+          try{await menu.waitFor()}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach()}
+        }else await movieB.click({button:'right',position:offset})
+        await activate(manage())
+        await leaf().waitFor()
+      }
+      const beforeQuick=red?original:afterAdd
+      const afterQuick={...afterAdd,collections:[{...collection,items:[unavailableRef,a.ref]}]}
+      const claimed='Removed '+b.title+' from '+collection.name
+      await refuse(true)
+      const refusals=await page.evaluate(()=>window.kinora272Storage.refusals)
+      await openQuick()
+      await activate(leaf())
+      await submenu.waitFor({state:'hidden'})
+      assert.ok(await page.evaluate(()=>window.kinora272Storage.refusals)>refusals)
+      assert.deepEqual(await read(ownerKey),beforeQuick)
+      if(red){
+        await toast(claimed).waitFor()
+        await movieB.waitFor({state:'hidden'})
+        await page.reload({waitUntil:'domcontentloaded'})
+        await movieB.waitFor()
+        assert.deepEqual(await read(ownerKey),original)
+      }else{
+        await toast(changeError).waitFor()
+        assert.equal(await toast(claimed).count(),0)
+        await movieB.waitFor()
+        await refuse(false)
+        await openQuick()
+        await activate(leaf())
+        await toast(claimed).waitFor()
+        await movieB.waitFor({state:'hidden'})
+        await movieA.waitFor()
+        assert.deepEqual(await read(ownerKey),afterQuick)
+        await page.reload({waitUntil:'domcontentloaded'})
+        await movieA.waitFor()
+        assert.equal(await movieB.count(),0)
+        assert.deepEqual(await read(ownerKey),afterQuick)
+      }
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),guestKey),guest)
+      assert.deepEqual(errors,[])
+      await shot('membership-library-reload')
+      receipts.collectionMembership=red?'old picker and quick action both invent uncommitted membership':'picker and quick menu use the same durable membership; true retry, exact unavailable ref retained, persisted across reload'
+    } else if (collectionRemove) {
       const card = page.locator('[data-collection-card="owned-272"]')
       await activate(card)
       await page.waitForURL(url => url.searchParams.get('c') === collection.id)

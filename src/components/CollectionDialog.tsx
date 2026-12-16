@@ -10,6 +10,7 @@ export function CollectionDialog({ open, onClose, itemRef, itemTitle }: { open: 
   const toast = useToast()
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  const [membershipError, setMembershipError] = useState('')
 
   const create = () => {
     const trimmed = name.trim()
@@ -44,7 +45,11 @@ export function CollectionDialog({ open, onClose, itemRef, itemTitle }: { open: 
             const has = c.items.includes(itemRef)
             return (
               <li key={c.id}>
-                <button type="button" role="checkbox" aria-checked={has} onClick={() => store.toggleInCollection(c.id, itemRef)}>
+                <button type="button" role="checkbox" aria-checked={has} onClick={() => {
+                  const outcome = store.setCollectionMembership(c.id, c.createdAt, itemRef, !has)
+                  setMembershipError(outcome === 'storage' ? 'Could not save the membership change. The collection is unchanged.'
+                    : outcome === 'missing' ? 'This collection is no longer available.' : '')
+                }}>
                   <span className="pick-box">{has && <Icon name="check" size={16} />}</span>
                   <span className="pick-name">{c.name}</span>
                   <span className="faint">{c.items.length} {c.items.length === 1 ? 'title' : 'titles'}</span>
@@ -54,6 +59,7 @@ export function CollectionDialog({ open, onClose, itemRef, itemTitle }: { open: 
           })}
         </ul>
       )}
+      {membershipError && <p className="field-error" role="alert">{membershipError}</p>}
       <form className="new-collection" onSubmit={(e) => { e.preventDefault(); create() }}>
         <label className="field" style={{ flex: 1 }}>
           <span>New collection</span>
