@@ -1482,6 +1482,27 @@ export function AudioPlayerBar({
               void audioRef.current.play().catch(() => {})
               return
             }
+            // A lone Music item is the whole repeat-all set. Reuse only this decoder
+            // and only if its current finite seekable range still includes the beginning.
+            const el = event.currentTarget
+            if (playIntentRef.current && repeatMode === 'all' && queue.length === 0 && track.mediaType === 'music') {
+              const owner = readCompactSeekOwner(el, 0)
+              if (owner) {
+                try {
+                  el.currentTime = 0
+                  setCurrentTime(0)
+                  setPlaybackPhase('connecting')
+                  void el.play().catch(() => {
+                    if (sourceReadyRef.current === owner && el.paused) {
+                      handlePlayFailure('Kinora could not repeat this track.')
+                    }
+                  })
+                  return
+                } catch {
+                  // A lost seek range falls through to the usual end behaviour.
+                }
+              }
+            }
             if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
               saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
             }
