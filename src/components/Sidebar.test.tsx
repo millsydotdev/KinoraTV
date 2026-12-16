@@ -637,6 +637,64 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(sidebar?.classList.contains('is-collapsed')).toBe(false)
   })
 
+  it('closes a focused flyout when the desktop shortcut expands the sidebar, restores its trigger and does not reopen stale navigation', async () => {
+    await mount('/live?view=channels')
+    const toggle = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!
+    await act(async () => toggle.click())
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Live TV"]')!
+    await act(async () => trigger.click())
+    const current = document.querySelector<HTMLAnchorElement>('#sidebar-flyout-live [aria-current="page"]')!
+    expect(document.activeElement).toBe(current)
+
+    await act(async () => current.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'b', ctrlKey: true, bubbles: true, cancelable: true,
+    })))
+    expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(container.querySelector('.sidebar')?.classList.contains('is-collapsed')).toBe(false)
+
+    await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'b', metaKey: true, bubbles: true, cancelable: true,
+    })))
+    expect(container.querySelector('.sidebar')?.classList.contains('is-collapsed')).toBe(true)
+    expect(document.querySelector('#sidebar-flyout-live')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('preserves editable or already-handled shortcuts and toggles only once per press', async () => {
+    await mount('/')
+    const target = document.createElement('div')
+    const nested = document.createElement('span')
+    target.setAttribute('contenteditable', 'true')
+    nested.tabIndex = 0
+    target.appendChild(nested)
+    container.appendChild(target)
+
+    function send(element: HTMLElement, repeat = false) {
+      const event = new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true, repeat })
+      element.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+
+    const sidebar = container.querySelector('.sidebar')!
+    await act(async () => {
+      nested.focus()
+      expect(send(nested)).toBe(false)
+    })
+    expect(sidebar.classList.contains('is-collapsed')).toBe(false)
+    const toggle = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!
+    toggle.addEventListener('keydown', (event) => event.preventDefault(), { once: true })
+    await act(async () => {
+      toggle.focus()
+      send(toggle)
+    })
+    expect(sidebar.classList.contains('is-collapsed')).toBe(false)
+    await act(async () => { expect(send(toggle)).toBe(true) })
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+    await act(async () => { expect(send(toggle, true)).toBe(true) })
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true)
+  })
+
   it('contains focus in the mobile navigation drawer and restores its opener', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       matches: query.includes('max-width: 760px'),

@@ -361,6 +361,39 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const playerBottomRef = useRef<HTMLDivElement | null>(null)
   const playerDrawerRef = useRef<HTMLElement | null>(null)
   const broadcastHubHostRef = useRef<HTMLDivElement | null>(null)
+  const broadcastHubOpenerRef = useRef<HTMLElement | null>(null)
+  const focusInteractiveHubRef = useRef(false)
+  const previousHubLevelRef = useRef(overlay.hubLevel)
+  const toggleBroadcastHubFrom = (trigger: HTMLElement) => {
+    if (overlay.hubLevel !== 'hidden' && overlay.hubLevel !== 'compact') {
+      dispatchOverlay({ type: 'CLOSE_HUB' })
+    } else {
+      broadcastHubOpenerRef.current = trigger
+      focusInteractiveHubRef.current = true
+      dispatchOverlay({ type: 'OPEN_HUB', level: 'now-next' })
+    }
+  }
+  useLayoutEffect(() => {
+    const previous = previousHubLevelRef.current
+    const current = overlay.hubLevel
+    previousHubLevelRef.current = current
+    const wasInteractive = previous !== 'hidden' && previous !== 'compact'
+    const isInteractive = current !== 'hidden' && current !== 'compact'
+    const active = document.activeElement
+    const lostFocus = !active || active === document.body || !active.isConnected
+    if (isInteractive && (focusInteractiveHubRef.current || (wasInteractive && previous !== current && lostFocus))) {
+      focusInteractiveHubRef.current = false
+      broadcastHubHostRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+    } else if (current === 'hidden' && wasInteractive) {
+      const opener = broadcastHubOpenerRef.current
+      broadcastHubOpenerRef.current = null
+      focusInteractiveHubRef.current = false
+      if (!lostFocus || activeDrawer !== 'none') return
+      // Do not steal a Control Hub drawer's focus or resurrect an old auto-banner.
+      const target = opener?.isConnected ? opener : shell.current?.querySelector<HTMLElement>('[data-testid="dock-hub-btn"]')
+      target?.focus({ preventScroll: true })
+    }
+  }, [overlay.hubLevel, activeDrawer])
 
   // Player diagnostics HUD, delay persistence flag, up next
   const recallHistoryRef = useRef<string[]>([])
@@ -2458,7 +2491,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               <button
                 type="button"
                 className={`player-head-pill ${isHubExpanded ? 'is-active' : ''}`}
-                onClick={() => setNowNextBarOpen(!isHubExpanded)}
+                onClick={(event) => toggleBroadcastHubFrom(event.currentTarget)}
+                aria-expanded={isHubExpanded}
                 aria-label="Toggle Now and Next guide bar"
                 data-tip="Broadcast Hub (I)"
               >
@@ -2921,7 +2955,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 <button
                   type="button"
                   className={`dock-pill-btn ${isHubExpanded ? 'is-active' : ''}`}
-                  onClick={() => dispatchOverlay(isHubExpanded ? { type: 'CLOSE_HUB' } : { type: 'OPEN_HUB', level: 'now-next' })}
+                  onClick={(event) => toggleBroadcastHubFrom(event.currentTarget)}
+                  aria-expanded={isHubExpanded}
                   aria-label="Broadcast Hub"
                   data-tip="Broadcast Hub (I)"
                   data-testid="dock-hub-btn"

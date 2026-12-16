@@ -15,6 +15,7 @@ const sha = git('rev-parse', 'HEAD').toString().trim()
 assert.equal(sha, process.env.KINORA_E2E_EXPECTED_SHA)
 const productFiles=['src/components/Sidebar.tsx','src/lib/sidebarNavigation.ts']
 if(process.env.KINORA_163_REMOTE_BACK==='1')productFiles.push('src/components/GuidedTourHost.tsx')
+if(process.env.KINORA_218_SHORTCUT_OPTICS==='1')productFiles.push('src/components/Sidebar.css')
 const ownedDiff = git('diff', 'HEAD', '--binary', '--', ...productFiles)
 if (process.env.KINORA_E2E_EXPECTED_DIFF_SHA) assert.equal(digest(ownedDiff), process.env.KINORA_E2E_EXPECTED_DIFF_SHA)
 else assert.equal(ownedDiff.length, 0)
@@ -26,6 +27,7 @@ const chromiumBin = packed?.default ?? packed
 const { chromium } = req('playwright-core')
 const evidence = process.env.KINORA_E2E_EVIDENCE_DIR
 const remoteBack = process.env.KINORA_163_REMOTE_BACK === '1'
+const shortcutOptics = process.env.KINORA_218_SHORTCUT_OPTICS === '1'
 const server = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port: 0, strictPort: true } })
 const origin = 'http://127.0.0.1:' + server.httpServer.address().port
 const dist = await readFile(path.join(root, 'dist/index.html'))
@@ -42,7 +44,8 @@ try {
     headless: true,
   })
   const cases = []
-  for (const [width,height,mode] of [[1440,900,'desktop'],[1920,1080,'tv'],[3840,2160,'tv']]) {
+  const viewports = shortcutOptics ? [[1440,900,'desktop']] : [[1440,900,'desktop'],[1920,1080,'tv'],[3840,2160,'tv']]
+  for (const [width,height,mode] of viewports) {
     const ctx = await browser.newContext({ viewport: { width,height }, reducedMotion:'reduce', serviceWorkers:'block' })
     try {
       const bad = []
@@ -90,6 +93,61 @@ try {
         const bytes=await page.screenshot({path:path.join(evidence,filename),animations:'disabled'})
         record.screenshots.push({filename,sha256:digest(bytes)})
       }
+      if (shortcutOptics) {
+        await page.goto(origin + '/settings')
+        await page.waitForFunction(() => document.documentElement.dataset.sidebar === 'expanded')
+        const header = async major => {
+          const brand = await sidebar.getByRole('link', {name:'Kinora home',exact:true}).boundingBox()
+          const toggle = await sidebar.locator('.sidebar-collapse-btn').boundingBox()
+          assert.ok(brand && toggle && brand.width > 0 && toggle.width > 0)
+          const axis = major === 'x' ? 'width' : 'height'
+          assert.ok(brand[major] + brand[axis] <= toggle[major] + 1, 'logo and collapse control do not overlap')
+          const midpoint = major === 'x' ? 'y' : 'x'
+          const span = major === 'x' ? 'height' : 'width'
+          assert.ok(Math.abs(brand[midpoint] + brand[span] / 2 - toggle[midpoint] - toggle[span] / 2) <= 2, 'header controls share the optical axis')
+          return {brand,toggle}
+        }
+        const expandedHeader = await header('x')
+        await page.keyboard.press('Control+b')
+        await page.waitForFunction(() => document.documentElement.dataset.sidebar === 'collapsed')
+        const compactHeader = await header('y')
+        await open.hover()
+        await page.getByRole('tooltip').filter({hasText:'Live TV'}).waitFor()
+        await open.click()
+        await panel.waitFor()
+        const opacity = await panel.evaluate(el => getComputedStyle(el).getPropertyValue('--material-opacity-effective').trim())
+        assert.equal(opacity,'100%','compact menu does not inherit translucent selection backdrops')
+        const hover = panel.getByRole('link',{name:'Channels',exact:true})
+        const background = () => hover.evaluate(el => getComputedStyle(el).backgroundColor)
+        const rest = await background()
+        await hover.hover()
+        const hovered = await background()
+        assert.notEqual(hovered,rest,'the hovered destination has a distinct background')
+        await page.keyboard.press('ArrowDown')
+        const focused = panel.locator('a:focus-visible')
+        await focused.waitFor()
+        const outline = await focused.evaluate(el => getComputedStyle(el).outlineWidth)
+        assert.ok(parseFloat(outline) >= 2,'keyboard focus remains visibly distinct')
+        await capture('settings-flyout-hover-focus')
+
+        const unchangedRoute = page.url()
+        await page.keyboard.press('Control+b')
+        await page.waitForFunction(() => document.documentElement.dataset.sidebar === 'expanded')
+        await panel.waitFor({state:'hidden'})
+        assert.equal(await open.evaluate(el=>document.activeElement===el),true,'shortcut returns focus to the same group opener')
+        await page.keyboard.press('Meta+b')
+        await page.waitForFunction(() => document.documentElement.dataset.sidebar === 'collapsed')
+        assert.equal(await panel.count(),0,'collapsed sidebar must not resurrect disposed flyout')
+        assert.equal(await open.evaluate(el=>document.activeElement===el),true)
+        assert.equal(page.url(),unchangedRoute)
+        await capture('settings-shortcut-closed')
+
+        await page.keyboard.press('Control+b')
+        await page.goto(origin + mixed)
+        await assertCurrent('/live?view=channels')
+        assert.equal(await inline.getByRole('link').count(),4)
+        record.shortcutAndOptics = {expandedHeader,compactHeader,opacity,rest,hovered,outline}
+      }
       await capture('expanded')
       await page.keyboard.press('Control+b')
       await page.waitForFunction(()=>document.documentElement.dataset.sidebar==='collapsed')
@@ -134,8 +192,13 @@ try {
         await open.press('Enter')
         await panel.waitFor()
         await assertCurrent('/live?view=channels')
+        // The reload can mount the flyout a frame before its autofocus runs.
+        // Exercise mapped Back from the actual focused nested route.
+        await page.waitForFunction(() => document.activeElement?.matches(
+          '.sidebar-flyout a[aria-current="page"]'))
         await page.keyboard.press('Backspace')
         await panel.waitFor({state:'hidden'})
+        assert.equal(page.url(),route)
         assert.equal(await open.evaluate(el=>document.activeElement===el),true)
       }else{
         await page.keyboard.press('Escape')
@@ -156,6 +219,6 @@ try {
         mappedBackAndPersisted:remoteBack&&mode==='tv', pointerNavigationRetained:true, canvasUntouched:true})
     } finally { await ctx.close() }
   }
-  assert.equal(cases.length,3)
+  assert.equal(cases.length,viewports.length)
   console.log(JSON.stringify({sha,ownedDiffSha256:digest(ownedDiff),indexSha256:digest(dist),cases},null,2))
 } finally { try { await browser?.close() } finally { await server.close() } }

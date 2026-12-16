@@ -437,6 +437,61 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     expect(kv.get(playlistKey)).toBe(original)
   })
 
+  it('touches Xtream mirror settings only when Sources are selected, including rollback', async () => {
+    const key = 'kinora.xtream_fallback.v1'
+    const original = '{ "version": 1, "accounts": {} }'
+    const selectedBackup = { ...samplePayload, xtreamFallback: { version: 1, accounts: { fixture: {} } }, whatsNewSeen: ['fixture'] }
+    const values = new Map<string, string>([[key, original]])
+    const mirrorOperations: string[] = []
+    let failFinalWrite = false
+    const adapters = {
+      profileId: 'profile-a', progressStorageKey: 'progress', aiVoiceStorageKey: 'voice',
+      storage: {
+        getItem: (name: string) => {
+          if (name === key) mirrorOperations.push('read')
+          return values.get(name) ?? null
+        },
+        setItem: (name: string, value: string) => {
+          if (name === 'kinora.whats_new_seen.v1' && failFinalWrite) throw new Error('Fixture write refused')
+          if (name === key) mirrorOperations.push(value === original ? 'revert' : 'replace')
+          values.set(name, value)
+        },
+        removeItem: (name: string) => { values.delete(name) },
+      },
+      getPrefs: () => ({}), getLibrary: () => ({}),
+      importPrefs: () => true, importLibrary: () => true,
+      loadSources: async () => null, saveSources: async () => {},
+      getLocalLibraries: async () => [], saveLocalLibrary: async () => {}, deleteLocalLibrary: async () => {},
+      checkLocalPathsExist: async () => [], dvrGetConfig: async () => null, dvrSaveConfig: async () => {},
+      dvrGetRules: async () => [], dvrSaveRule: async () => {}, dvrDeleteRule: async () => {},
+    }
+    const options: RestoreSelectionOptions = {
+      restorePrefs: true, restoreLibrary: false, restoreSources: false, restoreBouquets: false,
+      restoreSmartCollections: false, restorePersonalMedia: false,
+    }
+
+    await executeTransactionalRestore(selectedBackup, options, adapters)
+    expect(values.get('kinora.whats_new_seen.v1')).toBe('["fixture"]')
+    expect(values.get(key)).toBe(original)
+    expect(mirrorOperations).toEqual([])
+
+    // Start clean so rollback of the explicitly rejected final write can succeed.
+    values.delete('kinora.whats_new_seen.v1')
+    failFinalWrite = true
+    await expect(executeTransactionalRestore(selectedBackup, options, adapters)).rejects.toMatchObject({ rollbackComplete: true })
+    expect(values.get(key)).toBe(original)
+    expect(mirrorOperations).toEqual([])
+
+    await expect(executeTransactionalRestore(selectedBackup, { ...options, restoreSources: true }, adapters)).rejects.toMatchObject({ rollbackComplete: true })
+    expect(values.get(key)).toBe(original)
+    expect(mirrorOperations.splice(0)).toEqual(['read', 'replace', 'read', 'revert'])
+
+    failFinalWrite = false
+    await executeTransactionalRestore(selectedBackup, { ...options, restoreSources: true }, adapters)
+    expect(mirrorOperations).toEqual(['read', 'replace'])
+    expect(values.get(key)).toBe(JSON.stringify(selectedBackup.xtreamFallback))
+  })
+
   it('checks the selected shelf write last and reverts earlier sections if it refuses', async () => {
     const events: string[] = []
     const saved: Record<string, string> = {}

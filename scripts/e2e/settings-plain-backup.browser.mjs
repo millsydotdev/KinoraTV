@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Opt-in Chromium regression for ordinary Settings backups, not encrypted/native backup.
+// Chromium regression for ordinary Settings backups, or opt-in browser encrypted selection (not native).
 import assert from 'node:assert/strict'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, readFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { preview } from 'vite'
@@ -11,15 +13,20 @@ const browserModules = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '.
 const executablePath = process.env.KINORA_CHROMIUM
 const evidenceDir = process.env.KINORA_E2E_EVIDENCE_DIR ? path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR) : null
 const port = Number(process.env.KINORA_E2E_PORT ?? 0)
+const encryptedSelection = process.env.KINORA_172_VAULT
+assert.ok(!encryptedSelection || ['baseline','verify'].includes(encryptedSelection))
+const revision = encryptedSelection ? execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim() : null
+if (encryptedSelection) assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
+
 assert.ok(Number.isInteger(port) && port >= 0 && port <= 65_535, 'Use a valid loopback port')
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 if (evidenceDir) await mkdir(evidenceDir, { recursive: true })
 
 // Dist is treated as the shipping SPA. No dev server, proxy, or external test service.
 const { chromium } = await import(pathToFileURL(path.join(browserModules, 'playwright-core/index.mjs')).href)
-const bundledChromium = executablePath
-  ? null
-  : (await import(pathToFileURL(path.join(browserModules, '@sparticuz/chromium/build/index.js')).href)).default
+const browserRequire = createRequire(path.join(browserModules, '..', 'package.json'))
+const packedChromium = executablePath ? null : browserRequire('@sparticuz/chromium')
+const bundledChromium = packedChromium?.default ?? packedChromium
 
 const fixture = {
   owner: 'Fixture Owner',
@@ -211,6 +218,99 @@ async function exercise(browser, origin, width, height, touch) {
   }
 }
 
+// Create the fixture using Kinora's actual sealed export, not a hardcoded container
+// or browser cryptography stub. Both generated endpoints are reserved fake addresses.
+async function exerciseEncryptedSelection(browser, origin, width, height, touch) {
+  const ctx = await browser.newContext({viewport:{width,height},hasTouch:touch,acceptDownloads:true,serviceWorkers:'block',reducedMotion:'reduce'})
+  try {
+    const errors=[], attemptedFixtureRequests=[]
+    await ctx.route('**/*', route => {
+      const url=new URL(route.request().url())
+      if(url.origin===origin||url.protocol==='blob:'||url.protocol==='data:') return route.continue()
+      if(url.hostname.endsWith('.invalid')) attemptedFixtureRequests.push(url.hostname)
+      return route.abort()
+    })
+    const fallbackKey='kinora.xtream_fallback.v1'
+    const mirror=server=>({version:1,accounts:{fixture:{sourceId:'fixture',primaryServer:server,activeServerUrl:server,mirrors:[],autoFailoverEnabled:true,failoverTimeoutMs:6000}}})
+    const outgoing=mirror('https://authored-backup-source.invalid')
+    const receiving=mirror('https://authored-device-source.invalid')
+    const passphrase='disposable browser selective restore fixture'
+    await ctx.addInitScript(({fallbackKey,outgoing,keys})=>{
+      if(sessionStorage.getItem('kinora.172-vault-seeded'))return
+      sessionStorage.setItem('kinora.172-vault-seeded','1')
+      localStorage.setItem(fallbackKey,JSON.stringify(outgoing))
+      localStorage.setItem(keys.prefs,JSON.stringify({theme:'slate',keepHistory:false,refreshSchedule:'manual'}))
+      localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+      localStorage.setItem('kinora.version.v1','0.6.2')
+      localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
+    },{fallbackKey,outgoing,keys})
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(12000)
+    page.on('pageerror',error=>errors.push(error.message))
+    const activate=locator=>touch?locator.tap():locator.click()
+    const read=()=>page.evaluate(({fallbackKey,keys})=>({
+      fallback:localStorage.getItem(fallbackKey),
+      prefs:JSON.parse(localStorage.getItem(keys.prefs)??'{}'),
+      setup:localStorage.getItem('kinora.onboarding.v2'),
+    }),{fallbackKey,keys})
+    await page.goto(origin+'/settings/data')
+    await activate(page.getByRole('button',{name:'Export Encrypted',exact:true}))
+    const exportDialog=page.getByRole('dialog',{name:'Create Encrypted Backup (.kinorabackup)',exact:true})
+    await exportDialog.locator('#enc-pass').fill(passphrase)
+    await exportDialog.locator('#enc-pass-confirm').fill(passphrase)
+    const [download]=await Promise.all([page.waitForEvent('download'),activate(exportDialog.getByRole('button',{name:'Export Vault File',exact:true}))])
+    assert.match(download.suggestedFilename(),/\.kinorabackup$/)
+    const chunks=[]
+    for await(const chunk of await download.createReadStream())chunks.push(chunk)
+    const bytes=Buffer.concat(chunks)
+    assert.ok(bytes.length>64)
+    assert.equal(bytes.subarray(0,16).toString(),'KINORA_BACKUP_V1')
+    assert.ok(!bytes.includes(Buffer.from('authored-backup-source.invalid')))
+    await exportDialog.waitFor({state:'hidden'})
+    await page.evaluate(({fallbackKey,receiving,keys})=>{
+      localStorage.setItem(fallbackKey,JSON.stringify(receiving,null,1))
+      const next=JSON.parse(localStorage.getItem(keys.prefs))
+      localStorage.setItem(keys.prefs,JSON.stringify({...next,keepHistory:true}))
+    },{fallbackKey,receiving,keys})
+    await page.reload()
+    const before=await read()
+    assert.equal(before.prefs.keepHistory,true)
+    assert.deepEqual(JSON.parse(before.fallback),receiving)
+    const restoreDialog=page.getByRole('dialog',{name:'Restore Encrypted Backup (.kinorabackup)',exact:true})
+    const inspected=async()=>{
+      await activate(page.getByRole('button',{name:'Restore Encrypted',exact:true}))
+      const [picker]=await Promise.all([page.waitForEvent('filechooser'),activate(restoreDialog.getByRole('button',{name:/^Browse for /}))])
+      await picker.setFiles({name:'authored-172.kinorabackup',mimeType:'application/octet-stream',buffer:bytes})
+      await restoreDialog.getByLabel('Decryption Passphrase',{exact:true}).fill(passphrase)
+      await activate(restoreDialog.getByRole('button',{name:'Inspect Backup & Continue',exact:true}))
+      await restoreDialog.getByText('Step 2 of 2: Pre-Flight Review & Migration',{exact:true}).waitFor()
+    }
+    await inspected()
+    const choice=restoreDialog.getByRole('checkbox',{name:/^Preferences, Themes/})
+    const others=restoreDialog.getByRole('checkbox')
+    for(const option of await others.all()){
+      if(await option.evaluate(el=>el.closest('label').textContent.trim().startsWith('Preferences, Themes'))) continue
+      if(await option.isChecked()) await activate(option.locator('..'))
+    }
+    assert.equal(await choice.isChecked(),true)
+    assert.equal(await restoreDialog.getByRole('checkbox',{name:/^Sources, Playlists/}).isChecked(),false)
+    assert.equal(await restoreDialog.locator('input:checked').count(),1)
+    assert.deepEqual(await read(),before,'Inspection and selecting sections must not write')
+    if(evidenceDir) await page.screenshot({path:path.join(evidenceDir,'172-preferences-only-'+width+'.png'),animations:'disabled'})
+    await activate(restoreDialog.getByRole('button',{name:'Apply Restoration & Migrate',exact:true}))
+    await restoreDialog.waitFor({state:'hidden'})
+    await page.reload()
+    const after=await read()
+    assert.equal(after.prefs.keepHistory,false,'Selected preferences were actually restored')
+    assert.equal(after.setup,before.setup,'Explicit Settings restore does not touch onboarding')
+    if(encryptedSelection==='baseline') assert.deepEqual(JSON.parse(after.fallback),outgoing,'Baseline must reproduce the deselected source overwrite')
+    else assert.equal(after.fallback,before.fallback,'Preserve receiving mirror bytes when Sources are unselected')
+    assert.deepEqual(attemptedFixtureRequests,[])
+    assert.deepEqual(errors,[])
+    console.log(JSON.stringify({revision,width,height,encryptedSelection,fileBytes:bytes.length,preferencesRestored:true,unselectedMirrorChanged:after.fallback!==before.fallback,setupUnchanged:true,fixtureRequests:0}))
+  } finally { await ctx.close() }
+}
+
 const server = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port, strictPort: true, open: false } })
 let browser
 try {
@@ -222,8 +322,14 @@ try {
     args: bundledChromium?.args.filter(arg => arg !== '--single-process'),
     headless: true,
   })
-  await exercise(browser, origin, 1440, 900, false)
-  await exercise(browser, origin, 390, 844, true)
+  if(encryptedSelection){
+    assert.deepEqual(Buffer.from(await (await fetch(origin+'/settings/data')).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
+    await exerciseEncryptedSelection(browser,origin,1440,900,false)
+    await exerciseEncryptedSelection(browser,origin,390,844,true)
+  } else {
+    await exercise(browser, origin, 1440, 900, false)
+    await exercise(browser, origin, 390, 844, true)
+  }
 } finally {
   try {
     await browser?.close()

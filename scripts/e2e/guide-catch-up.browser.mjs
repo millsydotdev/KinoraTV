@@ -23,6 +23,7 @@ const guideBadgeScene = 'guide-catchup-badges-063'
 const guideRouteTuneScene = 'guide-route-tune-107'
 const guideCategoryKeysScene = 'guide-category-keys-107'
 const miniMidnightScene = 'mini-guide-midnight-077'
+const playerHubFocusScene = 'player-hub-focus-066'
 const guideLongGroupScene = 'guide-long-group-062'
 const longGuideGroup = 'Regional Premium · Cinema · Documentary · International · Children’s Learning and Education · Local Culture · Live Events and Regional Public Service · Community Specials and Simulcasts · International Satellite and Terrestrial Backup'
 const timeCases = {
@@ -35,9 +36,9 @@ const timeCases = {
   'time-autumn': { clock: '2026-10-25T00:20:00Z', startRoute: '/live', expectedDay: 0 },
 }
 const scenes = onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089'].includes(scene)) :
-  [miniMidnightScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
-    (onlyScene === 'all' && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
-const sizes = [[1440, 900], [390, 844], ...(onlyScene === guideLongGroupScene ? [[320, 720]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+  [playerHubFocusScene, miniMidnightScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, guideBadgeScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
+    (onlyScene === 'all' && scene !== playerHubFocusScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== guideBadgeScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
+const sizes = [[1440, 900], [390, 844], ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
@@ -84,7 +85,7 @@ if (scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategor
   report.alternateFixtureMediaSha256 = sha(tuneBMovie)
 }
 let movie
-if (scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene)) {
+if (scenes.includes(playerHubFocusScene) || scenes.includes(miniMidnightScene) || scenes.includes('catch-up') || scenes.includes('tour-target') || scenes.includes('guide-delayed-063') || scenes.some(scene => scene === guideRouteTuneScene || scene === guideCategoryKeysScene)) {
   const clip = path.join(output, 'owned-replay.webm')
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -156,12 +157,13 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const secondaryGuide = 'gd-replay-secondary'
   const delayedGuide = scene === 'guide-delayed-063'
   const miniMidnight = scene === 'mini-guide-midnight-077'
+  const hubFocus = scene === 'player-hub-focus-066'
   const recordAdmission = scene === 'record-admission-089'
   const mixed = scene === 'guide-mixed-080'
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
   const routeTune = scene === 'guide-route-tune-107' || scene === 'guide-category-keys-107'
-  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight) ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: (scene === 'guide-residency' || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: scene === 'artwork-232' && i === 0 ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
@@ -282,7 +284,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           const ids = args.queries.flatMap((query) => query.ids)
           const entry = { from: args.from, ids, phase: 'pending' }
           requests.push(entry)
-          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission || delayedGuide || badges || longGroup) {
+          if (scene === 'listings-031' || scene === 'artwork-232' || recordAdmission || delayedGuide || badges || longGroup || hubFocus) {
             entry.phase = 'ready'
             const date = new Date(args.from).toISOString().slice(0,10)
             return args.queries.map(query => ({
@@ -391,7 +393,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
             if (!owner || admissions.length > 6) throw { code: 'network', message: 'Unexpected category tune' }
             return { url: owner === 'A' ? mediaHandle : tuneBHandle, session: 33 + admissions.length, format: 'direct' }
           }
-          if (scene === 'tour-target' || delayedGuide || miniMidnight) {
+          if (scene === 'tour-target' || delayedGuide || miniMidnight || hubFocus) {
             admissions.push({ command, url: args.url })
             if (args.url !== 'https://fixture.invalid/rc-0.webm') throw { code: 'network', message: 'Unexpected tour tune' }
             return { url: mediaHandle, session: 33, format: 'direct' }
@@ -796,6 +798,76 @@ async function checkGuideLongGroup({ page, touch, hit, capture }) {
   await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 001' }).waitFor()
   assert.deepEqual((await receipt(page)).admissions, [])
   return { metrics, proportions, focusOrder, noTune: true }
+}
+
+async function checkPlayerHubFocus({ page, touch, hit, capture }) {
+  const channel = 'pl-replay-owned~replay-0'
+  await hit(page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }))
+  const dock = page.getByRole('complementary', { name: 'Picture-in-picture player', exact: true })
+  const at = (await page.waitForFunction(() => Array.from(document.querySelectorAll('.pip-dock-container video'))
+    .find(v => v.videoWidth === 640 && !v.paused && v.currentTime > .4 && v.getVideoPlaybackQuality().totalVideoFrames > 4))).asElement()
+  assert.ok(at)
+  const media = () => at.evaluate(v => ({
+    src: v.currentSrc, time: v.currentTime, frames: v.getVideoPlaybackQuality().totalVideoFrames, paused: v.paused,
+    same: v.isConnected && document.querySelector('.pip-dock-container video') === v,
+  }))
+  const start = await media()
+  if (touch) await dock.tap({ position: { x: 10, y: 10 } })
+  else await dock.hover()
+  await page.waitForFunction(() => {
+    const overlay = document.querySelector('.pip-dock-container.is-docked .pip-dock-overlay')
+    return overlay && getComputedStyle(overlay).pointerEvents === 'auto' && Number(getComputedStyle(overlay).opacity) > .95
+  })
+  await hit(dock.getByRole('button', { name: 'Expand to full player', exact: true }))
+  await page.waitForURL(u => decodeURIComponent(u.pathname) === '/watch/channel:' + channel)
+  const stage = page.locator('.player')
+  if (await stage.evaluate(el => el.classList.contains('controls-hidden'))) {
+    const { width, height } = page.viewportSize()
+    if (touch) await stage.tap({ position: { x: Math.floor(width / 2), y: Math.floor(height / 2) } })
+    else await page.mouse.move(width / 2, height / 2)
+  }
+  const hub = page.getByTestId('broadcast-hub')
+  const dockTrigger = page.getByTestId('dock-hub-btn')
+  const infoTrigger = page.getByRole('button', { name: 'Toggle Now and Next guide bar', exact: true })
+  const active = (l) => l.evaluate(el => document.activeElement === el)
+  const nowNext = hub.getByTestId('bh-mode-now-next')
+  const phases = []
+  const advance = async (label) => {
+    const before = await media()
+    assert.ok(before.same && !before.paused && before.src === start.src, label)
+    await page.waitForFunction(({ at, before }) => at.isConnected && !at.paused &&
+      at.currentSrc === before.src && at.currentTime > before.time + .25 &&
+      at.getVideoPlaybackQuality().totalVideoFrames > before.frames, { at, before })
+    phases.push({ label, ...await media() })
+  }
+  await hit(dockTrigger)
+  await nowNext.waitFor()
+  assert.equal(await active(nowNext), true, 'explicit dock open must focus the active Hub level')
+  assert.equal(await dockTrigger.getAttribute('aria-expanded'), 'true')
+  await hit(hub.getByTestId('bh-mode-mini-grid'))
+  const programme = hub.getByTestId('bh-level-mini-grid').getByRole('button', { name: /^Owned listing 2026-12-12 rc-0 11,/ })
+  await programme.focus()
+  assert.equal(await active(programme), true)
+  await advance('Mini Guide while decoder remains owned')
+  await capture('mini-guide-programme-focus')
+  await page.keyboard.press('Escape')
+  await hub.getByTestId('bh-level-now-next').waitFor()
+  assert.equal(await active(nowNext), true, 'removing the focused Mini Guide cell must focus the remaining active Hub tab')
+  await page.keyboard.press('Escape')
+  await hub.waitFor({ state: 'hidden' })
+  assert.equal(await active(dockTrigger), true, 'full escape must return to exact dock control')
+  assert.equal(await dockTrigger.getAttribute('aria-expanded'), 'false')
+  await advance('Escape restores dock opener')
+  await capture('return-to-original-dock-trigger')
+  await hit(infoTrigger)
+  await nowNext.waitFor()
+  assert.equal(await active(nowNext), true, 'explicit header open must focus the active Hub level')
+  await hit(hub.getByRole('button', { name: 'Close Broadcast Hub', exact: true }))
+  await hub.waitFor({ state: 'hidden' })
+  assert.equal(await active(infoTrigger), true, 'clicking Close must return to exact header Info trigger')
+  await advance('Close restores header opener')
+  assert.deepEqual((await receipt(page)).admissions, [{ command: 'open_stream', url: 'https://fixture.invalid/rc-0.webm' }])
+  return { phases, oneAdmission: true }
 }
 
 async function checkMiniGuideMidnight({ page, touch, hit, capture }) {
@@ -1692,7 +1764,7 @@ try {
         const check = scene === 'guide-delayed-063' ? checkDelayedGuide : scene === 'record-admission-089' ? checkRecordingAdmission : scene === 'settings-continuity' ? checkSettingsContinuity : scene === 'artwork-232' ? checkGuideArtwork : scene === 'listings-031' ? check031Listings :
           scene === 'track-attempt' ? checkTrackAttempt : timeCases[scene] ? checkTime : scene === 'guide' ? checkGuide :
           scene === 'tour-target' ? checkTourTarget : (scene === 'guide-residency' || scene === 'guide-mixed-080') ? checkGuideResidency : checkCatchUp
-        const run = await (scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
+        const run = await (scene === playerHubFocusScene ? checkPlayerHubFocus : scene === miniMidnightScene ? checkMiniGuideMidnight : scene === guideLongGroupScene ? checkGuideLongGroup : scene === guideCategoryKeysScene ? checkGuideCategoryKeys : scene === guideRouteTuneScene ? checkGuideRouteTune : scene === guideBadgeScene ? checkGuideCatchupBadges : check)({ page, touch, hit, capture, scene })
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {

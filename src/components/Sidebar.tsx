@@ -291,17 +291,17 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  const setCollapsed = (val: boolean | ((c: boolean) => boolean)) => {
+  const setCollapsed = useCallback((val: boolean | ((c: boolean) => boolean)) => {
     const next = typeof val === 'function' ? val(desktopCollapsed) : val
     setPref('sidebarCollapsed', next)
-  }
+  }, [desktopCollapsed, setPref])
 
-  const setCompactPinned = (value: boolean) => {
+  const setCompactPinned = useCallback((value: boolean) => {
     setCompactPinnedState({ profileId, value })
     try {
       localStorage.setItem(COMPACT_PINNED_KEY + profileId, String(value))
     } catch {}
-  }
+  }, [profileId])
 
   useEffect(() => onClose(), [currentHref, onClose])
 
@@ -416,22 +416,31 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded'
   }, [collapsed])
 
-  // Keyboard shortcut: Ctrl+B or Cmd+B to toggle sidebar collapse
+  // Use the visible desktop navigation controls, never an editor or a foreground dialog.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey) {
-        const activeEl = document.activeElement
-        const isInput = activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement
-        if (!isInput) {
-          e.preventDefault()
-          if (isCompactViewport && !isMobileViewport) setCompactPinned(!compactPinned)
-          else setCollapsed((c) => !c)
-        }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isMobileViewport || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey
+        || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'b') return
+      if (event.composedPath().some((node) => node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement)) return
+      const target = event.target instanceof Element ? event.target : document.activeElement
+      const editMode = target?.closest('[contenteditable]')?.getAttribute('contenteditable')?.toLowerCase()
+      if (target?.closest('input, textarea, select, [role="textbox"], [role="combobox"]')
+        || editMode === '' || editMode === 'true' || editMode === 'plaintext-only') return
+      const overlay = getTopOverlay()
+      if (overlay && (overlay.matches('dialog[open], [role="dialog"], [role="alertdialog"]') || overlay.contains(target))) return
+
+      event.preventDefault()
+      if (event.repeat) return
+      if (isCompactViewport) setCompactPinned(!compactPinned)
+      else {
+        const focused = document.activeElement
+        if (flyoutRef.current) closeFlyout(flyoutRef.current.contains(focused))
+        setCollapsed((value) => !value)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [collapsed, compactPinned, isCompactViewport, isMobileViewport])
+  }, [closeFlyout, compactPinned, isCompactViewport, isMobileViewport, setCollapsed, setCompactPinned])
 
   const isLeafActive = (leaf: NavLeaf) => {
     const params = new URLSearchParams(search)

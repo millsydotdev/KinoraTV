@@ -581,13 +581,15 @@ export async function executeTransactionalRestore<
     ? mergeLocalMusicPlaylists(readLocalMusicPlaylists(storage, profileId), playlistsToRestore)
     : null
 
+  const fallbackKey = 'kinora.xtream_fallback.v1'
+  const willTouchXtreamFallback = Boolean(options.restoreSources && payload.xtreamFallback && storage)
   const managedKeys = [
     ...(mergedPlaylists ? [localMusicPlaylistStorageKey(profileId)] : []),
     'kinora.userPreferences.v1',
     `kinora.userPreferences.v1.${profileId}`,
     'kinora.bouquet_config.v1.default',
     `kinora.bouquet_config.v1.${profileId}`,
-    'kinora.xtream_fallback.v1',
+    ...(willTouchXtreamFallback ? [fallbackKey] : []),
     'kinora.smart_collections.v1.default',
     `kinora.smart_collections.v1.${profileId}`,
     'kinora.custom_artwork.v1',
@@ -656,8 +658,8 @@ export async function executeTransactionalRestore<
       storage.setItem(`kinora.bouquet_config.v1.${profileId}`, JSON.stringify(payload.bouquets))
     }
 
-    if (payload.xtreamFallback && storage) {
-      storage.setItem('kinora.xtream_fallback.v1', JSON.stringify(payload.xtreamFallback))
+    if (willTouchXtreamFallback && storage) {
+      storage.setItem(fallbackKey, JSON.stringify(payload.xtreamFallback))
     }
 
     if (options.restoreSmartCollections && payload.smartCollections && storage) {
