@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { Dialog } from './Dialog'
-import { Icon, type IconName } from './Icon'
+import { Icon, resolveIconName, type IconName } from './Icon'
 import {
   loadSmartCollections,
   createSmartCollection,
@@ -98,7 +98,7 @@ export function SmartCollectionModal({
     setEditingCollection(col)
     setName(col.name)
     setDescription(col.description || '')
-    setIcon((col.icon as IconName) || 'sparkles')
+    setIcon(resolveIconName(col.icon, 'sparkles'))
     setMatchMode(col.matchMode)
     setRules([...col.rules])
     setSortBy(col.sortBy || 'rating')
@@ -198,7 +198,7 @@ export function SmartCollectionModal({
                 <div key={col.id} className="sc-card">
                   <div className="sc-card-top">
                     <div className="sc-card-title-group">
-                      <Icon name={(col.icon as IconName) || 'sparkles'} size={18} className="sc-card-icon" />
+                      <Icon name={resolveIconName(col.icon, 'sparkles')} size={18} className="sc-card-icon" />
                       <strong className="sc-card-title">{col.name}</strong>
                     </div>
                     <span className="sc-badge-count">{matches.length} titles</span>

@@ -5,7 +5,7 @@ import { localEpisodeRef, localMovieRef, localSeriesRef, resolve, type Resolved 
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
 import { ContextualTip } from '../components/ContextualTip'
-import { Icon, type IconName } from '../components/Icon'
+import { Icon, resolveIconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, Section, WideCard, XtreamArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
@@ -1249,7 +1249,7 @@ function Collections() {
                 <li key={sc.id}>
                   <button type="button" className="card collection-card" data-smart-collection-card={sc.id} data-preserve-route-focus onClick={() => openSmartCard(sc.id)}>
                     <div style={{ display: 'grid', placeItems: 'center', aspectRatio: '16 / 9', background: 'var(--surface-2)', borderRadius: 'var(--r-s)', marginBottom: 8 }}>
-                      <Icon name={(sc.icon || 'sparkles') as IconName} size={28} />
+                      <Icon name={resolveIconName(sc.icon, 'sparkles')} size={28} />
                     </div>
                     <strong>{sc.name}</strong>
                     <span className="faint tnum">{count} matching · {sc.rules.length} {sc.rules.length === 1 ? 'rule' : 'rules'}</span>

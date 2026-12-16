@@ -250,6 +250,13 @@ const tablerIcons = {
 
 export type IconName = keyof typeof tablerIcons
 
+/** Restore a saved icon without guessing its semantic identity. */
+export function resolveIconName(value: unknown, fallback: IconName): IconName {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(tablerIcons, value)
+    ? value as IconName
+    : fallback
+}
+
 export function Icon({
   name,
   size = 20,

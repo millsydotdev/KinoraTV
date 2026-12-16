@@ -17,7 +17,7 @@ import {
   seriesRef,
   stalkerVodRef,
 } from '../data/refs'
-import { Icon, type IconName } from '../components/Icon'
+import { Icon, resolveIconName, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { DropdownSelect } from '../components/design-system'
 import { LocalMediaArt, XtreamArt } from '../components/Tiles'
@@ -1524,7 +1524,7 @@ export function Search() {
         <section className="result-group" style={{ marginBottom: 24 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
             <h2 className="section-title" style={{ margin: 0 }}>
-              <Icon name={(activeSmartCollection.icon || 'sparkles') as IconName} size={18} />
+              <Icon name={resolveIconName(activeSmartCollection.icon, 'sparkles')} size={18} />
               Smart Collection: {activeSmartCollection.name}
               <span className="section-sub tnum">
                 {evaluateSmartCollection(activeSmartCollection, unifiedCatalog).length} matches
