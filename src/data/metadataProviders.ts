@@ -219,6 +219,26 @@ export function loadMetadataConfig(): MetadataConfig {
   return { ...DEFAULT_METADATA_CONFIG }
 }
 
+/** Commit only this public preference. Credentials remain with the existing vault owner. */
+export function saveSeriesProviderPriority(priority: NonNullable<MetadataConfig['seriesProviderPriority']>): boolean {
+  const supported = ['tmdb', 'tvmaze', 'tvdb']
+  if (priority.length !== supported.length || new Set(priority).size !== supported.length ||
+      !priority.every(provider => supported.includes(provider))) return false
+  try {
+    const old: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+    if (!old || typeof old !== 'object' || Array.isArray(old)) return false
+    const settings = old as Record<string, unknown>
+    // An independent priority edit must not rewrite or clear unmigrated credential values.
+    if (['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'opensubtitlesApiKey']
+      .some(key => settings[key] != null && settings[key] !== '')) return false
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, seriesProviderPriority: [...priority] }))
+  } catch {
+    return false
+  }
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:metadata-config-changed'))
+  return true
+}
+
 export async function saveMetadataConfig(config: MetadataConfig): Promise<MetadataCredentialSaveStatus> {
   const normalized: MetadataConfig = {
     ...DEFAULT_METADATA_CONFIG,

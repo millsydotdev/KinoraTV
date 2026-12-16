@@ -15,6 +15,7 @@ import {
   getProviderHealth,
   loadMetadataConfig,
   saveMetadataConfig,
+  saveSeriesProviderPriority,
   testProviderConnection,
   type ArtworkSourcePreference,
   type MetadataConfig,
@@ -30,6 +31,7 @@ export function MetadataSources() {
   const [config, setConfig] = useState<MetadataConfig>(() => loadMetadataConfig())
   const [credentialSaveStatus, setCredentialSaveStatus] = useState<MetadataCredentialSaveStatus>(() => getMetadataCredentialSaveStatus())
   const credentialSaveRequest = useRef(0)
+  const [seriesPrioritySave, setSeriesPrioritySave] = useState<"saved" | "failed" | null>(null)
   const [showKey, setShowKey] = useState(false)
   const [showTvdbKey, setShowTvdbKey] = useState(false)
   const [showOpenSubsKey, setShowOpenSubsKey] = useState(false)
@@ -77,6 +79,16 @@ export function MetadataSources() {
     void saveMetadataConfig(next).then((status) => {
       if (request !== null && request === credentialSaveRequest.current) setCredentialSaveStatus(status)
     })
+  }
+
+  const setSeriesPriority = (selection: string) => {
+    const priority = selection.split(',') as NonNullable<MetadataConfig['seriesProviderPriority']>
+    if (!saveSeriesProviderPriority(priority)) {
+      setSeriesPrioritySave('failed')
+      return
+    }
+    setConfig(loadMetadataConfig())
+    setSeriesPrioritySave('saved')
   }
 
   const handleTestTmdb = async () => {
@@ -400,17 +412,22 @@ export function MetadataSources() {
             <option value="provider-first">Connected provider artwork first, metadata fallback</option>
           </select>
         </Row>
-        <Row title="TV Series Provider Priority" hint="Order in which enabled television metadata providers are queried with automatic fallback.">
-          <select
-            className="text-input"
-            style={{ padding: '6px 10px', fontSize: '0.85rem' }}
-            value={(config.seriesProviderPriority || ['tmdb', 'tvmaze', 'tvdb']).join(',')}
-            onChange={(e) => updateConfig({ seriesProviderPriority: e.target.value.split(',') as Array<'tmdb' | 'tvmaze' | 'tvdb'> })}
-          >
-            <option value="tmdb,tvmaze,tvdb">TMDB then TVmaze then TheTVDB</option>
-            <option value="tvmaze,tmdb,tvdb">TVmaze then TMDB then TheTVDB</option>
-            <option value="tvdb,tmdb,tvmaze">TheTVDB then TMDB then TVmaze</option>
-          </select>
+        <Row title="TV Series Provider Priority" htmlFor="series-provider-priority" hint="Order in which enabled television metadata providers are queried with automatic fallback.">
+          <div style={{ display: 'grid', gap: 6, minWidth: 0, maxWidth: '100%' }}>
+            <select
+              id="series-provider-priority"
+              className="text-input"
+              style={{ padding: '6px 10px', fontSize: '0.85rem', minHeight: 44, width: '100%' }}
+              value={(config.seriesProviderPriority || ['tmdb', 'tvmaze', 'tvdb']).join(',')}
+              onChange={(e) => setSeriesPriority(e.currentTarget.value)}
+            >
+              <option value="tmdb,tvmaze,tvdb">TMDB then TVmaze then TheTVDB</option>
+              <option value="tvmaze,tmdb,tvdb">TVmaze then TMDB then TheTVDB</option>
+              <option value="tvdb,tmdb,tvmaze">TheTVDB then TMDB then TVmaze</option>
+            </select>
+            {seriesPrioritySave === 'failed' && <p className="field-error" role="alert" style={{ margin: 0, maxWidth: '32ch' }}>Could not save the TV series provider priority. The previous order is still in use.</p>}
+            {seriesPrioritySave === 'saved' && <p role="status" style={{ margin: 0 }}>TV series provider priority saved.</p>}
+          </div>
         </Row>
         <Row title="Metadata Language" hint="Preferred language for titles, descriptions, and localised posters where supported.">
           <select
