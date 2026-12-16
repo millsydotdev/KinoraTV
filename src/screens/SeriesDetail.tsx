@@ -21,6 +21,7 @@ import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
 import { CollectionDialog } from '../components/CollectionDialog'
+import { LocalTitleExtras } from '../components/LocalTitleExtras'
 import { RatingControls } from '../components/RatingControls'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
 import type { MediaResource } from '../data/personalLibrary'
@@ -1567,6 +1568,7 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
       </header>
 
       <section className="episodes-section" style={{ padding: '24px' }}>
+        <LocalTitleExtras profileId={store.activeProfile.id} kidsMode={store.isKidsMode} ownerRef={ref} libraryId={seriesItem.libraryId} />
         {seriesItem.seasons.length > 0 && (
           <div className="chips" role="tablist" aria-label="Seasons" style={{ marginBottom: 16 }}>
             {seriesItem.seasons.map((sn) => (

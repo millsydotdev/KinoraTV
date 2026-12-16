@@ -21,6 +21,7 @@ import { deriveMediaBadges, resolutionFromDimensions } from '../lib/qualityBadge
 import { Breadcrumbs } from '../components/Breadcrumbs'
 import { ArtworkLightboxModal, artworkSourceLabel, type ArtworkLightboxItem } from '../components/ArtworkLightboxModal'
 import { CollectionDialog } from '../components/CollectionDialog'
+import { LocalTitleExtras } from '../components/LocalTitleExtras'
 import { RatingControls } from '../components/RatingControls'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
 import type { MediaResource } from '../data/personalLibrary'
@@ -1335,6 +1336,7 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
               <strong>{movie.edition || 'Standard Release'}</strong>
             </div>
           </div>
+          <LocalTitleExtras profileId={store.activeProfile.id} kidsMode={store.isKidsMode} ownerRef={ref} libraryId={movie.libraryId} />
         </section>
       </div>
       <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={movie.title} />

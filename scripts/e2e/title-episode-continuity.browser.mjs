@@ -24,7 +24,9 @@ assert.equal(sha(Buffer.from(await served.arrayBuffer())),indexSha,'This preview
 const diffSha=sha(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 if(process.env.KINORA_E2E_EXPECTED_SHA)assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const surface=process.env.KINORA_271_SURFACE??'both'
-assert(['b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results','b03-server-browse'].includes(surface))
+assert(['b03-local-extras','b03-trailer-role','both','curated','local','home','home-empty','collection-manual','saved-lists','c17-combined','s071-dock','vod-profile-resume','d11-video-modes','b03-owned-results','b03-server-browse'].includes(surface))
+const localExtras=surface==='b03-local-extras'
+const extrasRed=process.env.KINORA_264_EXTRAS_BASELINE==='1'
 const trailerRoles=surface==='b03-trailer-role'
 const trailerRolesRed=process.env.KINORA_264_TRAILER_ROLE_BASELINE==='1'
 const home=surface.startsWith('home')
@@ -69,6 +71,12 @@ if(trailerRoles){
  assert.equal(diffSha,process.env.KINORA_264_TRAILER_ROLE_DELTA)
 }
 if(trailerProof)assert([1440,390].includes(cases),'Use one viewport per trailer honesty replay')
+if(localExtras){
+ assert([1440,390].includes(cases),'Use one viewport per exact B03 bonus or trailer role replay.')
+ assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+ assert.match(process.env.KINORA_264_EXTRAS_DELTA??'',/^[0-9a-f]{64}$/)
+ assert.equal(diffSha,process.env.KINORA_264_EXTRAS_DELTA)
+}
 if(serverBrowse){
  assert([1440,390].includes(cases),'Run each exact catalogue width separately.')
  assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
@@ -99,7 +107,7 @@ if(surface==='s071-dock'){
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -121,6 +129,19 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    {seasonNumber:2,episodes:[makeEp(ids.first,names.first,2,1,durations[0],'640×360'),makeEp(ids.later,names.later,2,4,durations[1],'640×360')]},
    {seasonNumber:5,episodes:[]},
   ]}],
+ }
+ if(localExtras){
+  library.mediaType='movies'
+  catalogue.series[0].libraryId='lib-271-tv'
+  const clip=(id,libraryId,file)=>({...catalogue.movies[0],id,libraryId,title:'Authored Bonus Field Roll',
+   filePath:'/fixture-owned/d06/'+file,durationSecs:durations[1]})
+  const testCase=sessionStorage.getItem('b03-index')
+  catalogue.movies.push(
+   clip('lm_b03bonus_north',testCase==='north-missing'?'b03-bonus-cross':'b03-bonus-north','North-field-roll.webm'),
+   clip('lm_b03bonus_south','b03-bonus-south','South-field-roll.webm'),
+  )
+  if(testCase==='north-collision')catalogue.movies.push(clip('lm_b03bonus_north','b03-bonus-south','Other-file-same-id.webm'))
+  if(testCase==='parent-collision')catalogue.movies.push({...catalogue.movies[0],libraryId:'b03-bonus-south',filePath:'/fixture-owned/d06/Other-parent-same-id.webm'})
  }
  if(savedLists&&sessionStorage.getItem('fixture-d07-saved')===null){
   put('kinora.profiles.v1',[
@@ -240,7 +261,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
   const prefix='kstream://localhost/local/'
   if(raw?.startsWith(prefix)){
    const m=raw.slice(prefix.length).match(/^([A-Za-z0-9_]+)\/stream$/)
-   if(!m||![ids.movie,ids.special,ids.first,ids.later].includes(m[1])){
+   if(!m||![ids.movie,ids.special,ids.first,ids.later,...(localExtras?['lm_b03bonus_north','lm_b03bonus_south']:[])].includes(m[1])){
     window.kinora271.unexpected.push(raw)
     throw Error('Unexpected local media fixture identity')
    }
@@ -268,7 +289,9 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
       window.kinora271.providerLoads.push({sourceId:args.sourceId,seriesId:args.seriesId});return seriesDetails
      }
      window.kinora271.unexpected.push({cmd,args});throw{code:'blocked',message:'Unexpected authored provider fixture identity'}
-    case 'get_local_libraries':return[library]
+    case 'get_local_libraries':
+     if(localExtras&&sessionStorage.getItem('b03-index')==='folders-unavailable')throw{code:'storage',message:'Authored folder-read refusal'}
+     return localExtras?[library,{...library,id:'lib-271-tv',name:'Authored local series',mediaType:'tv'},{...library,id:'b03-bonus-north',name:'Authored North clips'},{...library,id:'b03-bonus-south',name:'Authored South clips'},{...library,id:'b03-bonus-cross',name:'Authored another copy'}]:[library]
     case 'get_local_media_catalogue':window.kinora271.reads++;
      if(manualCollection)await window.kinoraD07Wait
      return emptyCatalogue||manualCollection&&sessionStorage.getItem('fixture-d07-index')==='absent'?{movies:[],series:[],music:[],totalMediaBytes:0}:catalogue
@@ -331,14 +354,14 @@ async function run(w,h,demo){
     return r.fulfill({status:first?206:200,contentType:'audio/wav',headers,body:wav.subarray(lo,hi+1)})
    }
    if(u.origin!==base){
-    if((trailerProof||trailerRoles)&&r.request().resourceType()==='media')trailerRequests.push(u.pathname)
+    if((trailerProof||trailerRoles||localExtras)&&r.request().resourceType()==='media')trailerRequests.push(u.pathname)
     return r.abort()
    }
    if(surface==='s071-dock'&&u.pathname===audioPath)return r.abort()
    if(!u.pathname.startsWith('/__kinora271/'))return r.continue()
    const m=u.pathname.match(/^\/__kinora271\/([A-Za-z0-9_]+)\.webm$/)
    const id=m?.[1]
-   const clip=id===ids.movie||id===ids.first?clips[0]:id===ids.special||id===ids.later?clips[1]:null
+   const clip=id===ids.movie||id===ids.first||localExtras&&id==='lm_b03bonus_south'?clips[0]:id===ids.special||id===ids.later||localExtras&&id==='lm_b03bonus_north'?clips[1]:null
    assert(clip,'Only explicitly authored local asset identities are served')
    served.push(id)
    const [,first,last]=r.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)||[]
@@ -349,7 +372,7 @@ async function run(w,h,demo){
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
   if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse,ownedResults:ownedResults||serverBrowse,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse,ownedResults:ownedResults||serverBrowse,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -597,6 +620,141 @@ async function run(w,h,demo){
    assert.equal(await page.evaluate(()=>window.kinora271.unexpected.length),0)
    assert.deepEqual(errors,[])
    return {w,scope:'B03 independently owned personal catalogue Grid/List',red:ownedResultsRed,evidence,externalProviders:false,nativeVerified:false}
+  }
+  if(localExtras){
+   const key='kinora.local_title_extras.v1.default'
+   const guest='kinora.local_title_extras.v1.guest_253'
+   const filmRef='local-movie:'+ids.movie, showRef='local-series:'+ids.series
+   const episodeRef='local-episode:'+ids.special
+   const filmPath='/movies/'+encodeURIComponent(filmRef)
+   const seriesPath='/series/'+encodeURIComponent(showRef)
+   const filmOwner=JSON.stringify(['lib-271',filmRef]), seriesOwner=JSON.stringify(['lib-271-tv',showRef])
+   const north={id:'lm_b03bonus_north',libraryId:'b03-bonus-north',title:'Authored Bonus Field Roll'}
+   const south={id:'lm_b03bonus_south',libraryId:'b03-bonus-south',title:north.title}
+   const watch=ref=>'/watch/'+encodeURIComponent(ref)
+   const playbackRef=clip=>'local-movie:'+clip.id
+   const details=page.locator('details.local-title-extras')
+   const main=page.locator('header.detail-hero .detail-actions a.btn-primary')
+   const read=k=>page.evaluate(k=>localStorage.getItem(k),k)
+   const readProgress=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('kinora.library.v2')??'{}').progress??{})
+   const switchTo=async(from,to)=>{
+    await act(btn('Profile: '+from))
+    await act(page.getByRole('menuitem',{name:to,exact:true}))
+    await btn('Profile: '+to).waitFor()
+   }
+   const open=async()=>{await details.waitFor();if(!await details.evaluate(d=>d.open))await act(details.locator('summary'))}
+   const activate=async(path,title)=>{await page.goto(base+path);await heading(title).waitFor();if(!extrasRed)await open()}
+   const bonus=()=>details.getByRole('link',{name:'Play extra: '+north.title,exact:true})
+   const add=async (clip, optionCount=3)=>{
+    const manage=btn('Manage local extras',details)
+    if(await manage.getAttribute('aria-expanded')!=='true')await act(manage)
+    await details.getByRole('searchbox',{name:'Find local bonus video',exact:true}).fill('Authored Bonus')
+    const select=details.getByRole('combobox',{name:'Local bonus video',exact:true})
+    assert.equal(await select.getByRole('option').count(),optionCount,'Same title, independent indexed files')
+    await select.selectOption(JSON.stringify([clip.libraryId,clip.id]))
+    if(clip===north && await read(key)===null){
+     await page.evaluate(key=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){
+      if(k===key){Storage.prototype.setItem=original;throw new DOMException('Authored quota-rejection fixture','QuotaExceededError')}
+      return original.call(this,k,v)
+     }},key)
+     await act(btn('Link bonus video',details))
+     await details.getByRole('alert').getByText('Could not save extras. Your current links have not changed.',{exact:true}).waitFor()
+     assert.equal(await read(key),null); assert.equal(await bonus().count(),0)
+    }
+    await act(btn('Link bonus video',details))
+    await details.getByRole('status').getByText('Bonus video linked to this title.',{exact:true}).waitFor()
+    await details.locator('a[href="'+watch(playbackRef(clip))+'"]').waitFor()
+   }
+   await activate(filmPath,names.movie)
+   const before=await readProgress()
+   await exactPlay(main,filmRef)
+   if(extrasRed){
+    assert.equal(await details.count(),0)
+    await activate(seriesPath,names.series)
+    assert.equal(await details.count(),0)
+    await exactPlay(main,episodeRef)
+    assert.deepEqual(served,[])
+    assert.deepEqual(errors,[])
+    return {w,scope:'B03 old exact local film/seasons routes have no owner bonus association',red:true}
+   }
+   await details.getByText('No bonus videos linked for this profile.',{exact:true}).waitFor()
+   assert.ok((await details.locator('summary').boundingBox()).height>=44)
+   await add(north)
+   assert.deepEqual(JSON.parse(await read(key)),{[filmOwner]:[north]})
+   await add(south,2)
+   for (const [clip,label] of [[north,'Authored North clips'],[south,'Authored South clips']]) {
+    const chosen=details.getByRole('link',{name:new RegExp('^Play extra: '+clip.title+' · '+label)})
+    assert.equal(await chosen.count(),1)
+    assert.equal(await chosen.getAttribute('href'),watch(playbackRef(clip)))
+   }
+   await act(details.getByRole('button',{name:/^Unlink Authored Bonus Field Roll · Authored South clips/}))
+   assert.deepEqual(JSON.parse(await read(key)),{[filmOwner]:[north]})
+   await activate(seriesPath,names.series)
+   await tab('Specials').waitFor()
+   await exactPlay(main,episodeRef)
+   await details.getByText('No bonus videos linked for this profile.',{exact:true}).waitFor()
+   await add(south)
+   const linked=await read(key)
+   assert.deepEqual(JSON.parse(linked),{[filmOwner]:[north],[seriesOwner]:[south]})
+   assert.deepEqual(await readProgress(),before,'Linking a bonus must not write feature or episode progress')
+   await switchTo('Resume Owner','Resume Guest')
+   await open()
+   await details.getByText('No bonus videos linked for this profile.',{exact:true}).waitFor()
+   assert.equal(await bonus().count(),0)
+   assert.equal(await read(guest),null)
+   assert.equal(await read(key),linked)
+   await switchTo('Resume Guest','Resume Owner')
+   await open()
+   assert.equal(await bonus().getAttribute('href'),watch(playbackRef(south)))
+   await activate(filmPath,names.movie)
+   for(const [state,text] of [
+    ['north-collision',north.title+': Conflicting local video identity'],
+    ['parent-collision','Extras are unavailable because this title cannot be confirmed in one local library.'],
+    ['folders-unavailable','Local library unavailable. Saved links are retained.'],
+   ]){
+    await page.evaluate(state=>sessionStorage.setItem('b03-index',state),state)
+    await page.reload()
+    await open()
+    await details.getByText(text,{exact:true}).waitFor()
+    assert.equal(await bonus().count(),0)
+    if(state!=='north-collision')assert.equal(await btn('Manage local extras',details).count(),0)
+    assert.equal(await read(key),linked)
+   }
+   await page.evaluate(()=>sessionStorage.setItem('b03-index','north-missing'))
+   await page.reload()
+   await open()
+   await details.getByText(north.title+': Not in current local library',{exact:true}).waitFor()
+   assert.equal(await bonus().count(),0,'Same bare ID from a different indexed library is not eligible')
+   assert.equal(await read(key),linked)
+   await page.evaluate(()=>sessionStorage.removeItem('b03-index'))
+   await page.reload()
+   await open()
+   assert.equal(await bonus().getAttribute('href'),watch(playbackRef(north)))
+   await act(btn('Manage local extras',details))
+   await act(btn('Unlink '+north.title,details))
+   await details.getByRole('status').getByText('Bonus video unlinked. The file has not changed.',{exact:true}).waitFor()
+   assert.deepEqual(JSON.parse(await read(key)),{[seriesOwner]:[south]})
+   await add(north)
+   const playing=w===1440?north:south
+   if(w!==1440)await activate(seriesPath,names.series)
+   assert.equal(await bonus().getAttribute('href'),watch(playbackRef(playing)))
+   await widthCheck();await screenshot('b03-owned-extra-before')
+   assert.deepEqual(served,[])
+   await act(bonus())
+   await sameWatch(playbackRef(playing))
+   const decoded=await page.waitForFunction(ref=>{
+    const video=document.querySelector('.pip-video-element')
+    if(!video||window.__kinoraPlayback?.activeStream?.ref!==ref||video.paused||video.videoWidth!==640||video.videoHeight!==360||
+      video.currentTime<=.3||video.getVideoPlaybackQuality().totalVideoFrames<4)return
+    return {time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
+   },playbackRef(playing)).then(handle=>handle.jsonValue())
+   assert.deepEqual([...new Set(served)],[playing.id])
+   const after=await readProgress()
+   assert.deepEqual(after[filmRef],before[filmRef]); assert.deepEqual(after[episodeRef],before[episodeRef])
+   assert.deepEqual(await page.evaluate(()=>window.kinora271.unexpected),[])
+   assert.deepEqual(trailerRequests,[])
+   assert.deepEqual(errors,[])
+   return {w,scope:'B03 owned bonus and exact non-ambiguous current local owner; real clip decoded',decoded,clipId:playing.id,collisionBlocked:true,unavailableFoldersRetained:true}
   }
   if(trailerRoles){
    const records=[]
