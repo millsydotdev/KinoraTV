@@ -146,6 +146,15 @@ export function saveTraktConfig(updates: Partial<TraktConfig>, profileId = 'defa
   return merged
 }
 
+// A preference write must not change the independent credential-vault status.
+export function saveTraktPlaybackPreference(
+  name: 'autoScrobble' | 'syncOnStartup',
+  value: boolean,
+  profileId: string,
+): boolean {
+  return persistTraktConfig({ ...loadTraktConfig(profileId), [name]: value }, profileId)
+}
+
 function persistTraktConfig(config: TraktConfig, profileId: string): boolean {
   if (typeof localStorage === 'undefined') return true
   try {

@@ -8,6 +8,7 @@ import { writeClipboardText } from '../lib/clipboard'
 import {
   loadTraktConfig,
   saveTraktConfig,
+  saveTraktPlaybackPreference,
   clearTraktTokens,
   requestDeviceCode,
   pollDeviceToken,
@@ -37,6 +38,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const [credentialStatus, setCredentialStatus] = useState(() => getTraktCredentialStatus(profileId))
   const [pairingCode, setPairingCode] = useState<TraktDeviceCode | null>(null)
   const [pairingStatus, setPairingStatus] = useState<string | null>(null)
+  const [preferenceError, setPreferenceError] = useState<{ profileId: string; message: string } | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [syncSummary, setSyncSummary] = useState<TraktSyncSummary | null>(null)
   const [copied, setCopied] = useState(false)
@@ -60,6 +62,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
       })
       setPairingCode(null)
       setPairingStatus(null)
+      setPreferenceError(null)
       setSyncSummary(null)
     } else {
       if (pollingRef.current) {
@@ -180,14 +183,14 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
     }
   }
 
-  const handleToggleAutoScrobble = (checked: boolean) => {
-    const updated = saveTraktConfig({ autoScrobble: checked }, profileId)
-    setConfig(updated)
-  }
-
-  const handleToggleSyncOnStartup = (checked: boolean) => {
-    const updated = saveTraktConfig({ syncOnStartup: checked }, profileId)
-    setConfig(updated)
+  const saveToggle = (name: 'autoScrobble' | 'syncOnStartup', checked: boolean) => {
+    const saved = saveTraktPlaybackPreference(name, checked, profileId)
+    const persisted = loadTraktConfig(profileId)
+    setConfig(persisted)
+    setPreferenceError(saved && persisted[name] === checked ? null : {
+      profileId,
+      message: 'Could not save this Trakt preference. Check local storage and try again.',
+    })
   }
 
   const handleManualSync = async () => {
@@ -306,7 +309,8 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                 <input
                   type="checkbox"
                   checked={config.autoScrobble}
-                  onChange={(e) => handleToggleAutoScrobble(e.target.checked)}
+                  aria-label="Auto-Scrobble Playback"
+                  onChange={(e) => saveToggle('autoScrobble', e.target.checked)}
                 />
               </div>
 
@@ -320,10 +324,12 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                 <input
                   type="checkbox"
                   checked={config.syncOnStartup}
-                  onChange={(e) => handleToggleSyncOnStartup(e.target.checked)}
+                  aria-label="Sync on Application Startup"
+                  onChange={(e) => saveToggle('syncOnStartup', e.target.checked)}
                 />
               </div>
 
+              {preferenceError?.profileId === profileId && <p role="alert">{preferenceError.message}</p>}
               {syncSummary && (
                 <div className="trakt-sync-status">
                   Sync complete: {syncSummary.moviesImported} movies and {syncSummary.episodesImported} episodes synchronized

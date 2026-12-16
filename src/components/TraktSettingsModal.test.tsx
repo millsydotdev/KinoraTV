@@ -24,6 +24,7 @@ vi.mock('../lib/trakt', async (importOriginal) => {
     getTraktCredentialStatus: vi.fn(() => 'not_configured'),
     saveTraktCredentials: vi.fn(),
     saveTraktConfig: vi.fn(),
+    saveTraktPlaybackPreference: vi.fn(),
     clearTraktTokens: vi.fn(),
     requestDeviceCode: vi.fn(),
     pollDeviceToken: vi.fn(),
@@ -78,6 +79,47 @@ describe('TraktSettingsModal', () => {
       root.unmount()
     })
     host.remove()
+  })
+
+  it.each([
+    ['autoScrobble', 'Auto-Scrobble Playback', 'syncOnStartup'],
+    ['syncOnStartup', 'Sync on Application Startup', 'autoScrobble'],
+  ] as const)('retains %s when saving fails and accepts a retry', async (key, label, sibling) => {
+    let saved = { ...connectedConfig }
+    const guest = { ...disconnectedConfig }
+    let refuses = true
+    vi.mocked(traktModule.loadTraktConfig).mockImplementation((id) => id === 'guest' ? guest : saved)
+    vi.mocked(traktModule.hydrateTraktConfig).mockImplementation(async () => saved)
+    vi.mocked(traktModule.saveTraktPlaybackPreference).mockImplementation((name, value, id) => {
+      expect(id).toBe('default')
+      if (refuses) return false
+      saved = { ...saved, [name]: value }
+      return true
+    })
+    const render = async (open: boolean) => {
+      await act(async () => root.render(<TraktSettingsModal open={open} onClose={() => {}} />))
+    }
+    const input = () => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+    await render(true)
+    expect(input().checked).toBe(true)
+    await act(async () => input().click())
+    expect(input().checked).toBe(true)
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not save this Trakt preference')
+    expect(saved[key]).toBe(true)
+    expect(saved[sibling]).toBe(true)
+    refuses = false
+    await act(async () => input().click())
+    expect(input().checked).toBe(false)
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(saved[key]).toBe(false)
+    expect(saved[sibling]).toBe(true)
+    expect(traktModule.loadTraktConfig('guest')).toEqual(disconnectedConfig)
+    await render(false)
+    await render(true)
+    expect(input().checked).toBe(false)
+    expect(traktModule.requestDeviceCode).not.toHaveBeenCalled()
+    expect(traktModule.pollDeviceToken).not.toHaveBeenCalled()
+    expect(traktModule.performTraktSync).not.toHaveBeenCalled()
   })
 
   it('renders nothing when closed', async () => {
