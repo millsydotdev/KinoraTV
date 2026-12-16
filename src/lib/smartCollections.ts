@@ -107,31 +107,31 @@ export function getSmartCollectionStorageKey(profileId?: string): string {
     : 'kinora.smart_collections.v1'
 }
 
-export function loadSmartCollections(profileId?: string): SmartCollection[] {
-  if (typeof localStorage === 'undefined') return [...STARTER_SMART_COLLECTIONS]
+function readSmartCollections(profileId?: string): SmartCollection[] | null {
   try {
     const raw = localStorage.getItem(getSmartCollectionStorageKey(profileId))
-    if (!raw) return [...STARTER_SMART_COLLECTIONS]
-    const parsed = JSON.parse(raw) as Partial<SmartCollectionConfig>
-    if (Array.isArray(parsed.collections)) {
-      return parsed.collections
-    }
-    return [...STARTER_SMART_COLLECTIONS]
+    if (raw === null) return [...STARTER_SMART_COLLECTIONS]
+    const parsed = JSON.parse(raw) as Partial<SmartCollectionConfig> | null
+    return Array.isArray(parsed?.collections) ? parsed.collections : null
   } catch {
-    return [...STARTER_SMART_COLLECTIONS]
+    return null
   }
 }
 
-export function saveSmartCollections(collections: SmartCollection[], profileId?: string): void {
-  if (typeof localStorage === 'undefined') return
+export function loadSmartCollections(profileId?: string): SmartCollection[] {
+  return readSmartCollections(profileId) ?? [...STARTER_SMART_COLLECTIONS]
+}
+
+function saveSmartCollections(collections: SmartCollection[], profileId?: string): boolean {
   try {
     const payload: SmartCollectionConfig = {
       version: 1,
       collections,
     }
     localStorage.setItem(getSmartCollectionStorageKey(profileId), JSON.stringify(payload))
+    return true
   } catch {
-    // Handle storage quota issues gracefully
+    return false
   }
 }
 
@@ -216,48 +216,59 @@ export function evaluateSmartCollection(
   return matched
 }
 
+type SmartCollectionDraft = Omit<SmartCollection, 'id' | 'createdAt' | 'updatedAt'>
+type SmartCollectionVersion = Pick<SmartCollection, 'id' | 'createdAt' | 'updatedAt'>
+type SmartCollectionWrite<T> = { status: 'saved'; value: T } | { status: 'storage' | 'stale' }
+
+function matchesSavedVersion(collection: SmartCollection, expected: SmartCollectionVersion): boolean {
+  return collection.id === expected.id &&
+    collection.createdAt === expected.createdAt && collection.updatedAt === expected.updatedAt
+}
+
 export function createSmartCollection(
-  collection: Omit<SmartCollection, 'id' | 'createdAt' | 'updatedAt'>,
+  collection: SmartCollectionDraft,
   profileId?: string,
-): SmartCollection {
-  const existing = loadSmartCollections(profileId)
+): SmartCollectionWrite<SmartCollection> {
+  const existing = readSmartCollections(profileId)
+  if (!existing) return { status: 'storage' }
   const newCollection: SmartCollection = {
     ...collection,
     id: `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   }
-  const next = [...existing, newCollection]
-  saveSmartCollections(next, profileId)
-  return newCollection
+  return saveSmartCollections([...existing, newCollection], profileId)
+    ? { status: 'saved', value: newCollection } : { status: 'storage' }
 }
 
 export function updateSmartCollection(
-  id: string,
-  updates: Partial<Omit<SmartCollection, 'id' | 'createdAt'>>,
+  expected: SmartCollectionVersion,
+  updates: Partial<SmartCollectionDraft>,
   profileId?: string,
-): SmartCollection | null {
-  const existing = loadSmartCollections(profileId)
-  const idx = existing.findIndex((c) => c.id === id)
-  if (idx === -1) return null
+): SmartCollectionWrite<SmartCollection> {
+  const existing = readSmartCollections(profileId)
+  if (!existing) return { status: 'storage' }
+  const idx = existing.findIndex((collection) => matchesSavedVersion(collection, expected))
+  if (idx === -1) return { status: 'stale' }
 
+  const previous = existing[idx]!
   const updated: SmartCollection = {
-    ...existing[idx]!,
+    ...previous,
     ...updates,
-    updatedAt: Date.now(),
+    updatedAt: Math.max(Date.now(), Number.isFinite(previous.updatedAt) ? previous.updatedAt + 1 : 0),
   }
   const next = [...existing]
   next[idx] = updated
-  saveSmartCollections(next, profileId)
-  return updated
+  return saveSmartCollections(next, profileId) ? { status: 'saved', value: updated } : { status: 'storage' }
 }
 
-export function deleteSmartCollection(id: string, profileId?: string): boolean {
-  const existing = loadSmartCollections(profileId)
-  const filtered = existing.filter((c) => c.id !== id)
-  if (filtered.length === existing.length) return false
-  saveSmartCollections(filtered, profileId)
-  return true
+export function deleteSmartCollection(expected: SmartCollectionVersion, profileId?: string): SmartCollectionWrite<undefined> {
+  const existing = readSmartCollections(profileId)
+  if (!existing) return { status: 'storage' }
+  const idx = existing.findIndex((collection) => matchesSavedVersion(collection, expected))
+  if (idx === -1) return { status: 'stale' }
+  const next = existing.filter((_, index) => index !== idx)
+  return saveSmartCollections(next, profileId) ? { status: 'saved', value: undefined } : { status: 'storage' }
 }
 
 export function getSmartItemRoute(item: UnifiedMediaItem): string {

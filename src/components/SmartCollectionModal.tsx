@@ -36,19 +36,23 @@ const RULE_FIELDS: { field: SmartRuleField; label: string; placeholder: string }
   { field: 'keyword', label: 'Title / Description Keyword', placeholder: 'e.g. alien, war' },
 ]
 
-export function SmartCollectionModal({
-  open,
+export function SmartCollectionModal({ open, ...props }: SmartCollectionModalProps) {
+  const { activeProfile } = useProfiles()
+  const profileId = activeProfile?.id ?? 'default'
+  return open ? <SmartCollectionEditor key={profileId} profileId={profileId} {...props} /> : null
+}
+
+function SmartCollectionEditor({
   onClose,
   allMediaItems,
   onSelectCollection,
-}: SmartCollectionModalProps) {
+  profileId,
+}: Omit<SmartCollectionModalProps, 'open'> & { profileId: string }) {
   const toast = useToast()
-  const { activeProfile } = useProfiles()
-  const profileId = activeProfile?.id ?? 'default'
-
   const [collections, setCollections] = useState<SmartCollection[]>(() => loadSmartCollections(profileId))
   const [editingCollection, setEditingCollection] = useState<SmartCollection | null>(null)
   const [isCreatingNew, setIsCreatingNew] = useState(false)
+  const [writeError, setWriteError] = useState('')
 
   // Editor form state
   const [name, setName] = useState('')
@@ -75,13 +79,12 @@ export function SmartCollectionModal({
     return evaluateSmartCollection(temp, allMediaItems).length
   }, [name, matchMode, rules, sortBy, sortOrder, allMediaItems, isCreatingNew, editingCollection])
 
-  if (!open) return null
-
   const refreshCollections = () => {
     setCollections(loadSmartCollections(profileId))
   }
 
   const handleStartCreate = () => {
+    setWriteError('')
     setIsCreatingNew(true)
     setEditingCollection(null)
     setName('')
@@ -94,6 +97,7 @@ export function SmartCollectionModal({
   }
 
   const handleStartEdit = (col: SmartCollection) => {
+    setWriteError('')
     setIsCreatingNew(false)
     setEditingCollection(col)
     setName(col.name)
@@ -106,8 +110,10 @@ export function SmartCollectionModal({
   }
 
   const handleCancelEdit = () => {
+    setWriteError('')
     setIsCreatingNew(false)
     setEditingCollection(null)
+    refreshCollections()
   }
 
   const handleAddRule = () => {
@@ -133,48 +139,51 @@ export function SmartCollectionModal({
       return
     }
 
-    if (isCreatingNew) {
-      createSmartCollection({
-        name: trimmed,
-        description: description.trim() || undefined,
-        icon,
-        matchMode,
-        rules: rules.filter((r) => String(r.value).trim() !== ''),
-        sortBy,
-        sortOrder,
-      }, profileId)
-      toast(`Created smart collection "${trimmed}"`)
-    } else if (editingCollection) {
-      updateSmartCollection(editingCollection.id, {
-        name: trimmed,
-        description: description.trim() || undefined,
-        icon,
-        matchMode,
-        rules: rules.filter((r) => String(r.value).trim() !== ''),
-        sortBy,
-        sortOrder,
-      }, profileId)
-      toast(`Updated smart collection "${trimmed}"`)
+    const draft = {
+      name: trimmed,
+      description: description.trim() || undefined,
+      icon,
+      matchMode,
+      rules: rules.filter((r) => String(r.value).trim() !== ''),
+      sortBy,
+      sortOrder,
     }
-
+    const result = isCreatingNew ? createSmartCollection(draft, profileId)
+      : editingCollection ? updateSmartCollection(editingCollection, draft, profileId) : null
+    if (!result) return
+    if (result.status !== 'saved') {
+      setWriteError(result.status === 'stale'
+        ? 'This smart collection changed. Cancel and open it again before saving.'
+        : 'Could not save this smart collection. Check storage and try again.')
+      return
+    }
+    toast(`${isCreatingNew ? 'Created' : 'Updated'} smart collection "${trimmed}"`)
     handleCancelEdit()
-    refreshCollections()
   }
 
-  const handleDelete = (id: string, colName: string) => {
-    deleteSmartCollection(id, profileId)
-    toast(`Deleted collection "${colName}"`)
+  const handleDelete = (collection: SmartCollection) => {
+    const result = deleteSmartCollection(collection, profileId)
+    if (result.status !== 'saved') {
+      if (result.status === 'stale') refreshCollections()
+      setWriteError(result.status === 'stale'
+        ? 'This smart collection changed. Review the current list before deleting.'
+        : 'Could not delete this smart collection. Check storage and try again.')
+      return
+    }
+    setWriteError('')
+    toast(`Deleted collection "${collection.name}"`)
     refreshCollections()
   }
 
   return (
     <Dialog
-      open={open}
+      open
       onClose={onClose}
       title="Dynamic Smart Collections"
       variant="dialog"
       wide
     >
+      {writeError && <p className="field-error" role="alert">{writeError}</p>}
       {!isCreatingNew && !editingCollection ? (
         <div className="sc-modal-body">
           <div className="sc-modal-header-bar">
@@ -241,7 +250,7 @@ export function SmartCollectionModal({
                     <button
                       type="button"
                       className="btn btn-ghost btn-small danger-hover"
-                      onClick={() => handleDelete(col.id, col.name)}
+                      onClick={() => handleDelete(col)}
                       aria-label={`Delete ${col.name}`}
                     >
                       <Icon name="trash" size={13} />

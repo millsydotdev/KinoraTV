@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   matchesRule,
   evaluateSmartCollection,
@@ -153,23 +153,47 @@ describe('smartCollections', () => {
       matchMode: 'all',
       rules: [{ field: 'resolution', value: '4k' }],
     })
-    expect(created.id).toBeDefined()
-    expect(created.name).toBe('My Custom Collection')
+    expect(created.status).toBe('saved')
+    if (created.status !== 'saved') throw new Error('Expected a durable creation')
+    expect(created.value.id).toBeDefined()
+    expect(created.value.name).toBe('My Custom Collection')
+    expect(loadSmartCollections().some((c) => c.id === created.value.id)).toBe(true)
 
-    let current = loadSmartCollections()
-    expect(current.some((c) => c.id === created.id)).toBe(true)
+    const updated = updateSmartCollection(created.value, { name: 'Ultra HD Favorites' })
+    expect(updated.status).toBe('saved')
+    if (updated.status !== 'saved') throw new Error('Expected a durable edit')
+    expect(loadSmartCollections().find((c) => c.id === created.value.id)?.name).toBe('Ultra HD Favorites')
+    expect(deleteSmartCollection(created.value)).toEqual({ status: 'stale' })
+    expect(deleteSmartCollection(updated.value).status).toBe('saved')
+    expect(loadSmartCollections().some((c) => c.id === created.value.id)).toBe(false)
+  })
 
-    // Update
-    updateSmartCollection(created.id, { name: 'Ultra HD Favorites' })
-    current = loadSmartCollections()
-    const updated = current.find((c) => c.id === created.id)
-    expect(updated?.name).toBe('Ultra HD Favorites')
-
-    // Delete
-    const deleted = deleteSmartCollection(created.id)
-    expect(deleted).toBe(true)
-    current = loadSmartCollections()
-    expect(current.some((c) => c.id === created.id)).toBe(false)
+  it('fails closed when reading or writing the exact smart collection preference is refused', () => {
+    const key = 'kinora.smart_collections.v1.fixture'
+    const draft = { name: 'Retained owner draft', matchMode: 'all' as const, rules: [] }
+    const created = createSmartCollection(draft, 'fixture')
+    if (created.status !== 'saved') throw new Error('Expected the fixture to save')
+    const savedStorage = globalThis.localStorage
+    const original = savedStorage.getItem(key)
+    let refusals = 0
+    vi.stubGlobal('localStorage', {
+      getItem: savedStorage.getItem.bind(savedStorage),
+      setItem: (storageKey: string, value: string) => {
+        if (storageKey !== key) return savedStorage.setItem(storageKey, value)
+        refusals++
+        throw new DOMException('Fixture quota refusal', 'QuotaExceededError')
+      },
+    })
+    try {
+      expect(createSmartCollection(draft, 'fixture')).toEqual({ status: 'storage' })
+      expect(updateSmartCollection(created.value, { name: 'Refused edit' }, 'fixture')).toEqual({ status: 'storage' })
+      expect(deleteSmartCollection(created.value, 'fixture')).toEqual({ status: 'storage' })
+      expect(localStorage.getItem(key)).toBe(original)
+      expect(refusals).toBe(3)
+    } finally { vi.unstubAllGlobals() }
+    localStorage.setItem(key, 'unparsed preference')
+    expect(createSmartCollection(draft, 'fixture')).toEqual({ status: 'storage' })
+    expect(localStorage.getItem(key)).toBe('unparsed preference')
   })
 
   it('matches in-progress titles and their canonical series without overriding watched state', () => {
