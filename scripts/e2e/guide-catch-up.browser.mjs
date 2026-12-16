@@ -20,6 +20,12 @@ const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromiu
 const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
+const overviewScope = process.env.KINORA_C14_OVERVIEW_SCOPE
+if (overviewScope) {
+  assert.ok(['red','green'].includes(overviewScope))
+  assert.equal(onlyScene, 'guide-category-keys-107')
+  assert.notEqual(process.env.KINORA_C14_TOOL_SCOPE,'1')
+}
 const d11MiniRetry = process.env.KINORA_D11_MINI_RETRY === '1'
 const guideCascade = process.env.KINORA_153_GUIDE_CASCADE
 const guideRole = process.env.KINORA_152_CATEGORY_ROLE
@@ -2244,6 +2250,100 @@ async function checkGuideCategoryKeys({ page, hit, capture }) {
   const start = await decoder(480)
   assert.deepEqual(await trace(), ['A', 'B'])
 
+  if (overviewScope) {
+    const scroller = page.locator('.guide-scroll')
+    const overview = page.getByRole('group',{name:'Full-day guide navigation',exact:true})
+    const slider = overview.getByRole('slider',{name:'Move through the full day',exact:true})
+    const next = overview.getByRole('button',{name:'Next day',exact:true})
+    const nowButton = page.getByRole('button',{name:'Jump to current time',exact:true})
+    await slider.waitFor()
+    assert.ok(await slider.isEnabled())
+    const rowOrder=await page.locator('.guide-channel-tune').evaluateAll(elements=>elements.flatMap(element=>{
+      const match=element.textContent?.match(/Fixture Replay Station 00([012])/)
+      return match ? [Number(match[1])] : []
+    }))
+    assert.deepEqual([...rowOrder].sort(),[0,1,2],'exact A/B/C authored rows are mounted')
+    const bIndex=rowOrder.indexOf(1)
+    assert.equal(rowOrder[(bIndex+1)%rowOrder.length],2,'PageDown follows B to C in the displayed order')
+    assert.equal(rowOrder[(bIndex-1+rowOrder.length)%rowOrder.length],0,'PageUp precedes B with A in the displayed order')
+    await next.focus()
+    await page.keyboard.press('Tab')
+    assert.ok(await slider.evaluate(el=>document.activeElement===el),'Tab reaches the actual timeline navigator.')
+    const metrics=()=>scroller.evaluate(area=>{
+      const inner=area.querySelector('.guide-inner'), fullDay=area.closest('.live').querySelector('.guide-overview')
+      const control=fullDay.querySelector('input[type="range"]')
+      const col=parseFloat(getComputedStyle(area).getPropertyValue('--col-w'))
+      const ppm=(inner.clientWidth-col)/1440 // Fixed test day is a normal 24-hour day.
+      return {left:area.scrollLeft,minute:area.scrollLeft/ppm,rangeEnd:(area.scrollWidth-area.clientWidth)/ppm,
+       span:(area.clientWidth-col)/ppm,spoken:control.getAttribute('aria-valuetext'),
+       visible:fullDay.querySelector('.guide-overview-readout strong').textContent,
+       stillFocused:document.activeElement===control}
+    })
+    const waitMinute=minute=>page.waitForFunction(wanted=>{
+      const area=document.querySelector('.guide-scroll'),inner=area?.querySelector('.guide-inner')
+      const col=area?parseFloat(getComputedStyle(area).getPropertyValue('--col-w')):0
+      const ppm=inner?(inner.clientWidth-col)/1440:0
+      return ppm>0&&Math.abs(area.scrollLeft/ppm-wanted)<=3
+    },minute)
+    const consume=async key=>{
+      await page.keyboard.press(key)
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    }
+    const read=async phase=>{
+      const report=await metrics()
+      assert.ok(Math.abs(report.span-180)<3,JSON.stringify(report))
+      assert.ok(report.stillFocused && report.visible === report.spoken && / to /.test(report.visible),JSON.stringify(report))
+      assert.equal(new URL(page.url()).searchParams.get('channel'),routeOwner(1))
+      assert.deepEqual(await trace(),['A','B'],phase+' must not open a different station')
+      return report
+    }
+    await consume('Home')
+    await waitMinute(0)
+    const home=await read('Home')
+    await consume('ArrowRight')
+    await waitMinute(15)
+    const step=await read('ArrowRight')
+    await capture('062-full-day-navigator-before-paging')
+    if(overviewScope==='red'){
+      await consume('PageDown')
+      await waitOwner(2)
+      await page.waitForFunction(()=>window.guideFixture.admissions.some(entry=>entry.command==='open_stream'&&entry.url==='https://fixture.invalid/rc-2.webm'))
+      const admissions=(await receipt(page)).admissions
+      assert.deepEqual(admissions.slice(0,2).map(({owner})=>owner),['A','B'])
+      const after=admissions.slice(2)
+      assert.ok(after.length>0&&after.every(entry=>entry.owner===null&&entry.command==='open_stream'&&
+       entry.url==='https://fixture.invalid/rc-2.webm'&&new URLSearchParams(entry.route).get('channel')===routeOwner(2)),
+       'Stock actually changes route and admits at least one C request; C deliberately has no authored decoder in this fixture.')
+      await capture('062-stock-full-day-slider-retunes')
+      return {observedStockIssue:true,home,step,rowOrder,stockUnexpectedTarget:'C',admissions}
+    }
+    await consume('PageUp')
+    await waitMinute(75)
+    const plus=await read('PageUp')
+    await consume('PageDown')
+    await waitMinute(15)
+    const minus=await read('PageDown')
+    const retained=await page.evaluate(()=>['channelUp','channelDown','recall'].map(action=>{
+      const event=new CustomEvent('kinora:input-action',{detail:{action},cancelable:true})
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }))
+    assert.deepEqual(retained,[true,true,true],'separate canonical action ownership, not evidence for a physical device')
+    await consume('End')
+    const edge=await metrics()
+    await waitMinute(edge.rangeEnd)
+    const end=await read('End')
+    const during=await decoder(480,start)
+    assert.equal(during.src,start.src)
+    await capture('062-paging-keeps-real-current-decoder')
+    await nowButton.focus()
+    await consume('PageUp')
+    await waitOwner(0)
+    const returned=await decoder(640)
+    assert.deepEqual(await trace(),['A','B','A'],'PageUp selects the checked predecessor A exactly once outside the slider')
+    return {home,step,plus,minus,end,retained,rowOrder,during,returned,admissions:await trace()}
+  }
+
   if (process.env.KINORA_C14_TOOL_SCOPE === '1') {
     const width=page.viewportSize().width
     const geometry=()=>page.locator('.guide-scroll').evaluate(scroller=>{
@@ -3606,7 +3706,7 @@ try {
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
-        if (spacingAudit || numericZap || scene===nonseekScene || scene===guideFoldHourScene || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        if (overviewScope || spacingAudit || numericZap || scene===nonseekScene || scene===guideFoldHourScene || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
         if (scene !== 'tour-target' && scene !== sportsCatalogueScene && scene !== interfaceLevelScene) {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
         }

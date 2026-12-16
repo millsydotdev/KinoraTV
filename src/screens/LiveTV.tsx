@@ -613,6 +613,20 @@ export function LiveTV() {
   const overviewWindowRef = useRef<HTMLSpanElement>(null)
   const overviewRangeRef = useRef<HTMLInputElement>(null)
   const overviewReadoutRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (view !== 'guide' || !prefs.guideShowOverview) return
+    const retainTimelineOwner = (event: Event) => {
+      const range = overviewRangeRef.current
+      if (event.defaultPrevented || !range || range.disabled ||
+          document.activeElement !== range || getTopOverlay()) return
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action
+      if (action === 'channelUp' || action === 'channelDown' || action === 'recall') {
+        event.preventDefault()
+      }
+    }
+    window.addEventListener('kinora:input-action', retainTimelineOwner)
+    return () => window.removeEventListener('kinora:input-action', retainTimelineOwner)
+  }, [view, prefs.guideShowOverview])
   const [scrollState, setScrollState] = useState({
     left: 0,
     top: 0,
@@ -2218,6 +2232,8 @@ export function LiveTV() {
                   switch (event.key) {
                     case 'Home': target = 0; break
                     case 'End': target = Number.POSITIVE_INFINITY; break
+                    case 'PageUp': target = from + 60 * ppm; break
+                    case 'PageDown': target = from - 60 * ppm; break
                     case 'ArrowLeft':
                     case 'ArrowDown': target = from - 15 * ppm; break
                     case 'ArrowRight':
