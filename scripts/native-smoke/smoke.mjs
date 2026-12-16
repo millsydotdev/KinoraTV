@@ -6,6 +6,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
+const historyWitness = process.env.KINORA_NATIVE_FRESH_HISTORY ?? 'real'
+if (!['real', 'legacy-probe'].includes(historyWitness) || (historyWitness === 'legacy-probe' && phase !== 'fresh')) {
+  console.error('KINORA_NATIVE_FRESH_HISTORY must be real, or legacy-probe with fresh.')
+  process.exit(2)
+}
 const phases = new Set([
   'fresh', 'soak', 'formats', 'playback', 'guide', 'bigplaylist', 'associate', 'release-perf', 'perf',
   'discovery', 'restart', 'offline', 'offline-all', 'fullscreen', 'removeguide', 'removal', 'dst',
@@ -40,6 +45,7 @@ if (phase === 'settings-storage') {
   }]))
 }
 const results = []
+const cspBeforeReload = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
 const profileStartedAt = new Date().toISOString()
 const profileStarted = Date.now()
@@ -250,15 +256,115 @@ try {
     await pressEscape(); await wait(150)
     const escapeState = await js(`return { open: !!document.querySelector('[aria-label="Timeline controls"]'), aria: document.activeElement?.getAttribute('aria-label'), tag: document.activeElement?.tagName }`)
     ok('Escape closes Time and returns focus to its trigger', !escapeState.open && escapeState.aria === 'Time jump and timeline zoom', JSON.stringify(escapeState))
-    await pointerClickSel('[aria-label="Time jump and timeline zoom"]'); await wait(200)
-    await js(`const s = document.querySelector('#custom-jump-hour'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '18'); s.dispatchEvent(new Event('change', { bubbles: true }))`)
-    await pointerClickSel('.guide-time-popover .live-popover-jump'); await wait(300)
-    ok('the custom hour can be selected and jumped to', (await js(`return window.__kinora_store.prefs.guidePrimeTimeHour`)) === 18 && !(await js(`return !!document.querySelector('[aria-label="Timeline controls"]')`)))
-    await go('/live?view=channels'); await go('/live')
-    await pointerClickSel('[aria-label="Go back"]'); await wait(250)
-    ok('history back reaches the previous Live TV view', (await js(`return location.search`)).includes('view=channels'))
-    await pointerClickSel('[aria-label="Go forward"]'); await wait(250)
-    ok('history forward restores the Guide view', !(await js(`return location.search`)).includes('view=channels'))
+    await pointerClickSel('[aria-label="Time jump and timeline zoom"]')
+    assert.ok(await until(`document.querySelector('#custom-jump-hour')?.options.length`))
+    const selectedHour = (await js('return window.__kinora_store?.prefs.guidePrimeTimeHour')) === 18 ? 15 : 18
+    const guideJumpSample = `(() => {
+      const timeline = document.querySelector('.guide-scroll')
+      const grid = timeline?.querySelector('.guide-inner')
+      const store = window.__kinora_store
+      const offset = Number(new URLSearchParams(location.search).get('guideDay') ?? 0)
+      if (!timeline || !grid || !store || !Number.isInteger(offset)) return null
+      const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + offset)
+      const end = new Date(start); end.setDate(end.getDate() + 1)
+      const requested = new Date(start); requested.setHours(${selectedHour}, 0, 0, 0)
+      const dayMinutes = (end - start) / 60000
+      const col = parseFloat(getComputedStyle(timeline).getPropertyValue('--col-w'))
+      const ppm = (grid.getBoundingClientRect().width - col) / dayMinutes
+      const max = timeline.scrollWidth - timeline.clientWidth
+      if (!(ppm > 0 && max > 0) || requested.getHours() !== ${selectedHour}) return null
+      const expected = Math.max(0, Math.min(max, ((requested - start) / 60000 - 30) * ppm))
+      const profile = store.activeProfile.id
+      const prefKey = profile === 'default' ? 'kinora.prefs.v2' : 'kinora.prefs.v2.' + profile
+      const prime = store.prefs.guidePrimeTimeHour
+      const storedPrime = JSON.parse(localStorage.getItem(prefKey) ?? '{}').guidePrimeTimeHour ?? null
+      return {offset, day: grid.getAttribute('aria-label'), left: timeline.scrollLeft, expected, prime, storedPrime, profile,
+        menu: !!document.querySelector('[aria-label="Timeline controls"]')}
+    })()`
+    const beforeJump = await until(guideJumpSample)
+    assert.ok(beforeJump?.menu && beforeJump.offset === 1, 'The date shortcut must leave Tomorrow mounted with Time open.')
+    assert.ok(Number.isInteger(beforeJump.prime) && beforeJump.prime === beforeJump.storedPrime,
+      'The disposable startup preferences must establish an observable, saved Prime Time.')
+    assert.ok(Math.abs(beforeJump.left - beforeJump.expected) > 8, 'The custom-hour target must differ from the current measured offset.')
+    // Establish the chooser value through the driver; the app Jump is a trusted pointer action.
+    const selected = await js(`const s = document.querySelector('#custom-jump-hour');
+      if (!s || !Array.from(s.options).some(item => item.value === arguments[0] && !item.disabled)) return null;
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, arguments[0]);
+      s.dispatchEvent(new Event('change', { bubbles: true })); return s.value`, String(selectedHour))
+    assert.equal(selected, String(selectedHour))
+    const draft = await until(`(() => { const m = ${guideJumpSample}; const button = document.querySelector('.guide-time-popover .live-popover-jump');
+      return m?.menu && button && !button.disabled ? m : null })()`)
+    await pointerClickSel('.guide-time-popover .live-popover-jump')
+    const afterJump = await until(`(() => { const m = ${guideJumpSample};
+      return m && !m.menu && Math.abs(m.left - m.expected) <= 4 ? m : null })()`)
+    const samePrefs = (m) => m && m.profile === beforeJump.profile && m.prime === beforeJump.prime && m.storedPrime === beforeJump.storedPrime
+    ok('the custom hour moves the actual Guide viewport without changing saved Prime Time',
+      Boolean(afterJump && afterJump.offset === 1 && afterJump.day === beforeJump.day && samePrefs(draft) && samePrefs(afterJump) &&
+        Math.abs(afterJump.left - beforeJump.left) > 8), JSON.stringify({ selectedHour, beforeJump, draft, afterJump }))
+
+    const historyRead = `(() => {
+      const state = history.state
+      const range = JSON.parse(sessionStorage.getItem('kinora.navigation-owner.v1') ?? 'null')
+      const channels = !!document.querySelector('.page.live .grid-cards .channel-card-primary')
+      const guide = !!document.querySelector('.page.live .guide-scroll .guide-inner')
+      const idx = Number.isSafeInteger(state?.idx) ? state.idx : null
+      const scope = state?.kinoraNavigationOwner ?? null
+      return { path: location.pathname, route: new URLSearchParams(location.search).get('view') === 'channels' ? 'channels' : 'guide',
+        channels, guide, idx, scope, owned: !!scope && idx !== null && range?.scope === scope && range.index === idx,
+        back: !!document.querySelector('.page-header [aria-label="Go back"]')?.matches(':enabled'),
+        forward: !!document.querySelector('.page-header [aria-label="Go forward"]')?.matches(':enabled'),
+        stamp: performance.timeOrigin }
+    })()`
+    const readHistory = () => js('return ' + historyRead)
+    const awaitOwnedRoute = (route, stamp = null, targetIndex = null, expectBack = null, expectForward = null) => until(`(() => { const h = ${historyRead};
+      return h.path === '/live' && h.route === ${JSON.stringify(route)} && h.owned &&
+        (h.route === 'channels' ? h.channels && !h.guide : h.guide && !h.channels) &&
+        (${stamp === null ? 'true' : 'h.stamp === ' + stamp}) &&
+        (${targetIndex === null ? 'true' : 'h.idx === ' + targetIndex}) &&
+        (${expectBack === null ? 'true' : 'h.back === ' + expectBack}) &&
+        (${expectForward === null ? 'true' : 'h.forward === ' + expectForward}) ? h : null })()`)
+    if (historyWitness === 'legacy-probe') {
+      // Negative diagnostic for the old smoke stimulus, not a failing production Back action.
+      await go('/live?view=channels')
+      await go('/live')
+      const raw = await readHistory()
+      ok('legacy injected routes do not establish a product-owned back step', raw.path === '/live' && raw.guide && !raw.owned && !raw.back, JSON.stringify(raw))
+      note('history-only diagnostic', 'Deliberately omits the real Router Back/Forward round trip; not fresh native acceptance.')
+    } else {
+      // The earlier smoke uses raw fixture navigation. Re-mount BrowserRouter before
+      // trusted link input; never supply synthetic idx, keys, or ownership.
+      const previousDocument = await js('return performance.timeOrigin')
+      cspBeforeReload.push(...await js('return window.__csp || []'))
+      await wd('POST', `${S}/refresh`, {})
+      assert.ok(await until(`performance.timeOrigin !== ${previousDocument} && document.querySelector('.page.live .guide-inner')`),
+        'WebDriver reload must create a clean mounted Router document.')
+      await js(`window.__csp = []; document.addEventListener('securitypolicyviolation', event => window.__csp.push(event.violatedDirective + ' ' + event.blockedURI))`)
+      const anchor = await awaitOwnedRoute('guide', null, null, false, false)
+      assert.ok(anchor && !anchor.back && !anchor.forward, 'Only the reloaded app entry, not raw earlier entries, may be trusted.')
+      const liveMenu = '[data-tour="nav-group-live"]'
+      const activateLiveLink = async (destination) => {
+        const selector = '#sidebar-children-live a[href=' + JSON.stringify(destination) + '], #sidebar-flyout-live a[href=' + JSON.stringify(destination) + ']'
+        const ready = `[...document.querySelectorAll(${JSON.stringify(selector)})].some(link => link.getClientRects().length && getComputedStyle(link).visibility === 'visible' && !link.closest('[inert],[aria-hidden="true"]'))`
+        if (!(await until(ready, 450))) await pointerClickSel(liveMenu)
+        assert.ok(await until(ready, 3000), 'Need the exposed sidebar link: ' + destination)
+        // Desktop native fresh window exposes an inline or flyout link.
+        await pointerClickSel(selector)
+      }
+      await activateLiveLink('/live?view=channels')
+      const channels = await awaitOwnedRoute('channels', anchor.stamp, anchor.idx + 1, true, false)
+      assert.ok(channels?.scope === anchor.scope && channels.back, 'Channels should be the first owned Router push.')
+      await activateLiveLink('/live')
+      const guide = await awaitOwnedRoute('guide', anchor.stamp, anchor.idx + 2, true, false)
+      assert.ok(guide?.scope === anchor.scope && guide.back && !guide.forward, 'Guide should be the second owned Router push.')
+      await pointerClickSel('.page-header [aria-label="Go back"]')
+      const back = await awaitOwnedRoute('channels', channels.stamp, channels.idx, true, true)
+      ok('history back reaches the previously selected Channels page and owned entry',
+        Boolean(back?.scope === channels.scope && back.forward), JSON.stringify({ channels, guide, back }))
+      if (back?.forward) await pointerClickSel('.page-header [aria-label="Go forward"]')
+      const forward = back?.forward ? await awaitOwnedRoute('guide', guide.stamp, guide.idx, true, false) : null
+      ok('history forward restores the actual Guide and owned entry',
+        Boolean(forward?.scope === guide.scope && forward.back && !forward.forward), JSON.stringify({ guide, forward }))
+    }
     await noSecrets()
   }
 
@@ -1138,7 +1244,7 @@ try {
     ok('dvr: Jump to Live returns within 8s of live edge and clears delay indicator', !!jumped && (jumped.end - jumped.t) < 8 && jumped.badge === null, JSON.stringify(jumped))
   }
 
-  const csp = await js('return window.__csp || []'); ok('no CSP violations', csp.length === 0, csp.join(','))
+  const csp = [...cspBeforeReload, ...await js('return window.__csp || []')]; ok('no CSP violations', csp.length === 0, csp.join(','))
 } catch (e) {
   ok('script completed', false, String(e))
 } finally {
@@ -1158,4 +1264,8 @@ try {
 }
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
 if (results.some((passed) => !passed)) process.exitCode = 1
+else if (historyWitness === 'legacy-probe') {
+  console.log('DIAGNOSTIC ONLY: real owned navigation intentionally not run; this is not fresh smoke acceptance.')
+  process.exitCode = 2
+}
 if (isProfiling && profileSamples.length) note('native process and resource trace', profileTrace)
