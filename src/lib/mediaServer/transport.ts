@@ -7,6 +7,7 @@
  */
 
 import { inNativeShell, mediaServerRequest } from '../native'
+import { readVideoCatalogueRecords } from './types'
 
 /** Catalogue access failures carry a bounded status, never server text or request URLs. */
 export class MediaServerCatalogueAccessError extends Error {
@@ -21,6 +22,77 @@ export function requireMediaServerCatalogueAccess(response: MediaServerHttpRespo
   if (response.ok) return
   if (response.status === 401 || response.status === 403) throw new MediaServerCatalogueAccessError(response.status)
   throw new Error(failure)
+}
+
+const VIDEO_PAGE_SIZE = 200
+const MAX_VIDEO_CATALOGUE_ROWS = 25_000
+const MAX_VIDEO_CATALOGUE_PAGES = 256
+
+/** Read the existing Jellyfin/Emby Items endpoint without publishing an incomplete library. */
+export async function readVideoLibraryPages(
+  url: string,
+  headers: Record<string, string>,
+  adapter: 'Jellyfin' | 'Emby',
+  isCurrent: () => boolean,
+): Promise<ReturnType<typeof readVideoCatalogueRecords>> {
+  const invalid = () => new Error(adapter + ' returned an invalid library catalogue.')
+  const stillOwned = () => {
+    if (!isCurrent()) throw new Error('Media server source changed before its catalogue finished.')
+  }
+  let offset = 0
+  let expectedTotal: number | undefined
+  const items: ReturnType<typeof readVideoCatalogueRecords> = []
+  const seenVideoIds = new Set<string>()
+  const seenRawIds = new Set<string>()
+  for (let page = 0; page < MAX_VIDEO_CATALOGUE_PAGES; page++) {
+    stillOwned()
+    const pageUrl = new URL(url)
+    pageUrl.searchParams.set('StartIndex', String(offset))
+    pageUrl.searchParams.set('Limit', String(VIDEO_PAGE_SIZE))
+    pageUrl.searchParams.set('EnableTotalRecordCount', 'true')
+    const res = await mediaServerFetch(pageUrl.toString(), { headers })
+    stillOwned()
+    requireMediaServerCatalogueAccess(res, adapter + ' library catalogue request failed.')
+    const data = await res.json<{ Items?: unknown; StartIndex?: unknown; TotalRecordCount?: unknown } | null>()
+    stillOwned()
+    const rows = data?.Items
+    if (!Array.isArray(rows) || rows.length > VIDEO_PAGE_SIZE || offset + rows.length > MAX_VIDEO_CATALOGUE_ROWS) throw invalid()
+    if (data?.StartIndex !== undefined && data.StartIndex !== offset) throw invalid()
+
+    const reportedTotal = data?.TotalRecordCount
+    if (reportedTotal === undefined) {
+      // A legacy short single response without paging metadata is still supported.
+      if (offset !== 0 || data?.StartIndex !== undefined || rows.length >= VIDEO_PAGE_SIZE) throw invalid()
+    } else {
+      if (typeof reportedTotal !== 'number' || !Number.isSafeInteger(reportedTotal) ||
+          reportedTotal < offset + rows.length || reportedTotal > MAX_VIDEO_CATALOGUE_ROWS ||
+          (expectedTotal !== undefined && reportedTotal !== expectedTotal)) throw invalid()
+      expectedTotal = reportedTotal
+    }
+
+    const classified = readVideoCatalogueRecords(rows, adapter)
+    for (const candidate of classified) {
+      if (seenVideoIds.has(candidate.id)) throw invalid()
+      seenVideoIds.add(candidate.id)
+      items.push(candidate)
+    }
+
+    if (expectedTotal === undefined || (offset === 0 && rows.length === expectedTotal)) return items
+    if (rows.length === 0) throw invalid()
+    for (const row of rows) {
+      const rawId = (row as { Id?: unknown }).Id
+      if (typeof rawId === 'string' && rawId.trim()) {
+        if (seenRawIds.has(rawId)) throw invalid()
+        seenRawIds.add(rawId)
+      } else if (data?.StartIndex === undefined) {
+        // With no echoed offset there must be independently identifiable rows.
+        throw invalid()
+      }
+    }
+    offset += rows.length
+    if (offset === expectedTotal) return items
+  }
+  throw invalid()
 }
 
 export interface MediaServerHttpResponse {

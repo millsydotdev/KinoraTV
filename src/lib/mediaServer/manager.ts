@@ -278,7 +278,9 @@ export class MediaServerManager {
     for (const lib of eligibleLibraries) {
       if (!ownsCatalogue()) return retired()
       try {
-        const items = await adapter.getItems(lib.id, server.id)
+        const items = adapter instanceof PlexAdapter
+          ? await adapter.getItems(lib.id, server.id)
+          : await adapter.getItems(lib.id, server.id, ownsCatalogue)
         allItems.push(...items)
       } catch (error) {
         if (error instanceof MediaServerCatalogueAccessError) {

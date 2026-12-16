@@ -962,6 +962,55 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
     }
   })
 
+  it.each([JellyfinAdapter, EmbyAdapter])('reads complete owner-scoped video pages using raw offsets', async (Adapter) => {
+    const adapter = new Adapter({ url: 'http://media.fixture.invalid', userId: 'fixture-user' })
+    const pages = [
+      { Items: [{ Id: 'a', Type: 'Movie' }, { Id: 'not-video', Type: 'Audio' }], TotalRecordCount: 4, StartIndex: 0 },
+      { Items: [{ Id: 'b', Type: 'Series' }, { Id: 'c', Type: 'Movie' }], TotalRecordCount: 4, StartIndex: 2 },
+    ]
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      const query = new URL(String(url)).searchParams
+      expect(query.get('Limit')).toBe('200')
+      expect(query.get('EnableTotalRecordCount')).toBe('true')
+      expect(query.get('ParentId')).toBe('owned library')
+      return { ok: true, json: async () => pages[Number(query.get('StartIndex')) / 2] } as Response
+    })
+    global.fetch = fetcher
+    const items = await adapter.getItems('owned library', 'one server')
+    expect(items.map(({ id, kind, serverId, libraryId }) => [id, kind, serverId, libraryId])).toEqual([
+      ['a', 'movie', 'one server', 'owned library'],
+      ['b', 'series', 'one server', 'owned library'],
+      ['c', 'movie', 'one server', 'owned library'],
+    ])
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams.get('StartIndex'))).toEqual(['0', '2'])
+  })
+
+  it.each([JellyfinAdapter, EmbyAdapter])('rejects incomplete, inconsistent or retired pages rather than returning an incomplete catalogue', async (Adapter) => {
+    const adapter = new Adapter({ url: 'http://media.fixture.invalid', userId: 'fixture-user' })
+    const row = { Id: 'first', Type: 'Movie' }
+    const reply = (data: unknown) => ({ ok: true, json: async () => data } as Response)
+    const first = reply({ Items: [row], StartIndex: 0, TotalRecordCount: 2 })
+    for (const invalid of [
+      { Items: [], StartIndex: 1, TotalRecordCount: 2 },
+      { Items: [{ Id: 'next', Type: 'Series' }], StartIndex: 0, TotalRecordCount: 2 },
+      { Items: [{ Id: 'next', Type: 'Series' }], StartIndex: 1, TotalRecordCount: 3 },
+      { Items: [row], TotalRecordCount: 2 },
+      { Items: [{ Id: 'next', Type: 'Series' }], StartIndex: 1 },
+    ]) {
+      global.fetch = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(reply(invalid))
+      await expect(adapter.getItems('library', 'owner')).rejects.toThrow('invalid library catalogue')
+    }
+    global.fetch = vi.fn().mockResolvedValueOnce(reply({ Items: [row], StartIndex: 0, TotalRecordCount: 25_001 }))
+    await expect(adapter.getItems('library', 'owner')).rejects.toThrow('invalid library catalogue')
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    global.fetch = vi.fn().mockResolvedValueOnce(reply({ Items: [], StartIndex: 0, TotalRecordCount: 0 }))
+    await expect(adapter.getItems('library', 'owner')).resolves.toEqual([])
+    let owned = true
+    global.fetch = vi.fn().mockImplementation(async () => { owned = false; return first })
+    await expect(adapter.getItems('library', 'owner', () => owned)).rejects.toThrow('source changed')
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('extracts Jellyfin tick chapters and Plex chapters/skip markers', async () => {
     const jf = new JellyfinAdapter({ url: 'http://192.168.1.70:8096', authToken: 'jf-tok', userId: 'u1' })
     global.fetch = vi.fn().mockResolvedValueOnce({

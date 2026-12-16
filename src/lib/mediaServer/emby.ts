@@ -12,10 +12,9 @@
  */
 
 import { APP_VERSION } from '../native'
-import { mediaServerFetch, requireMediaServerCatalogueAccess } from './transport'
+import { mediaServerFetch, requireMediaServerCatalogueAccess, readVideoLibraryPages } from './transport'
 import {
   extractTicksChapters,
-  readVideoCatalogueRecords,
   type MediaServerConnectionTest,
   type MediaServerLibrary,
   type MediaServerItem,
@@ -182,14 +181,10 @@ export class EmbyAdapter {
   /**
    * Retrieves media items for a specific library.
    */
-  async getItems(libraryId: string, serverId: string): Promise<MediaServerItem[]> {
-    const url = `${this.baseUrl}/Users/${this.userId}/Items?ParentId=${libraryId}&IncludeItemTypes=Movie,Series&Fields=Overview,MediaSources,UserData,ProviderIds,Chapters&SortBy=SortName&SortOrder=Ascending`
-    const res = await mediaServerFetch(url, { headers: this.headers() })
-    requireMediaServerCatalogueAccess(res, `Failed to load items for library ${libraryId}: HTTP ${res.status}`)
-
-    const data = await res.json()
-    const items = data?.Items
-    return readVideoCatalogueRecords(items, 'Emby').map(({ record: it, id, isSeries }) => {
+  async getItems(libraryId: string, serverId: string, isCurrent = () => true): Promise<MediaServerItem[]> {
+    const url = `${this.baseUrl}/Users/${encodeURIComponent(this.userId)}/Items?ParentId=${encodeURIComponent(libraryId)}&IncludeItemTypes=Movie,Series&Fields=Overview,MediaSources,UserData,ProviderIds,Chapters&SortBy=SortName&SortOrder=Ascending`
+    const items = await readVideoLibraryPages(url, this.headers(), 'Emby', isCurrent)
+    return items.map(({ record: it, id, isSeries }) => {
       const year = typeof it.ProductionYear === 'number' ? it.ProductionYear : null
       const userData = (it.UserData as Record<string, unknown>) || {}
 
