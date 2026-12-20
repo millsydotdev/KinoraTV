@@ -70,7 +70,7 @@ The portal responds with a JSON-wrapped JavaScript response:
 ```json
 {
   "js": {
-    "token": "4F9A2B8C1D6E3F7A0B5C8D2E1F4A6B8C",
+    "token": "EXAMPLE_SESSION_TOKEN",
     "random": "d41d8cd98f00b204e9800998ecf8427e"
   }
 }
@@ -85,7 +85,7 @@ GET /stalker_portal/server/load.php?type=stb&action=get_profile&hd=1&ver=ImageDe
 Host: portal.example.com
 User-Agent: Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3
 X-User-Agent: Model: MAG250; Link: Ethernet
-Authorization: Bearer 4F9A2B8C1D6E3F7A0B5C8D2E1F4A6B8C
+Authorization: Bearer EXAMPLE_SESSION_TOKEN
 Cookie: mac=00%3A1A%3A79%3AB1%3A22%3A33; stb_lang=en; timezone=UTC
 ```
 
@@ -255,7 +255,7 @@ When a user selects a channel or movie:
    GET /stalker_portal/server/load.php?type=itv&action=create_link&cmd=ffmpeg%20http%3A%2F%2Fstream.source.internal%2Fsky_news.ts&series=&forced_storage=0&disable_ad=0 HTTP/1.1
    Host: portal.example.com
    User-Agent: Mozilla/5.0 (QtEmbedded; U; Linux; C) MAG200...
-   Authorization: Bearer 4F9A2B8C1D6E3F7A0B5C8D2E1F4A6B8C
+   Authorization: Bearer EXAMPLE_SESSION_TOKEN
    Cookie: mac=00%3A1A%3A79%3AB1%3A22%3A33; stb_lang=en; timezone=UTC
    ```
 
@@ -264,7 +264,7 @@ When a user selects a channel or movie:
    ```json
    {
      "js": {
-       "cmd": "http://edge01.provider.example/live/ch1001/playlist.m3u8?token=9f8e7d6c5b4a3"
+       "cmd": "http://edge01.provider.example/live/ch1001/playlist.m3u8?token=EXAMPLE_PLAYBACK_TOKEN"
      }
    }
    ```
