@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main, staging, 'v*', 'release/**']
   workflow_dispatch:
+    inputs:
+      verify_frontend_builder:
+        description: 'Verify clean frontend-builder and retain its resolved SBOM'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,6 +20,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  frontend-builder-evidence:
+    name: Clean frontend-builder and resolved SBOM
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_frontend_builder
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact run revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build frontend-builder without cache and export evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/kinora-frontend-evidence"
+          mkdir "$evidence"
+          tag="kinora-frontend-evidence:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker build --pull --no-cache --target frontend-builder \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$tag" .
+          container=$(docker create "$tag")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/app/frontend-sbom.cdx.json" "$evidence/frontend-sbom.cdx.json"
+          docker cp "$container:/app/dist/index.html" "$evidence/index.html"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/revision.txt"
+          sha256sum package-lock.json > "$evidence/package-lock.sha256"
+          docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' \
+            "$tag" > "$evidence/image.txt"
+          python3 - "$evidence/frontend-sbom.cdx.json" <<'SBOM_PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          sbom = json.loads(Path(sys.argv[1]).read_text())
+          package = json.loads(Path('package.json').read_text())
+          assert sbom['bomFormat'] == 'CycloneDX'
+          assert sbom['metadata']['component']['version'] == package['version']
+          assert sbom['components'] and all(c.get('name') and c.get('version') for c in sbom['components'])
+          SBOM_PY
+          (cd "$evidence" && sha256sum frontend-sbom.cdx.json index.html revision.txt package-lock.sha256 image.txt > SHA256SUMS)
+      - name: Retain frontend evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-builder-evidence
+          path: ${{ runner.temp }}/kinora-frontend-evidence
+          if-no-files-found: error
+          retention-days: 7
+
   secret-scan:
     name: Secret & Credential Scanning
     runs-on: ubuntu-24.04
