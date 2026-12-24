@@ -895,9 +895,9 @@ impl DownloadEngine {
             Ok(metadata) if metadata.is_file() => metadata.len(),
             Ok(_) => 0,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if !target_path
+                if target_path
                     .parent()
-                    .is_some_and(|parent| fs::read_dir(parent).is_ok())
+                    .is_none_or(|parent| fs::read_dir(parent).is_err())
                 {
                     return;
                 }

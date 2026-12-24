@@ -111,23 +111,13 @@ struct Consent {
     tmdb: Option<[u8; 32]>,
     tvmaze: bool,
 }
+#[derive(Default)]
 struct State {
     consent: Consent,
     pending: HashMap<Title, Arc<()>>,
     entries: HashMap<String, PersonAdmission>,
     title_handles: HashMap<Title, Vec<String>>,
     order: VecDeque<Title>,
-}
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            consent: Consent::default(),
-            pending: HashMap::new(),
-            entries: HashMap::new(),
-            title_handles: HashMap::new(),
-            order: VecDeque::new(),
-        }
-    }
 }
 #[derive(Default)]
 pub(crate) struct PersonPortraitOwners {
@@ -650,7 +640,7 @@ fn portrait_shape(art: &Artwork) -> bool {
     // VP8L stores two packed 14-bit dimensions after its 0x2f signature.
     let dims = crate::artwork::extract_raster_dimensions(b).or_else(|| {
         if art.mime_type != "image/webp"
-            || !b.get(12..16).is_some_and(|v| v == b"VP8L")
+            || b.get(12..16).is_none_or(|v| v != b"VP8L")
             || b.get(20) != Some(&0x2f)
         {
             return None;

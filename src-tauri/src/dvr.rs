@@ -120,6 +120,9 @@ pub struct Recording {
     pub partial_reason: Option<PartialReason>,
 }
 
+// Exact on-disk bytes and the decoded rows from that same admission read.
+type RecordingsAdmission = (Vec<u8>, Vec<Recording>);
+
 impl Recording {
     fn is_recovered_partial(&self) -> bool {
         self.status == RecordingStatus::Failed
@@ -736,9 +739,7 @@ impl DvrEngine {
         Some(path)
     }
 
-    fn read_recordings_admission(
-        dir: &Path,
-    ) -> Result<Option<(Vec<u8>, Vec<Recording>)>, IngestError> {
+    fn read_recordings_admission(dir: &Path) -> Result<Option<RecordingsAdmission>, IngestError> {
         let fail = || IngestError::new(ErrorCode::Storage, RECOVERY_METADATA_UNAVAILABLE);
         let path = dir.join(RECORDINGS_FILE);
         match fs::symlink_metadata(&path) {
@@ -3271,17 +3272,16 @@ impl DvrEngine {
         {
             return None;
         }
-        if rec.scheduled_capture == Some(true) {
-            if self
+        if rec.scheduled_capture == Some(true)
+            && (self
                 .pending_finishes
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .contains_key(recording_id)
                 || (rec.status == RecordingStatus::Failed && rec.partial_reason.is_none())
-                || (rec.status != RecordingStatus::Failed && rec.partial_reason.is_some())
-            {
-                return None;
-            }
+                || (rec.status != RecordingStatus::Failed && rec.partial_reason.is_some()))
+        {
+            return None;
         }
         let manifest = self.active_owned_manifest(rec)?;
         Some((rec, manifest))

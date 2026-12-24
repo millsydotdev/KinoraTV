@@ -3583,12 +3583,9 @@ mod tests {
             "uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/r+y",
             "D+GwoA//2Q==",
         ));
-        let series_poster = fixture(concat!(
-            "R0lGODdhCAAMAIEAABuRRwAAAAAAAAAAACwAAAAACAAMAAAIEgABCBxIsKDBgwgTKlzIsGHBgAA7",
-        ));
-        let series_backdrop = fixture(concat!(
-            "UklGRh4AAABXRUJQVlA4TBEAAAAvDMABAAdQjGbVt/+BiOh/AAA=",
-        ));
+        let series_poster =
+            fixture("R0lGODdhCAAMAIEAABuRRwAAAAAAAAAAACwAAAAACAAMAAAIEgABCBxIsKDBgwgTKlzIsGHBgAA7");
+        let series_backdrop = fixture("UklGRh4AAABXRUJQVlA4TBEAAAAvDMABAAdQjGbVt/+BiOh/AAA=");
         let episode_still = fixture(concat!(
             "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFElEQVR4nGO8tEWEATdgwiNHa2kA",
             "+WoBpEC/0/QAAAAASUVORK5CYII=",

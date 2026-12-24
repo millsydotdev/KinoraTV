@@ -620,14 +620,14 @@ impl OwnedArtworkOperation<'_> {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         if self.epoch != self.store.cache_epoch.load(Ordering::SeqCst)
-            || self.store.owner_fenced(&key)
+            || self.store.owner_fenced(key)
         {
             return Err(IngestError::new(
                 ErrorCode::Storage,
                 "Provider artwork cache recovery is required.",
             ));
         }
-        Ok(self.store.read_cached_unlocked(&key))
+        Ok(self.store.read_cached_unlocked(key))
     }
     pub(crate) fn failed(&self) -> bool {
         self.store.is_failed(&self.key)
@@ -650,25 +650,25 @@ impl OwnedArtworkOperation<'_> {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         if self.epoch != self.store.cache_epoch.load(Ordering::SeqCst)
-            || self.store.owner_fenced(&key)
+            || self.store.owner_fenced(key)
         {
             return Err(IngestError::new(
                 ErrorCode::Storage,
                 "Provider artwork cache changed before completion.",
             ));
         }
-        if let Some(existing) = self.store.read_cached_unlocked(&key) {
+        if let Some(existing) = self.store.read_cached_unlocked(key) {
             return Ok(existing);
         }
         // Rasterization can expand a small SVG beyond the final role bound.
         // Never return bytes that the actual cache would refuse.
-        if accepted_cache_mime(&key, &art.bytes) != Some(art.mime_type) {
+        if accepted_cache_mime(key, &art.bytes) != Some(art.mime_type) {
             return Err(IngestError::new(
                 ErrorCode::TooLarge,
                 "Provider artwork exceeded its cache limits.",
             ));
         }
-        self.store.install_new_owned_cache_unlocked(&key, &art)?;
+        self.store.install_new_owned_cache_unlocked(key, &art)?;
         self.store
             .failed
             .lock()
@@ -694,7 +694,7 @@ impl OwnedArtworkOperation<'_> {
         let Some(dir) = self.store.dir.as_ref() else {
             return Refused;
         };
-        let path = dir.join(cache_filename(&key));
+        let path = dir.join(cache_filename(key));
         if self.store.owner_fenced_file(&path) {
             return RecoveryRequired;
         }
@@ -718,10 +718,10 @@ impl OwnedArtworkOperation<'_> {
             Ok(m) if m.is_file() && !m.file_type().is_symlink() => {}
             _ => return Refused,
         }
-        let Some(old) = read_bounded_cache_file(&path, cache_byte_limit(&key)) else {
+        let Some(old) = read_bounded_cache_file(&path, cache_byte_limit(key)) else {
             return Refused;
         };
-        let Some(mime) = accepted_cache_mime(&key, &old) else {
+        let Some(mime) = accepted_cache_mime(key, &old) else {
             return Refused;
         };
         let memory = self
@@ -814,10 +814,10 @@ impl OwnedArtworkOperation<'_> {
             None
         };
         let art = art.ok_or(Unavailable(ArtworkFailureReason::InvalidImage))?;
-        if art.bytes.len() > cache_byte_limit(&key) {
+        if art.bytes.len() > cache_byte_limit(key) {
             return Err(Unavailable(ArtworkFailureReason::TooLarge));
         }
-        if accepted_cache_mime(&key, &art.bytes) != Some(art.mime_type) {
+        if accepted_cache_mime(key, &art.bytes) != Some(art.mime_type) {
             return Err(Unavailable(ArtworkFailureReason::InvalidImage));
         }
         Ok(art)
@@ -887,10 +887,7 @@ impl ArtworkStore {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .contains(name)
-            || match fs::symlink_metadata(path.with_extension("intent")) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-                _ => true,
-            }
+            || !matches!(fs::symlink_metadata(path.with_extension("intent")), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     }
 
     fn owner_fenced(&self, key: &str) -> bool {
@@ -1296,7 +1293,7 @@ impl ArtworkStore {
         if !is_internal_source_owned_artwork_cache_key(key) {
             return Refused;
         }
-        let Some(new_mime) = accepted_cache_mime(&key, candidate) else {
+        let Some(new_mime) = accepted_cache_mime(key, candidate) else {
             return Refused;
         };
         let _mutation = self
@@ -1313,7 +1310,7 @@ impl ArtworkStore {
         if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
             return Refused;
         }
-        let path = dir.join(cache_filename(&key));
+        let path = dir.join(cache_filename(key));
         if self.owner_fenced_file(&path) {
             return RecoveryRequired;
         }
@@ -1338,10 +1335,10 @@ impl ArtworkStore {
             Ok(m) if m.is_file() && !m.file_type().is_symlink() => {}
             _ => return Refused,
         }
-        let Some(old) = read_bounded_cache_file(&path, cache_byte_limit(&key)) else {
+        let Some(old) = read_bounded_cache_file(&path, cache_byte_limit(key)) else {
             return Refused;
         };
-        let Some(old_mime) = accepted_cache_mime(&key, &old) else {
+        let Some(old_mime) = accepted_cache_mime(key, &old) else {
             return Refused;
         };
         let memory = self
@@ -1392,10 +1389,10 @@ impl ArtworkStore {
             file.write_all(candidate)?;
             file.sync_all()?;
             drop(file);
-            if read_bounded_cache_file(&tmp, cache_byte_limit(&key)).as_deref() != Some(candidate) {
+            if read_bounded_cache_file(&tmp, cache_byte_limit(key)).as_deref() != Some(candidate) {
                 return Err(std::io::Error::other("staged artwork readback refused"));
             }
-            if read_bounded_cache_file(&path, cache_byte_limit(&key)).as_deref()
+            if read_bounded_cache_file(&path, cache_byte_limit(key)).as_deref()
                 != Some(old.as_slice())
             {
                 return Err(std::io::Error::other("prior artwork changed"));
@@ -1440,7 +1437,7 @@ impl ArtworkStore {
             return Refused;
         }
         let release_marker = || fs::remove_file(&marker).and_then(|_| sync_dir());
-        if read_bounded_cache_file(&path, cache_byte_limit(&key)).as_deref() != Some(old.as_slice())
+        if read_bounded_cache_file(&path, cache_byte_limit(key)).as_deref() != Some(old.as_slice())
             || fs::rename(&tmp, &path).is_err()
         {
             let _ = fs::remove_file(&tmp);
@@ -1451,7 +1448,7 @@ impl ArtworkStore {
             return Refused;
         }
         if sync_dir().is_err()
-            || read_bounded_cache_file(&path, cache_byte_limit(&key)).as_deref() != Some(candidate)
+            || read_bounded_cache_file(&path, cache_byte_limit(key)).as_deref() != Some(candidate)
         {
             // The already durable marker survives process restart. Do not
             // remove it or blindly rollback; precise recovery is required.
@@ -1469,7 +1466,7 @@ impl ArtworkStore {
             mime_type: new_mime,
             bytes: candidate.to_vec(),
         };
-        self.put_mem_cache(&key, art.clone());
+        self.put_mem_cache(key, art.clone());
         self.failed
             .lock()
             .unwrap_or_else(|p| p.into_inner())

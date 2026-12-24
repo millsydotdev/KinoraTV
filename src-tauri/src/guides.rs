@@ -1874,7 +1874,7 @@ mod tests {
                                     || fence.admit(),
                                 );
                                 let _ = finished_tx
-                                    .send(receipt.as_ref().err().map(|error| error.code.clone()));
+                                    .send(receipt.as_ref().err().map(|error| error.code));
                                 receipt
                             })
                             .await

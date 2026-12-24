@@ -559,7 +559,7 @@ mod tests {
             bytes.extend(&header[split..]);
             bytes
         };
-        let one = make(&[cover.clone()]);
+        let one = make(std::slice::from_ref(&cover));
         assert_eq!(
             read_embedded_flac_cover(Cursor::new(&one), one.len() as u64)
                 .unwrap()
