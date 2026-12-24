@@ -179,7 +179,7 @@ pub struct LocalMusicTrack {
     pub duration_secs: u64,
     #[serde(default = "legacy_music_format")]
     pub format: String,
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedded_cover_sha256: Option<String>,
 }
 
@@ -1478,7 +1478,9 @@ impl LocalMediaEngine {
         media_id: &str,
         variant: &str,
     ) -> Option<crate::artwork::Artwork> {
-        if variant=="cover"{return self.read_indexed_embedded_cover(media_id);}
+        if variant == "cover" {
+            return self.read_indexed_embedded_cover(media_id);
+        }
         if !matches!(variant, "poster" | "backdrop" | "still") {
             return None;
         }
@@ -1488,32 +1490,64 @@ impl LocalMediaEngine {
     /// Read only a currently indexed exact FLAC track's declared front
     /// cover. No file path from the renderer, no cross-track title/album
     /// fallback, and no stale bytes when the cover changed before rescan.
-    fn read_indexed_embedded_cover(&self,media_id:&str)->Option<crate::artwork::Artwork>{
-        if media_id.len()>35||!media_id.starts_with("la_")||!media_id[3..].bytes().all(|b|b.is_ascii_digit()){return None;}
-        let known=self.mutation_known.lock().unwrap_or_else(|p|p.into_inner());
-        if !*known{return None;}
-        let cat=self.catalogue.lock().unwrap_or_else(|p|p.into_inner());
-        let mut tracks=cat.music.iter().filter(|t|t.id==media_id);
-        let track=tracks.next()?;
-        if tracks.next().is_some()||track.format!="flac" {return None;}
-        let digest=track.embedded_cover_sha256.as_deref()?;
-        if digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return None;}
-        let path=Path::new(&track.file_path);
+    fn read_indexed_embedded_cover(&self, media_id: &str) -> Option<crate::artwork::Artwork> {
+        if media_id.len() > 35
+            || !media_id.starts_with("la_")
+            || !media_id[3..].bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let known = self
+            .mutation_known
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if !*known {
+            return None;
+        }
+        let cat = self.catalogue.lock().unwrap_or_else(|p| p.into_inner());
+        let mut tracks = cat.music.iter().filter(|t| t.id == media_id);
+        let track = tracks.next()?;
+        if tracks.next().is_some() || track.format != "flac" {
+            return None;
+        }
+        let digest = track.embedded_cover_sha256.as_deref()?;
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return None;
+        }
+        let path = Path::new(&track.file_path);
         if !path.extension()?.to_str()?.eq_ignore_ascii_case("flac")
-            ||format!("la_{}",hash_str(&format!("{}:{}",track.library_id,track.file_path)))!=media_id{return None;}
-        let libraries=self.libraries.lock().unwrap_or_else(|p|p.into_inner());
-        let mut rows=libraries.iter().filter(|lib|lib.id==track.library_id);
-        let library=rows.next()?;
-        if rows.next().is_some()||library.media_type!=LocalMediaType::Music{return None;}
-        let root=library.folders.iter().map(Path::new).find(|root|{
-            path.strip_prefix(root).is_ok_and(|relative|!relative.as_os_str().is_empty()
-                &&relative.components().all(|c|matches!(c,std::path::Component::Normal(_))))
+            || format!(
+                "la_{}",
+                hash_str(&format!("{}:{}", track.library_id, track.file_path))
+            ) != media_id
+        {
+            return None;
+        }
+        let libraries = self.libraries.lock().unwrap_or_else(|p| p.into_inner());
+        let mut rows = libraries.iter().filter(|lib| lib.id == track.library_id);
+        let library = rows.next()?;
+        if rows.next().is_some() || library.media_type != LocalMediaType::Music {
+            return None;
+        }
+        let root = library.folders.iter().map(Path::new).find(|root| {
+            path.strip_prefix(root).is_ok_and(|relative| {
+                !relative.as_os_str().is_empty()
+                    && relative
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+            })
         })?;
-        let file=open_owned_local_artwork(root,path)?;
-        let length=file.metadata().ok()?.len();
-        if length==0||length!=track.file_size_bytes{return None;}
-        let art=local_audio::read_embedded_flac_cover(file,length)?;
-        (local_audio::cover_digest(&art.bytes)==digest).then_some(art)
+        let file = open_owned_local_artwork(root, path)?;
+        let length = file.metadata().ok()?.len();
+        if length == 0 || length != track.file_size_bytes {
+            return None;
+        }
+        let art = local_audio::read_embedded_flac_cover(file, length)?;
+        (local_audio::cover_digest(&art.bytes) == digest).then_some(art)
     }
 
     /// Shared exact-role validation for explicit IPC and legacy kstream art aliases.
@@ -1526,7 +1560,10 @@ impl LocalMediaEngine {
 
         const MAX_LOCAL_ART_BYTES: u64 = 5 * 1024 * 1024;
         // A removed/reconfigured library cannot race this owner snapshot.
-        let known = self.mutation_known.lock().unwrap_or_else(|p| p.into_inner());
+        let known = self
+            .mutation_known
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         if !*known {
             return None;
         }
@@ -1538,7 +1575,14 @@ impl LocalMediaEngine {
                 Some(LocalArtRole::Backdrop) => m.backdrop_path.as_deref(),
                 _ => None,
             };
-            (m.library_id.as_str(), LocalMediaType::Movies, Path::new(&m.file_path), false, role, path)
+            (
+                m.library_id.as_str(),
+                LocalMediaType::Movies,
+                Path::new(&m.file_path),
+                false,
+                role,
+                path,
+            )
         });
         let series = cat.series.iter().filter(|s| s.id == media_id).map(|s| {
             let role = LocalArtRole::for_title(variant);
@@ -1547,18 +1591,38 @@ impl LocalMediaEngine {
                 Some(LocalArtRole::Backdrop) => s.backdrop_path.as_deref(),
                 _ => None,
             };
-            (s.library_id.as_str(), LocalMediaType::Tv, Path::new(&s.folder_path), true, role, path)
+            (
+                s.library_id.as_str(),
+                LocalMediaType::Tv,
+                Path::new(&s.folder_path),
+                true,
+                role,
+                path,
+            )
         });
         let episodes = cat.series.iter().flat_map(|s| {
-            s.seasons.iter().flat_map(|sn| &sn.episodes)
-                .filter(move |e| e.id == media_id).map(move |e| {
+            s.seasons
+                .iter()
+                .flat_map(|sn| &sn.episodes)
+                .filter(move |e| e.id == media_id)
+                .map(move |e| {
                     let role = matches!(variant, "still" | "art").then_some(LocalArtRole::Still);
-                    let path = if role.is_some() && e.series_id == s.id && Path::new(&e.file_path).starts_with(Path::new(&s.folder_path)) {
+                    let path = if role.is_some()
+                        && e.series_id == s.id
+                        && Path::new(&e.file_path).starts_with(Path::new(&s.folder_path))
+                    {
                         e.art_path.as_deref()
                     } else {
                         None
                     };
-                    (s.library_id.as_str(), LocalMediaType::Tv, Path::new(&e.file_path), false, role, path)
+                    (
+                        s.library_id.as_str(),
+                        LocalMediaType::Tv,
+                        Path::new(&e.file_path),
+                        false,
+                        role,
+                        path,
+                    )
                 })
         });
         // Path hashes are shared by an overlapping configured library; an
@@ -1573,7 +1637,10 @@ impl LocalMediaEngine {
         // Reject stale/legacy role substitutions, even when the old row still
         // calls a poster a backdrop. Never guess a different image at read time.
         let candidates = if folder_owner {
-            role.names().iter().map(|name| owner_path.join(name)).collect()
+            role.names()
+                .iter()
+                .map(|name| owner_path.join(name))
+                .collect()
         } else {
             sibling_artwork_candidates(owner_path, role)
         };
@@ -1589,10 +1656,12 @@ impl LocalMediaEngine {
         // Use the selected item's own admitted library, not any configured
         // library. Root paths are stored canonical at save time.
         let root = library.folders.iter().map(Path::new).find(|root| {
-            owner_path.starts_with(root) &&
-                art_path.strip_prefix(root).is_ok_and(|relative| {
-                    !relative.as_os_str().is_empty() &&
-                        relative.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+            owner_path.starts_with(root)
+                && art_path.strip_prefix(root).is_ok_and(|relative| {
+                    !relative.as_os_str().is_empty()
+                        && relative
+                            .components()
+                            .all(|c| matches!(c, std::path::Component::Normal(_)))
                 })
         })?;
         let file = open_owned_local_artwork(root, art_path)?;
@@ -1602,7 +1671,9 @@ impl LocalMediaEngine {
         }
         // Bound the actual read even if the selected sidecar grows after metadata.
         let mut bytes = Vec::with_capacity(meta.len() as usize);
-        file.take(MAX_LOCAL_ART_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        file.take(MAX_LOCAL_ART_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
         if bytes.is_empty() || bytes.len() as u64 > MAX_LOCAL_ART_BYTES {
             return None;
         }
@@ -2247,8 +2318,12 @@ impl LocalArtRole {
 }
 
 fn sibling_artwork_candidates(file_path: &Path, role: LocalArtRole) -> Vec<PathBuf> {
-    let Some(parent) = file_path.parent() else { return Vec::new() };
-    let Some(stem) = file_path.file_stem().and_then(|s| s.to_str()) else { return Vec::new() };
+    let Some(parent) = file_path.parent() else {
+        return Vec::new();
+    };
+    let Some(stem) = file_path.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
     let suffixes: &[&str] = match role {
         LocalArtRole::Poster => &["-poster", ""],
         LocalArtRole::Backdrop => &["-backdrop", "-fanart", "-background"],
@@ -2265,7 +2340,8 @@ fn sibling_artwork_candidates(file_path: &Path, role: LocalArtRole) -> Vec<PathB
 }
 
 fn find_sibling_artwork(file_path: &Path, role: LocalArtRole) -> Option<String> {
-    sibling_artwork_candidates(file_path, role).into_iter()
+    sibling_artwork_candidates(file_path, role)
+        .into_iter()
         .find(|candidate| candidate.is_file())
         .map(|candidate| candidate.to_string_lossy().into_owned())
 }
@@ -2290,17 +2366,28 @@ fn open_owned_local_artwork(root: &Path, path: &Path) -> Option<fs::File> {
         return None;
     }
     let directory_flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    let mut directory = fs::OpenOptions::new().read(true).custom_flags(directory_flags).open("/").ok()?;
+    let mut directory = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(directory_flags)
+        .open("/")
+        .ok()?;
     while let Some(component) = components.next() {
-        let Component::Normal(name) = component else { return None };
+        let Component::Normal(name) = component else {
+            return None;
+        };
         let name = CString::new(name.as_bytes()).ok()?;
         let last = components.peek().is_none();
-        let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC |
-            if last { 0 } else { libc::O_DIRECTORY };
+        let flags = libc::O_RDONLY
+            | libc::O_NONBLOCK
+            | libc::O_NOFOLLOW
+            | libc::O_CLOEXEC
+            | if last { 0 } else { libc::O_DIRECTORY };
         // SAFETY: a live directory descriptor and a NUL-terminated, single
         // component name. No symlink following and no descriptor reuse.
         let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
-        if fd < 0 { return None; }
+        if fd < 0 {
+            return None;
+        }
         // SAFETY: openat returned a new descriptor; File owns it from here on.
         let opened = unsafe { fs::File::from_raw_fd(fd) };
         if last {
@@ -2321,9 +2408,14 @@ fn open_owned_local_artwork(root: &Path, path: &Path) -> Option<fs::File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use std::os::windows::io::AsRawHandle;
 
-    #[link(name="kernel32")]
+    #[link(name = "kernel32")]
     extern "system" {
-        fn GetFinalPathNameByHandleW(handle: *mut c_void, path: *mut u16, len: u32, flags: u32) -> u32;
+        fn GetFinalPathNameByHandleW(
+            handle: *mut c_void,
+            path: *mut u16,
+            len: u32,
+            flags: u32,
+        ) -> u32;
     }
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x00000400;
@@ -2345,7 +2437,14 @@ fn open_owned_local_artwork(root: &Path, path: &Path) -> Option<fs::File> {
     let mut name = vec![0u16; 32768];
     // SAFETY: live file handle, allocated writable UTF-16 buffer, matching
     // length. Zero flags requests normalized DOS path (same canonical form).
-    let len = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), name.as_mut_ptr(), name.len() as u32, 0) } as usize;
+    let len = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+            0,
+        )
+    } as usize;
     if len == 0 || len >= name.len() {
         return None;
     }
@@ -2690,70 +2789,123 @@ mod tests {
     }
 
     #[test]
-    #[ignore="explicit authorized retained authored FLAC derivative fixture"]
-    fn explicit_embedded_flac_cover_owner_and_cold_rescan(){
+    #[ignore = "explicit authorized retained authored FLAC derivative fixture"]
+    fn explicit_embedded_flac_cover_owner_and_cold_rescan() {
         // This exact FLAC contains only retained authored audio decoded to
         // PCM24 and losslessly re-encoded; exact PNG is actually embedded.
         // No audio generation or external media access in this test.
-        let source=PathBuf::from(std::env::var("KINORA_TEST_EMBEDDED_FLAC").unwrap());
+        let source = PathBuf::from(std::env::var("KINORA_TEST_EMBEDDED_FLAC").unwrap());
         assert!(source.is_absolute());
-        let bytes=fs::read(source).unwrap();
-        assert_eq!(bytes.len(),805369);
-        assert_eq!(local_audio::cover_digest(&bytes),"7c0d4b1d621f55613870144e81d0bd9483325d6c151392596720f72bd2f16312");
-        const COVER:&str="29c0bc7bc089aa4ef0925f40746b20430143979bc7662dd4f325510b636ee2ba";
+        let bytes = fs::read(source).unwrap();
+        assert_eq!(bytes.len(), 805369);
+        assert_eq!(
+            local_audio::cover_digest(&bytes),
+            "7c0d4b1d621f55613870144e81d0bd9483325d6c151392596720f72bd2f16312"
+        );
+        const COVER: &str = "29c0bc7bc089aa4ef0925f40746b20430143979bc7662dd4f325510b636ee2ba";
         // Remove only the real PICTURE block, retaining original audio frames
         // and Vorbis title/album. The exact same-title second track has no cover.
-        assert_eq!(&bytes[..4],b"fLaC");let mut offset=4;let mut unpictured=bytes[..4].to_vec();
-        let mut removed=0;
-        loop{
-            let h=&bytes[offset..offset+4];
-            let n=u32::from_be_bytes([0,h[1],h[2],h[3]]) as usize;
-            let end=offset+4+n;
-            if h[0]&127==6{assert_eq!(h[0]&128,0);removed+=1;}
-            else{unpictured.extend_from_slice(&bytes[offset..end]);}
-            offset=end;if h[0]&128!=0{break;}
+        assert_eq!(&bytes[..4], b"fLaC");
+        let mut offset = 4;
+        let mut unpictured = bytes[..4].to_vec();
+        let mut removed = 0;
+        loop {
+            let h = &bytes[offset..offset + 4];
+            let n = u32::from_be_bytes([0, h[1], h[2], h[3]]) as usize;
+            let end = offset + 4 + n;
+            if h[0] & 127 == 6 {
+                assert_eq!(h[0] & 128, 0);
+                removed += 1;
+            } else {
+                unpictured.extend_from_slice(&bytes[offset..end]);
+            }
+            offset = end;
+            if h[0] & 128 != 0 {
+                break;
+            }
         }
-        assert_eq!(removed,1);unpictured.extend_from_slice(&bytes[offset..]);
-        let tmp=BackupMutationTempDir::new();let root=tmp.0.join("owned");fs::create_dir(&root).unwrap();
-        let track=root.join("one.flac");let twin=root.join("two.flac");
-        fs::write(&track,&bytes).unwrap();fs::write(&twin,&unpictured).unwrap();
-        let app=tmp.0.join("app");
-        let engine=LocalMediaEngine::new(Some(app.clone()));
-        engine.save_library(authored_backup_library(&root,"embedded-fixture",LocalMediaType::Music)).unwrap();
-        assert_eq!(engine.scan_library("embedded-fixture").unwrap().items_indexed,2);
-        let rows=engine.get_catalogue().music;
-        let owner=rows.iter().find(|m|m.file_path.ends_with("one.flac")).unwrap();
-        let absent=rows.iter().find(|m|m.file_path.ends_with("two.flac")).unwrap();
-        assert_eq!(owner.title,absent.title);assert_eq!(owner.album,absent.album);
-        assert_eq!(owner.embedded_cover_sha256.as_deref(),Some(COVER));
+        assert_eq!(removed, 1);
+        unpictured.extend_from_slice(&bytes[offset..]);
+        let tmp = BackupMutationTempDir::new();
+        let root = tmp.0.join("owned");
+        fs::create_dir(&root).unwrap();
+        let track = root.join("one.flac");
+        let twin = root.join("two.flac");
+        fs::write(&track, &bytes).unwrap();
+        fs::write(&twin, &unpictured).unwrap();
+        let app = tmp.0.join("app");
+        let engine = LocalMediaEngine::new(Some(app.clone()));
+        engine
+            .save_library(authored_backup_library(
+                &root,
+                "embedded-fixture",
+                LocalMediaType::Music,
+            ))
+            .unwrap();
+        assert_eq!(
+            engine
+                .scan_library("embedded-fixture")
+                .unwrap()
+                .items_indexed,
+            2
+        );
+        let rows = engine.get_catalogue().music;
+        let owner = rows
+            .iter()
+            .find(|m| m.file_path.ends_with("one.flac"))
+            .unwrap();
+        let absent = rows
+            .iter()
+            .find(|m| m.file_path.ends_with("two.flac"))
+            .unwrap();
+        assert_eq!(owner.title, absent.title);
+        assert_eq!(owner.album, absent.album);
+        assert_eq!(owner.embedded_cover_sha256.as_deref(), Some(COVER));
         assert!(absent.embedded_cover_sha256.is_none());
-        let id=owner.id.clone();
-        let assert_cover=|engine:&LocalMediaEngine|{
-            let art=engine.read_local_artwork(&id,"cover").unwrap();
-            assert_eq!(art.mime_type,"image/png");assert_eq!(art.bytes.len(),78);
-            assert_eq!(local_audio::cover_digest(&art.bytes),COVER);
-            for role in ["poster","backdrop","still","art"]{assert!(engine.read_local_artwork(&id,role).is_none());}
-            assert!(engine.read_local_artwork(&absent.id,"cover").is_none());
-            assert!(engine.read_local_artwork("la_99999999999999999999","cover").is_none());
+        let id = owner.id.clone();
+        let assert_cover = |engine: &LocalMediaEngine| {
+            let art = engine.read_local_artwork(&id, "cover").unwrap();
+            assert_eq!(art.mime_type, "image/png");
+            assert_eq!(art.bytes.len(), 78);
+            assert_eq!(local_audio::cover_digest(&art.bytes), COVER);
+            for role in ["poster", "backdrop", "still", "art"] {
+                assert!(engine.read_local_artwork(&id, role).is_none());
+            }
+            assert!(engine.read_local_artwork(&absent.id, "cover").is_none());
+            assert!(engine
+                .read_local_artwork("la_99999999999999999999", "cover")
+                .is_none());
         };
         assert_cover(&engine);
-        let cold=LocalMediaEngine::new(Some(app));
+        let cold = LocalMediaEngine::new(Some(app));
         assert_cover(&cold);
         // Same-ID mutation, no stale cover even before rescan.
-        fs::write(&track,&unpictured).unwrap();
-        assert!(cold.read_local_artwork(&id,"cover").is_none());
+        fs::write(&track, &unpictured).unwrap();
+        assert!(cold.read_local_artwork(&id, "cover").is_none());
         cold.scan_library("embedded-fixture").unwrap();
-        assert!(cold.get_catalogue().music.iter().find(|m|m.id==id).unwrap().embedded_cover_sha256.is_none());
-        fs::write(&track,&bytes).unwrap();cold.scan_library("embedded-fixture").unwrap();
+        assert!(cold
+            .get_catalogue()
+            .music
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .embedded_cover_sha256
+            .is_none());
+        fs::write(&track, &bytes).unwrap();
+        cold.scan_library("embedded-fixture").unwrap();
         assert_cover(&cold);
-        #[cfg(unix)]{
-            let outside=tmp.0.join("outside.flac");fs::write(&outside,&bytes).unwrap();
-            fs::remove_file(&track).unwrap();std::os::unix::fs::symlink(&outside,&track).unwrap();
-            assert!(cold.read_local_artwork(&id,"cover").is_none());
-            fs::remove_file(&track).unwrap();fs::write(&track,&bytes).unwrap();
+        #[cfg(unix)]
+        {
+            let outside = tmp.0.join("outside.flac");
+            fs::write(&outside, &bytes).unwrap();
+            fs::remove_file(&track).unwrap();
+            std::os::unix::fs::symlink(&outside, &track).unwrap();
+            assert!(cold.read_local_artwork(&id, "cover").is_none());
+            fs::remove_file(&track).unwrap();
+            fs::write(&track, &bytes).unwrap();
         }
         cold.delete_library("embedded-fixture").unwrap();
-        assert!(cold.read_local_artwork(&id,"cover").is_none());
+        assert!(cold.read_local_artwork(&id, "cover").is_none());
     }
 
     #[test]
@@ -3201,7 +3353,10 @@ mod tests {
             assert_eq!(engine.serve("GET", &art_uri, None, &[]).await.status, 404);
 
             // Sparse test file; reject from its size rather than reading it.
-            let sparse = fs::OpenOptions::new().write(true).open(&poster_path).unwrap();
+            let sparse = fs::OpenOptions::new()
+                .write(true)
+                .open(&poster_path)
+                .unwrap();
             sparse.set_len(5 * 1024 * 1024 + 1).unwrap();
             drop(sparse);
             assert!(engine.read_local_artwork(movie_id, "poster").is_none());
@@ -3439,14 +3594,18 @@ mod tests {
             "+WoBpEC/0/QAAAAASUVORK5CYII=",
         ));
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let temp_dir = std::env::temp_dir().join(format!(
-            "kinora-real-art-{}-{nonce}", std::process::id()
-        ));
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir =
+            std::env::temp_dir().join(format!("kinora-real-art-{}-{nonce}", std::process::id()));
         fs::create_dir(&temp_dir).unwrap();
         struct Cleanup(std::path::PathBuf);
         impl Drop for Cleanup {
-            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
         }
         let _cleanup = Cleanup(temp_dir.clone());
 
@@ -3464,8 +3623,16 @@ mod tests {
         fs::write(film.join("Actual.Film.2024.mp4"), b"catalogue-only-video").unwrap();
         fs::write(&movie_poster_path, &movie_poster).unwrap();
         fs::write(film.join("backdrop.jpg"), &movie_backdrop).unwrap();
-        fs::write(poster_only.join("Poster.Only.2024.mp4"), b"catalogue-only-video").unwrap();
-        fs::write(poster_only.join("Poster.Only.2024-poster.jpg"), &poster_only_art).unwrap();
+        fs::write(
+            poster_only.join("Poster.Only.2024.mp4"),
+            b"catalogue-only-video",
+        )
+        .unwrap();
+        fs::write(
+            poster_only.join("Poster.Only.2024-poster.jpg"),
+            &poster_only_art,
+        )
+        .unwrap();
         fs::write(show.join("poster.jpg"), &series_poster).unwrap();
         fs::write(show.join("backdrop.jpg"), &series_backdrop).unwrap();
         fs::write(ep1.join("S01E01.mkv"), b"catalogue-only-video").unwrap();
@@ -3481,22 +3648,34 @@ mod tests {
             ("actual_movies", LocalMediaType::Movies, &movies),
             ("actual_tv", LocalMediaType::Tv, &tv),
         ] {
-            engine.save_library(LocalLibrary {
-                id: id.into(),
-                name: id.into(),
-                media_type,
-                folders: vec![folder.to_string_lossy().into_owned()],
-                last_scanned_at: None,
-                auto_scan: false,
-                scan_interval_hours: 24,
-            }).unwrap();
+            engine
+                .save_library(LocalLibrary {
+                    id: id.into(),
+                    name: id.into(),
+                    media_type,
+                    folders: vec![folder.to_string_lossy().into_owned()],
+                    last_scanned_at: None,
+                    auto_scan: false,
+                    scan_interval_hours: 24,
+                })
+                .unwrap();
             engine.scan_library(id).unwrap();
         }
         let catalogue = engine.get_catalogue();
         assert_eq!(catalogue.movies.len(), 2);
         assert_eq!(catalogue.series.len(), 1);
-        let movie_id = &catalogue.movies.iter().find(|m| Path::new(&m.file_path) == film.join("Actual.Film.2024.mp4")).unwrap().id;
-        let poster_only_id = &catalogue.movies.iter().find(|m| Path::new(&m.file_path) == poster_only.join("Poster.Only.2024.mp4")).unwrap().id;
+        let movie_id = &catalogue
+            .movies
+            .iter()
+            .find(|m| Path::new(&m.file_path) == film.join("Actual.Film.2024.mp4"))
+            .unwrap()
+            .id;
+        let poster_only_id = &catalogue
+            .movies
+            .iter()
+            .find(|m| Path::new(&m.file_path) == poster_only.join("Poster.Only.2024.mp4"))
+            .unwrap()
+            .id;
         let series = &catalogue.series[0];
         let episodes = &series.seasons[0].episodes;
         let still_id = &episodes.iter().find(|e| e.episode_number == 1).unwrap().id;
@@ -3506,56 +3685,129 @@ mod tests {
         // When explicitly requested, persist the actual returned response bytes,
         // not the input fixture or a reconstructed image. The operator then
         // uses an independent decoder to check all emitted files and identities.
-        let output = std::env::var_os("KINORA_BE_MEDIA007_ART_OUTPUT")
-            .map(std::path::PathBuf::from);
+        let output =
+            std::env::var_os("KINORA_BE_MEDIA007_ART_OUTPUT").map(std::path::PathBuf::from);
         if let Some(dir) = &output {
-            assert!(dir.is_dir(), "operator must provide an existing output directory");
+            assert!(
+                dir.is_dir(),
+                "operator must provide an existing output directory"
+            );
         }
         let emit = |label: &str, route: &str, bytes: &[u8]| {
             if let Some(dir) = &output {
-                let mut file = fs::OpenOptions::new().write(true).create_new(true)
-                    .open(dir.join(format!("{label}.{route}.raster"))).unwrap();
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(dir.join(format!("{label}.{route}.raster")))
+                    .unwrap();
                 file.write_all(bytes).unwrap();
             }
         };
 
         crate::fetch::test_support::run(async {
             for (label, owner, role, legacy, mime, expected) in [
-                ("movie-poster", movie_id, "poster", true, "image/png", &movie_poster),
-                ("poster-only", poster_only_id, "poster", true, "image/png", &poster_only_art),
-                ("movie-backdrop", movie_id, "backdrop", false, "image/jpeg", &movie_backdrop),
-                ("series-poster", &series.id, "poster", true, "image/gif", &series_poster),
-                ("series-backdrop", &series.id, "backdrop", false, "image/webp", &series_backdrop),
-                ("episode-still", still_id, "still", true, "image/png", &episode_still),
+                (
+                    "movie-poster",
+                    movie_id,
+                    "poster",
+                    true,
+                    "image/png",
+                    &movie_poster,
+                ),
+                (
+                    "poster-only",
+                    poster_only_id,
+                    "poster",
+                    true,
+                    "image/png",
+                    &poster_only_art,
+                ),
+                (
+                    "movie-backdrop",
+                    movie_id,
+                    "backdrop",
+                    false,
+                    "image/jpeg",
+                    &movie_backdrop,
+                ),
+                (
+                    "series-poster",
+                    &series.id,
+                    "poster",
+                    true,
+                    "image/gif",
+                    &series_poster,
+                ),
+                (
+                    "series-backdrop",
+                    &series.id,
+                    "backdrop",
+                    false,
+                    "image/webp",
+                    &series_backdrop,
+                ),
+                (
+                    "episode-still",
+                    still_id,
+                    "still",
+                    true,
+                    "image/png",
+                    &episode_still,
+                ),
             ] {
                 let ipc = engine.read_local_artwork(owner, role).unwrap();
                 assert_eq!(ipc.mime_type, mime, "{label} IPC MIME");
                 assert_eq!(&ipc.bytes, expected, "{label} IPC bytes");
                 emit(label, "ipc", &ipc.bytes);
                 for (endpoint, route) in [(role, "kstream"), ("art", "legacy-art")] {
-                    if endpoint == "art" && !legacy { continue; }
-                    let response = engine.serve(
-                        "GET", &format!("/local/{owner}/{endpoint}"), None, &[]
-                    ).await;
+                    if endpoint == "art" && !legacy {
+                        continue;
+                    }
+                    let response = engine
+                        .serve("GET", &format!("/local/{owner}/{endpoint}"), None, &[])
+                        .await;
                     assert_eq!(response.status, 200, "{label} {endpoint}");
-                    assert_eq!(response.headers.iter().find(|(k, _)| *k == "content-type")
-                        .map(|(_, v)| v.as_str()), Some(mime), "{label} {endpoint} MIME");
+                    assert_eq!(
+                        response
+                            .headers
+                            .iter()
+                            .find(|(k, _)| *k == "content-type")
+                            .map(|(_, v)| v.as_str()),
+                        Some(mime),
+                        "{label} {endpoint} MIME"
+                    );
                     assert_eq!(&response.body, expected, "{label} {endpoint} bytes");
                     emit(label, route, &response.body);
                 }
             }
 
             for (owner, role) in [
-                (movie_id, "still"), (poster_only_id, "backdrop"), (&series.id, "still"), (still_id, "poster"),
-                (still_id, "backdrop"), (absent_id, "still"),
-                (absent_id, "poster"), (absent_id, "backdrop"),
+                (movie_id, "still"),
+                (poster_only_id, "backdrop"),
+                (&series.id, "still"),
+                (still_id, "poster"),
+                (still_id, "backdrop"),
+                (absent_id, "still"),
+                (absent_id, "poster"),
+                (absent_id, "backdrop"),
             ] {
                 assert!(engine.read_local_artwork(owner, role).is_none());
-                assert_eq!(engine.serve("GET", &format!("/local/{owner}/{role}"), None, &[])
-                    .await.status, 404, "must not substitute art for {owner}/{role}");
+                assert_eq!(
+                    engine
+                        .serve("GET", &format!("/local/{owner}/{role}"), None, &[])
+                        .await
+                        .status,
+                    404,
+                    "must not substitute art for {owner}/{role}"
+                );
             }
-            assert_eq!(engine.serve("GET", &format!("/local/{absent_id}/art"), None, &[])
-                .await.status, 404);
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{absent_id}/art"), None, &[])
+                    .await
+                    .status,
+                404
+            );
             assert!(engine.read_local_artwork(still_id, "art").is_none());
 
             // Only the known raster signature is validated here, not the
@@ -3565,31 +3817,54 @@ mod tests {
                 fs::write(&movie_poster_path, replacement).unwrap();
                 assert!(engine.read_local_artwork(movie_id, "poster").is_none());
                 for role in ["poster", "art"] {
-                    assert_eq!(engine.serve("GET", &format!("/local/{movie_id}/{role}"), None, &[])
-                        .await.status, 404);
+                    assert_eq!(
+                        engine
+                            .serve("GET", &format!("/local/{movie_id}/{role}"), None, &[])
+                            .await
+                            .status,
+                        404
+                    );
                 }
             }
             fs::write(&movie_poster_path, &movie_poster).unwrap();
-            let oversized = fs::OpenOptions::new().write(true).open(&movie_poster_path).unwrap();
+            let oversized = fs::OpenOptions::new()
+                .write(true)
+                .open(&movie_poster_path)
+                .unwrap();
             oversized.set_len(5 * 1024 * 1024 + 1).unwrap();
             drop(oversized);
             assert!(engine.read_local_artwork(movie_id, "poster").is_none());
             for role in ["poster", "art"] {
-                assert_eq!(engine.serve("GET", &format!("/local/{movie_id}/{role}"), None, &[])
-                    .await.status, 404);
+                assert_eq!(
+                    engine
+                        .serve("GET", &format!("/local/{movie_id}/{role}"), None, &[])
+                        .await
+                        .status,
+                    404
+                );
             }
             fs::remove_file(&movie_poster_path).unwrap();
             assert!(engine.read_local_artwork(movie_id, "poster").is_none());
-            assert_eq!(engine.serve("GET", &format!("/local/{movie_id}/poster"), None, &[])
-                .await.status, 404);
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{movie_id}/poster"), None, &[])
+                    .await
+                    .status,
+                404
+            );
             #[cfg(unix)]
             {
                 let outside = temp_dir.join("outside.jpg");
                 fs::write(&outside, &movie_poster).unwrap();
                 std::os::unix::fs::symlink(&outside, &movie_poster_path).unwrap();
                 assert!(engine.read_local_artwork(movie_id, "poster").is_none());
-                assert_eq!(engine.serve("GET", &format!("/local/{movie_id}/art"), None, &[])
-                    .await.status, 404);
+                assert_eq!(
+                    engine
+                        .serve("GET", &format!("/local/{movie_id}/art"), None, &[])
+                        .await
+                        .status,
+                    404
+                );
                 fs::remove_file(&movie_poster_path).unwrap();
             }
             // Exact approved root removal denies despite the genuine art file
@@ -3598,9 +3873,17 @@ mod tests {
             assert!(engine.delete_library("actual_movies").unwrap());
             assert!(movie_poster_path.is_file());
             assert!(engine.read_local_artwork(movie_id, "poster").is_none());
-            assert_eq!(engine.serve("GET", &format!("/local/{movie_id}/art"), None, &[])
-                .await.status, 404);
-            assert_eq!(engine.read_local_artwork(still_id, "still").unwrap().bytes, episode_still);
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{movie_id}/art"), None, &[])
+                    .await
+                    .status,
+                404
+            );
+            assert_eq!(
+                engine.read_local_artwork(still_id, "still").unwrap().bytes,
+                episode_still
+            );
         });
     }
 
@@ -4019,11 +4302,20 @@ mod tests {
         let backdrop = b"\x89PNG\r\n\x1a\nbackdrop";
         fs::write(movie.join("Film.2024-poster.jpg"), poster).unwrap();
         let engine = LocalMediaEngine::new(Some(temp.0.join("state")));
-        engine.save_library(authored_backup_library(&folder, "movie_role", LocalMediaType::Movies)).unwrap();
+        engine
+            .save_library(authored_backup_library(
+                &folder,
+                "movie_role",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
         engine.scan_library("movie_role").unwrap();
         let row = engine.get_catalogue().movies[0].clone();
         assert!(row.backdrop_path.is_none());
-        assert_eq!(engine.read_local_artwork(&row.id, "poster").unwrap().bytes, poster);
+        assert_eq!(
+            engine.read_local_artwork(&row.id, "poster").unwrap().bytes,
+            poster
+        );
         // Simulate a historical *durable* catalogue from the former scanner.
         // Reload it as a cold engine; do not bypass the existing save-time
         // memory/disk consistency guard by mutating only one copy.
@@ -4037,7 +4329,13 @@ mod tests {
         assert!(engine.read_local_artwork(&row.id, "backdrop").is_none());
         fs::write(movie.join("Film.2024-backdrop.png"), backdrop).unwrap();
         engine.scan_library("movie_role").unwrap();
-        assert_eq!(engine.read_local_artwork(&row.id, "backdrop").unwrap().bytes, backdrop);
+        assert_eq!(
+            engine
+                .read_local_artwork(&row.id, "backdrop")
+                .unwrap()
+                .bytes,
+            backdrop
+        );
     }
 
     #[test]
@@ -4050,30 +4348,68 @@ mod tests {
         fs::write(first.join("Film.2024.mp4"), b"video").unwrap();
         fs::write(first.join("poster.jpg"), b"\xff\xd8\xffposter").unwrap();
         let engine = LocalMediaEngine::new(Some(temp.0.join("state")));
-        engine.save_library(authored_backup_library(&first, "first", LocalMediaType::Movies)).unwrap();
+        engine
+            .save_library(authored_backup_library(
+                &first,
+                "first",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
         engine.scan_library("first").unwrap();
         let id = engine.get_catalogue().movies[0].id.clone();
         // Another configured library allows the same root but has not scanned.
-        engine.save_library(authored_backup_library(&first, "other", LocalMediaType::Movies)).unwrap();
+        engine
+            .save_library(authored_backup_library(
+                &first,
+                "other",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
         assert!(engine.read_local_artwork(&id, "poster").is_some());
-        engine.save_library(authored_backup_library(&second, "first", LocalMediaType::Movies)).unwrap();
+        engine
+            .save_library(authored_backup_library(
+                &second,
+                "first",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
         assert!(engine.read_local_artwork(&id, "poster").is_none());
         // Exact path hash collision from overlapping scanned libraries.
-        engine.save_library(authored_backup_library(&first, "first", LocalMediaType::Movies)).unwrap();
+        engine
+            .save_library(authored_backup_library(
+                &first,
+                "first",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
         engine.scan_library("other").unwrap();
-        assert_eq!(engine.get_catalogue().movies.iter().filter(|m| m.id == id).count(), 2);
+        assert_eq!(
+            engine
+                .get_catalogue()
+                .movies
+                .iter()
+                .filter(|m| m.id == id)
+                .count(),
+            2
+        );
         assert!(engine.read_local_artwork(&id, "poster").is_none());
         crate::fetch::test_support::run(async {
-            assert_eq!(engine.serve("GET", &format!("/local/{id}/art"), None, &[]).await.status, 404);
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{id}/art"), None, &[])
+                    .await
+                    .status,
+                404
+            );
         });
     }
 
     #[cfg(unix)]
     #[test]
     fn local_art_descriptor_refuses_symlink_leaf_ancestor_and_fifo() {
-        use std::os::unix::fs::symlink;
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
         let temp = BackupMutationTempDir::new();
         let folder = temp.0.join("owned");
         let movie = folder.join("Film");
@@ -4084,7 +4420,13 @@ mod tests {
         fs::write(movie.join("poster.jpg"), b"\xff\xd8\xffposter").unwrap();
         fs::write(outside.join("poster.jpg"), b"\x89PNG\r\n\x1a\noutside").unwrap();
         let engine = LocalMediaEngine::new(Some(temp.0.join("state")));
-        engine.save_library(authored_backup_library(&folder, "own", LocalMediaType::Movies)).unwrap();
+        engine
+            .save_library(authored_backup_library(
+                &folder,
+                "own",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
         engine.scan_library("own").unwrap();
         let id = engine.get_catalogue().movies[0].id.clone();
         assert!(engine.read_local_artwork(&id, "poster").is_some());
@@ -4102,7 +4444,13 @@ mod tests {
         symlink(&outside, &movie).unwrap();
         assert!(engine.read_local_artwork(&id, "poster").is_none());
         crate::fetch::test_support::run(async {
-            assert_eq!(engine.serve("GET", &format!("/local/{id}/poster"), None, &[]).await.status, 404);
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{id}/poster"), None, &[])
+                    .await
+                    .status,
+                404
+            );
         });
     }
 

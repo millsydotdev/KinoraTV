@@ -196,75 +196,121 @@ pub struct ProgrammeArtworkOrigin {
 /// Created only after exact native current-origin admission. ArtworkStore
 /// receives this sealed value rather than accepting a client cache key/URL.
 pub(crate) struct ProgrammeArtworkAdmission {
-    identity:[u8;32],
-    address:String,
+    identity: [u8; 32],
+    address: String,
 }
 impl ProgrammeArtworkAdmission {
-    pub(crate) fn cache_identity(&self)->[u8;32]{self.identity}
-}
-#[derive(Debug,Serialize,PartialEq,Eq)]
-#[serde(rename_all="camelCase")]
-pub(crate) struct ProgrammeArtworkWireReceipt {
-    origin:ProgrammeArtworkOrigin,
-    mime_type:String,
-    bytes:Vec<u8>,
-    sha256:String,
-}
-impl ProgrammeArtworkWireReceipt{
-    fn new(origin:&ProgrammeArtworkOrigin,art:crate::artwork::Artwork)->Self{
-        let sha256=artwork_hex(&openssl::sha::sha256(&art.bytes));
-        Self{origin:origin.clone(),mime_type:art.mime_type.to_owned(),bytes:art.bytes,sha256}
+    pub(crate) fn cache_identity(&self) -> [u8; 32] {
+        self.identity
     }
 }
-#[derive(Debug,Serialize,PartialEq,Eq)]
-#[serde(tag="status",rename_all="kebab-case")]
-pub(crate) enum ProgrammeArtworkRetryOutcome{
-    Replaced{artwork:ProgrammeArtworkWireReceipt},Changed{artwork:ProgrammeArtworkWireReceipt},
-    SameBytes,Missing,Refused,RecoveryRequired,OwnerRetired,
-    Unavailable{reason:crate::artwork::ArtworkFailureReason},
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProgrammeArtworkWireReceipt {
+    origin: ProgrammeArtworkOrigin,
+    mime_type: String,
+    bytes: Vec<u8>,
+    sha256: String,
 }
-fn decode_artwork_digest(value:&str)->Option<[u8;32]>{
-    if value.len()!=64||!value.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return None;}
-    let mut digest=[0u8;32];
-    for (i,byte) in digest.iter_mut().enumerate(){*byte=u8::from_str_radix(&value[i*2..i*2+2],16).ok()?;}
+impl ProgrammeArtworkWireReceipt {
+    fn new(origin: &ProgrammeArtworkOrigin, art: crate::artwork::Artwork) -> Self {
+        let sha256 = artwork_hex(&openssl::sha::sha256(&art.bytes));
+        Self {
+            origin: origin.clone(),
+            mime_type: art.mime_type.to_owned(),
+            bytes: art.bytes,
+            sha256,
+        }
+    }
+}
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub(crate) enum ProgrammeArtworkRetryOutcome {
+    Replaced {
+        artwork: ProgrammeArtworkWireReceipt,
+    },
+    Changed {
+        artwork: ProgrammeArtworkWireReceipt,
+    },
+    SameBytes,
+    Missing,
+    Refused,
+    RecoveryRequired,
+    OwnerRetired,
+    Unavailable {
+        reason: crate::artwork::ArtworkFailureReason,
+    },
+}
+fn decode_artwork_digest(value: &str) -> Option<[u8; 32]> {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return None;
+    }
+    let mut digest = [0u8; 32];
+    for (i, byte) in digest.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[i * 2..i * 2 + 2], 16).ok()?;
+    }
     Some(digest)
 }
 
 fn artwork_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b|format!("{b:02x}")).collect()
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn new_artwork_publication() -> Result<String, IngestError> {
-    let mut nonce=[0u8;16];
-    openssl::rand::rand_bytes(&mut nonce).map_err(|_| IngestError::new(
-        ErrorCode::Storage,"Kinora could not establish the current guide artwork publication.",
-    ))?;
+    let mut nonce = [0u8; 16];
+    openssl::rand::rand_bytes(&mut nonce).map_err(|_| {
+        IngestError::new(
+            ErrorCode::Storage,
+            "Kinora could not establish the current guide artwork publication.",
+        )
+    })?;
     Ok(artwork_hex(&nonce))
 }
 fn valid_publication(value: &str) -> bool {
-    value.len()==32 && value.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 /// Canonicalize only the production artwork-policy-eligible icon. The known
 /// Sky variant is mapped by exact parsed host and path, not substring on a URL.
 fn programme_artwork_address(p: &Programme) -> Option<String> {
-    let mut url=crate::fetch::check_url(p.icon.as_deref()?, &crate::fetch::Policy::artwork()).ok()?;
+    let mut url =
+        crate::fetch::check_url(p.icon.as_deref()?, &crate::fetch::Policy::artwork()).ok()?;
     // HTTP does not transmit a fragment. Do not admit two cache identities
     // for the same actual network resource.
     url.set_fragment(None);
-    if url.host_str()==Some("images.metadata.sky.com") &&
-        url.path().starts_with("/pd-image/") && url.path().ends_with("/cover") {
-        let path=url.path().strip_suffix("/cover")?.to_owned()+"/16-9";
+    if url.host_str() == Some("images.metadata.sky.com")
+        && url.path().starts_with("/pd-image/")
+        && url.path().ends_with("/cover")
+    {
+        let path = url.path().strip_suffix("/cover")?.to_owned() + "/16-9";
         url.set_path(&path);
     }
     Some(url.to_string())
 }
-fn artwork_origin(guide: &str, channel: &str, p: &Programme, held: &Held) -> Option<ProgrammeArtworkOrigin> {
-    if !cfg!(unix) { return None; }
-    let address=programme_artwork_address(p)?;
+fn artwork_origin(
+    guide: &str,
+    channel: &str,
+    p: &Programme,
+    held: &Held,
+) -> Option<ProgrammeArtworkOrigin> {
+    if !cfg!(unix) {
+        return None;
+    }
+    let address = programme_artwork_address(p)?;
     Some(ProgrammeArtworkOrigin {
-        guide:guide.to_owned(),channel:channel.to_owned(),start:p.start,stop:p.stop,
-        publication:held.artwork_publication.clone(),role:"programme-icon".to_owned(),
-        url_digest:artwork_hex(&openssl::sha::sha256(address.as_bytes())),
+        guide: guide.to_owned(),
+        channel: channel.to_owned(),
+        start: p.start,
+        stop: p.stop,
+        publication: held.artwork_publication.clone(),
+        role: "programme-icon".to_owned(),
+        url_digest: artwork_hex(&openssl::sha::sha256(address.as_bytes())),
     })
 }
 
@@ -311,40 +357,58 @@ fn cache_name(id: &str) -> String {
 // post-mutation uncertainty retires in-memory authority and leaves a cold
 // recovery fence. No old receipt is accepted as current after uncertainty.
 #[derive(Debug, PartialEq, Eq)]
-enum PublicationFailure { Preserved, Uncertain }
+enum PublicationFailure {
+    Preserved,
+    Uncertain,
+}
 fn publication_storage() -> IngestError {
-    IngestError::new(ErrorCode::Storage,"Kinora could not confirm the guide cache publication. Refresh the guide to recover.")
+    IngestError::new(
+        ErrorCode::Storage,
+        "Kinora could not confirm the guide cache publication. Refresh the guide to recover.",
+    )
 }
-fn publication_intent(dir:&Path,id:&str)->PathBuf {
-    dir.join(format!("{}.artwork-intent",cache_name(id)))
+fn publication_intent(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{}.artwork-intent", cache_name(id)))
 }
-fn intent_absent(dir:&Path,id:&str)->bool {
+fn intent_absent(dir: &Path, id: &str) -> bool {
     matches!(fs::symlink_metadata(publication_intent(dir,id)),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
 }
 #[cfg(unix)]
-fn sync_directory(dir:&Path)->std::io::Result<()> { fs::File::open(dir)?.sync_all() }
-#[cfg(unix)]
-fn private_new_file(path:&Path)->std::io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)
+fn sync_directory(dir: &Path) -> std::io::Result<()> {
+    fs::File::open(dir)?.sync_all()
 }
 #[cfg(unix)]
-fn start_publication_intent(dir:&Path,id:&str)->std::io::Result<()> {
-    let marker=publication_intent(dir,id);
+fn private_new_file(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+#[cfg(unix)]
+fn start_publication_intent(dir: &Path, id: &str) -> std::io::Result<()> {
+    let marker = publication_intent(dir, id);
     match fs::symlink_metadata(&marker) {
-        Ok(m) if m.is_file()&&!m.file_type().is_symlink()=>{
+        Ok(m) if m.is_file() && !m.file_type().is_symlink() => {
             use std::os::unix::fs::OpenOptionsExt;
-            let file=fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&marker)?;
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&marker)?;
             file.sync_all()?;
         }
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>private_new_file(&marker)?.sync_all()?,
-        _=>return Err(std::io::Error::other("guide publication fence unavailable")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            private_new_file(&marker)?.sync_all()?
+        }
+        _ => return Err(std::io::Error::other("guide publication fence unavailable")),
     }
     sync_directory(dir)
 }
 #[cfg(unix)]
-fn finish_publication_intent(dir:&Path,id:&str)->std::io::Result<()> {
-    fs::remove_file(publication_intent(dir,id))?;
+fn finish_publication_intent(dir: &Path, id: &str) -> std::io::Result<()> {
+    fs::remove_file(publication_intent(dir, id))?;
     sync_directory(dir)
 }
 
@@ -444,8 +508,10 @@ impl GuideStore {
             }
             // A new publication becomes visible only after its durable cache
             // transaction. Readers and artwork admission share this owner lock.
-            if let Err(failure)=self.write_cache_locked(id,&held) {
-                if failure==PublicationFailure::Uncertain { inner.held.remove(id); }
+            if let Err(failure) = self.write_cache_locked(id, &held) {
+                if failure == PublicationFailure::Uncertain {
+                    inner.held.remove(id);
+                }
                 return Err(publication_storage());
             }
             inner.pruned.remove(id);
@@ -464,57 +530,102 @@ impl GuideStore {
     /// Serialize/sync before replacing the accepted guide; on Unix, keep a
     /// durable intent until the exact new inode and directory commit are
     /// confirmed. A recovery fence denies cold ownership after uncertainty.
-    fn write_cache_locked(&self,id:&str,held:&Held)->Result<(),PublicationFailure>{
+    fn write_cache_locked(&self, id: &str, held: &Held) -> Result<(), PublicationFailure> {
         use PublicationFailure::*;
-        let Some(dir)=&self.dir else{return Ok(());};
-        let file=CacheRef{version:CACHE_VERSION,id,fetched_at:held.fetched_at,
-            artwork_publication:&held.artwork_publication,guide:&held.guide};
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        let file = CacheRef {
+            version: CACHE_VERSION,
+            id,
+            fetched_at: held.fetched_at,
+            artwork_publication: &held.artwork_publication,
+            guide: &held.guide,
+        };
         #[cfg(not(unix))]
         {
             // Ordinary guide data remains usable; no crash-durable artwork
             // ownership is issued until the platform's replacement contract is verified.
-            return sources::write_atomically_with(dir,&cache_name(id),|writer|
-                serde_json::to_writer(writer,&file).map_err(std::io::Error::other)).map_err(|_|Preserved);
+            return sources::write_atomically_with(dir, &cache_name(id), |writer| {
+                serde_json::to_writer(writer, &file).map_err(std::io::Error::other)
+            })
+            .map_err(|_| Preserved);
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let prior_clear=intent_absent(dir,id);
-            let before=||if prior_clear{Preserved}else{Uncertain};
-            fs::create_dir_all(dir).map_err(|_|before())?;
-            if !fs::symlink_metadata(dir).is_ok_and(|m|m.is_dir()&&!m.file_type().is_symlink()){return Err(before());}
-            sources::private(dir,0o700).map_err(|_|before())?;
-            let path=dir.join(cache_name(id));
-            match fs::symlink_metadata(&path){
-                Ok(m) if m.is_file()&&!m.file_type().is_symlink()=>{},
-                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
-                _=>return Err(before()),
+            let prior_clear = intent_absent(dir, id);
+            let before = || if prior_clear { Preserved } else { Uncertain };
+            fs::create_dir_all(dir).map_err(|_| before())?;
+            if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+                return Err(before());
             }
-            let tmp=dir.join(format!("{}.{}.tmp",cache_name(id),held.artwork_publication));
-            let mut created=false;
-            let prepared=(||->std::io::Result<fs::Metadata>{
-                let file_handle=private_new_file(&tmp)?;created=true;
-                let mut writer=std::io::BufWriter::new(file_handle);
-                serde_json::to_writer(&mut writer,&file).map_err(std::io::Error::other)?;
-                let file_handle=writer.into_inner().map_err(|e|e.into_error())?;
+            sources::private(dir, 0o700).map_err(|_| before())?;
+            let path = dir.join(cache_name(id));
+            match fs::symlink_metadata(&path) {
+                Ok(m) if m.is_file() && !m.file_type().is_symlink() => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err(before()),
+            }
+            let tmp = dir.join(format!(
+                "{}.{}.tmp",
+                cache_name(id),
+                held.artwork_publication
+            ));
+            let mut created = false;
+            let prepared = (|| -> std::io::Result<fs::Metadata> {
+                let file_handle = private_new_file(&tmp)?;
+                created = true;
+                let mut writer = std::io::BufWriter::new(file_handle);
+                serde_json::to_writer(&mut writer, &file).map_err(std::io::Error::other)?;
+                let file_handle = writer.into_inner().map_err(|e| e.into_error())?;
                 file_handle.sync_all()?;
-                let metadata=file_handle.metadata()?;
-                if metadata.len()>MAX_CACHE_BYTES{return Err(std::io::Error::other("guide exceeds cache limit"));}
+                let metadata = file_handle.metadata()?;
+                if metadata.len() > MAX_CACHE_BYTES {
+                    return Err(std::io::Error::other("guide exceeds cache limit"));
+                }
                 Ok(metadata)
             })();
-            let meta=match prepared{Ok(meta)=>meta,Err(_)=>{if created{let _=fs::remove_file(&tmp);}return Err(before());}};
-            if start_publication_intent(dir,id).is_err(){
-                let _=fs::remove_file(&tmp);
-                return Err(if intent_absent(dir,id)&&prior_clear{Preserved}else{Uncertain});
+            let meta = match prepared {
+                Ok(meta) => meta,
+                Err(_) => {
+                    if created {
+                        let _ = fs::remove_file(&tmp);
+                    }
+                    return Err(before());
+                }
+            };
+            if start_publication_intent(dir, id).is_err() {
+                let _ = fs::remove_file(&tmp);
+                return Err(if intent_absent(dir, id) && prior_clear {
+                    Preserved
+                } else {
+                    Uncertain
+                });
             }
-            if fs::rename(&tmp,&path).is_err(){
-                let _=fs::remove_file(&tmp);
-                return Err(if prior_clear&&finish_publication_intent(dir,id).is_ok(){Preserved}else{Uncertain});
+            if fs::rename(&tmp, &path).is_err() {
+                let _ = fs::remove_file(&tmp);
+                return Err(
+                    if prior_clear && finish_publication_intent(dir, id).is_ok() {
+                        Preserved
+                    } else {
+                        Uncertain
+                    },
+                );
             }
-            let committed=fs::symlink_metadata(&path).is_ok_and(|m|m.is_file()&&!m.file_type().is_symlink()
-                &&m.dev()==meta.dev()&&m.ino()==meta.ino()&&m.len()==meta.len());
-            if !committed||sync_directory(dir).is_err(){return Err(Uncertain);}
-            if finish_publication_intent(dir,id).is_err(){return Err(Uncertain);}
+            let committed = fs::symlink_metadata(&path).is_ok_and(|m| {
+                m.is_file()
+                    && !m.file_type().is_symlink()
+                    && m.dev() == meta.dev()
+                    && m.ino() == meta.ino()
+                    && m.len() == meta.len()
+            });
+            if !committed || sync_directory(dir).is_err() {
+                return Err(Uncertain);
+            }
+            if finish_publication_intent(dir, id).is_err() {
+                return Err(Uncertain);
+            }
             Ok(())
         }
     }
@@ -525,10 +636,12 @@ impl GuideStore {
         if !guide_id_ok(id) {
             return Err(bad_input());
         }
-        let _commit=self.cache_commits.lock().unwrap_or_else(|p|p.into_inner());
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
         let generation = {
             let inner = self.lock();
-            if inner.pruned.contains(id){return Ok(None);}
+            if inner.pruned.contains(id) {
+                return Ok(None);
+            }
             if let Some(held) = inner.held.get(id) {
                 return Ok(Some(held.summary()));
             }
@@ -557,24 +670,36 @@ impl GuideStore {
     }
 
     fn read_cache(&self, id: &str) -> Option<Held> {
-        let dir=self.dir.as_ref()?;
-        if !intent_absent(dir,id) {return None;}
-        let path = dir.join(cache_name(id));
-        let metadata=fs::symlink_metadata(&path).ok()?;
-        if !metadata.is_file()||metadata.file_type().is_symlink()||metadata.len() > MAX_CACHE_BYTES {
+        let dir = self.dir.as_ref()?;
+        if !intent_absent(dir, id) {
             return None;
         }
-        let opened=sources::open_regular_receipt_file(&path,MAX_CACHE_BYTES).ok()??;
-        let actual=opened.metadata().ok()?;
-        if actual.len()!=metadata.len(){return None;}
+        let path = dir.join(cache_name(id));
+        let metadata = fs::symlink_metadata(&path).ok()?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.len() > MAX_CACHE_BYTES
+        {
+            return None;
+        }
+        let opened = sources::open_regular_receipt_file(&path, MAX_CACHE_BYTES).ok()??;
+        let actual = opened.metadata().ok()?;
+        if actual.len() != metadata.len() {
+            return None;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            if actual.dev()!=metadata.dev()||actual.ino()!=metadata.ino(){return None;}
+            if actual.dev() != metadata.dev() || actual.ino() != metadata.ino() {
+                return None;
+            }
         }
-        let mut bounded=std::io::Read::take(&opened,MAX_CACHE_BYTES+1);
-        let mut file:CacheFile=serde_json::from_reader(std::io::BufReader::new(&mut bounded)).ok()?;
-        if bounded.limit()==0||opened.metadata().ok()?.len()!=actual.len(){return None;}
+        let mut bounded = std::io::Read::take(&opened, MAX_CACHE_BYTES + 1);
+        let mut file: CacheFile =
+            serde_json::from_reader(std::io::BufReader::new(&mut bounded)).ok()?;
+        if bounded.limit() == 0 || opened.metadata().ok()?.len() != actual.len() {
+            return None;
+        }
         let limits = xmltv::Limits::default();
         let guide = &file.guide;
         let text_ok = |s: &str, max: usize| !s.is_empty() && s.chars().count() <= max;
@@ -582,10 +707,10 @@ impl GuideStore {
             |s: &Option<Box<str>>, max: usize| s.as_deref().is_none_or(|s| text_ok(s, max));
         // Old guides have no admitted publication. A cold in-memory ID is
         // minted for that legacy row; only a newly committed v2 persists it.
-        let publication=match (file.version,file.artwork_publication.as_deref()) {
-            (1,None)=>new_artwork_publication().ok()?,
-            (CACHE_VERSION,Some(value)) if valid_publication(value)=>value.to_owned(),
-            _=>return None,
+        let publication = match (file.version, file.artwork_publication.as_deref()) {
+            (1, None) => new_artwork_publication().ok()?,
+            (CACHE_VERSION, Some(value)) if valid_publication(value) => value.to_owned(),
+            _ => return None,
         };
         let ok = file.id == id
             && guide.channels.len() <= limits.max_channels
@@ -623,88 +748,198 @@ impl GuideStore {
     /// checks or cache-commit fencing, never network await. Do not acquire
     /// GuideStore from inside the callback.
     pub(crate) fn with_current_programme_artwork<T>(
-        &self, origin: &ProgrammeArtworkOrigin, admit: impl FnOnce(&str)->T,
+        &self,
+        origin: &ProgrammeArtworkOrigin,
+        admit: impl FnOnce(&str) -> T,
     ) -> Option<T> {
-        if !guide_id_ok(&origin.guide) || !valid_publication(&origin.publication) ||
-            origin.role!="programme-icon" || origin.channel.len()>4*xmltv::MAX_ID_CHARS || origin.channel.chars().count()>xmltv::MAX_ID_CHARS ||
-            decode_artwork_digest(&origin.url_digest).is_none() ||
-            origin.stop<=origin.start { return None; }
-        let inner=self.lock();
-        if inner.pruned.contains(&origin.guide){return None;}
-        let held=inner.held.get(&origin.guide)?;
-        if held.artwork_publication!=origin.publication {return None;}
-        let index=*held.index.get(&xmltv::normalize_id(&origin.channel))?;
-        if held.guide.channels[index].id!=origin.channel {return None;}
-        let schedule=&held.guide.schedules[index];
-        let programme=schedule.get(schedule.binary_search_by_key(&origin.start,|p|p.start).ok()?)?;
-        if artwork_origin(&origin.guide,&origin.channel,programme,held).as_ref()!=Some(origin){return None;}
-        let address=programme_artwork_address(programme)?;
+        if !guide_id_ok(&origin.guide)
+            || !valid_publication(&origin.publication)
+            || origin.role != "programme-icon"
+            || origin.channel.len() > 4 * xmltv::MAX_ID_CHARS
+            || origin.channel.chars().count() > xmltv::MAX_ID_CHARS
+            || decode_artwork_digest(&origin.url_digest).is_none()
+            || origin.stop <= origin.start
+        {
+            return None;
+        }
+        let inner = self.lock();
+        if inner.pruned.contains(&origin.guide) {
+            return None;
+        }
+        let held = inner.held.get(&origin.guide)?;
+        if held.artwork_publication != origin.publication {
+            return None;
+        }
+        let index = *held.index.get(&xmltv::normalize_id(&origin.channel))?;
+        if held.guide.channels[index].id != origin.channel {
+            return None;
+        }
+        let schedule = &held.guide.schedules[index];
+        let programme = schedule.get(
+            schedule
+                .binary_search_by_key(&origin.start, |p| p.start)
+                .ok()?,
+        )?;
+        if artwork_origin(&origin.guide, &origin.channel, programme, held).as_ref() != Some(origin)
+        {
+            return None;
+        }
+        let address = programme_artwork_address(programme)?;
         Some(admit(&address))
     }
 
-    fn programme_artwork_admission(&self,origin:&ProgrammeArtworkOrigin)->Option<ProgrammeArtworkAdmission>{
-        self.with_current_programme_artwork(origin,|address|{
+    fn programme_artwork_admission(
+        &self,
+        origin: &ProgrammeArtworkOrigin,
+    ) -> Option<ProgrammeArtworkAdmission> {
+        self.with_current_programme_artwork(origin, |address| {
             // Serde fixes the field order and length delimiters; never
             // concatenate ambiguous untrusted channel/title strings.
-            let identity=openssl::sha::sha256(&serde_json::to_vec(origin).ok()?);
-            Some(ProgrammeArtworkAdmission{identity,address:address.to_owned()})
-        }).flatten()
+            let identity = openssl::sha::sha256(&serde_json::to_vec(origin).ok()?);
+            Some(ProgrammeArtworkAdmission {
+                identity,
+                address: address.to_owned(),
+            })
+        })
+        .flatten()
     }
 
-    pub(crate) async fn programme_artwork_wire(&self,origin:&ProgrammeArtworkOrigin,store:&crate::artwork::ArtworkStore)
-        ->Result<Option<ProgrammeArtworkWireReceipt>,IngestError>{
-        self.programme_artwork_wire_with_policy(origin,store,&crate::fetch::Policy::artwork()).await
+    pub(crate) async fn programme_artwork_wire(
+        &self,
+        origin: &ProgrammeArtworkOrigin,
+        store: &crate::artwork::ArtworkStore,
+    ) -> Result<Option<ProgrammeArtworkWireReceipt>, IngestError> {
+        self.programme_artwork_wire_with_policy(origin, store, &crate::fetch::Policy::artwork())
+            .await
     }
-    async fn programme_artwork_wire_with_policy(&self,origin:&ProgrammeArtworkOrigin,store:&crate::artwork::ArtworkStore,policy:&crate::fetch::Policy)
-        ->Result<Option<ProgrammeArtworkWireReceipt>,IngestError>{
+    async fn programme_artwork_wire_with_policy(
+        &self,
+        origin: &ProgrammeArtworkOrigin,
+        store: &crate::artwork::ArtworkStore,
+        policy: &crate::fetch::Policy,
+    ) -> Result<Option<ProgrammeArtworkWireReceipt>, IngestError> {
         use crate::artwork::OwnedArtworkFetchError as F;
-        let Some(admission)=self.programme_artwork_admission(origin)else{return Ok(None);};
-        let op=store.begin_guide_artwork_operation(&admission).await;
-        let Some(cached)=self.with_current_programme_artwork(origin,|_|op.read().map(|art|art.map(|a|ProgrammeArtworkWireReceipt::new(origin,a))))else{return Ok(None);};
-        if let Some(receipt)=cached?{return Ok(Some(receipt));}
-        if self.with_current_programme_artwork(origin,|_|op.failed())!=Some(false){return Ok(None);}
-        let fetched=op.fetch_only(&admission.address,policy,||{
-            match self.with_current_programme_artwork(origin,|_|op.dispatch_current()){
-                None=>Err(F::OwnerRetired),Some(false)=>Err(F::CacheChanged),Some(true)=>Ok(()),
+        let Some(admission) = self.programme_artwork_admission(origin) else {
+            return Ok(None);
+        };
+        let op = store.begin_guide_artwork_operation(&admission).await;
+        let Some(cached) = self.with_current_programme_artwork(origin, |_| {
+            op.read()
+                .map(|art| art.map(|a| ProgrammeArtworkWireReceipt::new(origin, a)))
+        }) else {
+            return Ok(None);
+        };
+        if let Some(receipt) = cached? {
+            return Ok(Some(receipt));
+        }
+        if self.with_current_programme_artwork(origin, |_| op.failed()) != Some(false) {
+            return Ok(None);
+        }
+        let fetched = op
+            .fetch_only(&admission.address, policy, || {
+                match self.with_current_programme_artwork(origin, |_| op.dispatch_current()) {
+                    None => Err(F::OwnerRetired),
+                    Some(false) => Err(F::CacheChanged),
+                    Some(true) => Ok(()),
+                }
+            })
+            .await;
+        let Some(current) = self.with_current_programme_artwork(origin, |_| match fetched {
+            Ok(art) => op
+                .install_normal(art)
+                .map(|a| Some(ProgrammeArtworkWireReceipt::new(origin, a))),
+            Err(F::Unavailable(reason)) => {
+                op.mark_failure(reason);
+                Ok(None)
             }
-        }).await;
-        let Some(current)=self.with_current_programme_artwork(origin,|_|match fetched{
-            Ok(art)=>op.install_normal(art).map(|a|Some(ProgrammeArtworkWireReceipt::new(origin,a))),
-            Err(F::Unavailable(reason))=>{op.mark_failure(reason);Ok(None)},
-            Err(F::OwnerRetired)=>Ok(None),
-            Err(F::CacheChanged)=>Err(IngestError::new(ErrorCode::Storage,"Programme artwork cache changed before fetching.")),
-        })else{return Ok(None);};
+            Err(F::OwnerRetired) => Ok(None),
+            Err(F::CacheChanged) => Err(IngestError::new(
+                ErrorCode::Storage,
+                "Programme artwork cache changed before fetching.",
+            )),
+        }) else {
+            return Ok(None);
+        };
         current
     }
 
-    pub(crate) async fn retry_programme_artwork(&self,origin:&ProgrammeArtworkOrigin,failed_sha256:&str,store:&crate::artwork::ArtworkStore)->ProgrammeArtworkRetryOutcome{
-        self.retry_programme_artwork_with_policy(origin,failed_sha256,store,&crate::fetch::Policy::artwork()).await
+    pub(crate) async fn retry_programme_artwork(
+        &self,
+        origin: &ProgrammeArtworkOrigin,
+        failed_sha256: &str,
+        store: &crate::artwork::ArtworkStore,
+    ) -> ProgrammeArtworkRetryOutcome {
+        self.retry_programme_artwork_with_policy(
+            origin,
+            failed_sha256,
+            store,
+            &crate::fetch::Policy::artwork(),
+        )
+        .await
     }
-    async fn retry_programme_artwork_with_policy(&self,origin:&ProgrammeArtworkOrigin,failed_sha256:&str,store:&crate::artwork::ArtworkStore,policy:&crate::fetch::Policy)->ProgrammeArtworkRetryOutcome{
-        use crate::artwork::{OwnedArtworkInspection as I,OwnedArtworkReplace as R,OwnedArtworkFetchError as F};
+    async fn retry_programme_artwork_with_policy(
+        &self,
+        origin: &ProgrammeArtworkOrigin,
+        failed_sha256: &str,
+        store: &crate::artwork::ArtworkStore,
+        policy: &crate::fetch::Policy,
+    ) -> ProgrammeArtworkRetryOutcome {
+        use crate::artwork::{
+            OwnedArtworkFetchError as F, OwnedArtworkInspection as I, OwnedArtworkReplace as R,
+        };
         use ProgrammeArtworkRetryOutcome as O;
-        let Some(digest)=decode_artwork_digest(failed_sha256)else{return O::Refused;};
-        let Some(admission)=self.programme_artwork_admission(origin)else{return O::OwnerRetired;};
-        let op=store.begin_guide_artwork_operation(&admission).await;
-        let Some(inspect)=self.with_current_programme_artwork(origin,|_|op.inspect_digest(digest))else{return O::OwnerRetired;};
-        match inspect{
-            I::Matches=>{},I::Changed(art)=>return self.with_current_programme_artwork(origin,|_|O::Changed{artwork:ProgrammeArtworkWireReceipt::new(origin,art)}).unwrap_or(O::OwnerRetired),
-            I::Missing=>return O::Missing,I::Refused=>return O::Refused,I::RecoveryRequired=>return O::RecoveryRequired,
+        let Some(digest) = decode_artwork_digest(failed_sha256) else {
+            return O::Refused;
+        };
+        let Some(admission) = self.programme_artwork_admission(origin) else {
+            return O::OwnerRetired;
+        };
+        let op = store.begin_guide_artwork_operation(&admission).await;
+        let Some(inspect) =
+            self.with_current_programme_artwork(origin, |_| op.inspect_digest(digest))
+        else {
+            return O::OwnerRetired;
+        };
+        match inspect {
+            I::Matches => {}
+            I::Changed(art) => {
+                return self
+                    .with_current_programme_artwork(origin, |_| O::Changed {
+                        artwork: ProgrammeArtworkWireReceipt::new(origin, art),
+                    })
+                    .unwrap_or(O::OwnerRetired)
+            }
+            I::Missing => return O::Missing,
+            I::Refused => return O::Refused,
+            I::RecoveryRequired => return O::RecoveryRequired,
         }
-        let fetched=op.fetch_only(&admission.address,policy,||{
-            match self.with_current_programme_artwork(origin,|_|op.dispatch_current()){
-                None=>Err(F::OwnerRetired),Some(false)=>Err(F::CacheChanged),Some(true)=>Ok(()),
-            }
-        }).await;
-        self.with_current_programme_artwork(origin,|_|match fetched{
-            Err(F::Unavailable(reason))=>O::Unavailable{reason},
-            Err(F::OwnerRetired)=>O::OwnerRetired,Err(F::CacheChanged)=>O::Refused,
-            Ok(art)=>match op.replace_if_digest(digest,&art.bytes){
-                R::Replaced(art)=>O::Replaced{artwork:ProgrammeArtworkWireReceipt::new(origin,art)},
-                R::Changed(art)=>O::Changed{artwork:ProgrammeArtworkWireReceipt::new(origin,art)},
-                R::SameBytes=>O::SameBytes,R::Missing=>O::Missing,R::Refused=>O::Refused,R::RecoveryRequired=>O::RecoveryRequired,
-            }
-        }).unwrap_or(O::OwnerRetired)
+        let fetched = op
+            .fetch_only(&admission.address, policy, || {
+                match self.with_current_programme_artwork(origin, |_| op.dispatch_current()) {
+                    None => Err(F::OwnerRetired),
+                    Some(false) => Err(F::CacheChanged),
+                    Some(true) => Ok(()),
+                }
+            })
+            .await;
+        self.with_current_programme_artwork(origin, |_| match fetched {
+            Err(F::Unavailable(reason)) => O::Unavailable { reason },
+            Err(F::OwnerRetired) => O::OwnerRetired,
+            Err(F::CacheChanged) => O::Refused,
+            Ok(art) => match op.replace_if_digest(digest, &art.bytes) {
+                R::Replaced(art) => O::Replaced {
+                    artwork: ProgrammeArtworkWireReceipt::new(origin, art),
+                },
+                R::Changed(art) => O::Changed {
+                    artwork: ProgrammeArtworkWireReceipt::new(origin, art),
+                },
+                R::SameBytes => O::SameBytes,
+                R::Missing => O::Missing,
+                R::Refused => O::Refused,
+                R::RecoveryRequired => O::RecoveryRequired,
+            },
+        })
+        .unwrap_or(O::OwnerRetired)
     }
 
     /// The guide's channels, for matching a playlist channel by hand.
@@ -746,53 +981,54 @@ impl GuideStore {
                 };
                 let mut listed = std::collections::HashSet::new();
                 let mut programmes = Vec::new();
-                let matches =
-                    q.ids
-                        .iter()
-                        .map(|id| {
-                            // Tier 1: exact normalized id; Tier 2: feed-suffixed `channel@feed` id by its channel part,
-                            // loose_keys, and conservative alias_keys; Tier 3: unambiguous display_name_key in same country.
-                            let index = held
-                                .index
-                                .get(&xmltv::normalize_id(id))
-                                .or_else(|| {
-                                    xmltv::without_feed(id)
-                                        .and_then(|c| held.index.get(&xmltv::normalize_id(c)))
-                                })
-                                .or_else(|| {
-                                    xmltv::loose_keys(id).iter().find_map(|k| held.loose.get(k))
-                                })
-                                .or_else(|| {
-                                    xmltv::alias_keys(id).iter().find_map(|k| held.loose.get(k))
-                                })
-                                .or_else(|| {
-                                    xmltv::loose_keys(id)
-                                        .into_iter()
-                                        .chain(xmltv::alias_keys(id))
-                                        .find_map(|k| held.unique_names.get(&k))
-                                })
-                                .copied();
-                            if let Some(i) = index.filter(|i| listed.insert(*i)) {
-                                let schedule = &held.guide.schedules[i];
-                                // Sorted and non-overlapping, so stops are sorted too.
-                                let first = schedule.partition_point(|p| p.stop <= from);
-                                let channel = &held.guide.channels[i].id;
-                                programmes.extend(
-                                    schedule[first..].iter().take_while(|p| p.start < to).map(
-                                        |p| Listed {
-                                            channel: channel.clone(),
-                                            programme: p.clone(),
-                                            artwork_origin: artwork_origin(&q.guide, channel, p, &held),
-                                        },
-                                    ),
-                                );
-                            }
-                            Match {
-                                id: id.clone(),
-                                channel: index.map(|i| held.guide.channels[i].id.clone()),
-                            }
-                        })
-                        .collect();
+                let matches = q
+                    .ids
+                    .iter()
+                    .map(|id| {
+                        // Tier 1: exact normalized id; Tier 2: feed-suffixed `channel@feed` id by its channel part,
+                        // loose_keys, and conservative alias_keys; Tier 3: unambiguous display_name_key in same country.
+                        let index = held
+                            .index
+                            .get(&xmltv::normalize_id(id))
+                            .or_else(|| {
+                                xmltv::without_feed(id)
+                                    .and_then(|c| held.index.get(&xmltv::normalize_id(c)))
+                            })
+                            .or_else(|| {
+                                xmltv::loose_keys(id).iter().find_map(|k| held.loose.get(k))
+                            })
+                            .or_else(|| {
+                                xmltv::alias_keys(id).iter().find_map(|k| held.loose.get(k))
+                            })
+                            .or_else(|| {
+                                xmltv::loose_keys(id)
+                                    .into_iter()
+                                    .chain(xmltv::alias_keys(id))
+                                    .find_map(|k| held.unique_names.get(&k))
+                            })
+                            .copied();
+                        if let Some(i) = index.filter(|i| listed.insert(*i)) {
+                            let schedule = &held.guide.schedules[i];
+                            // Sorted and non-overlapping, so stops are sorted too.
+                            let first = schedule.partition_point(|p| p.stop <= from);
+                            let channel = &held.guide.channels[i].id;
+                            programmes.extend(
+                                schedule[first..]
+                                    .iter()
+                                    .take_while(|p| p.start < to)
+                                    .map(|p| Listed {
+                                        channel: channel.clone(),
+                                        programme: p.clone(),
+                                        artwork_origin: artwork_origin(&q.guide, channel, p, &held),
+                                    }),
+                            );
+                        }
+                        Match {
+                            id: id.clone(),
+                            channel: index.map(|i| held.guide.channels[i].id.clone()),
+                        }
+                    })
+                    .collect();
                 Answer {
                     guide: q.guide.clone(),
                     loaded: true,
@@ -809,11 +1045,11 @@ impl GuideStore {
             return Err(bad_input());
         }
         let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
-        self.remove_locked(id,false)
+        self.remove_locked(id, false)
     }
     // Caller holds cache_commits. Explicit remove and saved-list orphan
     // retirement use the same generation, intent and directory commit path.
-    fn remove_locked(&self,id:&str,authoritative_orphan:bool)->Result<(),IngestError>{
+    fn remove_locked(&self, id: &str, authoritative_orphan: bool) -> Result<(), IngestError> {
         let mut inner = self.lock();
         inner.next += 1;
         let generation = inner.next;
@@ -825,38 +1061,43 @@ impl GuideStore {
             inner.pruned.insert(id.to_owned());
             inner.held.remove(id);
         }
-        if let Some(dir)=&self.dir {
+        if let Some(dir) = &self.dir {
             #[cfg(unix)]
             {
                 if dir.exists() {
-                    let prior_clear=intent_absent(dir,id);
-                    let path=dir.join(cache_name(id));
-                    if start_publication_intent(dir,id).is_err(){
-                        if !prior_clear||!intent_absent(dir,id){inner.held.remove(id);}
+                    let prior_clear = intent_absent(dir, id);
+                    let path = dir.join(cache_name(id));
+                    if start_publication_intent(dir, id).is_err() {
+                        if !prior_clear || !intent_absent(dir, id) {
+                            inner.held.remove(id);
+                        }
                         return Err(publication_storage());
                     }
-                    match fs::remove_file(&path){
-                        Ok(())=>{},
-                        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
-                        Err(_)=>{
-                            if !prior_clear||finish_publication_intent(dir,id).is_err(){inner.held.remove(id);}
+                    match fs::remove_file(&path) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(_) => {
+                            if !prior_clear || finish_publication_intent(dir, id).is_err() {
+                                inner.held.remove(id);
+                            }
                             return Err(publication_storage());
                         }
                     }
-                    if sync_directory(dir).is_err()||finish_publication_intent(dir,id).is_err(){
-                        inner.held.remove(id);return Err(publication_storage());
+                    if sync_directory(dir).is_err() || finish_publication_intent(dir, id).is_err() {
+                        inner.held.remove(id);
+                        return Err(publication_storage());
                     }
-                    let _=fs::remove_file(dir.join(sources::temp_name(&cache_name(id))));
+                    let _ = fs::remove_file(dir.join(sources::temp_name(&cache_name(id))));
                 }
             }
             #[cfg(not(unix))]
             {
-                match fs::remove_file(dir.join(cache_name(id))){
-                    Ok(())=>{},
-                    Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
-                    Err(_)=>return Err(publication_storage()),
+                match fs::remove_file(dir.join(cache_name(id))) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(publication_storage()),
                 }
-                let _=fs::remove_file(dir.join(sources::temp_name(&cache_name(id))));
+                let _ = fs::remove_file(dir.join(sources::temp_name(&cache_name(id))));
             }
         }
         inner.held.remove(id);
@@ -867,42 +1108,74 @@ impl GuideStore {
     /// retirement. Never prune a current saved owner; unowned live/cold rows
     /// go through checked native removal. A cleanup failure is reported and
     /// the now-unowned publication remains inaccessible in this process.
-    pub fn prune(&self,keep:&[&str])->Result<(),IngestError>{
-        let _commit=self.cache_commits.lock().unwrap_or_else(|p|p.into_inner());
-        let mut orphans:std::collections::HashSet<String>=self.lock().held.keys()
-            .filter(|id|!keep.contains(&id.as_str())).cloned().collect();
-        let mut failed=false;
-        if let Some(dir)=&self.dir{
-            match fs::read_dir(dir){
-                Ok(entries)=>for entry in entries{
-                    let Ok(entry)=entry else{failed=true;continue;};
-                    let name=entry.file_name();let Some(name)=name.to_str()else{continue;};
-                    let Some(rest)=name.strip_prefix("guide-")else{continue;};
-                    // Recognize only exact guide cache and intent leaf names;
-                    // never use an arbitrary path or a partial guide id.
-                    if let Some(stem)=rest.strip_suffix(".json").or_else(||rest.strip_suffix(".json.artwork-intent")){
-                        if guide_id_ok(stem)&&!keep.contains(&stem){orphans.insert(stem.to_owned());}
-                    } else if let Some(stem)=rest.strip_suffix(".json.tmp"){
-                        if guide_id_ok(stem)&&fs::remove_file(entry.path()).is_err(){failed=true;}
-                    } else if let Some(stem)=rest.strip_suffix(".tmp"){
-                        if let Some((id,publication))=stem.rsplit_once(".json."){
-                            if guide_id_ok(id)&&valid_publication(publication)&&fs::remove_file(entry.path()).is_err(){failed=true;}
+    pub fn prune(&self, keep: &[&str]) -> Result<(), IngestError> {
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        let mut orphans: std::collections::HashSet<String> = self
+            .lock()
+            .held
+            .keys()
+            .filter(|id| !keep.contains(&id.as_str()))
+            .cloned()
+            .collect();
+        let mut failed = false;
+        if let Some(dir) = &self.dir {
+            match fs::read_dir(dir) {
+                Ok(entries) => {
+                    for entry in entries {
+                        let Ok(entry) = entry else {
+                            failed = true;
+                            continue;
+                        };
+                        let name = entry.file_name();
+                        let Some(name) = name.to_str() else {
+                            continue;
+                        };
+                        let Some(rest) = name.strip_prefix("guide-") else {
+                            continue;
+                        };
+                        // Recognize only exact guide cache and intent leaf names;
+                        // never use an arbitrary path or a partial guide id.
+                        if let Some(stem) = rest
+                            .strip_suffix(".json")
+                            .or_else(|| rest.strip_suffix(".json.artwork-intent"))
+                        {
+                            if guide_id_ok(stem) && !keep.contains(&stem) {
+                                orphans.insert(stem.to_owned());
+                            }
+                        } else if let Some(stem) = rest.strip_suffix(".json.tmp") {
+                            if guide_id_ok(stem) && fs::remove_file(entry.path()).is_err() {
+                                failed = true;
+                            }
+                        } else if let Some(stem) = rest.strip_suffix(".tmp") {
+                            if let Some((id, publication)) = stem.rsplit_once(".json.") {
+                                if guide_id_ok(id)
+                                    && valid_publication(publication)
+                                    && fs::remove_file(entry.path()).is_err()
+                                {
+                                    failed = true;
+                                }
+                            }
                         }
                     }
-                },
-                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
-                Err(_)=>failed=true,
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => failed = true,
             }
         }
-        for id in orphans{
+        for id in orphans {
             // If pre-marker cleanup fails, this process is still fenced, but
             // cold retirement is NOT confirmed; propagate the storage error.
             // A surviving marker denies cold admission until fresh recovery.
-            if self.remove_locked(&id,true).is_err(){failed=true;}
+            if self.remove_locked(&id, true).is_err() {
+                failed = true;
+            }
         }
-        if failed{Err(publication_storage())}else{Ok(())}
+        if failed {
+            Err(publication_storage())
+        } else {
+            Ok(())
+        }
     }
-
 }
 
 #[cfg(test)]
@@ -1059,142 +1332,287 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test(flavor="current_thread")]
+    #[tokio::test(flavor = "current_thread")]
     async fn same_url_programme_cache_and_retry_use_current_publication_and_actual_bytes() {
-        use std::sync::atomic::{AtomicUsize,Ordering};
-        use base64::{Engine as _,engine::general_purpose::STANDARD};
-        use crate::fetch::{self,Policy};
+        use crate::fetch::{self, Policy};
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use ProgrammeArtworkRetryOutcome as O;
         let complete=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAkAAAAHCAIAAABV+fA3AAAAFElEQVR4nGOcKaHBgAMw4ZIYZHIAqwMA57TYDGwAAAAASUVORK5CYII=").unwrap();
-        let corrupt=complete[..24].to_vec();
-        let served=Arc::new(AtomicUsize::new(0));let calls=served.clone();
-        let full=complete.clone();let bad=corrupt.clone();
-        let (port,hits)=fetch::test_support::server(move|path,_,_|{
-            assert_eq!(path,"/programme.png");
-            let n=calls.fetch_add(1,Ordering::SeqCst);
-            fetch::test_support::http_bytes("200 OK","Content-Type: image/png\r\n",if n==1{&bad}else{&full})
+        let corrupt = complete[..24].to_vec();
+        let served = Arc::new(AtomicUsize::new(0));
+        let calls = served.clone();
+        let full = complete.clone();
+        let bad = corrupt.clone();
+        let (port, hits) = fetch::test_support::server(move |path, _, _| {
+            assert_eq!(path, "/programme.png");
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            fetch::test_support::http_bytes(
+                "200 OK",
+                "Content-Type: image/png\r\n",
+                if n == 1 { &bad } else { &full },
+            )
         });
-        let url=format!("http://programme-owned.example.test:{port}/programme.png");
+        let url = format!("http://programme-owned.example.test:{port}/programme.png");
         let xml=format!(r#"<tv><channel id="one.uk"/><programme start="20260329120000" stop="20260329130000" channel="one.uk"><title>Owned</title><icon src="{url}"/></programme></tv>"#).into_bytes();
         // Only test policy maps an otherwise lexically admissible fixed
         // authored host to its local server. Production has no DNS override.
-        let policy=Policy{allow_loopback:true,fake_dns:Some(vec!["127.0.0.1".parse().unwrap()]),..Policy::artwork()};
-        let temp=TempDir::new("programme-owned-cache");
-        let guide=Arc::new(GuideStore::new(Some(temp.0.clone())));
-        let art=Arc::new(crate::artwork::ArtworkStore::new(Some(temp.0.clone())));
-        let publish=||{
-            guide.import("gd-a",xml.clone(),NOW).unwrap();
-            ask(&guide,&["one.uk"],NOW,NOW+HOUR).programmes[0].artwork_origin.clone().unwrap()
+        let policy = Policy {
+            allow_loopback: true,
+            fake_dns: Some(vec!["127.0.0.1".parse().unwrap()]),
+            ..Policy::artwork()
         };
-        let a=publish();
-        let first=guide.programme_artwork_wire_with_policy(&a,&art,&policy).await.unwrap().unwrap();
-        assert_eq!(first.bytes,complete);
-        assert_eq!(guide.programme_artwork_wire_with_policy(&a,&art,&policy).await.unwrap(),Some(first));
-        assert_eq!(hits.load(Ordering::SeqCst),1);
-        let b=publish();assert_ne!(a.publication,b.publication);assert_eq!(a.url_digest,b.url_digest);
-        assert!(guide.programme_artwork_wire_with_policy(&a,&art,&policy).await.unwrap().is_none());
-        let second=guide.programme_artwork_wire_with_policy(&b,&art,&policy).await.unwrap().unwrap();
-        assert_eq!(second.bytes,corrupt);assert_eq!(second.origin,b);
-        assert_eq!(hits.load(Ordering::SeqCst),2);
-        let bad_digest=second.sha256.clone();
-        assert_eq!(guide.retry_programme_artwork_with_policy(&a,&bad_digest,&art,&policy).await,O::OwnerRetired);
-        assert_eq!(guide.retry_programme_artwork_with_policy(&b,&"x".repeat(64),&art,&policy).await,O::Refused);
-        assert_eq!(hits.load(Ordering::SeqCst),2);
-        let internal=format!("guide-programme-art-owner-v1:{}",artwork_hex(&guide.programme_artwork_admission(&b).unwrap().cache_identity()));
-        assert_eq!(art.get_or_fetch_artwork(&internal,Some(&url)).await.unwrap_err().code,ErrorCode::Blocked);
-        assert_eq!(art.get_or_fetch_artwork_opts(&internal,None,true).await.unwrap_err().code,ErrorCode::Blocked);
-        assert_eq!(hits.load(Ordering::SeqCst),2);
-        assert!(matches!(guide.retry_programme_artwork_with_policy(&b,&"0".repeat(64),&art,&policy).await,O::Changed{artwork} if artwork.bytes==corrupt));
-        assert_eq!(hits.load(Ordering::SeqCst),2);
-        let recovered=guide.retry_programme_artwork_with_policy(&b,&bad_digest,&art,&policy).await;
-        assert!(matches!(recovered,O::Replaced{artwork} if artwork.bytes==complete&&artwork.origin==b));
-        assert_eq!(hits.load(Ordering::SeqCst),3);
-        let cold=crate::artwork::ArtworkStore::new(Some(temp.0.clone()));
-        assert_eq!(cold.read_cached(&internal).unwrap().bytes,complete);
-        assert!(matches!(guide.retry_programme_artwork_with_policy(&b,&bad_digest,&art,&policy).await,O::Changed{artwork} if artwork.bytes==complete));
-        assert_eq!(hits.load(Ordering::SeqCst),3);
-        let c=publish();
-        let permits=crate::artwork::hold_artwork_request_permits_for_test().await;
-        let g=guide.clone();let cache=art.clone();let test_policy=policy.clone();
-        let held=tokio::spawn(async move{g.programme_artwork_wire_with_policy(&c,&cache,&test_policy).await.unwrap()});
+        let temp = TempDir::new("programme-owned-cache");
+        let guide = Arc::new(GuideStore::new(Some(temp.0.clone())));
+        let art = Arc::new(crate::artwork::ArtworkStore::new(Some(temp.0.clone())));
+        let publish = || {
+            guide.import("gd-a", xml.clone(), NOW).unwrap();
+            ask(&guide, &["one.uk"], NOW, NOW + HOUR).programmes[0]
+                .artwork_origin
+                .clone()
+                .unwrap()
+        };
+        let a = publish();
+        let first = guide
+            .programme_artwork_wire_with_policy(&a, &art, &policy)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.bytes, complete);
+        assert_eq!(
+            guide
+                .programme_artwork_wire_with_policy(&a, &art, &policy)
+                .await
+                .unwrap(),
+            Some(first)
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let b = publish();
+        assert_ne!(a.publication, b.publication);
+        assert_eq!(a.url_digest, b.url_digest);
+        assert!(guide
+            .programme_artwork_wire_with_policy(&a, &art, &policy)
+            .await
+            .unwrap()
+            .is_none());
+        let second = guide
+            .programme_artwork_wire_with_policy(&b, &art, &policy)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.bytes, corrupt);
+        assert_eq!(second.origin, b);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        let bad_digest = second.sha256.clone();
+        assert_eq!(
+            guide
+                .retry_programme_artwork_with_policy(&a, &bad_digest, &art, &policy)
+                .await,
+            O::OwnerRetired
+        );
+        assert_eq!(
+            guide
+                .retry_programme_artwork_with_policy(&b, &"x".repeat(64), &art, &policy)
+                .await,
+            O::Refused
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        let internal = format!(
+            "guide-programme-art-owner-v1:{}",
+            artwork_hex(
+                &guide
+                    .programme_artwork_admission(&b)
+                    .unwrap()
+                    .cache_identity()
+            )
+        );
+        assert_eq!(
+            art.get_or_fetch_artwork(&internal, Some(&url))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Blocked
+        );
+        assert_eq!(
+            art.get_or_fetch_artwork_opts(&internal, None, true)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Blocked
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert!(
+            matches!(guide.retry_programme_artwork_with_policy(&b,&"0".repeat(64),&art,&policy).await,O::Changed{artwork} if artwork.bytes==corrupt)
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        let recovered = guide
+            .retry_programme_artwork_with_policy(&b, &bad_digest, &art, &policy)
+            .await;
+        assert!(
+            matches!(recovered,O::Replaced{artwork} if artwork.bytes==complete&&artwork.origin==b)
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        let cold = crate::artwork::ArtworkStore::new(Some(temp.0.clone()));
+        assert_eq!(cold.read_cached(&internal).unwrap().bytes, complete);
+        assert!(
+            matches!(guide.retry_programme_artwork_with_policy(&b,&bad_digest,&art,&policy).await,O::Changed{artwork} if artwork.bytes==complete)
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        let c = publish();
+        let permits = crate::artwork::hold_artwork_request_permits_for_test().await;
+        let g = guide.clone();
+        let cache = art.clone();
+        let test_policy = policy.clone();
+        let held = tokio::spawn(async move {
+            g.programme_artwork_wire_with_policy(&c, &cache, &test_policy)
+                .await
+                .unwrap()
+        });
         tokio::task::yield_now().await;
-        let d=publish();
+        let d = publish();
         drop(permits);
         assert!(held.await.unwrap().is_none());
-        assert_eq!(hits.load(Ordering::SeqCst),3);
-        assert_eq!(guide.programme_artwork_wire_with_policy(&d,&art,&policy).await.unwrap().unwrap().bytes,complete);
-        assert_eq!(hits.load(Ordering::SeqCst),4);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            guide
+                .programme_artwork_wire_with_policy(&d, &art, &policy)
+                .await
+                .unwrap()
+                .unwrap()
+                .bytes,
+            complete
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
     }
 
     #[cfg(unix)]
     #[test]
     fn programme_artwork_origin_is_exact_and_changes_on_same_url_publication() {
-        let tmp=TempDir::new("artwork-origin");
-        let store=GuideStore::new(Some(tmp.0.clone()));
+        let tmp = TempDir::new("artwork-origin");
+        let store = GuideStore::new(Some(tmp.0.clone()));
         let same_url=br#"<tv><channel id="one.uk"/><channel id="other.uk"/>
           <programme start="20260329120000" stop="20260329130000" channel="one.uk"><title>Owned</title><icon src="https://images.example/art.png"/></programme>
           <programme start="20260329120000" stop="20260329130000" channel="other.uk"><title>Other</title><icon src="https://images.example/art.png"/></programme>
           </tv>"#;
-        store.import("gd-a",same_url.to_vec(),NOW).unwrap();
-        let reply=ask(&store,&["one.uk","other.uk"],NOW,NOW+HOUR);
-        let origin=reply.programmes[0].artwork_origin.clone().unwrap();
-        let other=reply.programmes[1].artwork_origin.clone().unwrap();
-        assert_eq!(origin.guide,"gd-a");
-        assert_eq!(origin.channel,"one.uk");
-        assert_eq!(origin.url_digest,other.url_digest);
-        assert_ne!(origin,other);
-        assert_eq!(store.with_current_programme_artwork(&origin, str::to_owned).as_deref(),Some("https://images.example/art.png"));
-        let mut wrong=origin.clone();wrong.stop+=1;
-        assert!(store.with_current_programme_artwork(&wrong, |_| panic!("wrong bounds admitted")).is_none());
-        wrong=origin.clone();wrong.channel="ONE.UK".into();
-        assert!(store.with_current_programme_artwork(&wrong, |_| panic!("wrong exact channel admitted")).is_none());
-        wrong=origin.clone();wrong.url_digest="0".repeat(64);
-        assert!(store.with_current_programme_artwork(&wrong, |_| panic!("wrong digest admitted")).is_none());
-        let pending=store.begin("gd-a").unwrap();
-        assert!(store.with_current_programme_artwork(&origin, |_| true).is_some());
-        assert!(store.finish("gd-a",pending,b"not XMLTV".to_vec(),NOW).is_err());
-        assert!(store.with_current_programme_artwork(&origin, |_| true).is_some());
-        store.import("gd-a",same_url.to_vec(),NOW).unwrap();
-        let current=ask(&store,&["one.uk"],NOW,NOW+HOUR).programmes[0].artwork_origin.clone().unwrap();
-        assert_eq!(origin.url_digest,current.url_digest);
-        assert_ne!(origin.publication,current.publication); // Same clock, same URL and complete XML.
-        assert!(store.with_current_programme_artwork(&origin, |_| panic!("retired publication admitted")).is_none());
-        let restarted=GuideStore::new(Some(tmp.0.clone()));
+        store.import("gd-a", same_url.to_vec(), NOW).unwrap();
+        let reply = ask(&store, &["one.uk", "other.uk"], NOW, NOW + HOUR);
+        let origin = reply.programmes[0].artwork_origin.clone().unwrap();
+        let other = reply.programmes[1].artwork_origin.clone().unwrap();
+        assert_eq!(origin.guide, "gd-a");
+        assert_eq!(origin.channel, "one.uk");
+        assert_eq!(origin.url_digest, other.url_digest);
+        assert_ne!(origin, other);
+        assert_eq!(
+            store
+                .with_current_programme_artwork(&origin, str::to_owned)
+                .as_deref(),
+            Some("https://images.example/art.png")
+        );
+        let mut wrong = origin.clone();
+        wrong.stop += 1;
+        assert!(store
+            .with_current_programme_artwork(&wrong, |_| panic!("wrong bounds admitted"))
+            .is_none());
+        wrong = origin.clone();
+        wrong.channel = "ONE.UK".into();
+        assert!(store
+            .with_current_programme_artwork(&wrong, |_| panic!("wrong exact channel admitted"))
+            .is_none());
+        wrong = origin.clone();
+        wrong.url_digest = "0".repeat(64);
+        assert!(store
+            .with_current_programme_artwork(&wrong, |_| panic!("wrong digest admitted"))
+            .is_none());
+        let pending = store.begin("gd-a").unwrap();
+        assert!(store
+            .with_current_programme_artwork(&origin, |_| true)
+            .is_some());
+        assert!(store
+            .finish("gd-a", pending, b"not XMLTV".to_vec(), NOW)
+            .is_err());
+        assert!(store
+            .with_current_programme_artwork(&origin, |_| true)
+            .is_some());
+        store.import("gd-a", same_url.to_vec(), NOW).unwrap();
+        let current = ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
+            .artwork_origin
+            .clone()
+            .unwrap();
+        assert_eq!(origin.url_digest, current.url_digest);
+        assert_ne!(origin.publication, current.publication); // Same clock, same URL and complete XML.
+        assert!(store
+            .with_current_programme_artwork(&origin, |_| panic!("retired publication admitted"))
+            .is_none());
+        let restarted = GuideStore::new(Some(tmp.0.clone()));
         restarted.load("gd-a").unwrap().unwrap();
-        assert!(restarted.with_current_programme_artwork(&current, |_| true).is_some());
+        assert!(restarted
+            .with_current_programme_artwork(&current, |_| true)
+            .is_some());
         restarted.remove("gd-a").unwrap();
-        assert!(restarted.with_current_programme_artwork(&current, |_| panic!("removed admission")).is_none());
+        assert!(restarted
+            .with_current_programme_artwork(&current, |_| panic!("removed admission"))
+            .is_none());
     }
 
     #[cfg(unix)]
     #[test]
     fn guide_publication_refuses_precollision_and_requires_recovery_if_cold_intent_exists() {
-        let tmp=TempDir::new("publication-fence");
-        let store=GuideStore::new(Some(tmp.0.clone()));
+        let tmp = TempDir::new("publication-fence");
+        let store = GuideStore::new(Some(tmp.0.clone()));
         let art_xml=br#"<tv><channel id="one.uk"/><programme start="20260329120000" stop="20260329130000" channel="one.uk"><title>Old</title><icon src="https://images.example/art.png"/></programme></tv>"#;
-        store.import("gd-a",art_xml.to_vec(),NOW).unwrap();
-        let old=ask(&store,&["one.uk"],NOW,NOW+HOUR).programmes[0].artwork_origin.clone().unwrap();
-        let old_bytes=fs::read(tmp.0.join(cache_name("gd-a"))).unwrap();
-        let candidate=Held::new(xmltv::parse(std::str::from_utf8(art_xml).unwrap(),NOW,xmltv::Limits::default()).unwrap(),NOW,"f".repeat(32));
-        let collision=tmp.0.join(format!("{}.{}.tmp",cache_name("gd-a"),candidate.artwork_publication));
-        fs::write(&collision,b"unowned").unwrap();
-        assert_eq!(store.write_cache_locked("gd-a",&candidate),Err(PublicationFailure::Preserved));
-        assert_eq!(fs::read(&collision).unwrap(),b"unowned");
-        assert_eq!(fs::read(tmp.0.join(cache_name("gd-a"))).unwrap(),old_bytes);
-        assert!(store.with_current_programme_artwork(&old, |_| true).is_some());
+        store.import("gd-a", art_xml.to_vec(), NOW).unwrap();
+        let old = ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
+            .artwork_origin
+            .clone()
+            .unwrap();
+        let old_bytes = fs::read(tmp.0.join(cache_name("gd-a"))).unwrap();
+        let candidate = Held::new(
+            xmltv::parse(
+                std::str::from_utf8(art_xml).unwrap(),
+                NOW,
+                xmltv::Limits::default(),
+            )
+            .unwrap(),
+            NOW,
+            "f".repeat(32),
+        );
+        let collision = tmp.0.join(format!(
+            "{}.{}.tmp",
+            cache_name("gd-a"),
+            candidate.artwork_publication
+        ));
+        fs::write(&collision, b"unowned").unwrap();
+        assert_eq!(
+            store.write_cache_locked("gd-a", &candidate),
+            Err(PublicationFailure::Preserved)
+        );
+        assert_eq!(fs::read(&collision).unwrap(), b"unowned");
+        assert_eq!(fs::read(tmp.0.join(cache_name("gd-a"))).unwrap(), old_bytes);
+        assert!(store
+            .with_current_programme_artwork(&old, |_| true)
+            .is_some());
         // Real surviving durable marker represents a crash/uncertain mutation.
-        start_publication_intent(&tmp.0,"gd-a").unwrap();
-        let cold=GuideStore::new(Some(tmp.0.clone()));
+        start_publication_intent(&tmp.0, "gd-a").unwrap();
+        let cold = GuideStore::new(Some(tmp.0.clone()));
         assert!(cold.load("gd-a").unwrap().is_none());
-        assert!(cold.with_current_programme_artwork(&old, |_| panic!("uncertain old owner admitted")).is_none());
-        cold.import("gd-a",art_xml.to_vec(),NOW).unwrap();
-        assert!(intent_absent(&tmp.0,"gd-a"));
-        let new=ask(&cold,&["one.uk"],NOW,NOW+HOUR).programmes[0].artwork_origin.clone().unwrap();
-        assert_ne!(old.publication,new.publication);
-        assert!(cold.with_current_programme_artwork(&old, |_| panic!("retired owner admitted")).is_none());
-        let restarted=GuideStore::new(Some(tmp.0.clone()));
+        assert!(cold
+            .with_current_programme_artwork(&old, |_| panic!("uncertain old owner admitted"))
+            .is_none());
+        cold.import("gd-a", art_xml.to_vec(), NOW).unwrap();
+        assert!(intent_absent(&tmp.0, "gd-a"));
+        let new = ask(&cold, &["one.uk"], NOW, NOW + HOUR).programmes[0]
+            .artwork_origin
+            .clone()
+            .unwrap();
+        assert_ne!(old.publication, new.publication);
+        assert!(cold
+            .with_current_programme_artwork(&old, |_| panic!("retired owner admitted"))
+            .is_none());
+        let restarted = GuideStore::new(Some(tmp.0.clone()));
         restarted.load("gd-a").unwrap().unwrap();
-        assert!(restarted.with_current_programme_artwork(&new, |_| true).is_some());
+        assert!(restarted
+            .with_current_programme_artwork(&new, |_| true)
+            .is_some());
     }
 
     #[test]
@@ -1754,55 +2172,95 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn clean_saved_list_retires_unsaved_held_origin_and_refuses_failed_cleanup() {
-        let tmp=TempDir::new("prune-origin");
-        let store=GuideStore::new(Some(tmp.0.clone()));
+        let tmp = TempDir::new("prune-origin");
+        let store = GuideStore::new(Some(tmp.0.clone()));
         let xml=br#"<tv><channel id="one.uk"/><programme start="20260329120000" stop="20260329130000" channel="one.uk"><title>Owned</title><icon src="https://images.example/art.png"/></programme></tv>"#;
-        store.import("gd-a",xml.to_vec(),NOW).unwrap();
-        let old=ask(&store,&["one.uk"],NOW,NOW+HOUR).programmes[0].artwork_origin.clone().unwrap();
+        store.import("gd-a", xml.to_vec(), NOW).unwrap();
+        let old = ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
+            .artwork_origin
+            .clone()
+            .unwrap();
         // An invalid pre-existing marker forces actual cleanup refusal. The
         // clean saved list still retires the unsaved owner in memory.
-        fs::create_dir(publication_intent(&tmp.0,"gd-a")).unwrap();
+        fs::create_dir(publication_intent(&tmp.0, "gd-a")).unwrap();
         assert!(store.prune(&[]).is_err());
-        assert!(!ask(&store,&["one.uk"],NOW,NOW+HOUR).loaded);
-        assert!(store.with_current_programme_artwork(&old,|_|panic!("pruned origin admitted")).is_none());
+        assert!(!ask(&store, &["one.uk"], NOW, NOW + HOUR).loaded);
+        assert!(store
+            .with_current_programme_artwork(&old, |_| panic!("pruned origin admitted"))
+            .is_none());
         assert!(store.load("gd-a").unwrap().is_none());
         assert!(tmp.0.join(cache_name("gd-a")).exists());
-        let cold=GuideStore::new(Some(tmp.0.clone()));
+        let cold = GuideStore::new(Some(tmp.0.clone()));
         assert!(cold.load("gd-a").unwrap().is_none());
-        fs::remove_dir(publication_intent(&tmp.0,"gd-a")).unwrap();
+        fs::remove_dir(publication_intent(&tmp.0, "gd-a")).unwrap();
         store.prune(&[]).unwrap();
         assert!(!tmp.0.join(cache_name("gd-a")).exists());
         // An intentional new import is a fresh publication, not resurrection.
-        store.import("gd-a",xml.to_vec(),NOW).unwrap();
-        assert_ne!(ask(&store,&["one.uk"],NOW,NOW+HOUR).programmes[0].artwork_origin.as_ref().unwrap(),&old);
+        store.import("gd-a", xml.to_vec(), NOW).unwrap();
+        assert_ne!(
+            ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
+                .artwork_origin
+                .as_ref()
+                .unwrap(),
+            &old
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn saved_orphan_retirement_fences_held_admission_and_precommit_cleanup_failure() {
         use std::sync::mpsc;
-        let tmp=TempDir::new("prune-held-origin");
-        let store=Arc::new(GuideStore::new(Some(tmp.0.clone())));
+        let tmp = TempDir::new("prune-held-origin");
+        let store = Arc::new(GuideStore::new(Some(tmp.0.clone())));
         let xml=br#"<tv><channel id="one.uk"/><programme start="20260329120000" stop="20260329130000" channel="one.uk"><title>Owned</title><icon src="https://images.example/art.png"/></programme></tv>"#;
-        store.import("gd-a",xml.to_vec(),NOW).unwrap();
-        let old=ask(&store,&["one.uk"],NOW,NOW+HOUR).programmes[0].artwork_origin.clone().unwrap();
-        fs::create_dir(publication_intent(&tmp.0,"gd-a")).unwrap();
-        let (entered_tx,entered_rx)=mpsc::channel();let (release_tx,release_rx)=mpsc::channel();
-        let owner=store.clone();let exact=old.clone();
-        let admitted=std::thread::spawn(move||owner.with_current_programme_artwork(&exact,|_|{
-            entered_tx.send(()).unwrap();release_rx.recv().unwrap();true
-        }));
-        entered_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
-        let (started_tx,started_rx)=mpsc::channel();let (done_tx,done_rx)=mpsc::channel();
-        let owner=store.clone();
-        let prune=std::thread::spawn(move||{started_tx.send(()).unwrap();done_tx.send(owner.prune(&[])).unwrap();});
-        started_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
-        assert!(done_rx.recv_timeout(std::time::Duration::from_millis(50)).is_err(),
-            "retirement must serialize with current owner admission");
-        release_tx.send(()).unwrap();assert_eq!(admitted.join().unwrap(),Some(true));
-        assert!(done_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap().is_err());
+        store.import("gd-a", xml.to_vec(), NOW).unwrap();
+        let old = ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
+            .artwork_origin
+            .clone()
+            .unwrap();
+        fs::create_dir(publication_intent(&tmp.0, "gd-a")).unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let owner = store.clone();
+        let exact = old.clone();
+        let admitted = std::thread::spawn(move || {
+            owner.with_current_programme_artwork(&exact, |_| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                true
+            })
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let owner = store.clone();
+        let prune = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            done_tx.send(owner.prune(&[])).unwrap();
+        });
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_err(),
+            "retirement must serialize with current owner admission"
+        );
+        release_tx.send(()).unwrap();
+        assert_eq!(admitted.join().unwrap(), Some(true));
+        assert!(done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .is_err());
         prune.join().unwrap();
-        assert!(store.with_current_programme_artwork(&old,|_|panic!("retired owner admitted after failure")).is_none());
+        assert!(store
+            .with_current_programme_artwork(&old, |_| panic!(
+                "retired owner admitted after failure"
+            ))
+            .is_none());
         assert!(store.lock().pruned.contains("gd-a"));
         assert!(store.load("gd-a").unwrap().is_none());
     }

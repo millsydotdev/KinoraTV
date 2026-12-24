@@ -548,7 +548,9 @@ impl RemoteServerManager {
     }
 
     async fn admit_paired_artwork(&self, key: &str) -> Option<PairedArtworkAdmission> {
-        if key.is_empty() || key.len() > 256 || key.chars().any(char::is_control)
+        if key.is_empty()
+            || key.len() > 256
+            || key.chars().any(char::is_control)
             || crate::artwork::is_internal_source_owned_artwork_cache_key(key)
             || crate::artwork::is_reserved_person_artwork_key(key)
         {
@@ -604,7 +606,9 @@ impl RemoteServerManager {
         #[cfg(any(feature = "desktop", test))]
         let cache_key = if matches!(&admission.kind, PairedArtworkKind::Xtream(_)) {
             crate::artwork::owned_artwork_cache_key(key)
-        } else { cache_key };
+        } else {
+            cache_key
+        };
         let artwork = tokio::task::spawn_blocking(move || {
             if let Some((path, roots)) = local {
                 use std::io::Read;
@@ -5765,17 +5769,30 @@ mod tests {
         let mgr = paired_fixture_manager().with_xtream_providers(provider.clone());
         for key in [&poster, &wide] {
             mgr.artwork_store.write_cached(key, b"GIF89a-legacy-decoy");
-            mgr.artwork_store.write_cached(&crate::artwork::owned_artwork_cache_key(key), PAIRED_ART_PNG);
+            mgr.artwork_store.write_cached(
+                &crate::artwork::owned_artwork_cache_key(key),
+                PAIRED_ART_PNG,
+            );
         }
-        mgr.artwork_store.write_cached("xt-owner:movie:25", PAIRED_ART_PNG);
+        mgr.artwork_store
+            .write_cached("xt-owner:movie:25", PAIRED_ART_PNG);
         let current = paired_fixture_item("xt-owner:25", Some(source), &poster, Some(&wide));
         mgr.update_media(vec![current.clone()]).await;
         let (art, receipt) = mgr.read_paired_artwork(&poster).await.unwrap();
         assert_eq!(art.bytes, PAIRED_ART_PNG);
         assert!(mgr.paired_artwork_current(&receipt).await);
-        assert_eq!(mgr.read_paired_artwork(&wide).await.unwrap().0.bytes, PAIRED_ART_PNG);
-        let private_key=crate::artwork::owned_artwork_cache_key(&poster);
-        mgr.update_media(vec![paired_fixture_item("generic",None,&private_key,None)]).await;
+        assert_eq!(
+            mgr.read_paired_artwork(&wide).await.unwrap().0.bytes,
+            PAIRED_ART_PNG
+        );
+        let private_key = crate::artwork::owned_artwork_cache_key(&poster);
+        mgr.update_media(vec![paired_fixture_item(
+            "generic",
+            None,
+            &private_key,
+            None,
+        )])
+        .await;
         assert!(mgr.read_paired_artwork(&private_key).await.is_none());
         mgr.update_media(vec![paired_fixture_item(
             "xt-owner:26",
@@ -5840,7 +5857,10 @@ mod tests {
         .await;
         // No warm bytes: a valid admitted key still returns None, never fetches.
         assert!(mgr.read_paired_artwork(&next_key).await.is_none());
-        mgr.artwork_store.write_cached(&crate::artwork::owned_artwork_cache_key(&next_key), PAIRED_ART_PNG);
+        mgr.artwork_store.write_cached(
+            &crate::artwork::owned_artwork_cache_key(&next_key),
+            PAIRED_ART_PNG,
+        );
         let (_, before_disconnect) = mgr.read_paired_artwork(&next_key).await.unwrap();
         provider.disconnect(source).unwrap();
         assert!(!mgr.paired_artwork_current(&before_disconnect).await);

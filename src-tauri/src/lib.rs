@@ -22,7 +22,6 @@ mod fetch;
 #[cfg(feature = "desktop")]
 mod google_cast;
 mod guides;
-mod person_artwork;
 mod headless;
 mod hls;
 mod ingest;
@@ -35,6 +34,7 @@ mod m3u;
 mod metadata_vault;
 #[cfg(feature = "desktop")]
 pub mod parking;
+mod person_artwork;
 // Unit-test the native PIN authority without enabling the desktop shell.
 #[cfg(any(feature = "desktop", test))]
 mod pin;
@@ -116,20 +116,23 @@ mod desktop {
     /// Exact native committed XMLTV programme owner, not a renderer URL.
     #[tauri::command]
     async fn programme_artwork_receipt(
-        origin:guides::ProgrammeArtworkOrigin,
-        guides:tauri::State<'_,guides::GuideStore>,
-        artwork:tauri::State<'_,artwork::ArtworkStore>,
-    )->Result<Option<guides::ProgrammeArtworkWireReceipt>,ingest::IngestError>{
-        guides.programme_artwork_wire(&origin,&artwork).await
+        origin: guides::ProgrammeArtworkOrigin,
+        guides: tauri::State<'_, guides::GuideStore>,
+        artwork: tauri::State<'_, artwork::ArtworkStore>,
+    ) -> Result<Option<guides::ProgrammeArtworkWireReceipt>, ingest::IngestError> {
+        guides.programme_artwork_wire(&origin, &artwork).await
     }
 
     #[tauri::command]
     async fn programme_artwork_retry(
-        origin:guides::ProgrammeArtworkOrigin,failed_sha256:String,
-        guides:tauri::State<'_,guides::GuideStore>,
-        artwork:tauri::State<'_,artwork::ArtworkStore>,
-    )->guides::ProgrammeArtworkRetryOutcome{
-        guides.retry_programme_artwork(&origin,&failed_sha256,&artwork).await
+        origin: guides::ProgrammeArtworkOrigin,
+        failed_sha256: String,
+        guides: tauri::State<'_, guides::GuideStore>,
+        artwork: tauri::State<'_, artwork::ArtworkStore>,
+    ) -> guides::ProgrammeArtworkRetryOutcome {
+        guides
+            .retry_programme_artwork(&origin, &failed_sha256, &artwork)
+            .await
     }
 
     /// Fetches and persistently caches typed artwork (movie poster, backdrop, season poster, still).
@@ -193,39 +196,54 @@ mod desktop {
     async fn fetch_metadata(
         url: String,
         auth_header: Option<String>,
-        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
-        vault:tauri::State<'_,metadata_vault::MetadataVault>,
+        people: tauri::State<'_, person_artwork::PersonPortraitOwners>,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
     ) -> Result<String, ingest::IngestError> {
-        let ticket=people.begin_detail_checked(&url,auth_header.as_deref(),||checked_tmdb_portrait_digest(&vault));
-        match fetch::fetch_metadata_attested(&url,auth_header.as_deref()).await{
-            Ok((raw,exact))=>Ok(people.complete(&url,raw,exact,ticket)),
-            Err(error)=>{people.cancel(ticket);Err(error)}
+        let ticket = people.begin_detail_checked(&url, auth_header.as_deref(), || {
+            checked_tmdb_portrait_digest(&vault)
+        });
+        match fetch::fetch_metadata_attested(&url, auth_header.as_deref()).await {
+            Ok((raw, exact)) => Ok(people.complete(&url, raw, exact, ticket)),
+            Err(error) => {
+                people.cancel(ticket);
+                Err(error)
+            }
         }
     }
 
-    fn checked_tmdb_portrait_digest(vault:&metadata_vault::MetadataVault)->Option<[u8;32]>{
-        let credentials=vault.load_checked().ok()?;
-        let key=credentials.tmdb_api_key.trim();
-        (!key.is_empty()&&key.len()<=4096).then(||openssl::sha::sha256(key.as_bytes()))
+    fn checked_tmdb_portrait_digest(vault: &metadata_vault::MetadataVault) -> Option<[u8; 32]> {
+        let credentials = vault.load_checked().ok()?;
+        let key = credentials.tmdb_api_key.trim();
+        (!key.is_empty() && key.len() <= 4096).then(|| openssl::sha::sha256(key.as_bytes()))
     }
 
     #[tauri::command]
     fn set_metadata_portrait_consent(
-        tmdb_enabled:bool,tvmaze_enabled:bool,
-        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
-        vault:tauri::State<'_,metadata_vault::MetadataVault>,
-    )->serde_json::Value{
-        let tmdb=people.configure_checked(||if tmdb_enabled{checked_tmdb_portrait_digest(&vault)}else{None},tvmaze_enabled);
+        tmdb_enabled: bool,
+        tvmaze_enabled: bool,
+        people: tauri::State<'_, person_artwork::PersonPortraitOwners>,
+        vault: tauri::State<'_, metadata_vault::MetadataVault>,
+    ) -> serde_json::Value {
+        let tmdb = people.configure_checked(
+            || {
+                if tmdb_enabled {
+                    checked_tmdb_portrait_digest(&vault)
+                } else {
+                    None
+                }
+            },
+            tvmaze_enabled,
+        );
         serde_json::json!({"tmdbEnabled":tmdb,"tvmazeEnabled":tvmaze_enabled})
     }
 
     #[tauri::command]
     async fn metadata_person_portrait(
-        artwork_key:String,
-        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
-        artwork:tauri::State<'_,artwork::ArtworkStore>,
-    )->Result<Option<person_artwork::PersonPortraitWire>,ingest::IngestError>{
-        people.portrait(&artwork_key,&artwork).await
+        artwork_key: String,
+        people: tauri::State<'_, person_artwork::PersonPortraitOwners>,
+        artwork: tauri::State<'_, artwork::ArtworkStore>,
+    ) -> Result<Option<person_artwork::PersonPortraitWire>, ingest::IngestError> {
+        people.portrait(&artwork_key, &artwork).await
     }
 
     /// Queries an approved subtitle provider or downloads subtitle text (OpenSubtitles).
@@ -299,9 +317,9 @@ mod desktop {
     fn save_metadata_credentials(
         credentials: metadata_vault::MetadataCredentials,
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
-        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
+        people: tauri::State<'_, person_artwork::PersonPortraitOwners>,
     ) -> Result<(), ingest::IngestError> {
-        people.mutate_tmdb_credentials(||vault.save_metadata(credentials))
+        people.mutate_tmdb_credentials(|| vault.save_metadata(credentials))
     }
 
     #[tauri::command]
@@ -357,9 +375,11 @@ mod desktop {
     #[tauri::command]
     fn clear_metadata_credentials(
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
-        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
+        people: tauri::State<'_, person_artwork::PersonPortraitOwners>,
     ) -> Result<(), ingest::IngestError> {
-        people.mutate_tmdb_credentials(||vault.save_metadata(metadata_vault::MetadataCredentials::default()))
+        people.mutate_tmdb_credentials(|| {
+            vault.save_metadata(metadata_vault::MetadataCredentials::default())
+        })
     }
 
     #[tauri::command]
@@ -708,7 +728,9 @@ mod desktop {
     ) -> xtream::OwnedArtworkRetryOutcome {
         // Only the exact opaque typed handle and failed-byte digest cross IPC.
         // The native provider owns the address; no arbitrary URL or cache path.
-        providers.retry_owned_artwork(&artwork_key, &failed_sha256, &artwork).await
+        providers
+            .retry_owned_artwork(&artwork_key, &failed_sha256, &artwork)
+            .await
     }
 
     #[tauri::command]
@@ -1001,7 +1023,9 @@ mod desktop {
     }
 
     #[tauri::command]
-    fn dvr_get_recordings(dvr: tauri::State<'_, dvr::DvrEngine>) -> Result<Vec<dvr::Recording>, ingest::IngestError> {
+    fn dvr_get_recordings(
+        dvr: tauri::State<'_, dvr::DvrEngine>,
+    ) -> Result<Vec<dvr::Recording>, ingest::IngestError> {
         dvr.get_recordings_checked()
     }
 
@@ -1179,7 +1203,8 @@ mod desktop {
         // Verify the owned manifest and segment metadata off the UI/async
         // thread. The renderer's command arguments and receipt stay unchanged.
         let url = tauri::async_runtime::spawn_blocking(move || {
-            app.state::<dvr::DvrEngine>().open_recording_url(&recording_id)
+            app.state::<dvr::DvrEngine>()
+                .open_recording_url(&recording_id)
         })
         .await
         .map_err(|_| {
@@ -1188,7 +1213,11 @@ mod desktop {
                 "Saved recording media is unavailable.",
             )
         })??;
-        Ok(stream::Opened { url, session: 0, format: "hls" })
+        Ok(stream::Opened {
+            url,
+            session: 0,
+            format: "hls",
+        })
     }
 
     #[tauri::command]
@@ -1233,7 +1262,9 @@ mod desktop {
     }
 
     #[tauri::command]
-    fn dvr_get_storage_info(dvr: tauri::State<'_, dvr::DvrEngine>) -> Result<dvr::StorageInfo, ingest::IngestError> {
+    fn dvr_get_storage_info(
+        dvr: tauri::State<'_, dvr::DvrEngine>,
+    ) -> Result<dvr::StorageInfo, ingest::IngestError> {
         dvr.get_storage_info_checked()
     }
 

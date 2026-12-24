@@ -110,7 +110,7 @@ pub(super) fn scan(root: &Path) -> (Vec<FoundTrack>, Option<&'static str>) {
 }
 
 fn track(root: &Path, path: PathBuf) -> Option<FoundTrack> {
-    let file = super::open_owned_local_artwork(root,&path)?;
+    let file = super::open_owned_local_artwork(root, &path)?;
     let bytes = file.metadata().ok()?.len();
     let is_flac = path.extension()?.to_str()?.eq_ignore_ascii_case("flac");
     let (duration_secs, tags) = if is_flac {
@@ -147,7 +147,10 @@ fn track(root: &Path, path: PathBuf) -> Option<FoundTrack> {
         bytes,
         duration_secs,
         format: if is_flac { "flac" } else { "wav" },
-        embedded_cover_sha256: tags.embedded_cover.as_ref().map(|art|cover_digest(&art.bytes)),
+        embedded_cover_sha256: tags
+            .embedded_cover
+            .as_ref()
+            .map(|art| cover_digest(&art.bytes)),
     })
 }
 
@@ -161,42 +164,78 @@ struct FlacTags {
     embedded_cover: Option<crate::artwork::Artwork>,
 }
 
-pub(super) fn cover_digest(bytes:&[u8])->String{
-    openssl::sha::sha256(bytes).iter().map(|b|format!("{b:02x}")).collect()
+pub(super) fn cover_digest(bytes: &[u8]) -> String {
+    openssl::sha::sha256(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
-pub(super) fn read_embedded_flac_cover(input:impl Read+Seek,bytes:u64)->Option<crate::artwork::Artwork>{
-    flac_metadata(input,bytes)?.1.embedded_cover
+pub(super) fn read_embedded_flac_cover(
+    input: impl Read + Seek,
+    bytes: u64,
+) -> Option<crate::artwork::Artwork> {
+    flac_metadata(input, bytes)?.1.embedded_cover
 }
 
 /// FLAC METADATA_BLOCK_PICTURE, front cover only (type 3). Reject URL
 /// indirection, other roles, duplicate covers, excessive lengths/dimensions,
 /// or mismatched declared and raster headers. Actual decoder readiness is
 /// still established by the renderer, not inferred from header validity.
-fn parse_front_cover(mut data:&[u8])->Option<crate::artwork::Artwork>{
-    fn integer(data:&mut &[u8])->Option<u32>{
-        let (head,rest)=data.split_at_checked(4)?;*data=rest;
+fn parse_front_cover(mut data: &[u8]) -> Option<crate::artwork::Artwork> {
+    fn integer(data: &mut &[u8]) -> Option<u32> {
+        let (head, rest) = data.split_at_checked(4)?;
+        *data = rest;
         Some(u32::from_be_bytes(head.try_into().ok()?))
     }
-    fn field<'a>(data:&mut &'a [u8],limit:usize)->Option<&'a [u8]>{
-        let n=integer(data)? as usize;if n>limit{return None;}
-        let (head,rest)=data.split_at_checked(n)?;*data=rest;Some(head)
+    fn field<'a>(data: &mut &'a [u8], limit: usize) -> Option<&'a [u8]> {
+        let n = integer(data)? as usize;
+        if n > limit {
+            return None;
+        }
+        let (head, rest) = data.split_at_checked(n)?;
+        *data = rest;
+        Some(head)
     }
-    if integer(&mut data)?!=3{return None;}
-    let mime=match field(&mut data,32)?{
-        b"image/png"=>"image/png",b"image/jpeg"=>"image/jpeg",_=>return None,
+    if integer(&mut data)? != 3 {
+        return None;
+    }
+    let mime = match field(&mut data, 32)? {
+        b"image/png" => "image/png",
+        b"image/jpeg" => "image/jpeg",
+        _ => return None,
     };
-    let _description=field(&mut data,MAX_PICTURE_DESCRIPTION_BYTES)?;
-    let width=integer(&mut data)?;let height=integer(&mut data)?;
-    let _depth=integer(&mut data)?;let _palette=integer(&mut data)?;
-    if width==0||height==0||width>MAX_COVER_DIMENSION||height>MAX_COVER_DIMENSION
-        ||u64::from(width)*u64::from(height)>MAX_COVER_PIXELS{return None;}
-    let raster=field(&mut data,MAX_EMBEDDED_COVER_BYTES)?;
-    if !data.is_empty()||crate::artwork::detect_raster_mime(raster)!=Some(mime)
-        ||crate::artwork::extract_raster_dimensions(raster)!=Some((width,height)){return None;}
+    let _description = field(&mut data, MAX_PICTURE_DESCRIPTION_BYTES)?;
+    let width = integer(&mut data)?;
+    let height = integer(&mut data)?;
+    let _depth = integer(&mut data)?;
+    let _palette = integer(&mut data)?;
+    if width == 0
+        || height == 0
+        || width > MAX_COVER_DIMENSION
+        || height > MAX_COVER_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_COVER_PIXELS
+    {
+        return None;
+    }
+    let raster = field(&mut data, MAX_EMBEDDED_COVER_BYTES)?;
+    if !data.is_empty()
+        || crate::artwork::detect_raster_mime(raster) != Some(mime)
+        || crate::artwork::extract_raster_dimensions(raster) != Some((width, height))
+    {
+        return None;
+    }
     // Complete basic container framing, not a decoder-integrity claim.
-    if mime=="image/png" && (raster.len()<45||!raster.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")){return None;}
-    if mime=="image/jpeg" && !raster.ends_with(b"\xff\xd9"){return None;}
-    Some(crate::artwork::Artwork{mime_type:mime,bytes:raster.to_vec()})
+    if mime == "image/png" && (raster.len() < 45 || !raster.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82"))
+    {
+        return None;
+    }
+    if mime == "image/jpeg" && !raster.ends_with(b"\xff\xd9") {
+        return None;
+    }
+    Some(crate::artwork::Artwork {
+        mime_type: mime,
+        bytes: raster.to_vec(),
+    })
 }
 
 fn flac_disc_number(raw: &str) -> Option<u32> {
@@ -268,8 +307,8 @@ fn flac_metadata(mut input: impl Read + Seek, bytes: u64) -> Option<(u64, FlacTa
     let mut position = 4;
     let mut duration = None;
     let mut tags = None;
-    let mut front_cover_seen=false;
-    let mut embedded_cover=None;
+    let mut front_cover_seen = false;
+    let mut embedded_cover = None;
     for index in 0..MAX_FLAC_BLOCKS {
         let mut block = [0; 4];
         input.read_exact(&mut block).ok()?;
@@ -306,18 +345,20 @@ fn flac_metadata(mut input: impl Read + Seek, bytes: u64) -> Option<(u64, FlacTa
             let mut comment = vec![0; size as usize];
             input.read_exact(&mut comment).ok()?;
             tags = flac_comment_tags(&comment);
-        } else if block_type==6 && size>=4 {
-            let mut picture_type=[0;4];input.read_exact(&mut picture_type).ok()?;
-            if u32::from_be_bytes(picture_type)==3{
+        } else if block_type == 6 && size >= 4 {
+            let mut picture_type = [0; 4];
+            input.read_exact(&mut picture_type).ok()?;
+            if u32::from_be_bytes(picture_type) == 3 {
                 if front_cover_seen {
                     // Ambiguous same-role metadata, don't silently choose.
-                    embedded_cover=None;
-                }else if size<= (MAX_EMBEDDED_COVER_BYTES+MAX_PICTURE_HEADER_BYTES) as u64{
-                    let mut data=vec![0;size as usize];data[..4].copy_from_slice(&picture_type);
+                    embedded_cover = None;
+                } else if size <= (MAX_EMBEDDED_COVER_BYTES + MAX_PICTURE_HEADER_BYTES) as u64 {
+                    let mut data = vec![0; size as usize];
+                    data[..4].copy_from_slice(&picture_type);
                     input.read_exact(&mut data[4..]).ok()?;
-                    embedded_cover=parse_front_cover(&data);
+                    embedded_cover = parse_front_cover(&data);
                 }
-                front_cover_seen=true;
+                front_cover_seen = true;
             }
         }
         // Skip other roles, padding and oversized/untrusted metadata.
@@ -328,7 +369,8 @@ fn flac_metadata(mut input: impl Read + Seek, bytes: u64) -> Option<(u64, FlacTa
             // The playback decoder still validates each frame's data and checksum.
             let mut prefix = [0; 6];
             input.read_exact(&mut prefix).ok()?;
-            let mut tags=tags.unwrap_or_default();tags.embedded_cover=embedded_cover;
+            let mut tags = tags.unwrap_or_default();
+            tags.embedded_cover = embedded_cover;
             return (prefix[0] == 0xff && (prefix[1] & 0xfe) == 0xf8 && prefix[2] >> 4 != 0)
                 .then_some((duration?, tags));
         }
@@ -469,45 +511,72 @@ mod tests {
     }
 
     #[test]
-    fn flac_front_cover_role_bounds_and_duplicate_refusal(){
-        use base64::{Engine as _,engine::general_purpose::STANDARD};
+    fn flac_front_cover_role_bounds_and_duplicate_refusal() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
         use std::io::Cursor;
         let raster=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAYAAAAJCAIAAACe+MrKAAAAFUlEQVR4nGPkcrvEgAqYGDDAoBACAMVYATQvdS+2AAAAAElFTkSuQmCC").unwrap();
-        let picture=|role:u32,mime:&[u8],w:u32,h:u32,image:&[u8]|{
-            let mut data=role.to_be_bytes().to_vec();
-            data.extend((mime.len() as u32).to_be_bytes());data.extend(mime);
+        let picture = |role: u32, mime: &[u8], w: u32, h: u32, image: &[u8]| {
+            let mut data = role.to_be_bytes().to_vec();
+            data.extend((mime.len() as u32).to_be_bytes());
+            data.extend(mime);
             data.extend(0u32.to_be_bytes()); // description
-            for n in [w,h,24,0,image.len() as u32]{data.extend(n.to_be_bytes());}
-            data.extend(image);data
-        };
-        let cover=picture(3,b"image/png",6,9,&raster);
-        assert_eq!(parse_front_cover(&cover).unwrap().bytes,raster);
-        for bad in [
-            picture(4,b"image/png",6,9,&raster), // back cover
-            picture(3,b"-->",6,9,b"https://unowned.invalid"),
-            picture(3,b"image/jpeg",6,9,&raster),
-            picture(3,b"image/png",4097,9,&raster),
-            picture(3,b"image/png",7,9,&raster),
-            picture(3,b"image/png",6,9,&raster[..24]),
-            picture(3,b"image/png",6,9,&vec![0;MAX_EMBEDDED_COVER_BYTES+1]),
-        ]{assert!(parse_front_cover(&bad).is_none());}
-        // Structural parser fixture only; no music/audio generated or played.
-        let make=|pictures:&[Vec<u8>]|{
-            let header=flac_header(&[0;8]);
-            let split=header.len()-6;
-            let mut bytes=header[..split].to_vec();bytes[42]&=127;
-            for (i,p) in pictures.iter().enumerate(){
-                bytes.push(6|if i+1==pictures.len(){128}else{0});
-                bytes.extend(&(p.len() as u32).to_be_bytes()[1..]);bytes.extend(p);
+            for n in [w, h, 24, 0, image.len() as u32] {
+                data.extend(n.to_be_bytes());
             }
-            bytes.extend(&header[split..]);bytes
+            data.extend(image);
+            data
         };
-        let one=make(&[cover.clone()]);
-        assert_eq!(read_embedded_flac_cover(Cursor::new(&one),one.len() as u64).unwrap().bytes,raster);
-        let duplicate=make(&[cover.clone(),cover.clone()]);
-        assert!(read_embedded_flac_cover(Cursor::new(&duplicate),duplicate.len() as u64).is_none());
-        let mixed=make(&[picture(4,b"image/png",6,9,&raster),cover]);
-        assert_eq!(read_embedded_flac_cover(Cursor::new(&mixed),mixed.len() as u64).unwrap().bytes,raster);
+        let cover = picture(3, b"image/png", 6, 9, &raster);
+        assert_eq!(parse_front_cover(&cover).unwrap().bytes, raster);
+        for bad in [
+            picture(4, b"image/png", 6, 9, &raster), // back cover
+            picture(3, b"-->", 6, 9, b"https://unowned.invalid"),
+            picture(3, b"image/jpeg", 6, 9, &raster),
+            picture(3, b"image/png", 4097, 9, &raster),
+            picture(3, b"image/png", 7, 9, &raster),
+            picture(3, b"image/png", 6, 9, &raster[..24]),
+            picture(
+                3,
+                b"image/png",
+                6,
+                9,
+                &vec![0; MAX_EMBEDDED_COVER_BYTES + 1],
+            ),
+        ] {
+            assert!(parse_front_cover(&bad).is_none());
+        }
+        // Structural parser fixture only; no music/audio generated or played.
+        let make = |pictures: &[Vec<u8>]| {
+            let header = flac_header(&[0; 8]);
+            let split = header.len() - 6;
+            let mut bytes = header[..split].to_vec();
+            bytes[42] &= 127;
+            for (i, p) in pictures.iter().enumerate() {
+                bytes.push(6 | if i + 1 == pictures.len() { 128 } else { 0 });
+                bytes.extend(&(p.len() as u32).to_be_bytes()[1..]);
+                bytes.extend(p);
+            }
+            bytes.extend(&header[split..]);
+            bytes
+        };
+        let one = make(&[cover.clone()]);
+        assert_eq!(
+            read_embedded_flac_cover(Cursor::new(&one), one.len() as u64)
+                .unwrap()
+                .bytes,
+            raster
+        );
+        let duplicate = make(&[cover.clone(), cover.clone()]);
+        assert!(
+            read_embedded_flac_cover(Cursor::new(&duplicate), duplicate.len() as u64).is_none()
+        );
+        let mixed = make(&[picture(4, b"image/png", 6, 9, &raster), cover]);
+        assert_eq!(
+            read_embedded_flac_cover(Cursor::new(&mixed), mixed.len() as u64)
+                .unwrap()
+                .bytes,
+            raster
+        );
     }
 
     #[test]

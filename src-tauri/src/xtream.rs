@@ -609,23 +609,42 @@ pub(crate) struct OwnedArtworkReceipt {
     generation: Arc<()>,
 }
 
-#[derive(Debug,Serialize,PartialEq,Eq)]
-#[serde(rename_all="camelCase")]
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct OwnedArtworkWireReceipt {
-    artwork_key:String,mime_type:String,bytes:Vec<u8>,sha256:String,
+    artwork_key: String,
+    mime_type: String,
+    bytes: Vec<u8>,
+    sha256: String,
 }
-impl OwnedArtworkWireReceipt{
-    fn new(key:&str,art:crate::artwork::Artwork)->Self{
-        let sha256=hex_encode(&openssl::sha::sha256(&art.bytes));
-        Self{artwork_key:key.into(),mime_type:art.mime_type.into(),bytes:art.bytes,sha256}
+impl OwnedArtworkWireReceipt {
+    fn new(key: &str, art: crate::artwork::Artwork) -> Self {
+        let sha256 = hex_encode(&openssl::sha::sha256(&art.bytes));
+        Self {
+            artwork_key: key.into(),
+            mime_type: art.mime_type.into(),
+            bytes: art.bytes,
+            sha256,
+        }
     }
 }
-#[derive(Debug,Serialize,PartialEq,Eq)]
-#[serde(tag="status",rename_all="kebab-case")]
-pub(crate) enum OwnedArtworkRetryOutcome{
-    Replaced{artwork:OwnedArtworkWireReceipt},Changed{artwork:OwnedArtworkWireReceipt},
-    SameBytes,Missing,Refused,RecoveryRequired,OwnerRetired,
-    Unavailable{reason:crate::artwork::ArtworkFailureReason},
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub(crate) enum OwnedArtworkRetryOutcome {
+    Replaced {
+        artwork: OwnedArtworkWireReceipt,
+    },
+    Changed {
+        artwork: OwnedArtworkWireReceipt,
+    },
+    SameBytes,
+    Missing,
+    Refused,
+    RecoveryRequired,
+    OwnerRetired,
+    Unavailable {
+        reason: crate::artwork::ArtworkFailureReason,
+    },
 }
 
 impl Default for Providers {
@@ -1139,22 +1158,34 @@ impl Providers {
 
     // Stripe is acquired before this helper. Lock order:
     // connected -> exact role map -> synchronous cache mutation.
-    fn with_current_artwork_owner<T>(&self,receipt:&OwnedArtworkReceipt,run:impl FnOnce()->T)->Option<T>{
-        let source=receipt.key.split(':').next()?;
-        let owners=self.connected.lock().unwrap_or_else(|p|p.into_inner());
-        if !owners.contains_key(source)||!owners.is_current(source,&receipt.generation){return None;}
-        let scope=owners.poster_scopes.get(source)?;
-        if let Some((base,_))=receipt.key.split_once(":backdrop:"){
-            let map=self.backdrops.lock().unwrap_or_else(|p|p.into_inner());
-            let address=map.get(&receipt.key)?.as_str();
-            if address!=receipt.address||backdrop_handle(base,scope,address)!=receipt.key{return None;}
+    fn with_current_artwork_owner<T>(
+        &self,
+        receipt: &OwnedArtworkReceipt,
+        run: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let source = receipt.key.split(':').next()?;
+        let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        if !owners.contains_key(source) || !owners.is_current(source, &receipt.generation) {
+            return None;
+        }
+        let scope = owners.poster_scopes.get(source)?;
+        if let Some((base, _)) = receipt.key.split_once(":backdrop:") {
+            let map = self.backdrops.lock().unwrap_or_else(|p| p.into_inner());
+            let address = map.get(&receipt.key)?.as_str();
+            if address != receipt.address || backdrop_handle(base, scope, address) != receipt.key {
+                return None;
+            }
             Some(run())
-        }else if let Some((base,_))=receipt.key.split_once(":poster:"){
-            let map=self.artwork.lock().unwrap_or_else(|p|p.into_inner());
-            let address=map.get(&receipt.key).or_else(||map.get(base))?.as_str();
-            if address!=receipt.address||poster_handle(base,scope,address)!=receipt.key{return None;}
+        } else if let Some((base, _)) = receipt.key.split_once(":poster:") {
+            let map = self.artwork.lock().unwrap_or_else(|p| p.into_inner());
+            let address = map.get(&receipt.key).or_else(|| map.get(base))?.as_str();
+            if address != receipt.address || poster_handle(base, scope, address) != receipt.key {
+                return None;
+            }
             Some(run())
-        }else{None}
+        } else {
+            None
+        }
     }
 
     pub(crate) fn owned_artwork_receipt_current(&self, receipt: &OwnedArtworkReceipt) -> bool {
@@ -2186,104 +2217,206 @@ impl Providers {
     }
 
     pub async fn artwork(
-        &self,key:&str,store:&crate::artwork::ArtworkStore,
-    )->Result<Option<(String,Vec<u8>)>,IngestError>{
-        self.artwork_with_policy(key,store,&Policy::artwork()).await
+        &self,
+        key: &str,
+        store: &crate::artwork::ArtworkStore,
+    ) -> Result<Option<(String, Vec<u8>)>, IngestError> {
+        self.artwork_with_policy(key, store, &Policy::artwork())
+            .await
     }
 
     async fn artwork_with_policy(
-        &self,key:&str,store:&crate::artwork::ArtworkStore,policy:&Policy,
-    )->Result<Option<(String,Vec<u8>)>,IngestError>{
-        if key.len()>256||!key.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b':'|b'-'|b'_')){return Ok(None);}
+        &self,
+        key: &str,
+        store: &crate::artwork::ArtworkStore,
+        policy: &Policy,
+    ) -> Result<Option<(String, Vec<u8>)>, IngestError> {
+        if key.len() > 256
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_'))
+        {
+            return Ok(None);
+        }
         // Legacy logical poster callers resolve once to an exact current
         // typed handle; retries below never allow a legacy alias.
-        let receipt=if key.contains(":backdrop:"){self.owned_artwork_receipt(key)}else{
-            self.poster_admission(key).map(|(key,address,generation)|OwnedArtworkReceipt{key,address,generation})
+        let receipt = if key.contains(":backdrop:") {
+            self.owned_artwork_receipt(key)
+        } else {
+            self.poster_admission(key)
+                .map(|(key, address, generation)| OwnedArtworkReceipt {
+                    key,
+                    address,
+                    generation,
+                })
         };
-        let Some(receipt)=receipt else{return Ok(None);};
-        let Some(op)=store.begin_owned_artwork_operation(&receipt.key).await else{return Ok(None);};
-        let Some(cached)=self.with_current_artwork_owner(&receipt,||op.read())else{return Ok(None);};
-        if let Some(art)=cached?{return Ok(Some((art.mime_type.to_owned(),art.bytes)));}
-        if self.with_current_artwork_owner(&receipt,||op.failed())!=Some(false){return Ok(None);}
+        let Some(receipt) = receipt else {
+            return Ok(None);
+        };
+        let Some(op) = store.begin_owned_artwork_operation(&receipt.key).await else {
+            return Ok(None);
+        };
+        let Some(cached) = self.with_current_artwork_owner(&receipt, || op.read()) else {
+            return Ok(None);
+        };
+        if let Some(art) = cached? {
+            return Ok(Some((art.mime_type.to_owned(), art.bytes)));
+        }
+        if self.with_current_artwork_owner(&receipt, || op.failed()) != Some(false) {
+            return Ok(None);
+        }
         // No lock is held across await. A generation retired while fetch was
         // in flight cannot publish bytes or failure for a newer owner.
         use crate::artwork::OwnedArtworkFetchError as F;
-        let fetched=op.fetch_only(&receipt.address,policy,||{
-            match self.with_current_artwork_owner(&receipt,||op.dispatch_current()){
-                None=>Err(F::OwnerRetired),Some(false)=>Err(F::CacheChanged),Some(true)=>Ok(()),
+        let fetched = op
+            .fetch_only(&receipt.address, policy, || {
+                match self.with_current_artwork_owner(&receipt, || op.dispatch_current()) {
+                    None => Err(F::OwnerRetired),
+                    Some(false) => Err(F::CacheChanged),
+                    Some(true) => Ok(()),
+                }
+            })
+            .await;
+        let Some(current) = self.with_current_artwork_owner(&receipt, || match fetched {
+            Ok(art) => op.install_normal(art).map(Some),
+            Err(F::Unavailable(reason)) => {
+                op.mark_failure(reason);
+                Ok(None)
             }
-        }).await;
-        let Some(current)=self.with_current_artwork_owner(&receipt,||match fetched{
-            Ok(art)=>op.install_normal(art).map(Some),
-            Err(F::Unavailable(reason))=>{op.mark_failure(reason);Ok(None)},
-            Err(F::OwnerRetired)=>Ok(None),
-            Err(F::CacheChanged)=>Err(IngestError::new(ErrorCode::Storage,"Provider artwork cache changed before fetching.")),
-        })else{return Ok(None);};
-        Ok(current?.map(|a|(a.mime_type.to_owned(),a.bytes)))
+            Err(F::OwnerRetired) => Ok(None),
+            Err(F::CacheChanged) => Err(IngestError::new(
+                ErrorCode::Storage,
+                "Provider artwork cache changed before fetching.",
+            )),
+        }) else {
+            return Ok(None);
+        };
+        Ok(current?.map(|a| (a.mime_type.to_owned(), a.bytes)))
     }
 
     /// Strict typed artwork read for decoder-aware UI. Legacy logical
     /// aliases continue to use artwork(); never issue a retry receipt for them.
     pub(crate) async fn owned_artwork_wire(
-        &self,key:&str,store:&crate::artwork::ArtworkStore,
-    )->Result<Option<OwnedArtworkWireReceipt>,IngestError>{
-        self.owned_artwork_wire_with_policy(key,store,&Policy::artwork()).await
+        &self,
+        key: &str,
+        store: &crate::artwork::ArtworkStore,
+    ) -> Result<Option<OwnedArtworkWireReceipt>, IngestError> {
+        self.owned_artwork_wire_with_policy(key, store, &Policy::artwork())
+            .await
     }
     async fn owned_artwork_wire_with_policy(
-        &self,key:&str,store:&crate::artwork::ArtworkStore,policy:&Policy,
-    )->Result<Option<OwnedArtworkWireReceipt>,IngestError>{
-        if !crate::artwork::is_typed_xtream_artwork_handle(key){return Ok(None);}
-        let Some(receipt)=self.owned_artwork_receipt(key)else{return Ok(None);};
-        let result=self.artwork_with_policy(key,store,policy).await?;
-        Ok(self.with_current_artwork_owner(&receipt,||{
-            let (mime_type,bytes)=result?;
-            let checked=crate::artwork::detect_raster_mime(&bytes).filter(|m|*m==mime_type.as_str())?;
-            Some(OwnedArtworkWireReceipt::new(key,crate::artwork::Artwork{mime_type:checked,bytes}))
-        }).flatten())
+        &self,
+        key: &str,
+        store: &crate::artwork::ArtworkStore,
+        policy: &Policy,
+    ) -> Result<Option<OwnedArtworkWireReceipt>, IngestError> {
+        if !crate::artwork::is_typed_xtream_artwork_handle(key) {
+            return Ok(None);
+        }
+        let Some(receipt) = self.owned_artwork_receipt(key) else {
+            return Ok(None);
+        };
+        let result = self.artwork_with_policy(key, store, policy).await?;
+        Ok(self
+            .with_current_artwork_owner(&receipt, || {
+                let (mime_type, bytes) = result?;
+                let checked = crate::artwork::detect_raster_mime(&bytes)
+                    .filter(|m| *m == mime_type.as_str())?;
+                Some(OwnedArtworkWireReceipt::new(
+                    key,
+                    crate::artwork::Artwork {
+                        mime_type: checked,
+                        bytes,
+                    },
+                ))
+            })
+            .flatten())
     }
 
     pub(crate) async fn retry_owned_artwork(
-        &self,key:&str,failed_sha256:&str,store:&crate::artwork::ArtworkStore,
-    )->OwnedArtworkRetryOutcome{
-        self.retry_owned_artwork_with_policy(key,failed_sha256,store,&Policy::artwork()).await
+        &self,
+        key: &str,
+        failed_sha256: &str,
+        store: &crate::artwork::ArtworkStore,
+    ) -> OwnedArtworkRetryOutcome {
+        self.retry_owned_artwork_with_policy(key, failed_sha256, store, &Policy::artwork())
+            .await
     }
 
     async fn retry_owned_artwork_with_policy(
-        &self,key:&str,failed_sha256:&str,store:&crate::artwork::ArtworkStore,policy:&Policy,
-    )->OwnedArtworkRetryOutcome{
-        use crate::artwork::{OwnedArtworkInspection as I,OwnedArtworkReplace as R};
+        &self,
+        key: &str,
+        failed_sha256: &str,
+        store: &crate::artwork::ArtworkStore,
+        policy: &Policy,
+    ) -> OwnedArtworkRetryOutcome {
+        use crate::artwork::{OwnedArtworkInspection as I, OwnedArtworkReplace as R};
         use OwnedArtworkRetryOutcome as O;
-        if !crate::artwork::is_typed_xtream_artwork_handle(key){return O::Refused;}
-        if failed_sha256.len()!=64||!failed_sha256.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return O::Refused;}
-        let Ok(digest)=hex_decode(failed_sha256)else{return O::Refused;};
-        let Ok(digest):Result<[u8;32],_>=digest.try_into()else{return O::Refused;};
-        let Some(receipt)=self.owned_artwork_receipt(key)else{return O::OwnerRetired;};
-        let Some(op)=store.begin_owned_artwork_operation(&receipt.key).await else{return O::Refused;};
-        let Some(inspect)=self.with_current_artwork_owner(&receipt,||op.inspect_digest(digest))else{return O::OwnerRetired;};
-        match inspect{
-            I::Matches=>{},
-            I::Changed(art)=>return O::Changed{artwork:OwnedArtworkWireReceipt::new(&receipt.key,art)},
-            I::Missing=>return O::Missing,
-            I::Refused=>return O::Refused,
-            I::RecoveryRequired=>return O::RecoveryRequired,
+        if !crate::artwork::is_typed_xtream_artwork_handle(key) {
+            return O::Refused;
+        }
+        if failed_sha256.len() != 64
+            || !failed_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return O::Refused;
+        }
+        let Ok(digest) = hex_decode(failed_sha256) else {
+            return O::Refused;
+        };
+        let Ok(digest): Result<[u8; 32], _> = digest.try_into() else {
+            return O::Refused;
+        };
+        let Some(receipt) = self.owned_artwork_receipt(key) else {
+            return O::OwnerRetired;
+        };
+        let Some(op) = store.begin_owned_artwork_operation(&receipt.key).await else {
+            return O::Refused;
+        };
+        let Some(inspect) = self.with_current_artwork_owner(&receipt, || op.inspect_digest(digest))
+        else {
+            return O::OwnerRetired;
+        };
+        match inspect {
+            I::Matches => {}
+            I::Changed(art) => {
+                return O::Changed {
+                    artwork: OwnedArtworkWireReceipt::new(&receipt.key, art),
+                }
+            }
+            I::Missing => return O::Missing,
+            I::Refused => return O::Refused,
+            I::RecoveryRequired => return O::RecoveryRequired,
         }
         use crate::artwork::OwnedArtworkFetchError as F;
-        let fetched=op.fetch_only(&receipt.address,policy,||{
-            match self.with_current_artwork_owner(&receipt,||op.dispatch_current()){
-                None=>Err(F::OwnerRetired),Some(false)=>Err(F::CacheChanged),Some(true)=>Ok(()),
-            }
-        }).await;
-        self.with_current_artwork_owner(&receipt,||match fetched{
-            Err(F::Unavailable(reason))=>O::Unavailable{reason},
-            Err(F::OwnerRetired)=>O::OwnerRetired,
-            Err(F::CacheChanged)=>O::Refused,
-            Ok(art)=>match op.replace_if_digest(digest,&art.bytes){
-                R::Replaced(art)=>O::Replaced{artwork:OwnedArtworkWireReceipt::new(&receipt.key,art)},
-                R::Changed(art)=>O::Changed{artwork:OwnedArtworkWireReceipt::new(&receipt.key,art)},
-                R::SameBytes=>O::SameBytes,R::Missing=>O::Missing,R::Refused=>O::Refused,
-                R::RecoveryRequired=>O::RecoveryRequired,
-            }
-        }).unwrap_or(O::OwnerRetired)
+        let fetched = op
+            .fetch_only(&receipt.address, policy, || {
+                match self.with_current_artwork_owner(&receipt, || op.dispatch_current()) {
+                    None => Err(F::OwnerRetired),
+                    Some(false) => Err(F::CacheChanged),
+                    Some(true) => Ok(()),
+                }
+            })
+            .await;
+        self.with_current_artwork_owner(&receipt, || match fetched {
+            Err(F::Unavailable(reason)) => O::Unavailable { reason },
+            Err(F::OwnerRetired) => O::OwnerRetired,
+            Err(F::CacheChanged) => O::Refused,
+            Ok(art) => match op.replace_if_digest(digest, &art.bytes) {
+                R::Replaced(art) => O::Replaced {
+                    artwork: OwnedArtworkWireReceipt::new(&receipt.key, art),
+                },
+                R::Changed(art) => O::Changed {
+                    artwork: OwnedArtworkWireReceipt::new(&receipt.key, art),
+                },
+                R::SameBytes => O::SameBytes,
+                R::Missing => O::Missing,
+                R::Refused => O::Refused,
+                R::RecoveryRequired => O::RecoveryRequired,
+            },
+        })
+        .unwrap_or(O::OwnerRetired)
     }
 
     async fn request(
@@ -2351,147 +2484,286 @@ impl Providers {
 pub(crate) mod tests {
     use super::*;
 
-
     #[cfg(unix)]
-    #[tokio::test(flavor="current_thread")]
+    #[tokio::test(flavor = "current_thread")]
     async fn held_owned_retry_rotation_cannot_commit_and_current_exact_digest_recovers() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
         use std::sync::atomic::Ordering;
-        use base64::{Engine as _,engine::general_purpose::STANDARD};
         use OwnedArtworkRetryOutcome as O;
         let retained=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAkAAAAHCAIAAABV+fA3AAAAFElEQVR4nGOcKaHBgAMw4ZIYZHIAqwMA57TYDGwAAAAASUVORK5CYII=").unwrap();
-        let old=retained[..24].to_vec();
-        let old_digest=hex_encode(&openssl::sha::sha256(&old));
-        let response=retained.clone();
-        let (port,hits)=crate::fetch::test_support::server(move|_,_,_|
-            crate::fetch::test_support::http_bytes("200 OK","Content-Type: image/png\r\n",&response));
+        let old = retained[..24].to_vec();
+        let old_digest = hex_encode(&openssl::sha::sha256(&old));
+        let response = retained.clone();
+        let (port, hits) = crate::fetch::test_support::server(move |_, _, _| {
+            crate::fetch::test_support::http_bytes(
+                "200 OK",
+                "Content-Type: image/png\r\n",
+                &response,
+            )
+        });
         // Production lexical admission unchanged. Only this test's guarded
         // resolver maps the fixed authored hostname to its loopback server.
-        let address=format!("http://owned-art.example.test:{port}/slow/retry.png");
-        let policy=Policy{allow_loopback:true,fake_dns:Some(vec!["127.0.0.1".parse().unwrap()]),..Policy::artwork()};
-        let source="xt-owned-retry";
-        let provider=Providers::new(None);
+        let address = format!("http://owned-art.example.test:{port}/slow/retry.png");
+        let policy = Policy {
+            allow_loopback: true,
+            fake_dns: Some(vec!["127.0.0.1".parse().unwrap()]),
+            ..Policy::artwork()
+        };
+        let source = "xt-owned-retry";
+        let provider = Providers::new(None);
         let raw:Catalogue=serde_json::from_value(serde_json::json!({
             "movies":[{"id":"1","name":"Owned","extension":"mp4","artworkKey":format!("{source}:movie:1"),"iconUrl":address}],
             "series":[]
         })).unwrap();
-        let credentials=Credentials{catalogue_binding:None,server:Url::parse("https://example.invalid/").unwrap(),username:"fixture".into(),password:"fixture".into()};
-        let publish=|creds:Option<Credentials>|{
-            let generation=provider.connected.lock().unwrap().generation(source);
-            let mut cat=raw.clone();
-            cat.poster_owner=provider.publish_catalogue(source,&generation,creds,&cat).unwrap();
-            provider.frontend_catalogue(source,cat).movies[0].artwork_key.clone()
+        let credentials = Credentials {
+            catalogue_binding: None,
+            server: Url::parse("https://example.invalid/").unwrap(),
+            username: "fixture".into(),
+            password: "fixture".into(),
         };
-        let key=publish(Some(credentials.clone()));let internal=crate::artwork::owned_artwork_cache_key(&key);
-        let dir=TempDir::new("held-owned-retry");let store=Arc::new(crate::artwork::ArtworkStore::new(Some(dir.0.clone())));
-        store.write_cached(&internal,&old);
+        let publish = |creds: Option<Credentials>| {
+            let generation = provider.connected.lock().unwrap().generation(source);
+            let mut cat = raw.clone();
+            cat.poster_owner = provider
+                .publish_catalogue(source, &generation, creds, &cat)
+                .unwrap();
+            provider.frontend_catalogue(source, cat).movies[0]
+                .artwork_key
+                .clone()
+        };
+        let key = publish(Some(credentials.clone()));
+        let internal = crate::artwork::owned_artwork_cache_key(&key);
+        let dir = TempDir::new("held-owned-retry");
+        let store = Arc::new(crate::artwork::ArtworkStore::new(Some(dir.0.clone())));
+        store.write_cached(&internal, &old);
         // Exact initial receipt serialization, no alias/URL/internal key
         // admission. Strict malformed values cannot initiate a fetch.
-        let wire=provider.owned_artwork_wire_with_policy(&key,&store,&policy).await.unwrap().unwrap();
-        assert_eq!(serde_json::to_value(&wire).unwrap(),serde_json::json!({
-            "artworkKey":key,"mimeType":"image/png","bytes":old,"sha256":old_digest
-        }));
-        for bad in [format!("{source}:movie:1"),internal.clone(),address.clone(),
+        let wire = provider
+            .owned_artwork_wire_with_policy(&key, &store, &policy)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&wire).unwrap(),
+            serde_json::json!({
+                "artworkKey":key,"mimeType":"image/png","bytes":old,"sha256":old_digest
+            })
+        );
+        for bad in [
+            format!("{source}:movie:1"),
+            internal.clone(),
+            address.clone(),
             format!("{source}:movie:1:poster:{}", "A".repeat(24)),
             format!("{source}:movie:1:episode:{}", "0".repeat(24)),
-            format!("xt-{}:movie:1:poster:{}", "a".repeat(49),"0".repeat(24))]{
-            assert!(provider.owned_artwork_wire_with_policy(&bad,&store,&policy).await.unwrap().is_none());
-            assert_eq!(provider.retry_owned_artwork_with_policy(&bad,&old_digest,&store,&policy).await,O::Refused);
+            format!("xt-{}:movie:1:poster:{}", "a".repeat(49), "0".repeat(24)),
+        ] {
+            assert!(provider
+                .owned_artwork_wire_with_policy(&bad, &store, &policy)
+                .await
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                provider
+                    .retry_owned_artwork_with_policy(&bad, &old_digest, &store, &policy)
+                    .await,
+                O::Refused
+            );
         }
-        for bad in ["0".repeat(63),"0".repeat(65),"A".repeat(64),"g".repeat(64)," ".repeat(64)]{
-            assert_eq!(provider.retry_owned_artwork_with_policy(&key,&bad,&store,&policy).await,O::Refused);
+        for bad in [
+            "0".repeat(63),
+            "0".repeat(65),
+            "A".repeat(64),
+            "g".repeat(64),
+            " ".repeat(64),
+        ] {
+            assert_eq!(
+                provider
+                    .retry_owned_artwork_with_policy(&key, &bad, &store, &policy)
+                    .await,
+                O::Refused
+            );
         }
-        let unknown=format!("{source}:movie:999:poster:{}", "0".repeat(24));
-        assert!(provider.owned_artwork_wire_with_policy(&unknown,&store,&policy).await.unwrap().is_none());
-        assert_eq!(provider.retry_owned_artwork_with_policy(&unknown,&old_digest,&store,&policy).await,O::OwnerRetired);
-        assert_eq!(hits.load(Ordering::SeqCst),0);
-        assert!(matches!(provider.retry_owned_artwork_with_policy(&key,&"00".repeat(32),&store,&policy).await,O::Changed{..}));
-        assert_eq!(hits.load(Ordering::SeqCst),0);
-        let p=provider.clone();let a=store.clone();let k=key.clone();let dg=old_digest.clone();let test_policy=policy.clone();
-        let first=tokio::spawn(async move{p.retry_owned_artwork_with_policy(&k,&dg,&a,&test_policy).await});
-        tokio::time::timeout(std::time::Duration::from_secs(2),async{
-            while hits.load(Ordering::SeqCst)==0{tokio::time::sleep(std::time::Duration::from_millis(10)).await;}
-        }).await.unwrap();
+        let unknown = format!("{source}:movie:999:poster:{}", "0".repeat(24));
+        assert!(provider
+            .owned_artwork_wire_with_policy(&unknown, &store, &policy)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            provider
+                .retry_owned_artwork_with_policy(&unknown, &old_digest, &store, &policy)
+                .await,
+            O::OwnerRetired
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            provider
+                .retry_owned_artwork_with_policy(&key, &"00".repeat(32), &store, &policy)
+                .await,
+            O::Changed { .. }
+        ));
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        let p = provider.clone();
+        let a = store.clone();
+        let k = key.clone();
+        let dg = old_digest.clone();
+        let test_policy = policy.clone();
+        let first = tokio::spawn(async move {
+            p.retry_owned_artwork_with_policy(&k, &dg, &a, &test_policy)
+                .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while hits.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         // Same URL/typed handle, newer catalogue generation: stale in-flight
         // fetched bytes are not allowed to replace the current cache.
-        assert_eq!(publish(None),key);
-        assert_eq!(first.await.unwrap(),O::OwnerRetired);
-        assert_eq!(store.read_cached(&internal).unwrap().bytes,old);
-        let recovered=provider.retry_owned_artwork_with_policy(&key,&old_digest,&store,&policy).await;
-        match recovered{
-            O::Replaced{artwork}=>{assert_eq!(artwork.bytes,retained);assert_eq!(artwork.artwork_key,key);assert_eq!(artwork.sha256,hex_encode(&openssl::sha::sha256(&retained)));},
-            other=>panic!("unexpected exact retry outcome {other:?}"),
+        assert_eq!(publish(None), key);
+        assert_eq!(first.await.unwrap(), O::OwnerRetired);
+        assert_eq!(store.read_cached(&internal).unwrap().bytes, old);
+        let recovered = provider
+            .retry_owned_artwork_with_policy(&key, &old_digest, &store, &policy)
+            .await;
+        match recovered {
+            O::Replaced { artwork } => {
+                assert_eq!(artwork.bytes, retained);
+                assert_eq!(artwork.artwork_key, key);
+                assert_eq!(artwork.sha256, hex_encode(&openssl::sha::sha256(&retained)));
+            }
+            other => panic!("unexpected exact retry outcome {other:?}"),
         }
-        assert_eq!(hits.load(Ordering::SeqCst),2);
-        let cold=crate::artwork::ArtworkStore::new(Some(dir.0.clone()));
-        assert_eq!(cold.read_cached(&internal).unwrap().bytes,retained);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        let cold = crate::artwork::ArtworkStore::new(Some(dir.0.clone()));
+        assert_eq!(cold.read_cached(&internal).unwrap().bytes, retained);
         // Old digest now observes changed bytes without network.
-        assert!(matches!(provider.retry_owned_artwork_with_policy(&key,&old_digest,&store,&policy).await,O::Changed{..}));
-        assert_eq!(hits.load(Ordering::SeqCst),2);
+        assert!(matches!(
+            provider
+                .retry_owned_artwork_with_policy(&key, &old_digest, &store, &policy)
+                .await,
+            O::Changed { .. }
+        ));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
         // An old queued receipt behind the owner stripe cannot fetch once
         // disconnected/rotated. New connection uses a different typed handle.
-        let hold=store.begin_owned_artwork_operation(&key).await.unwrap();
-        let p=provider.clone();let a=store.clone();let k=key.clone();let dg=old_digest.clone();let test_policy=policy.clone();
-        let queued=tokio::spawn(async move{p.retry_owned_artwork_with_policy(&k,&dg,&a,&test_policy).await});
+        let hold = store.begin_owned_artwork_operation(&key).await.unwrap();
+        let p = provider.clone();
+        let a = store.clone();
+        let k = key.clone();
+        let dg = old_digest.clone();
+        let test_policy = policy.clone();
+        let queued = tokio::spawn(async move {
+            p.retry_owned_artwork_with_policy(&k, &dg, &a, &test_policy)
+                .await
+        });
         tokio::task::yield_now().await;
         provider.disconnect(source).unwrap();
-        let next=publish(Some(credentials));assert_ne!(next,key);
-        drop(hold);assert_eq!(queued.await.unwrap(),O::OwnerRetired);
-        assert_eq!(hits.load(Ordering::SeqCst),2);
-        assert_eq!(cold.read_cached(&internal).unwrap().bytes,retained);
+        let next = publish(Some(credentials));
+        assert_ne!(next, key);
+        drop(hold);
+        assert_eq!(queued.await.unwrap(), O::OwnerRetired);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(cold.read_cached(&internal).unwrap().bytes, retained);
         // New normal owner has a genuine cache miss; retirement while
         // its network request is held must not seed the same typed key.
-        let p=provider.clone();let a=store.clone();let k=next.clone();let test_policy=policy.clone();
-        let normal=tokio::spawn(async move{p.artwork_with_policy(&k,&a,&test_policy).await.unwrap()});
-        tokio::time::timeout(std::time::Duration::from_secs(2),async{
-            while hits.load(Ordering::SeqCst)<3{tokio::time::sleep(std::time::Duration::from_millis(10)).await;}
-        }).await.unwrap();
-        assert_eq!(publish(None),next);
+        let p = provider.clone();
+        let a = store.clone();
+        let k = next.clone();
+        let test_policy = policy.clone();
+        let normal =
+            tokio::spawn(async move { p.artwork_with_policy(&k, &a, &test_policy).await.unwrap() });
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while hits.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(publish(None), next);
         assert!(normal.await.unwrap().is_none());
-        assert!(store.read_cached(&crate::artwork::owned_artwork_cache_key(&next)).is_none());
-        assert_eq!(hits.load(Ordering::SeqCst),3);
+        assert!(store
+            .read_cached(&crate::artwork::owned_artwork_cache_key(&next))
+            .is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
         // The network request semaphore is a separate queue after owner
         // stripe admission. Retire here, before releasing all 24 permits.
-        let permits=crate::artwork::hold_artwork_request_permits_for_test().await;
-        use std::{future::Future,task::Poll};
-        let mut queued_normal=Box::pin(provider.artwork_with_policy(&next,&store,&policy));
+        let permits = crate::artwork::hold_artwork_request_permits_for_test().await;
+        use std::{future::Future, task::Poll};
+        let mut queued_normal = Box::pin(provider.artwork_with_policy(&next, &store, &policy));
         // Directly poll this future once while the uncontended owner stripe
         // can be acquired synchronously and all network permits are held.
-        assert!(std::future::poll_fn(|cx|Poll::Ready(queued_normal.as_mut().poll(cx).is_pending())).await);
-        assert_eq!(publish(None),next);
-        assert_eq!(hits.load(Ordering::SeqCst),3);
+        assert!(
+            std::future::poll_fn(|cx| Poll::Ready(queued_normal.as_mut().poll(cx).is_pending()))
+                .await
+        );
+        assert_eq!(publish(None), next);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
         drop(permits);
         assert!(queued_normal.await.unwrap().is_none());
-        assert_eq!(hits.load(Ordering::SeqCst),3);
-        let next_internal=crate::artwork::owned_artwork_cache_key(&next);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        let next_internal = crate::artwork::owned_artwork_cache_key(&next);
         assert!(store.read_cached(&next_internal).is_none());
-        store.write_cached(&next_internal,&old);
-        let permits=crate::artwork::hold_artwork_request_permits_for_test().await;
-        let mut queued_retry=Box::pin(provider.retry_owned_artwork_with_policy(&next,&old_digest,&store,&policy));
-        assert!(std::future::poll_fn(|cx|Poll::Ready(queued_retry.as_mut().poll(cx).is_pending())).await);
-        assert_eq!(publish(None),next);
+        store.write_cached(&next_internal, &old);
+        let permits = crate::artwork::hold_artwork_request_permits_for_test().await;
+        let mut queued_retry =
+            Box::pin(provider.retry_owned_artwork_with_policy(&next, &old_digest, &store, &policy));
+        assert!(
+            std::future::poll_fn(|cx| Poll::Ready(queued_retry.as_mut().poll(cx).is_pending()))
+                .await
+        );
+        assert_eq!(publish(None), next);
         drop(permits);
-        assert_eq!(queued_retry.await,O::OwnerRetired);
-        assert_eq!(hits.load(Ordering::SeqCst),3);
-        assert_eq!(store.read_cached(&next_internal).unwrap().bytes,old);
+        assert_eq!(queued_retry.await, O::OwnerRetired);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(store.read_cached(&next_internal).unwrap().bytes, old);
         // Cache clear independently invalidates a queued operation.
-        let permits=crate::artwork::hold_artwork_request_permits_for_test().await;
-        let mut queued_clear=Box::pin(provider.retry_owned_artwork_with_policy(&next,&old_digest,&store,&policy));
-        assert!(std::future::poll_fn(|cx|Poll::Ready(queued_clear.as_mut().poll(cx).is_pending())).await);
+        let permits = crate::artwork::hold_artwork_request_permits_for_test().await;
+        let mut queued_clear =
+            Box::pin(provider.retry_owned_artwork_with_policy(&next, &old_digest, &store, &policy));
+        assert!(
+            std::future::poll_fn(|cx| Poll::Ready(queued_clear.as_mut().poll(cx).is_pending()))
+                .await
+        );
         store.clear_cache();
         drop(permits);
-        assert_eq!(queued_clear.await,O::Refused);
-        assert_eq!(hits.load(Ordering::SeqCst),3);
+        assert_eq!(queued_clear.await, O::Refused);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
         assert!(store.read_cached(&next_internal).is_none());
         // Exact current normal fetch must save checked bytes, including cold
         // readback; a suspicious leaf must produce Storage, not fake success.
-        let actual=provider.artwork_with_policy(&next,&store,&policy).await.unwrap().unwrap();
-        assert_eq!(actual.1,retained);
-        assert_eq!(crate::artwork::ArtworkStore::new(Some(dir.0.clone())).read_cached(&next_internal).unwrap().bytes,retained);
+        let actual = provider
+            .artwork_with_policy(&next, &store, &policy)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual.1, retained);
+        assert_eq!(
+            crate::artwork::ArtworkStore::new(Some(dir.0.clone()))
+                .read_cached(&next_internal)
+                .unwrap()
+                .bytes,
+            retained
+        );
         store.clear_cache();
-        let path=dir.0.join("artwork").join(crate::artwork::cache_filename(&next_internal));
-        std::os::unix::fs::symlink(dir.0.join("unowned-never-created"),&path).unwrap();
-        assert_eq!(provider.artwork_with_policy(&next,&store,&policy).await.unwrap_err().code,ErrorCode::Storage);
-        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        let path = dir
+            .0
+            .join("artwork")
+            .join(crate::artwork::cache_filename(&next_internal));
+        std::os::unix::fs::symlink(dir.0.join("unowned-never-created"), &path).unwrap();
+        assert_eq!(
+            provider
+                .artwork_with_policy(&next, &store, &policy)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Storage
+        );
+        assert!(fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert!(!dir.0.join("unowned-never-created").exists());
     }
 
@@ -3022,7 +3294,10 @@ pub(crate) mod tests {
         assert_ne!(detail, new);
         assert_eq!(provider.poster_admission(&detail).unwrap().1, a);
         assert_eq!(provider.poster_admission(&new).unwrap().1, b);
-        store.write_cached(&crate::artwork::owned_artwork_cache_key(&detail), detail_bytes);
+        store.write_cached(
+            &crate::artwork::owned_artwork_cache_key(&detail),
+            detail_bytes,
+        );
         assert_eq!(fetch(&detail).unwrap().1.as_slice(), detail_bytes);
         assert_eq!(fetch(&base).unwrap().1.as_slice(), new_bytes);
         let (_, admission) = provider.admitted_owner(source, "missing").unwrap();
@@ -3057,7 +3332,10 @@ pub(crate) mod tests {
         assert_ne!(new, current);
         assert!(provider.poster_admission(&new).is_none());
         assert_eq!(provider.poster_admission(&current).unwrap().1, b);
-        store.write_cached(&crate::artwork::owned_artwork_cache_key(&current), reconnected_bytes);
+        store.write_cached(
+            &crate::artwork::owned_artwork_cache_key(&current),
+            reconnected_bytes,
+        );
         assert!(fetch(&new).is_none());
         assert_eq!(fetch(&current).unwrap().1.as_slice(), reconnected_bytes);
         assert_eq!(fetch(&base).unwrap().1.as_slice(), reconnected_bytes);

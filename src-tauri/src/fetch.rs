@@ -612,15 +612,18 @@ pub async fn fetch_metadata(
     raw_url: &str,
     auth_header: Option<&str>,
 ) -> Result<String, IngestError> {
-    fetch_metadata_attested(raw_url,auth_header).await.map(|(body,_)|body)
+    fetch_metadata_attested(raw_url, auth_header)
+        .await
+        .map(|(body, _)| body)
 }
 
 /// Preserve the existing guarded metadata transport and report whether its
 /// actual final URL is the same canonical request. Redirected responses can
 /// still be useful metadata but cannot authorize a person portrait.
 pub(crate) async fn fetch_metadata_attested(
-    raw_url:&str,auth_header:Option<&str>,
-)->Result<(String,bool),IngestError>{
+    raw_url: &str,
+    auth_header: Option<&str>,
+) -> Result<(String, bool), IngestError> {
     let policy = Policy::metadata();
     let url = check_url(raw_url, &policy)?;
     let host = url.host_str().unwrap_or_default().to_owned();
@@ -643,7 +646,7 @@ pub(crate) async fn fetch_metadata_attested(
             return Err(blocked(&host, noun));
         }
     }
-    let exact=response.url()==&url;
+    let exact = response.url() == &url;
     let status = response.status();
     if !status.is_success() {
         let code = status.as_u16();
@@ -672,7 +675,7 @@ pub(crate) async fn fetch_metadata_attested(
         body.extend_from_slice(&chunk);
     }
 
-    Ok((String::from_utf8_lossy(&body).into_owned(),exact))
+    Ok((String::from_utf8_lossy(&body).into_owned(), exact))
 }
 
 /// Sends a small bounded JSON POST request to an approved metadata provider API (e.g. TVDB v4 login).
@@ -844,7 +847,10 @@ pub async fn download_opensubtitles_file(
         .post(endpoint)
         .header(ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header(reqwest::header::USER_AGENT, concat!("Kinora v", env!("CARGO_PKG_VERSION")))
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("Kinora v", env!("CARGO_PKG_VERSION")),
+        )
         .header("Api-Key", key)
         .body(payload)
         .send()
@@ -916,7 +922,10 @@ pub async fn download_opensubtitles_file(
     let mut dl_resp = dl_client
         .get(dl_url)
         .header(ACCEPT, "text/vtt, text/plain, */*")
-        .header(reqwest::header::USER_AGENT, concat!("Kinora v", env!("CARGO_PKG_VERSION")))
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("Kinora v", env!("CARGO_PKG_VERSION")),
+        )
         .send()
         .await
         .map_err(|e| from_reqwest(&e, &dl_host, noun))?;
