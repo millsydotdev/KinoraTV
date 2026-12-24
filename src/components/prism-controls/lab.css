@@ -1,0 +1,474 @@
+.kp-lab {
+  display: grid;
+  gap: 1rem;
+  max-inline-size: 50rem;
+  margin-inline: auto;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  color: var(--text-primary);
+}
+.kp-lab h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: 0 1rem; }
+.kp-lab select { margin-inline-start: .5rem; min-block-size: 44px; }
+.kp-lab { font-family: var(--font, system-ui, sans-serif); }
+.kp-lab-samples { display: flex; flex-wrap: wrap; gap: .75rem; }
+.kp-lab-stage {
+  inline-size: 290px;
+  max-inline-size: 100%;
+  min-block-size: 130px;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+  --kp-lab-tint: linear-gradient(144deg, var(--surface-selected), transparent 80%);
+  --kp-lab-optics-body: var(--surface-elevated);
+  --kp-lab-optics-rim: var(--accent);
+  --kp-lab-grid-x: repeating-linear-gradient(90deg, transparent 0 35px, var(--line) 35px 36px);
+  --kp-lab-grid-y: repeating-linear-gradient(0deg, transparent 0 35px, var(--line) 35px 36px);
+  background-color: var(--surface-1);
+  background-image: var(--kp-lab-tint), var(--kp-lab-grid-x), var(--kp-lab-grid-y);
+}
+.kp-lab h1, .kp-lab h2 { font-family: var(--font-brand, var(--font)); }
+.kp-lab-settings { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
+.kp-lab-settings select {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-input);
+  border: 1px solid var(--line-strong);
+  padding-inline: .65rem;
+  border-radius: .625rem;
+}
+
+/*
+ * Optional, local visual trial, limited to one lab stage. It reuses the stage's own
+ * authored texture, never a snapshot or a video/media layer. Even in browsers that
+ * support refraction-like CSS, this is an approximation, not physical refraction.
+ */
+@supports (mask-composite: exclude) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial'] > .kp-button {
+    position: relative;
+    isolation: isolate;
+    background-color: color-mix(in srgb, var(--kp-lab-optics-body) 47%, transparent);
+    background-image:
+      radial-gradient(ellipse at 26% 2%, color-mix(in srgb, var(--text-primary) 9%, transparent), transparent 54%),
+      linear-gradient(174deg, transparent 23%, color-mix(in srgb, var(--kp-lab-optics-body) 57%, transparent));
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial'] > .kp-button::before {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    box-sizing: border-box;
+    padding: 3px;
+    border-radius: inherit;
+    /* Slightly displaced projection of the exact same stage texture, visible only in the rim. */
+    --kp-lab-optical-offset: calc(50% + 2px) calc(50% - 1px);
+    background-image:
+      conic-gradient(from 16deg, transparent 0deg 24deg, var(--cool-highlight) 65deg, transparent 124deg 154deg, color-mix(in srgb, var(--kp-lab-optics-rim) 16%, transparent) 224deg, transparent 280deg 360deg),
+      var(--kp-lab-tint), var(--kp-lab-grid-x), var(--kp-lab-grid-y);
+    background-size: 100% 100%, 306px 136px;
+    background-position: center, var(--kp-lab-optical-offset), var(--kp-lab-optical-offset), var(--kp-lab-optical-offset);
+    background-repeat: no-repeat;
+    opacity: .84;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial'] > .kp-button:active::before {
+    --kp-lab-optical-offset: calc(50% + 1px) 50%;
+  }
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    .kp-lab-optical-stage[data-play-optics='trial'] > .kp-button::before { display: none; }
+    :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+      .kp-lab-optical-stage[data-play-optics='trial'] > .kp-button {
+      background: var(--surface-selected);
+    }
+  }
+}
+
+/* Comparator stage only: a controlled neutral illustration, never a component palette. */
+.kp-lab-optical-stage[data-optical-stage='neutral'] {
+  --kp-lab-optics-body: var(--surface-1);
+  --kp-lab-optics-rim: var(--text-primary);
+  --kp-lab-tint: linear-gradient(transparent, transparent);
+  --kp-lab-grid-x: repeating-linear-gradient(90deg, transparent 0 39px, var(--line) 39px 40px);
+  --kp-lab-grid-y: repeating-linear-gradient(0deg, transparent 0 39px, var(--line) 39px 40px);
+}
+.kp-lab-optical-stage > .kp-button.ds-btn-large {
+  min-inline-size: 134px;
+  min-block-size: 64px;
+}
+.kp-lab-optical-stage[data-optical-stage='neutral'] > .kp-button.ds-btn-accent:not(:focus-visible) {
+  border-color: var(--line-strong);
+}
+
+/* Mouse-only gesture experiment. Never animate touch/keyboard controls from this hook. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
+    .kp-lab-optical-stage > .kp-button[data-lab-pulling='true'] {
+    translate: var(--kp-lab-pull-x, 0px) var(--kp-lab-pull-y, 0px);
+  }
+}
+
+/* Original playback marks use a single stroke family and inherit the actual label ink. */
+.kp-lab-playback-stack { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; }
+.kp-lab-playback-mark { display: block; inline-size: 1.375rem; block-size: 1.375rem; flex: none; }
+.kp-lab-playback-play { translate: -.055rem 0; }
+.kp-lab-optical-stage:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button .kp-lab-playback-stack { gap: .6rem; }
+.kp-lab-optical-stage:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button .ds-btn-label { font-weight: 680; }
+
+/* A thinner coherent edge with less dark wash in the clear, same-backdrop specimen. */
+@supports (mask-composite: exclude) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial']:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button {
+    background-color: color-mix(in srgb, var(--kp-lab-optics-body) 34%, transparent);
+    background-image:
+      radial-gradient(ellipse at 30% 0%, color-mix(in srgb, var(--text-primary) 9%, transparent), transparent 58%),
+      linear-gradient(177deg, transparent 45%, color-mix(in srgb, var(--kp-lab-optics-body) 28%, transparent));
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial']:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned'])[data-optical-stage='neutral'] > .kp-button {
+    background-color: color-mix(in srgb, var(--kp-lab-optics-body) 19%, transparent);
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial']:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button::before {
+    padding: 2px;
+    opacity: .91;
+    background-image:
+      conic-gradient(from 16deg, transparent 0deg 21deg, color-mix(in srgb, var(--text-primary) 14%, transparent) 58deg, transparent 116deg 163deg, color-mix(in srgb, var(--kp-lab-optics-rim) 12%, transparent) 226deg, transparent 280deg 360deg),
+      var(--kp-lab-tint), var(--kp-lab-grid-x), var(--kp-lab-grid-y);
+  }
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+      .kp-lab-optical-stage[data-play-optics='trial']:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button { background: var(--surface-selected); }
+  }
+}
+
+/* Refined lab specimen only: favor the reading hierarchy over a second visible rim. */
+.kp-lab-optical-stage:is([data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button .ds-btn-label {
+  font-size: 1.08em;
+  font-weight: 700;
+}
+@supports (mask-composite: exclude) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial']:is([data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button:not(:active):not(:focus-visible) {
+    box-shadow: 0 4px 12px rgb(0 0 0 / .30);
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial']:is([data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button::before {
+    opacity: .64;
+    padding: 1.5px;
+  }
+}
+
+/* Move optical ink only, independently from the native target and pointer-pull wrapper. */
+.kp-lab-optical-stage[data-play-visual='aligned'] > .kp-button .kp-lab-playback-stack {
+  position: relative;
+  inset-inline-start: -3px;
+  inset-block-start: 2.5px;
+}
+@supports (mask-composite: exclude) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+    .kp-lab-optical-stage[data-play-optics='trial'][data-play-visual='aligned'] > .kp-button::before {
+    opacity: .74;
+  }
+}
+
+/* Owned still benchmark only. Never sample playback, other nodes, or user imagery. */
+.kp-lab-optical-stage:is([data-optical-stage='owned-dark'],[data-optical-stage='owned-bright']) {
+  --kp-bench-ground: var(--surface-3);
+  --kp-bench-secondary: color-mix(in srgb, var(--text-primary) 28%, var(--surface-2));
+  --kp-bench-shine: color-mix(in srgb, var(--text-primary) 64%, var(--surface-3));
+  --kp-bench-accent: color-mix(in srgb, var(--accent) 58%, var(--text-primary));
+  --kp-bench-specular: color-mix(in srgb, var(--text-primary) 40%, transparent);
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+.kp-lab-optical-stage[data-optical-stage='owned-bright'] {
+  --kp-bench-ground: color-mix(in srgb, var(--surface-2) 39%, var(--text-primary));
+  --kp-bench-secondary: color-mix(in srgb, var(--surface-card) 63%, var(--text-primary));
+  --kp-bench-shine: var(--text-primary);
+}
+.kp-lab-owned-scene {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  translate: -50% -50%;
+  pointer-events: none;
+  z-index: -1;
+  display: block;
+  max-inline-size: none;
+}
+.kp-lab-owned-scene:dir(rtl) { translate: 50% -50%; }
+.kp-lab-optical-stage:is([data-optical-stage='owned-dark'],[data-optical-stage='owned-bright']) > .kp-button::before {
+  visibility: hidden;
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+  .kp-lab-optical-stage[data-optical-stage='owned-bright'] > .kp-button.ds-btn-accent {
+  background-color: color-mix(in srgb, var(--surface-input) 71%, transparent);
+}
+:root:is([data-material-tier='lightweight'],[data-material-tier='solid'],[data-transparency='reduced'],[data-material-accessibility-fallback='active'])
+ .kp-lab-owned-scene :is(.kp-lab-owned-bend,.kp-lab-owned-specular) { display: none; }
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+ .kp-lab-owned-scene :is(.kp-lab-owned-bend,.kp-lab-owned-specular) { display: none; }
+}
+/* Keep the earlier neutral/preset routes untouched; the backdrop benchmark remains opt-in. */
+
+/* A focus-visible only backing separates the single real focus ring from authored bright lines. */
+.kp-lab-owned-focus-contrast { visibility: hidden; }
+@supports selector(:has(button:focus-visible)) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+  .kp-lab-optical-stage:has(> button:focus-visible) .kp-lab-owned-focus-contrast { visibility: visible; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+ .kp-lab-owned-scene .kp-lab-owned-focus-contrast { display: none; }
+}
+
+/* One face, one edge: bounded to the owned-scene V11 comparison. */
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+  .kp-lab-optical-stage[data-bench-mode='finished'] > .kp-button.ds-btn-accent {
+  background:
+    radial-gradient(ellipse at 30% -25%, color-mix(in srgb, var(--text-primary) 11%, transparent), transparent 68%),
+    color-mix(in srgb, var(--surface-elevated) 89%, transparent);
+  border-color: color-mix(in srgb, var(--text-primary) 32%, var(--surface-card));
+  box-shadow: 0 3px 8px rgb(0 0 0 / .22);
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+  .kp-lab-optical-stage[data-bench-mode='finished'] > .kp-button.ds-btn-accent:hover:not(:active):not(:focus-visible) {
+  border-color: color-mix(in srgb, var(--text-primary) 42%, var(--surface-card));
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+  .kp-lab-optical-stage[data-bench-mode='finished'] > .kp-button.ds-btn-accent:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text-primary) 55%, var(--focus-color, var(--focus)));
+  outline-offset: 0;
+  border-color: color-mix(in srgb, var(--focus-color, var(--focus)) 35%, var(--surface-card));
+  box-shadow: none;
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+  .kp-lab-optical-stage[data-bench-mode='finished'] > .kp-button.ds-btn-accent:enabled:active {
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / .27);
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .kp-lab-optical-stage[data-bench-mode='finished'] > .kp-button.ds-btn-accent { background: var(--surface-selected); }
+}
+
+/* Fine pearl study. Preserve the complete smoked face, one rim and the same hit box. */
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+  .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'] > .kp-button.ds-btn-accent {
+  background:
+    radial-gradient(ellipse at 30% -27%, color-mix(in srgb, var(--text-primary) 15%, transparent), transparent 66%),
+    color-mix(in srgb, var(--surface-elevated) 89%, transparent);
+  border-color: color-mix(in srgb, var(--text-primary) 34%, var(--surface-card));
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced'])
+  .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'] > .kp-button.ds-btn-accent:focus-visible {
+  outline-color: color-mix(in srgb, var(--text-primary) 89%, var(--focus-color, var(--focus)));
+  border-color: color-mix(in srgb, var(--focus-color, var(--focus)) 30%, var(--surface-card));
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'] > .kp-button.ds-btn-accent { background: var(--surface-selected); }
+}
+
+/* Depth is painted inside the same capsule, not as a new outline or effect on adjacent art. */
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+  .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'][data-inner-depth='true'] > .kp-button.ds-btn-accent {
+  background:
+    radial-gradient(ellipse 78% 74% at 26% -40%, color-mix(in srgb, var(--text-primary) 24%, transparent), transparent 82%),
+    radial-gradient(ellipse 86% 78% at 74% 137%, color-mix(in srgb, var(--bg-app) 43%, transparent), transparent 82%),
+    color-mix(in srgb, var(--surface-elevated) 89%, transparent);
+}
+@supports (mask-composite: exclude) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+    .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'][data-inner-depth='true'] > .kp-button.ds-btn-accent::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset: 2px 3px;
+    border-radius: inherit;
+    padding: 1px;
+    background: conic-gradient(from -38deg,
+      color-mix(in srgb, var(--text-primary) 19%, transparent),
+      transparent 32deg 97deg,
+      color-mix(in srgb, var(--bg-app) 38%, transparent) 149deg,
+      color-mix(in srgb, var(--bg-app) 22%, transparent) 187deg,
+      transparent 237deg 276deg,
+      color-mix(in srgb, var(--text-primary) 19%, transparent));
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+  }
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    .kp-lab-optical-stage[data-inner-depth='true'] > .kp-button.ds-btn-accent::after { content: none !important; }
+  }
+}
+
+:root:is([data-material-tier="lightweight"], [data-material-tier="solid"], [data-transparency="reduced"], [data-material-accessibility-fallback="active"]) .kp-lab-scene-lines { mask: none; }
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .kp-lab-scene-lines { mask: none; }
+}
+.kp-lab-optical-stage:is([data-optical-stage='art-dark'],[data-optical-stage='art-bright'],[data-optical-stage='art-motion'],[data-optical-stage='art-grid']) {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+.kp-lab-optical-stage:is([data-optical-stage='art-dark'],[data-optical-stage='art-bright'],[data-optical-stage='art-motion'],[data-optical-stage='art-grid']) > .kp-button::before { visibility: hidden; }
+
+/* Opt-in, same sampled backdrop. Polish only the control material. */
+.kp-lab-optical-stage[data-media-polish='true'][data-optical-stage='art-bright'] { --kp-v16-face: 87%; }
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+ :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+ .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'][data-inner-depth='true'][data-media-polish='true'] > .kp-button.ds-btn-accent {
+  background: radial-gradient(ellipse 58% 40% at 26% -12%,color-mix(in srgb,var(--text-primary) 16%,transparent),transparent 77%),
+   radial-gradient(ellipse 77% 33% at 68% 117%,color-mix(in srgb,var(--bg-app) 27%,transparent),transparent 84%),
+   color-mix(in srgb,var(--surface-elevated) var(--kp-v16-face,83%),transparent);
+ }
+ @supports (mask-composite: exclude) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+  .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'][data-inner-depth='true'][data-media-polish='true'] > .kp-button.ds-btn-accent::after {
+   inset: 1px 2px;
+   padding: 1px;
+   background: conic-gradient(from -58deg,transparent 0deg,color-mix(in srgb,var(--text-primary) 23%,transparent) 38deg,
+      color-mix(in srgb,var(--text-primary) 12%,transparent) 57deg,transparent 88deg 140deg,
+      color-mix(in srgb,var(--bg-app) 22%,transparent) 207deg,transparent 258deg 360deg);
+  }
+ }
+}
+
+/* Keep the selected Look's lightness/hue; quiet its chroma, not its signal. */
+@supports (color: oklch(from red l calc(c * .28) h)) {
+ @media (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+   .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'][data-inner-depth='true'][data-media-polish='true'][data-media-pearl='true'] > .kp-button.ds-btn-accent {
+    --kp-v17-smoke: oklch(from var(--surface-elevated) calc(l - .022) calc(c * .28) h);
+    background: radial-gradient(ellipse 58% 40% at 26% -12%,color-mix(in srgb,var(--text-primary) 16%,transparent),transparent 77%),
+     radial-gradient(ellipse 77% 33% at 68% 117%,color-mix(in srgb,var(--bg-app) 27%,transparent),transparent 84%),
+     color-mix(in srgb,var(--kp-v17-smoke) var(--kp-v16-face,83%),transparent);
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+   .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'][data-inner-depth='true'][data-media-polish='true'][data-media-pearl='true'] > .kp-button.ds-btn-accent:focus-visible:not(:active) {
+    --kp-v17-hint: oklch(from var(--focus-color, var(--focus)) l calc(c * .40) h);
+    outline-color: color-mix(in srgb,var(--text-primary) 96%, var(--kp-v17-hint));
+    outline-offset: -1px;
+    border-color: color-mix(in srgb, var(--kp-v17-hint) 32%, var(--kp-v17-smoke));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--kp-v17-hint) 46%, transparent),
+       0 0 5px 1px color-mix(in srgb, var(--kp-v17-hint) 29%, transparent),
+       inset 0 2px 3px -2px color-mix(in srgb, var(--text-primary) 75%, transparent),
+       inset 0 -2px 4px -2px color-mix(in srgb, var(--bg-app) 54%, transparent);
+  }
+ }
+}
+
+/* Keep the luminous core inset; a tight dark film gives it a distinct neighbor over bright art. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+ :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+ .kp-lab-optical-stage[data-bench-mode='finished'][data-pearl-edge='true'][data-inner-depth='true'][data-media-polish='true'][data-media-pearl='true'][data-media-guard='true'] > .kp-button.ds-btn-accent:focus-visible:not(:active) {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg-app) 86%, transparent),
+       0 0 7px 1px color-mix(in srgb, var(--kp-v17-hint) 28%, transparent),
+       inset 0 2px 4px -2px color-mix(in srgb, var(--text-primary) 96%, transparent),
+       inset 0 -3px 5px -2px color-mix(in srgb, var(--bg-app) 64%, transparent);
+ }
+}
+
+.kp-switch[data-switch-gestures="true"] .kp-switch-track { touch-action: pan-y pinch-zoom; }
+.kp-switch[data-switch-dragging="true"] .kp-switch-track > span {
+  transform: translateX(var(--kp-switch-drag-x, 0px)); transition: none;
+}
+.kp-lab-switch-study { position:relative; isolation:isolate; overflow:clip; }
+.kp-switch[data-switch-finish='glass'] { min-block-size:44px; gap:.75rem; }
+.kp-switch[data-switch-finish='glass'] > span:first-child { min-inline-size:0; overflow-wrap:anywhere; }
+.kp-switch[data-switch-finish='glass'] .kp-switch-track {
+  box-sizing:border-box; direction:inherit; inline-size:52px; block-size:28px;
+  padding-inline:3px; border-radius:999px; border:1px solid var(--border-standard,var(--line-strong));
+  background-color:var(--surface-input); justify-content:flex-start;
+}
+.kp-switch[data-switch-finish='glass'] .kp-switch-track span {
+  box-sizing:border-box; inline-size:20px; block-size:20px; flex:none; border-radius:50%;
+  border:1px solid color-mix(in srgb,var(--text-primary) 55%,var(--surface-card));
+  background-color:var(--text-primary);
+}
+.kp-switch[data-switch-finish='glass'][aria-checked='true'] .kp-switch-track {
+  justify-content:flex-end;
+  background-color:color-mix(in srgb,var(--accent) 29%,var(--surface-selected));
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+ .kp-switch[data-switch-finish='glass'] .kp-switch-track {
+  background-image:radial-gradient(ellipse 82% 64% at 28% -16%,color-mix(in srgb,var(--text-primary) 15%,transparent),transparent 78%);
+  box-shadow:inset 0 -1px 3px color-mix(in srgb,var(--surface-card) 62%,transparent);
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+ .kp-switch[data-switch-finish='glass'] .kp-switch-track span {
+  background-image:radial-gradient(ellipse 83% 75% at 31% 17%,color-mix(in srgb,var(--text-primary) 97%,var(--surface-elevated)),color-mix(in srgb,var(--text-primary) 75%,var(--surface-elevated)));
+  box-shadow:0 1px 2px color-mix(in srgb,var(--surface-card) 56%,transparent);
+}
+@media (forced-colors:active) {
+ .kp-switch[data-switch-finish='glass'] .kp-switch-track { background:ButtonFace; border-color:ButtonText; }
+ .kp-switch[data-switch-finish='glass'] .kp-switch-track span { border-color:ButtonText; background:ButtonText; forced-color-adjust:none; }
+ .kp-switch[data-switch-finish='glass'][aria-checked='true'] .kp-switch-track { border-color:Highlight; background:ButtonFace; }
+}
+
+/* Secondary controls get the same care as Play, but less visual weight. */
+@supports (color: oklch(from red l calc(c * .3) h)) {
+ @media (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+  .kp-switch[data-switch-finish='glass'][data-switch-calm='true'] {
+   --kp-s3-shell: oklch(from var(--surface-elevated) calc(l - .025) calc(c * .31) h);
+   background: radial-gradient(ellipse 72% 48% at 22% -10%,color-mix(in srgb,var(--text-primary) 13%,transparent),transparent 82%),
+     color-mix(in srgb,var(--kp-s3-shell) 89%,transparent);
+   border-color: color-mix(in srgb,var(--text-primary) 26%,var(--surface-input));
+   box-shadow: inset 0 1px 0 color-mix(in srgb,var(--text-primary) 18%,transparent),0 2px 5px color-mix(in srgb,var(--bg-app) 50%,transparent);
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+  .kp-switch[data-switch-finish='glass'][data-switch-calm='true'][aria-checked='true'] .kp-switch-track {
+   background-color: color-mix(in srgb,var(--accent) 20%,var(--surface-selected));
+  }
+  :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+  .kp-switch[data-switch-finish='glass'][data-switch-calm='true']:focus-visible {
+   outline: 2px solid color-mix(in srgb,var(--text-primary) 96%,var(--focus-color,var(--focus)));
+   outline-offset:-1px;
+   box-shadow: 0 0 0 2px color-mix(in srgb,var(--bg-app) 87%,transparent), inset 0 2px 4px -3px var(--text-primary);
+  }
+ }
+}
+
+/* Preserve the original visual scale; hit size is independent of track and thumb. */
+.kp-switch[data-switch-finish='glass'][data-switch-calm='true'] { gap: 1rem; }
+.kp-switch[data-switch-finish='glass'][data-switch-calm='true'] .kp-switch-track {
+  inline-size: 2.5rem; block-size: 1.375rem; padding-inline: 2px;
+}
+.kp-switch[data-switch-finish='glass'][data-switch-calm='true'] .kp-switch-track span {
+  inline-size: 1rem; block-size: 1rem;
+}
+
+/* S4: same physical thumb, track and logical endpoints as the original. */
+.kp-switch[data-switch-finish='glass'][data-switch-calm='true'][data-switch-true-scale='true'] .kp-switch-track {
+  padding-inline: .1875rem;
+}
+.kp-switch[data-switch-finish='glass'][data-switch-calm='true'][data-switch-true-scale='true'] .kp-switch-track span {
+  inline-size: .875rem; block-size: .875rem; border:none;
+}
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']):not([data-material-accessibility-fallback='active'])
+ .kp-switch[data-switch-finish='glass'][data-switch-calm='true'][data-switch-true-scale='true'] .kp-switch-track span {
+  background-image: radial-gradient(ellipse 78% 60% at 35% 8%,color-mix(in srgb,var(--text-primary) 96%,white),transparent 79%),
+    linear-gradient(170deg,var(--text-primary),color-mix(in srgb,var(--text-primary) 83%,var(--surface-elevated)));
+  box-shadow: inset 0 -1px 1px color-mix(in srgb,var(--surface-card) 28%,transparent),0 1px 1px color-mix(in srgb,var(--surface-card) 32%,transparent);
+}
+
+/* Text enlargement can reflow the label independently of the Switch's artwork. */
+.kp-switch[data-switch-finish='glass'][data-switch-calm='true'][data-switch-true-scale='true'] .kp-switch-track {
+ inline-size: 40px; block-size: 22px; padding-inline: 3px;
+}
+.kp-switch[data-switch-finish='glass'][data-switch-calm='true'][data-switch-true-scale='true'] .kp-switch-track span {
+ inline-size: 14px; block-size: 14px;
+}
+
+/* Opt-in Switch lens: the rim, label, thumb size and hit target don't move. */
+.kp-lab-switch-study .kp-switch-track { position: relative; isolation: isolate; }
+.kp-lab-switch-study .kp-switch-track > span { position: relative; z-index: 1; }
+.kp-lab-switch-lens {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  clip-path: inset(0 round 999px); opacity: .59; pointer-events: none;
+}
+.kp-lab-switch-lens[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active), (prefers-contrast: more) {
+  .kp-lab-switch-lens { display: none; }
+}
