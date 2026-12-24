@@ -14,6 +14,12 @@ export const SERIAL_FILES = Object.freeze([
   'src/screens/SearchMusicQueue.test.tsx',
   'src/components/GenreArtworkSettings.reset.test.tsx',
   'src/lib/release-pipeline.test.ts',
+  // Full integration DOM renders observed exceeding 5s while competing
+  // with another worker. Preserve original timeouts and execute each once.
+  'src/screens/DvrCatchup.test.tsx',
+  'src/screens/GenreDiscovery.test.tsx',
+  'src/screens/LocalMediaOnboarding.test.tsx',
+  'src/screens/SmartTvCorrectionsRegression.test.tsx',
 ])
 
 export function normalizeFile(root, file) {

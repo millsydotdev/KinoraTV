@@ -53,3 +53,18 @@ test('even a green Vitest summary does not accept skipped, pending, todo or fail
     assert.equal(verifyReport(root, [regular, heavy], incomplete).accepted, false, status)
   }
 })
+
+test('observed contention-sensitive screen suites are serialized without omitting any file', () => {
+  const sensitive = [
+    'src/screens/DvrCatchup.test.tsx',
+    'src/screens/GenreDiscovery.test.tsx',
+    'src/screens/LocalMediaOnboarding.test.tsx',
+    'src/screens/SmartTvCorrectionsRegression.test.tsx',
+  ].sort()
+  const result = plan(root, [...sensitive, regular].map(file => ({file: path.join(root, file)})))
+  assert.deepEqual(result.groups, [
+    {name: 'timing-sensitive', workers: 1, files: sensitive},
+    {name: 'remaining', workers: 2, files: [regular]},
+  ])
+  assert.equal(result.files.length, sensitive.length + 1)
+})
