@@ -15,11 +15,13 @@ import {
   type RefObject,
 } from 'react'
 import { useLocation } from 'react-router-dom'
+import { activeCalibrationKey, calibrationStorageKey, readCalibration, CALIBRATION_RESTORED_EVENT } from '../lib/playerCalibration'
 import type { Channel, StreamVariant } from '../data/types'
 export type { StreamVariant }
 import {
   useStreamPlayback,
   type PlaybackState,
+  type PlaybackPipeline,
   type Tracks,
 } from '../lib/playback'
 import { registerCommandHandler } from '../lib/commands'
@@ -40,9 +42,10 @@ import {
 } from '../lib/audioEnhancer'
 import { getNextFailoverUrl, replaceStreamUrlHost } from '../lib/xtreamFallback'
 import { useStore } from './store'
+import { isProfileStoreMutationAllowed, useProfiles } from './profiles'
 import { artworkEngine } from '../data/artworkEngine'
 import { broadcastRemotePlaybackState } from '../lib/remoteServerSync'
-import { scrobbleMedia } from '../lib/trakt'
+import { scrobbleMedia, canonicalTraktScrobble } from '../lib/trakt'
 import { isFeatureEnabled } from '../lib/featureFlags'
 import { mediaServerManager } from '../lib/mediaServer'
 import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
@@ -102,6 +105,10 @@ export interface ActiveStreamItem {
   edl?: EdlEntry[] | string
 }
 
+export type PlaybackSpeedReceipt = 'applied' | 'unavailable' | 'refused'
+/** Exact volatile caller identity; never persisted or shown in diagnostic text. */
+export type PlaybackSpeedTarget = Readonly<{ref:string;streamUrl:string;sourceId?:string;selectedServerId?:string}>
+
 export type PipMode = 'hidden' | 'docked' | 'minimized' | 'fullscreen'
 
 export interface PlaybackTimeContextValue {
@@ -115,13 +122,20 @@ export interface UniversalPlaybackContextValue {
   pipMode: PipMode
   tracks: Tracks
   hasCurrentTrackReport?: boolean
+  telemetryOwner?: object
+  telemetryStateCurrent?: boolean
+  telemetryFormat?: PlaybackPipeline
+  telemetryReady?: boolean
   muted: boolean
   volume: number
   ready: boolean
   isSeekable: boolean
   hasTimeshiftWindow: boolean
   playbackSpeed: number
+  playbackSpeedConfirmed: boolean
   audioDelayMs: number
+  appliedAudioDelayMs: number | null
+  isCalibrationOwnerCurrent: (expectedKey: string) => boolean
   subDelaySecs: number
   timeshiftOffsetSecs: number
   isTimeshiftDelayed: boolean
@@ -152,7 +166,7 @@ export interface UniversalPlaybackContextValue {
   seekDelta: (deltaSecs: number) => void
   seekTimeshift: (deltaSecs: number) => void
   jumpToLiveEdge: () => boolean
-  setPlaybackSpeed: (speed: number) => void
+  setPlaybackSpeed: (speed: number, expected: PlaybackSpeedTarget) => PlaybackSpeedReceipt
   setAudioDelayMs: (ms: number) => void
   setSubDelaySecs: (secs: number) => void
   setAspectRatio: (ar: AspectRatioMode) => void
@@ -198,6 +212,9 @@ const PlaybackTimeContext = createContext<PlaybackTimeContextValue>(DEFAULT_TIME
 
 export function PlaybackProvider({ children }: { children: ReactNode }) {
   const store = useStore()
+  const { getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
+  const speedProfileId = store.activeProfile.id
+  const speedProfileEpoch = getProfileOwnershipSnapshot()?.epoch ?? null
   const { prefs } = store
   const storeRef = useRef(store)
   storeRef.current = store
@@ -229,8 +246,39 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   durationRef.current = duration
 
   const [playbackSpeed, setPlaybackSpeedState] = useState(1.0)
+  // Requested session rate survives a retry of the same media, but never a
+  // different stream or profile. Only decoder readback publishes a change.
+  const speedIntent = useRef(1.0)
+  const speedProfile = useMemo(() => ({id:speedProfileId,epoch:speedProfileEpoch}), [speedProfileId,speedProfileEpoch])
   const [audioDelayMs, setAudioDelayMs] = useState(0)
   const [subDelaySecs, setSubDelaySecs] = useState(0)
+  // Calibration belongs to current actual decoder identity, including when
+  // playback changes while docked. Presentation-only changes must not reload it.
+  const activeCalibration = activeCalibrationKey(activeStream)
+  const restoreCalibration = useCallback(() => {
+    const receipt = activeCalibration && store.canWritePlayerCalibration()
+      ? readCalibration(localStorage, store.activeProfile.id) : null
+    const saved = receipt && activeCalibration ? receipt.document.offsets[activeCalibration] : undefined
+    setAudioDelayMs(saved?.audioDelayMs ?? 0)
+    setSubDelaySecs(saved?.subDelaySecs ?? 0)
+  }, [activeCalibration, activeStream?.streamUrl, store.activeProfile.id, store.canWritePlayerCalibration])
+  useLayoutEffect(() => {
+    restoreCalibration()
+  }, [restoreCalibration])
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === null || event.key === calibrationStorageKey(store.activeProfile.id))) restoreCalibration()
+    }
+    const restored = (event: Event) => {
+      if ((event as CustomEvent<{profileId:string}>).detail?.profileId === store.activeProfile.id) restoreCalibration()
+    }
+    window.addEventListener('storage', changed)
+    window.addEventListener(CALIBRATION_RESTORED_EVENT, restored)
+    return () => {
+      window.removeEventListener('storage', changed)
+      window.removeEventListener(CALIBRATION_RESTORED_EVENT, restored)
+    }
+  }, [restoreCalibration, store.activeProfile.id])
   const [timeshiftOffsetSecs, setTimeshiftOffsetSecs] = useState(0)
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('auto')
   const [pictureSettings, setPictureSettings] = useState<PictureCalibrationSettings>(DEFAULT_PICTURE_SETTINGS)
@@ -317,6 +365,52 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const playbackRef = useRef(playback)
   playbackRef.current = playback
 
+  // The Guide starts with no <video>; Player can pre-mount one from its
+  // route. Bind calibration to the committed persistent node and its real
+  // media attachment events, not a ref sampled before the dock mounts.
+  const [calibrationAttachment,setCalibrationAttachment] = useState<{video:HTMLVideoElement;source:string}|null>(null)
+  useLayoutEffect(() => {
+    const video=videoRef.current
+    if (!video || !activeStream) {
+      setCalibrationAttachment(previous => previous === null ? previous : null)
+      return
+    }
+    const attempt=playback.telemetryOwner
+    const publish = () => {
+      if (videoRef.current !== video || playbackRef.current.telemetryOwner !== attempt) return
+      const source=video.currentSrc
+      setCalibrationAttachment(previous => previous?.video === video && previous.source === source
+        ? previous : {video,source})
+    }
+    const events=['loadstart','loadedmetadata','canplay','playing','emptied']
+    for(const name of events) video.addEventListener(name,publish)
+    publish()
+    return () => {for(const name of events) video.removeEventListener(name,publish)}
+  }, [activeStream !== null,playback.telemetryOwner])
+  const calibrationDecoder = calibrationAttachment?.video ?? null
+  const calibrationSource = calibrationAttachment?.source ?? ''
+  const calibrationDecoderOwner = useMemo(() => ({stream:activeStream, attempt:playback.telemetryOwner,
+    video:calibrationDecoder, source:calibrationSource, admission:store.canWritePlayerCalibration}),
+    [activeStream, playback.telemetryOwner, calibrationDecoder, calibrationSource, store.canWritePlayerCalibration])
+  const liveCalibrationDecoderOwner = useRef<typeof calibrationDecoderOwner | null>(null)
+  useLayoutEffect(() => {
+    liveCalibrationDecoderOwner.current = calibrationDecoderOwner
+    return () => { if (liveCalibrationDecoderOwner.current === calibrationDecoderOwner) liveCalibrationDecoderOwner.current = null }
+  }, [calibrationDecoderOwner])
+  const calibrationDecoderCurrent = useCallback(() => {
+    const o = calibrationDecoderOwner
+    return liveCalibrationDecoderOwner.current === o && !!o.stream && activeStreamRef.current === o.stream &&
+      !!o.attempt && playbackRef.current.telemetryOwner === o.attempt && playbackRef.current.telemetryReady === true &&
+      (o.stream.isLive || vodProfileRef.current === storeRef.current.activeProfile.id) &&
+      !!o.video && o.video.isConnected && videoRef.current === o.video && o.video.readyState >= 1 &&
+      !!o.source && o.video.currentSrc === o.source && storeRef.current.canWritePlayerCalibration === o.admission && o.admission()
+  }, [calibrationDecoderOwner])
+  const isCalibrationOwnerCurrent = useCallback((expectedKey: string) =>
+    calibrationDecoderCurrent() && activeCalibrationKey(calibrationDecoderOwner.stream) === expectedKey,
+    [calibrationDecoderCurrent, calibrationDecoderOwner])
+  const [delayReadback, setDelayReadback] = useState<{owner: typeof calibrationDecoderOwner; value: number|null} | null>(null)
+  const appliedAudioDelayMs = playback.telemetryReady && delayReadback?.owner === calibrationDecoderOwner ? delayReadback.value : null
+
   const setAudioEnhancerSettings = useCallback(
     (next: AudioEnhancerSettings | ((prev: AudioEnhancerSettings) => AudioEnhancerSettings)) => {
       setAudioEnhancerSettingsState((prev) => {
@@ -350,31 +444,30 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const video = videoRef.current
     if (!video) return
     const featureEnabled = isFeatureEnabled('audioEnhancer')
-    const effectiveSettings: AudioEnhancerSettings = featureEnabled
-      ? {
-          ...audioEnhancerSettings,
-          audioDelayMs: audioEnhancerSettings.audioDelayMs ?? audioDelayMs,
-        }
+    const admitted = calibrationDecoderCurrent()
+    const effectiveSettings: AudioEnhancerSettings = featureEnabled && admitted
+      ? { ...audioEnhancerSettings, audioDelayMs }
       : DEFAULT_AUDIO_SETTINGS
-    const active = featureEnabled && Boolean(activeStream) && isAudioEnhancerActive(effectiveSettings)
+    const active = featureEnabled && admitted && isAudioEnhancerActive(effectiveSettings)
     if (!active) {
       if (audioEnhancerRef.current?.isAttached()) {
-        audioEnhancerRef.current.apply(DEFAULT_AUDIO_SETTINGS)
-        if (!activeStream) {
-          audioEnhancerRef.current.suspend()
-        }
+        try { audioEnhancerRef.current.apply(DEFAULT_AUDIO_SETTINGS) } catch {}
+        if (!activeStream) audioEnhancerRef.current.suspend()
       }
+      setDelayReadback({owner:calibrationDecoderOwner,value:null})
       return
     }
-    if (!audioEnhancerRef.current) {
-      audioEnhancerRef.current = new AudioEnhancer()
-    }
+    if (!audioEnhancerRef.current) audioEnhancerRef.current = new AudioEnhancer()
     const enhancer = audioEnhancerRef.current
-    if (!enhancer.isAttached()) {
-      if (!enhancer.attach(video)) return
+    if (!enhancer.isAttachedTo(video) && !enhancer.attach(video)) {
+      setDelayReadback({owner:calibrationDecoderOwner,value:null})
+      return
     }
-    enhancer.apply(effectiveSettings)
-  }, [audioEnhancerSettings, audioDelayMs, activeStream])
+    try { enhancer.apply(effectiveSettings) } catch {}
+    return enhancer.observeDelayState(video, value => {
+      if (calibrationDecoderCurrent()) setDelayReadback({owner:calibrationDecoderOwner,value})
+    })
+  }, [audioEnhancerSettings, audioDelayMs, activeStream, playback.telemetryReady, calibrationDecoderCurrent, calibrationDecoderOwner])
 
   useEffect(() => {
     return () => {
@@ -437,6 +530,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       setDuration(0)
       setTimeshiftOffsetSecs(0)
       setAbLoop(DEFAULT_AB_LOOP)
+      speedIntent.current = 1.0
       setPlaybackSpeedState(1.0)
       setAspectRatio('auto')
       setPictureSettings(DEFAULT_PICTURE_SETTINGS)
@@ -451,11 +545,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     if (stream && !stream.isLive && dur > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
       const progress = Math.max(0, Math.min(100, (cur / dur) * 100))
       if (isFeatureEnabled('traktScrobble')) {
-        void scrobbleMedia('stop', {
-          movie: stream.ref?.includes('movie') ? { title: stream.title } : undefined,
-          show: !stream.ref?.includes('movie') ? { title: stream.title } : undefined,
-          progress,
-        }, store.activeProfile.id)
+        const owner = storeRef.current.activeProfile.id
+        const ownerProbe = storeRef.current.importTraktWatchedChecked
+        const payload = canonicalTraktScrobble(stream.ref, progress)
+        if (payload && ownerProbe([], owner)) {
+          void scrobbleMedia('stop', payload, owner, () => ownerProbe([], owner))
+        }
       }
       const msRef = parseMediaServerRef(stream.ref)
       if (msRef) {
@@ -492,6 +587,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setCurrentTime(0)
     setDuration(0)
     setAbLoop(DEFAULT_AB_LOOP)
+    speedIntent.current = 1.0
     setPlaybackSpeedState(1.0)
     setAspectRatio('auto')
     setPictureSettings(DEFAULT_PICTURE_SETTINGS)
@@ -510,7 +606,8 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const selectServer = useCallback((serverId: string) => {
     setActiveStream((prev) => {
       if (!prev) return null
-      const variant = prev.streamOptions?.find((o) => o.id === serverId)
+      const matches = prev.streamOptions?.filter((o) => o.id === serverId) ?? []
+      const variant = matches.length === 1 ? matches[0] : undefined
       if (!variant || !variant.streamUrl) return prev
       const next = {
         ...prev,
@@ -701,17 +798,6 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('kinora:network-online', handleOnline)
     }
   }, [])
-
-  // Sync playbackRate to the single video element
-  useEffect(() => {
-    if (videoRef.current) {
-      try {
-        videoRef.current.playbackRate = playbackSpeed
-      } catch {
-        // Ignore if element is not ready
-      }
-    }
-  }, [playbackSpeed, playback.state.status])
 
   // Video element event listeners: attached once per element lifecycle via refs (zero thrashing)
   useEffect(() => {
@@ -939,17 +1025,96 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const setPlaybackSpeed = useCallback((speed: number) => {
-    setPlaybackSpeedState(speed)
-    const v = videoRef.current
-    if (v) {
-      try {
-        v.playbackRate = speed
-      } catch {
-        // Ignore
-      }
-    }
+  // The decoder is reusable. Bind controls to the actual current attempt,
+  // active item and profile admission (including a profile's owner epoch).
+  // Share the committed, event-backed decoder attachment with calibration.
+  // A render-time currentSrc read can precede the actual native attachment.
+  const speedDecoder = calibrationDecoder
+  const speedSource = calibrationSource
+  const speedRateOwner = useMemo(() => ({stream:activeStream,attempt:playback.telemetryOwner,profile:speedProfile,decoder:speedDecoder,source:speedSource}),
+    [activeStream,playback.telemetryOwner,speedProfile,speedDecoder,speedSource])
+  const speedOwner = useMemo(() => ({...speedRateOwner,pathname}), [speedRateOwner,pathname])
+  const [confirmedSpeed,setConfirmedSpeed] = useState<{owner:object,rate:number}|null>(null)
+  const confirmedSpeedRef = useRef(confirmedSpeed)
+  const publishConfirmedSpeed = useCallback((receipt:{owner:object,rate:number}|null) => {
+    confirmedSpeedRef.current = receipt
+    setConfirmedSpeed(receipt)
   }, [])
+  const playbackSpeedConfirmed = confirmedSpeed?.owner === speedRateOwner &&
+    playback.telemetryReady === true
+  const liveSpeedOwner = useRef<typeof speedOwner | null>(speedOwner)
+  useLayoutEffect(() => {
+    liveSpeedOwner.current = speedOwner
+    return () => { if (liveSpeedOwner.current === speedOwner) liveSpeedOwner.current = null }
+  }, [speedOwner])
+  const speedOwnershipCurrent = useCallback(() => {
+    try {
+      if (liveSpeedOwner.current !== speedOwner || !speedOwner.stream ||
+        activeStreamRef.current !== speedOwner.stream ||
+        playbackRef.current.telemetryOwner !== speedOwner.attempt ||
+        playbackRef.current.telemetryReady !== true ||
+        !speedOwner.decoder || videoRef.current !== speedOwner.decoder ||
+        !speedOwner.source || speedOwner.decoder.currentSrc !== speedOwner.source ||
+        storeRef.current.activeProfile.id !== speedOwner.profile.id ||
+        !isProfileStoreMutationAllowed() || !isProfileOwnershipCurrent()) return false
+      const profile = getProfileOwnershipSnapshot()
+      return profile === null ? speedOwner.profile.epoch === null :
+        profile.profileId === speedOwner.profile.id && profile.epoch === speedOwner.profile.epoch
+    } catch { return false }
+  }, [speedOwner,isProfileOwnershipCurrent,getProfileOwnershipSnapshot])
+
+  const applyOwnedSpeed = useCallback((speed: number): PlaybackSpeedReceipt => {
+    if (![0.5,0.75,1,1.25,1.5,2].includes(speed)) return 'refused'
+    const video = videoRef.current
+    if (!speedOwnershipCurrent() || !video?.isConnected || video.readyState < 1 || !video.currentSrc) return 'unavailable'
+    const source = video.currentSrc
+    let actual: number
+    let failed = false
+    try {
+      if (video.playbackRate !== speed) video.playbackRate = speed
+    } catch { failed = true }
+    if (!speedOwnershipCurrent() || videoRef.current !== video || !video.isConnected || video.currentSrc !== source) return 'unavailable'
+    try { actual = video.playbackRate } catch { publishConfirmedSpeed(null); return 'refused' }
+    if (failed || actual !== speed) {
+      // Keep a same-owner prior confirmation only if the actual rate is still
+      // exactly that receipt. A refused new-owner reset has no confirmation.
+      const prior = confirmedSpeedRef.current
+      if (!prior || prior.owner !== speedRateOwner || prior.rate !== actual) publishConfirmedSpeed(null)
+      return 'refused'
+    }
+    speedIntent.current = speed
+    setPlaybackSpeedState(speed)
+    publishConfirmedSpeed({owner:speedRateOwner,rate:speed})
+    return 'applied'
+  }, [speedOwnershipCurrent,speedRateOwner,publishConfirmedSpeed])
+  const setPlaybackSpeed = useCallback((speed:number, expected:PlaybackSpeedTarget):PlaybackSpeedReceipt => {
+    const stream = speedOwner.stream
+    if (!expected?.ref || !stream || expected.ref !== stream.ref || expected.streamUrl !== stream.streamUrl ||
+        expected.sourceId !== stream.sourceId || expected.selectedServerId !== stream.selectedServerId) return 'unavailable'
+    return applyOwnedSpeed(speed)
+  }, [speedOwner,applyOwnedSpeed])
+
+  // Apply the last confirmed session rate only once when a new exact decoder
+  // attempt becomes ready; never re-issue a user write on pause/playing changes.
+  const appliedSpeedAttempt = useRef<{attempt:object | undefined,profile:typeof speedProfile,stream:ActiveStreamItem,decoder:HTMLVideoElement,source:string} | null>(null)
+  const priorSpeedProfile = useRef(speedProfile)
+  useLayoutEffect(() => {
+    if (priorSpeedProfile.current === speedProfile) return
+    priorSpeedProfile.current = speedProfile
+    speedIntent.current = 1
+    setPlaybackSpeedState(1)
+  }, [speedProfile])
+  useEffect(() => {
+    if (!playback.telemetryReady || !speedOwnershipCurrent()) return
+    const previous = appliedSpeedAttempt.current
+    if (previous && previous.attempt === speedOwner.attempt && previous.profile === speedProfile &&
+        previous.stream === speedOwner.stream && previous.decoder === speedOwner.decoder && previous.source === speedOwner.source) return
+    // Refuse to publish an automatic rate to an unavailable/stale decoder.
+    const result = applyOwnedSpeed(speedIntent.current)
+    if (result !== 'unavailable' && speedOwner.stream && speedOwner.decoder) appliedSpeedAttempt.current = {
+      attempt:speedOwner.attempt,profile:speedProfile,stream:speedOwner.stream,decoder:speedOwner.decoder,source:speedOwner.source,
+    }
+  }, [playback.telemetryReady,speedOwner.attempt,speedProfile,speedOwnershipCurrent,applyOwnedSpeed])
 
   // Listen to central application commands for playback
   useEffect(() => {
@@ -996,7 +1161,9 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       playbackRef.current.toggleMute()
     })
     const unregSetMuted = registerCommandHandler('setMuted', (cmd) => {
-      if (playbackRef.current.muted !== cmd.payload?.muted) playbackRef.current.toggleMute()
+      const video = videoRef.current
+      const desired = cmd.payload?.muted
+      if (video && typeof desired === 'boolean' && video.muted !== desired) video.muted = desired
     })
 
     const unregPip = registerCommandHandler('togglePiP', (cmd) => {
@@ -1076,27 +1243,24 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
     const progress = Math.max(0, Math.min(100, (currentTime / duration) * 100))
     const status = playback.state.status
+    const owner = store.activeProfile.id
+    const ownerProbe = store.importTraktWatchedChecked
+    const payload = canonicalTraktScrobble(activeStream.ref, progress)
+    if (!payload || !ownerProbe([], owner)) return
+    const isCurrent = () => ownerProbe([], owner) && activeStreamRef.current?.ref === activeStream.ref
 
     if (status === 'playing') {
       const last = lastScrobbleRef.current
       const now = Date.now()
       if (!last || last.action !== 'start' || (now - last.at > 300000 && Math.abs(progress - last.progress) > 10)) {
         lastScrobbleRef.current = { action: 'start', progress, at: now }
-        void scrobbleMedia('start', {
-          movie: activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
-          show: !activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
-          progress,
-        }, store.activeProfile.id)
+        void scrobbleMedia('start', payload, owner, isCurrent)
       }
     } else if (status === 'paused') {
       const last = lastScrobbleRef.current
       if (last && last.action === 'start') {
         lastScrobbleRef.current = { action: 'pause', progress, at: Date.now() }
-        void scrobbleMedia('pause', {
-          movie: activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
-          show: !activeStream.ref?.includes('movie') ? { title: activeStream.title } : undefined,
-          progress,
-        }, store.activeProfile.id)
+        void scrobbleMedia('pause', payload, owner, isCurrent)
       }
     }
   }, [activeStream, playback.state.status, currentTime, duration, store.activeProfile.id])
@@ -1110,13 +1274,20 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     pipMode,
     tracks: playback.tracks,
     hasCurrentTrackReport: playback.hasCurrentTrackReport,
+    telemetryOwner: playback.telemetryOwner,
+    telemetryStateCurrent: playback.telemetryStateCurrent,
+    telemetryFormat: playback.telemetryFormat,
+    telemetryReady: playback.telemetryReady,
     muted: playback.muted,
     volume: playback.volume,
     ready: playback.ready,
     isSeekable,
     hasTimeshiftWindow,
     playbackSpeed,
+    playbackSpeedConfirmed,
     audioDelayMs,
+    appliedAudioDelayMs,
+    isCalibrationOwnerCurrent,
     subDelaySecs,
     timeshiftOffsetSecs,
     isTimeshiftDelayed,
@@ -1165,13 +1336,20 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     pipMode,
     playback.tracks,
     playback.hasCurrentTrackReport,
+    playback.telemetryOwner,
+    playback.telemetryStateCurrent,
+    playback.telemetryFormat,
+    playback.telemetryReady,
     playback.muted,
     playback.volume,
     playback.ready,
     isSeekable,
     hasTimeshiftWindow,
     playbackSpeed,
+    playbackSpeedConfirmed,
     audioDelayMs,
+    appliedAudioDelayMs,
+    isCalibrationOwnerCurrent,
     subDelaySecs,
     timeshiftOffsetSecs,
     isTimeshiftDelayed,
@@ -1246,7 +1424,10 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   isSeekable: false,
   hasTimeshiftWindow: false,
   playbackSpeed: 1.0,
+  playbackSpeedConfirmed: false,
   audioDelayMs: 0,
+  appliedAudioDelayMs: null,
+  isCalibrationOwnerCurrent: () => false,
   subDelaySecs: 0,
   timeshiftOffsetSecs: 0,
   isTimeshiftDelayed: false,
@@ -1277,7 +1458,7 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   seekDelta: () => {},
   seekTimeshift: () => {},
   jumpToLiveEdge: () => false,
-  setPlaybackSpeed: () => {},
+  setPlaybackSpeed: () => 'unavailable',
   setAudioDelayMs: () => {},
   setSubDelaySecs: () => {},
   setAspectRatio: () => {},

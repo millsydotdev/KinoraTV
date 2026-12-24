@@ -80,6 +80,17 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     host.remove()
   })
 
+  it('does not offer an advertised EPUB whose acquisition requires DRM or an indirect transfer', async () => {
+    fetchOpdsCatalogue.mockResolvedValue(feed('protected', [entry('protected', [{
+      rel: 'http://opds-spec.org/acquisition/open-access', href: 'https://books.example.test/protected.epub',
+      type: 'application/epub+zip', title: 'Protected edition', protectedAcquisition: true,
+    }])]))
+    await act(async () => root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/protected" />))
+    await vi.waitFor(() => expect(host.textContent).toContain('Protected or indirect acquisitions are not supported'))
+    expect(host.querySelector('.opds-acq-btn')).toBeNull()
+    expect(startDownload).not.toHaveBeenCalled()
+  })
+
   it('shows feeds larger than 24, follows the next page, and supports download and verified text open', async () => {
     const firstPage = feed('page-1', [
       entry('download', [{ rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.pdf', type: 'application/pdf', title: 'PDF edition' }]),

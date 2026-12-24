@@ -172,9 +172,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate version
+      - name: Validate version and reviewed publication metadata
         id: ver
         run: |
+          node scripts/validate-version.cjs
+          node scripts/generate-changelog.cjs --check
+          node -e "require('./scripts/updater-release-notes.cjs').renderUpdaterReleaseNotes(require('./src/data/changelog.json'), require('./package.json').version)"
           VERSION=$(node -p "require('./package.json').version")
           SHORT_SHA=$(git rev-parse --short HEAD)
           echo "version=$VERSION" >> $GITHUB_OUTPUT

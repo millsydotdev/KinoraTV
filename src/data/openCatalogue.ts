@@ -110,7 +110,7 @@ export const OPEN_MOVIES: Movie[] = [
     imdbId: 'tt1254207',
     art: 'https://upload.wikimedia.org/wikipedia/commons/c/c5/Big_buck_bunny_poster_big.jpg',
     posterUrl: 'https://upload.wikimedia.org/wikipedia/commons/c/c5/Big_buck_bunny_poster_big.jpg',
-    backdropUrl: '',
+    backdropUrl: 'https://upload.wikimedia.org/wikipedia/commons/1/1b/Bunny-bow.png',
     audio: ['English Stereo'],
     subtitles: SUBS,
   },

@@ -1,3 +1,4 @@
+import { formatStorageBytes as formatBytes } from '../lib/storageBytes'
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useRef, useState, useId } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -14,14 +15,6 @@ import { useStore } from '../state/store'
 import './LocalMediaTab.css'
 
 export const LOCAL_FOLDER_SOURCES = '/sources?section=local-folders'
-
-function formatBytes(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  const val = bytes / Math.pow(1024, i)
-  return `${val >= 10 || i === 0 ? val.toFixed(1) : val.toFixed(2)} ${units[i]}`
-}
 
 function timeAgo(timestamp: number | null): string {
   if (!timestamp) return 'Never scanned'

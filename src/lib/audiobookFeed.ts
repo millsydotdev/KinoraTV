@@ -106,15 +106,23 @@ export function loadFeedAudiobooks(storage: Pick<Storage, 'getItem'>, profileId:
   const raw = storage.getItem(keyFor(profileId))
   if (raw === null) return []
   const stored: unknown = JSON.parse(raw)
-  if (!Array.isArray(stored) || stored.length > MAX_FEED_BOOKS ||
-    stored.some((book) => !book || !KEY.test(book.id) || !supportedUrl(book.feedUrl) || typeof book.title !== 'string' ||
-      (book.artworkUrl !== undefined && !supportedUrl(book.artworkUrl)) ||
-      (book.author !== undefined && typeof book.author !== 'string') || (book.narrator !== undefined && typeof book.narrator !== 'string') ||
-      !Array.isArray(book.chapters) || !book.chapters.length || book.chapters.length > MAX_CHAPTERS ||
-      book.chapters.some((chapter: AudiobookChapter) => !chapter || !KEY.test(chapter.id) || typeof chapter.title !== 'string' || !supportedUrl(chapter.url)))) {
+  if (!Array.isArray(stored) || stored.length > MAX_FEED_BOOKS) {
     throw new Error('Could not read the saved audiobooks.')
   }
-  return stored as FeedAudiobook[]
+  return stored.map((book): FeedAudiobook => {
+    if (!book || !KEY.test(book.id) || !supportedUrl(book.feedUrl) || typeof book.title !== 'string' ||
+      (book.author !== undefined && typeof book.author !== 'string') || (book.narrator !== undefined && typeof book.narrator !== 'string') ||
+      !Array.isArray(book.chapters) || !book.chapters.length || book.chapters.length > MAX_CHAPTERS ||
+      book.chapters.some((chapter: AudiobookChapter) => !chapter || !KEY.test(chapter.id) || typeof chapter.title !== 'string' || !supportedUrl(chapter.url))) {
+      throw new Error('Could not read the saved audiobooks.')
+    }
+    // Historical records can contain valid but noncanonical HTTP(S) artwork.
+    // Return the exact same guarded, normalized URL both shelf and Search
+    // consume; never rewrite stored bytes merely by loading the shelf.
+    const artworkUrl = book.artworkUrl === undefined ? undefined : supportedUrl(book.artworkUrl)
+    if (artworkUrl === null) throw new Error('Could not read the saved audiobooks.')
+    return artworkUrl === book.artworkUrl ? book : { ...book, artworkUrl }
+  })
 }
 
 export function saveFeedAudiobooks(storage: Pick<Storage, 'setItem'>, profileId: string, books: FeedAudiobook[]) {

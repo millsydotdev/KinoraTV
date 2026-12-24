@@ -42,7 +42,7 @@ if(compact||phantom){
  summary={head,index,sourceDelta,mode:compact||phantom,cases:[]}
  if(phantom)assert.equal(sourceDelta,process.env.KINORA_172_PRODUCT_DELTA)
 }
-const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath(),args:binary.args.filter(arg=>arg!=='--single-process'),headless:true})
+const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath(),chromiumSandbox:true,headless:true})
 try{
  const viewports=compact?[[320,640,true],[667,375,true]]:[[1440,900,false],[390,844,true]]
  for(const [width,height,touch,positive] of phantom?viewports.flatMap(v=>[[...v,false],[...v,true]]):viewports){
@@ -127,6 +127,7 @@ try{
     }
     if(positive){
      assert.equal(await opds.isEnabled(),true)
+     if(phantom!=='baseline'){assert.equal(await opds.isChecked(),false);assert.equal(await apply.isDisabled(),true);await hit(opds)}
      assert.equal(await opds.isChecked(),true)
     }else{
      assert.equal(await opds.isDisabled(),true)

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as genreClassifier from './genreClassifier'
 import {
   buildHomeFeed,
+  countHomePersonalServerVideo,
   formatRemainingTime,
   normalizeTitleForDedupe,
   getMediaDedupeKey,
@@ -10,9 +11,30 @@ import {
 import { movies, series } from '../data/catalog'
 import { channels } from '../data/channels'
 import type { MediaResource } from '../data/personalLibrary'
+import type { MediaServerItem } from './mediaServer'
 import type { Movie, XtreamTitle } from '../data/types'
 
 describe('homeFeed data preparation and deduplication pipeline', () => {
+  it('counts complete exact personal-server film and series identities without mutating catalogue inputs', () => {
+    const item = (serverId: string, kind: MediaServerItem['kind'], title: string, rating = 'G') =>
+      Object.freeze({ id: 'shared', serverId, serverType: 'jellyfin' as const, libraryId: 'video', kind, title, rating, streamUrl: '' })
+    const inventory = Object.freeze([
+      item('north', 'movie', 'North film'),
+      item('south', 'movie', 'South film'),
+      item('south', 'movie', 'Duplicate South film'),
+      item('north', 'series', 'North series'),
+      item('south', 'series', 'South series', 'TV-MA'),
+      item('south', 'series', 'Duplicate South series', 'TV-MA'),
+      item('north', 'episode', 'Child occurrence, not a series'),
+      item('north', 'season', 'Season, not a series'),
+    ])
+    const prior = JSON.stringify(inventory)
+    expect(countHomePersonalServerVideo(inventory, { demoTitles: false, isKidsMode: false })).toEqual({ movies: 2, series: 2 })
+    expect(countHomePersonalServerVideo(inventory, { demoTitles: false, isKidsMode: true })).toEqual({ movies: 2, series: 1 })
+    expect(countHomePersonalServerVideo(inventory, { demoTitles: true, isKidsMode: false })).toEqual({ movies: 0, series: 0 })
+    expect(JSON.stringify(inventory)).toBe(prior)
+  })
+
   it('shows only eligible radio stations as tunable Home cards', () => {
     const source = (id: string, extra: Partial<MediaResource> = {}): MediaResource => ({
       id, name: id, category: 'radio', subcategory: 'music-radio-stations', provider: 'Owner station',
@@ -79,6 +101,25 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
     expect(render({ catalogue: { ...catalogue, series: [show, duplicate] }, libraries }).map(row => row.ref))
       .toEqual(['local-movie:lm_home263'])
     expect(JSON.stringify(progress)).toBe(before)
+  })
+
+  it('retains exact indexed local artwork identity in Home movie and series rails', () => {
+    const film = { id: 'lm_265', title: 'Owned local film', artPath: '/owned/film-poster.png', year: 2024 }
+    const show = { id: 'ls_265', title: 'Owned local series', artPath: '/owned/series-poster.png', year: 2024, seasons: [] }
+    const feed = buildHomeFeed({
+      now: 1, demoTitles: false, isKidsMode: false,
+      library: { progress: {}, history: [], favourites: [], watchlist: [], watched: [], reminders: [], collections: [], recentSearches: [] },
+      channels: [], findChannel: () => undefined, programmeAt: () => undefined, nextProgramme: () => undefined,
+      allMovies: [], allSeries: [], xtreamCatalogue: { movies: [], series: [] },
+      mediaLibrary: { allResources: [], mySources: [] }, mediaServerItems: [], stalkerVodItems: [],
+      localCatalogue: { movies: [film], series: [show] },
+    })
+    expect(feed.movies.find(x => x.ref === 'local-movie:lm_265')).toMatchObject({
+      title: film.title, art: film.artPath, to: '/watch/local-movie%3Alm_265',
+    })
+    expect(feed.series.find(x => x.ref === 'local-series:ls_265')).toMatchObject({
+      title: show.title, art: show.artPath, to: '/series/local-series%3Als_265',
+    })
   })
 
   it('counts every Home channel by genre without reclassifying repeated category vectors', () => {

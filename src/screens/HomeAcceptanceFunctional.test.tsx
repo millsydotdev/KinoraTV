@@ -1,14 +1,18 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
+import { clearProfileRegistryFixture, seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { LocalMediaProvider } from '../state/localMedia'
 import { ToastProvider } from '../components/Toast'
 import { NotificationProvider } from '../components/Notifications'
 import { Home } from './Home'
+
+beforeEach(() => seedProfileRegistryFixture())
+afterEach(clearProfileRegistryFixture)
 
 describe('Home Redesign Functional Acceptance Review', () => {
   it('keeps sample featured titles on details routes instead of pretending they can play', () => {
@@ -35,6 +39,27 @@ describe('Home Redesign Functional Acceptance Review', () => {
 
     // Verify hero bookmark toggle button
     expect(html).toContain('home-btn-bookmark')
+  })
+
+  it('offers one exact title details action for an open catalogue without a playable stream', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <ProfileProvider>
+          <StoreProvider initialDemo={false}>
+            <LocalMediaProvider>
+              <NotificationProvider>
+                <ToastProvider><Home /></ToastProvider>
+              </NotificationProvider>
+            </LocalMediaProvider>
+          </StoreProvider>
+        </ProfileProvider>
+      </MemoryRouter>,
+    )
+    const primary=html.match(/<a[^>]*class="home-btn-watch"[^>]*>.*?<\/a>/)?.[0]
+    expect(primary).toContain('href="/movies/big-buck-bunny"')
+    expect(primary).toContain('View title')
+    expect(primary).not.toContain('Watch Now')
+    expect(html).not.toContain('class="home-btn-info ')
   })
 
   it('uses the shared material Card for the empty Live TV setup banner', () => {

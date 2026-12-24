@@ -1,0 +1,70 @@
+.profile-registry-recovery {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  min-width: 0;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: var(--bg);
+  color: var(--text-primary);
+}
+.profile-registry-recovery-panel {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 34rem);
+  min-width: 0;
+  padding: clamp(18px, 4vw, 36px);
+  border: 1px solid var(--border-standard);
+  border-radius: var(--r-l);
+  background: var(--surface-1);
+  box-shadow: var(--elevation-2);
+  overflow-wrap: anywhere;
+}
+.profile-registry-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+.profile-registry-lock-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  color: var(--state-warning);
+  background: var(--surface-2);
+  border: 1px solid var(--border-standard);
+  border-radius: var(--r-m);
+}
+.profile-registry-recovery h1 {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  line-height: 1.2;
+}
+.profile-registry-recovery p {
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+.profile-registry-recovery .profile-registry-retry {
+  min-height: 44px;
+  min-width: 0;
+  white-space: normal;
+  justify-self: start;
+  max-width: 100%;
+}
+.profile-registry-recovery .profile-registry-retry > svg { flex: none; }
+.profile-registry-recovery :is(h1, button):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.profile-registry-recovery .profile-registry-status {
+  font-size: .9375rem;
+}
+@media (max-width: 480px) {
+  .profile-registry-recovery .profile-registry-retry { justify-self: stretch; }
+}
+@media (forced-colors: active) {
+  .profile-registry-recovery-panel,
+  .profile-registry-lock-mark { border-color: CanvasText; }
+  .profile-registry-recovery :is(h1, button):focus-visible { outline-color: Highlight; }
+}

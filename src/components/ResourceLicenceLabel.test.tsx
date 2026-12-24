@@ -26,7 +26,7 @@ describe('ResourceDetailModal licence disclosure', () => {
             onClose={noop}
             onToggleLibrary={noop}
             onToggleFavourite={noop}
-            onSaveNotes={noop}
+            onSaveNotes={() => true}
           />,
         )
       })

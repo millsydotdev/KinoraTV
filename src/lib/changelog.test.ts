@@ -10,11 +10,54 @@ import {
 } from './updaterState'
 import { evaluateServerCompatibility } from './clientSync'
 import { APP_VERSION } from './native'
-import { deferWhatsNew, hasPendingWhatsNew, hasSeenFeature, hasSeenWhatsNew, markFeatureSeen, markWhatsNewSeen, prepareWhatsNewForStartup } from '../components/WhatsNewModal'
+import { hasVisibleFeatureCard, deferWhatsNew, hasPendingWhatsNew, hasSeenFeature, hasSeenWhatsNew, markFeatureSeen, markWhatsNewSeen, prepareWhatsNewForStartup } from '../components/WhatsNewModal'
 
 describe('Structured changelog, offline history, and updater state machine', () => {
   beforeEach(() => {
     localStorage.clear()
+  })
+
+  it('rechecks current card clipping at the reading deadline instead of trusting an earlier observer entry', () => {
+    const dialog = document.createElement('dialog')
+    dialog.className = 'whats-new-backdrop'
+    dialog.open = true
+    const panel = document.createElement('div')
+    panel.className = 'whats-new-modal'
+    panel.style.overflowX = 'hidden'
+    panel.style.overflowY = 'auto'
+    const content = document.createElement('div')
+    content.className = 'whats-new-content'
+    const card = document.createElement('li')
+    content.append(card)
+    panel.append(content)
+    dialog.append(panel)
+    document.body.append(dialog)
+    for (const [node, height] of [[panel, 200], [content, 150]] as const) {
+      Object.defineProperties(node, { clientWidth: { value: 200 }, clientHeight: { value: height }, clientTop: { value: 0 }, clientLeft: { value: 0 } })
+      vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, height))
+    }
+    let y = 175
+    const bounds = vi.spyOn(card, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, y, 100, 100))
+    try {
+      expect(hasVisibleFeatureCard(card)).toBe(true)
+      y = 176 // Scroll just before the deadline: 24% remains, not 25%.
+      expect(hasVisibleFeatureCard(card)).toBe(false)
+      y = 200
+      expect(hasVisibleFeatureCard(card)).toBe(false)
+      // Desktop clips by the inner content viewport too.
+      content.style.overflowY = 'auto'
+      y = 125
+      expect(hasVisibleFeatureCard(card)).toBe(true)
+      y = 126
+      expect(hasVisibleFeatureCard(card)).toBe(false)
+      y = 0
+      expect(hasVisibleFeatureCard(card)).toBe(true)
+      card.style.visibility = 'hidden'
+      expect(hasVisibleFeatureCard(card)).toBe(false)
+      card.style.visibility = 'visible'
+      dialog.open = false
+      expect(hasVisibleFeatureCard(card)).toBe(false)
+    } finally { bounds.mockRestore(); dialog.remove() }
   })
 
   it('loads complete offline version history starting with current version, 0.6.0, and 0.5.0', () => {
@@ -122,6 +165,102 @@ describe('Structured changelog, offline history, and updater state machine', () 
 
     expect(hasPendingWhatsNew(APP_VERSION, 'profile_deferred')).toBe(true)
     expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'profile_deferred').open).toBe(true)
+  })
+
+  it('requires exact canonical receipt readback and does not overwrite unreadable or invalid-owner state', () => {
+    const key = 'kinora.whats_new_seen.v2.default'
+    prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default')
+    const before = localStorage.getItem(key)
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name !== key) originalSetItem(name, value)
+    })
+    try {
+      expect(markWhatsNewSeen(APP_VERSION)).toBe(false)
+      expect(localStorage.getItem(key)).toBe(before)
+      expect(localStorage.getItem('kinora.whats_new_seen.v1')).toBeNull()
+    } finally { write.mockRestore() }
+    expect(markWhatsNewSeen(APP_VERSION, 'invalid/profile')).toBe(false)
+    expect(localStorage.getItem(key)).toBe(before)
+    localStorage.setItem(key, '{invalid')
+    expect(markWhatsNewSeen(APP_VERSION)).toBe(false)
+    expect(markFeatureSeen('feature', APP_VERSION)).toBe(false)
+    expect(deferWhatsNew(APP_VERSION)).toBe(false)
+    expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default')).toEqual({ open: true, canRecordInstalledVersion: false })
+    expect(localStorage.getItem(key)).toBe('{invalid')
+  })
+
+  it('does not rewrite a durable canonical acknowledgement, deferral or feature receipt under quota', () => {
+    const key = 'kinora.whats_new_seen.v2.default'
+    const bytes = JSON.stringify({
+      versions: [APP_VERSION, APP_VERSION], features: [APP_VERSION + ':feature'],
+      pendingVersions: [], deferredVersions: [APP_VERSION], futureField: { keep: true },
+    })
+    localStorage.setItem(key, bytes)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage quota') })
+    try {
+      expect(deferWhatsNew(APP_VERSION)).toBe(true)
+      expect(markFeatureSeen('feature', APP_VERSION)).toBe(true)
+      // Acknowledgement itself changes the deferred choice, so must not pass.
+      expect(markWhatsNewSeen(APP_VERSION)).toBe(false)
+      expect(localStorage.getItem(key)).toBe(bytes)
+    } finally { write.mockRestore() }
+    const acknowledged = JSON.stringify({ versions: [APP_VERSION], features: [], futureField: 'preserve' })
+    localStorage.setItem(key, acknowledged)
+    const denied = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage quota') })
+    try {
+      expect(markWhatsNewSeen(APP_VERSION)).toBe(true)
+      expect(denied).not.toHaveBeenCalled()
+      expect(localStorage.getItem(key)).toBe(acknowledged)
+    } finally { denied.mockRestore() }
+  })
+
+  it('recovers a previously written canonical receipt after initial readback refusal without needing another write', () => {
+    const key = 'kinora.whats_new_seen.v2.default'
+    prepareWhatsNewForStartup('0.6.1', APP_VERSION)
+    const originalGet = localStorage.getItem.bind(localStorage)
+    const originalSet = localStorage.setItem.bind(localStorage)
+    let refuseReadback = false
+    let lastWritten: string | undefined
+    const read = vi.spyOn(localStorage, 'getItem').mockImplementation(name => {
+      if (name === key && refuseReadback) throw new Error('Readback unavailable')
+      return originalGet(name)
+    })
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      originalSet(name, value)
+      if (name === key) { lastWritten = value; refuseReadback = true }
+    })
+    try { expect(markWhatsNewSeen(APP_VERSION)).toBe(false) } finally { read.mockRestore(); write.mockRestore() }
+    expect(localStorage.getItem(key)).toBe(lastWritten)
+    const denied = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage quota') })
+    try {
+      expect(markWhatsNewSeen(APP_VERSION)).toBe(true)
+      expect(denied).not.toHaveBeenCalled()
+      expect(localStorage.getItem(key)).toBe(lastWritten)
+    } finally { denied.mockRestore() }
+  })
+
+  it('requires a canonical write even when only legacy default already contains the choice', () => {
+    localStorage.setItem('kinora.whats_new_seen.v1', JSON.stringify([APP_VERSION]))
+    const denied = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage quota') })
+    try {
+      expect(markWhatsNewSeen(APP_VERSION)).toBe(false)
+      expect(localStorage.getItem('kinora.whats_new_seen.v2.default')).toBeNull()
+    } finally { denied.mockRestore() }
+  })
+
+  it('treats a verified canonical default acknowledgement as saved despite a refused compatibility mirror', () => {
+    prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default')
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name === 'kinora.whats_new_seen.v1') throw new Error('Legacy mirror refused')
+      originalSetItem(name, value)
+    })
+    try {
+      expect(markWhatsNewSeen(APP_VERSION)).toBe(true)
+      expect(hasSeenWhatsNew(APP_VERSION)).toBe(true)
+      expect(hasPendingWhatsNew(APP_VERSION)).toBe(false)
+    } finally { write.mockRestore() }
   })
 
   it('does not advance the installed-version marker when pending state cannot be saved', () => {

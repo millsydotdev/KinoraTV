@@ -149,6 +149,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
   const selectedIsDirect = visibleDetail !== null && isDirectMediaResource(visibleDetail)
   const detailTrigger = useRef<HTMLButtonElement | null>(null)
   const filtersRef = useRef<HTMLDivElement>(null)
+  const catalogueSearchRef = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
     if (visibleDetail || linkedDetails) return
     const trigger = detailTrigger.current
@@ -159,13 +160,15 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
     }
   }, [visibleDetail, linkedDetails])
 
-  const resetResults = () => {
+  const resetResults = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const resumeKeyboardSearch = event.detail === 0 && searchQuery.trim() !== ''
     setSearchQuery('')
     setSelectedSubcategory('all')
     setStatusFilter('all')
     setViewFilter('all')
     // The empty-state action will unmount. Move focus to stable controls without opening the touch keyboard.
-    filtersRef.current?.focus()
+    if (resumeKeyboardSearch && catalogueSearchRef.current) catalogueSearchRef.current.focus()
+    else filtersRef.current?.focus()
   }
 
   const renderCards = (resources: MediaResource[], direct: boolean) => (
@@ -176,7 +179,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           resource={res}
           variant={computedCardVariant}
           inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
-          isEnabled={res.category !== 'radio' || store.mediaLibrary.isSourceEnabled(res.id)}
+          isEnabled={store.mediaLibrary.isSourceEnabled(res.id)}
           isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
           onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(res.id) ? store.mediaLibrary.removeFromPersonalLibrary(res.id) : store.mediaLibrary.addToPersonalLibrary(res.id)}
           onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
@@ -272,6 +275,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
           <div className="media-search-wrap">
             <Icon name="search" size={16} className="media-search-icon" />
             <input
+              ref={catalogueSearchRef}
               type="search"
               placeholder={discoveryHref ? "Search playable podcasts" : "Search media and sources…"}
               aria-label={discoveryHref ? "Search playable podcasts" : "Search media and sources"}
@@ -305,7 +309,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
               <option value="all">All recorded statuses</option>
               <option value="working">Listed as working</option>
               <option value="verified">Listed as verified</option>
-              <option value="partially-working">Partially Working</option>
+              <option value="partially-working">Listed as partially working</option>
               <option value="unsupported">External / Unsupported</option>
             </select>}
 
@@ -318,7 +322,7 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
             >
               <option value="name">Sort by Name</option>
               <option value="recent">Recently Discovered</option>
-              {!discoveryHref && <option value="status">Verification Status</option>}
+              {!discoveryHref && <option value="status">Recorded catalogue status</option>}
             </select>
           </div>
         </div>}
@@ -402,11 +406,12 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
       {/* Detail Modal */}
       {visibleDetail && (
         <ResourceDetailModal
-          key={visibleDetail.id}
+          key={`${store.activeProfile.id}:${visibleDetail.id}`}
           resource={visibleDetail}
+          endpointCheck={store.mediaLibrary.getEndpointCheck?.(visibleDetail.id)}
           radioSchedule={visibleDetail.category === 'radio' ? <RadioStationSchedule resourceId={visibleDetail.id} /> : undefined}
           inLibrary={store.mediaLibrary.isInPersonalLibrary(visibleDetail.id)}
-          isEnabled={visibleDetail.category !== 'radio' || store.mediaLibrary.isSourceEnabled(visibleDetail.id)}
+          isEnabled={store.mediaLibrary.isSourceEnabled(visibleDetail.id)}
           isFavourite={store.mediaLibrary.isResourceFavourite(visibleDetail.id)}
           userNotes={store.mediaLibrary.getResourceNotes(visibleDetail.id)}
           onClose={() => {

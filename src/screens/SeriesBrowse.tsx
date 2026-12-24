@@ -1,3 +1,4 @@
+import { displayClassificationForTitle, classificationDisplayLabel } from '../lib/titleClassification'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { genresOf, series } from '../data/catalog'
@@ -31,6 +32,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
 import { TrailerPlayerModal } from '../components/TrailerPlayerModal'
 import { aggregateVodTitles } from '../lib/vodAggregation'
+import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { getLastInputSource } from '../lib/inputManager'
 import { focusAndReveal } from '../lib/remoteNav'
 import './Browse.css'
@@ -205,13 +207,16 @@ function SeriesBrowseLanding() {
     }
   }, [browseReturn])
 
-  const enabledSources = useMemo(() => store.xtreamSources.filter((s) => s.enabled), [store.xtreamSources])
-  const enabledSourceIds = useMemo(() => new Set(enabledSources.map((s) => s.id)), [enabledSources])
-
-  const safeXtreamSeries = useMemo(() => {
-    const enabledSeries = store.xtreamCatalogue.series.filter((s) => enabledSourceIds.has(s.sourceId))
-    return filterKidSafeXtreamTitles(enabledSeries, isKidsMode)
-  }, [store.xtreamCatalogue.series, enabledSourceIds, isKidsMode])
+  const providerCatalogue = useMemo(
+    () => browsableXtreamCatalogue(store.xtreamCatalogue, store.xtreamSources),
+    [store.xtreamCatalogue, store.xtreamSources],
+  )
+  const safeXtreamSeries = useMemo(
+    () => filterKidSafeXtreamTitles(providerCatalogue.series, isKidsMode),
+    [providerCatalogue.series, isKidsMode],
+  )
+  const enabledSourceIds = useMemo(() => new Set(safeXtreamSeries.map((item) => item.sourceId)), [safeXtreamSeries])
+  const enabledSources = useMemo(() => store.xtreamSources.filter((source) => enabledSourceIds.has(source.id)), [store.xtreamSources, enabledSourceIds])
 
   const seriesCategories = useMemo(() => {
     const list = store.xtreamCatalogue.seriesCategories.filter((c) => enabledSourceIds.has(c.sourceId))
@@ -233,7 +238,7 @@ function SeriesBrowseLanding() {
 
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const { catalogue: localCatalogue } = useLocalMedia()
-  const hasXtream = store.xtreamSources.length > 0 && safeXtreamSeries.length > 0
+  const hasXtream = safeXtreamSeries.length > 0
   const hasDemo = (store.demoTitles || isSampleProvider) && safeSeries.length > 0
   const activeSeriesCatalogue = useMemo(() => hasDemo ? safeSeries : openSeries, [hasDemo, safeSeries, openSeries])
 
@@ -251,7 +256,8 @@ function SeriesBrowseLanding() {
 
   const normalizedQuery = providerQuery.trim().toLowerCase()
   const category = params.get('category') ?? 'All'
-  const provider = params.get('provider') ?? 'All'
+  const requestedProvider = params.get('provider')
+  const provider = requestedProvider && enabledSourceIds.has(requestedProvider) ? requestedProvider : 'All'
   const sort = (params.get('sort') ?? 'title') as SortKey
 
   const setFilter = (key: string, value: string, fallback: string) => {
@@ -324,7 +330,7 @@ function SeriesBrowseLanding() {
   }, [hasXtream, safeXtreamSeries, category, provider, selectedGenre, selectedSubgenre, activeParentGenre, normalizedQuery, sort, activeTab, library.watchlist])
 
   const sourceNames = useMemo(() => {
-    const map: Record<string, string> = {}
+    const map: Record<string, string> = { 'kinora-server': 'Kinora Server' }
     for (const s of enabledSources) {
       map[s.id] = s.name
     }
@@ -382,10 +388,11 @@ function SeriesBrowseLanding() {
         synopsis: s.plot || 'Stream television series and binge all seasons through your connected on-demand provider.',
         art: undefined,
         artworkKey: s.artworkKey,
+        backdropArtworkKey: s.backdropArtworkKey,
         year: s.year ?? 'VOD',
         genre: s.categoryName || 'TV Series',
         runtime: undefined,
-        ageRating: undefined,
+        classification: undefined,
         badges: getTechnicalBadges({ ...s, name: s.sourceTitle }),
         playUrl: `/series/${encodeURIComponent(`xt:${s.sourceId}:${s.id}`)}`,
         detailUrl: `/series/${encodeURIComponent(`xt:${s.sourceId}:${s.id}`)}`,
@@ -407,10 +414,12 @@ function SeriesBrowseLanding() {
         title: s.title,
         synopsis: s.synopsis,
         art: s.art,
+        posterUrl: s.posterUrl,
+        backdropUrl: s.backdropUrl,
         year: s.years.split(' ')[0] || 2023,
         genre: s.genres[0] || 'Drama',
         runtime: `${s.seasons?.length || 0} Season${(s.seasons?.length || 0) > 1 ? 's' : ''}`,
-        ageRating: s.certificate,
+        classification: displayClassificationForTitle(s),
         badges: getTechnicalBadges(s),
         playUrl: `/series/${s.id}`,
         canPlay: s.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl))),
@@ -431,7 +440,7 @@ function SeriesBrowseLanding() {
         year: s.years.split(' ')[0] || 'Series',
         genre: s.genres[0] || 'Drama',
         runtime: `${s.seasons?.length || 0} Season${(s.seasons?.length || 0) > 1 ? 's' : ''}`,
-        ageRating: s.certificate,
+        classification: displayClassificationForTitle(s),
         badges: getTechnicalBadges(s),
         playUrl: `/series/${s.id}`,
         canPlay: s.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl))),
@@ -582,7 +591,7 @@ function SeriesBrowseLanding() {
   }) : [], [includePersonalResults, localCatalogue.series, mediaServerSeries, mediaServers, normalizedQuery, sort, isKidsMode, library.watched])
   const hasPersonalResults = personalResults.length > 0
 
-  const sourceName = (id: string) => store.xtreamSources.find((s) => s.id === id)?.name ?? 'Provider'
+  const sourceName = (id: string) => sourceNames[id] ?? 'Provider'
 
   return (
     <div ref={pageRef} className="streaming-page series-screen" onClickCapture={rememberSeriesCard}>
@@ -909,7 +918,7 @@ function SeriesBrowseLanding() {
                         key={`pop-${show.id}`}
                         to={`/series/${show.id}`}
                         title={show.title}
-                        sub={[`${show.seasons?.length || 0} Season${(show.seasons?.length || 0) > 1 ? 's' : ''}`, store.prefs.showMediaRatings ? show.certificate : null].filter(Boolean).join(' · ')}
+                        sub={[`${show.seasons?.length || 0} Season${(show.seasons?.length || 0) > 1 ? 's' : ''}`, store.prefs.showMediaRatings ? titleRatingLabel(show) : null].filter(Boolean).join(' · ')}
                         art={show.art}
                         badges={getTechnicalBadges(show)}
                         itemRef={seriesRef(show.id)}
@@ -966,7 +975,7 @@ function SeriesBrowseLanding() {
                     to={`/series/${show.id}?season=${up.episode.season}`}
                     title={show.title}
                     sub={`${up.state === 'resume' ? 'Resume' : 'Next'} ${episodeCode(up.episode)} · ${up.episode.title}`}
-                    art={up.episode.still || show.art}
+                    art={up.episode.still}
                     episodeBadge={episodeCode(up.episode)}
                     badges={getTechnicalBadges(show)}
                     itemRef={episodeRef(show.id, up.episode.id)}
@@ -1214,7 +1223,7 @@ function SeriesBrowseLanding() {
                         title={s.title}
                         art={s.art}
                         focus={s.focus}
-                        line={watching ? `${up.state === 'resume' ? 'Resume' : 'Up next'} ${episodeCode(up.episode)}` : [`${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''}`, store.prefs.showMediaRatings ? s.certificate : null].filter(Boolean).join(' · ')}
+                        line={watching ? `${up.state === 'resume' ? 'Resume' : 'Up next'} ${episodeCode(up.episode)}` : [`${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''}`, store.prefs.showMediaRatings ? titleRatingLabel(s) : null].filter(Boolean).join(' · ')}
                         flag={watching ? <><Icon name="play" size={10} />Watching</> : undefined}
                       />
                     )
@@ -1280,4 +1289,9 @@ function SeriesBrowseLanding() {
       )}
     </div>
   )
+}
+
+function titleRatingLabel(title: Parameters<typeof displayClassificationForTitle>[0]): string | null {
+  const display = displayClassificationForTitle(title)
+  return display ? classificationDisplayLabel(display) : null
 }

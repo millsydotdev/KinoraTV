@@ -1,17 +1,57 @@
 import { execFileSync, execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const REPO_ROOT = resolve(__dirname, '../..')
 const PKG_VERSION = (JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string }).version
-const GEN_SCRIPT = join(REPO_ROOT, 'scripts/generate-updater-manifest.cjs')
-const VERIFY_SCRIPT = join(REPO_ROOT, 'scripts/verify-release-assets.cjs')
+const GEN_SCRIPT = 'generate-updater-manifest.cjs'
+const VERIFY_SCRIPT = 'verify-release-assets.cjs'
 const fixtureEnv = { ...process.env, KINORA_TEST_SKIP_CRYPTO_VERIFICATION: '1' }
 
 const tempDirs: string[] = []
+
+// Test the real generator/verifier against isolated, authored release metadata.
+// Never relabel the actual development branch or override production validation.
+const fixtureRoots = new Map<string, string>()
+function releaseScript(dir: string, script: string, channel: 'stable' | 'development' = 'stable'): string {
+  let root = fixtureRoots.get(dir)
+  if (!root) {
+    root = mkdtempSync(join(tmpdir(), 'kinora-release-repo-fixture-'))
+    tempDirs.push(root)
+    fixtureRoots.set(dir, root)
+    const put = (name: string, text: string) => {
+      const target = join(root!, name)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, text)
+    }
+    mkdirSync(join(root, 'scripts'))
+    for (const name of [GEN_SCRIPT, VERIFY_SCRIPT, 'updater-release-notes.cjs']) {
+      copyFileSync(join(REPO_ROOT, 'scripts', name), join(root, 'scripts', name))
+    }
+    put('package.json', JSON.stringify({ version: PKG_VERSION }))
+    put('src-tauri/Cargo.toml', `[package]\nversion = "${PKG_VERSION}"\n`)
+    put('src/data/changelog.json', JSON.stringify({
+      schemaVersion: 1, product: 'Kinora', releases: [{
+        version: PKG_VERSION, releaseDate: '2026-12-01', channel,
+        title: 'Authored release fixture', summary: 'Reviewed test-only metadata.',
+        entries: [{ id: 'fixture', category: 'Bug Fixes', title: 'Fixture detail', description: 'Authored fixture change.', details: 'Verified fixture details.', audience: 'user' }],
+      }],
+    }))
+    put(`docs/release/release-notes-v${PKG_VERSION}.md`, '# Authored release fixture\n')
+    // The generator reads committed Git provenance from its own folder.
+    // Use a real local fixture commit, not the live repo or a fabricated SHA.
+    const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd: root, env: gitEnv, stdio: 'ignore' })
+    git('init', '--quiet')
+    git('add', '.')
+    git('-c', 'user.name=Release Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'Authored release fixture')
+  }
+  return join(root, 'scripts', script)
+}
+
 
 function makeValidMinisignBase64(label: string): string {
   const payload = [
@@ -69,6 +109,7 @@ function buildReleaseFixture(version = PKG_VERSION): string {
 }
 
 afterEach(() => {
+  fixtureRoots.clear()
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
     rmSync(dir, { recursive: true, force: true })
@@ -122,7 +163,7 @@ describe('Release manifest generation and asset verification scripts', () => {
   it('generates and verifies a complete 4-platform signed release bundle', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
 
-    const genOut = execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], {
+    const genOut = execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
     })
@@ -136,11 +177,12 @@ describe('Release manifest generation and asset verification scripts', () => {
       build_timestamp?: number
     }
     expect(manifest.version).toBe(PKG_VERSION)
+    expect(genOut).toContain('Verified fixture details.')
     expect(manifest.build_commit).toMatch(/^[0-9a-f]{7,40}$/)
     expect(typeof manifest.build_timestamp).toBe('number')
     expect(manifest.build_timestamp).toBeGreaterThan(1_700_000_000)
 
-    const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+    const verifyOut = execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
       env: fixtureEnv,
@@ -151,7 +193,7 @@ describe('Release manifest generation and asset verification scripts', () => {
 
   it('rejects a bundle with a tampered SHA256SUMS.txt entry', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT })
 
     // Tamper with AppImage bytes after checksum generation
     writeFileSync(join(dir, `Kinora_${PKG_VERSION}_amd64.AppImage`), Buffer.from('TAMPERED-BYTES', 'utf8'))
@@ -159,7 +201,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
+      execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
     } catch (err) {
       failed = true
       stderr = (err as { stderr?: string }).stderr ?? ''
@@ -170,13 +212,13 @@ describe('Release manifest generation and asset verification scripts', () => {
 
   it('rejects a bundle containing a duplicate unprefixed Kinora.app.tar.gz archive', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT })
     writeFileSync(join(dir, 'Kinora.app.tar.gz'), Buffer.from('duplicate', 'utf8'))
 
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
+      execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
     } catch (err) {
       failed = true
       stderr = (err as { stderr?: string }).stderr ?? ''
@@ -187,13 +229,13 @@ describe('Release manifest generation and asset verification scripts', () => {
 
   it('rejects a bundle when a required platform artifact is missing', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT })
     rmSync(join(dir, `Kinora_${PKG_VERSION}_x64-setup.exe`))
 
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
+      execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
     } catch (err) {
       failed = true
       stderr = (err as { stderr?: string }).stderr ?? ''
@@ -209,7 +251,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT, encoding: 'utf8' })
+      execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT, encoding: 'utf8' })
     } catch (err) {
       failed = true
       stderr = (err as { stderr?: string }).stderr ?? ''
@@ -220,7 +262,7 @@ describe('Release manifest generation and asset verification scripts', () => {
 
   it('rejects updater asset URLs that escape the release directory', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT })
     const manifestPath = join(dir, 'latest.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { platforms: Record<string, { url: string }> }
     manifest.platforms['linux-x86_64']!.url = `https://github.com/millsydotdev/KinoraTV/releases/download/v${PKG_VERSION}/../SHA256SUMS.txt`
@@ -228,7 +270,7 @@ describe('Release manifest generation and asset verification scripts', () => {
 
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+      execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], {
         cwd: REPO_ROOT,
         encoding: 'utf8',
         env: fixtureEnv,
@@ -254,7 +296,7 @@ describe('Release manifest generation and asset verification scripts', () => {
       'utf8',
     )
 
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT })
     const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as {
       release_url?: string
       android?: Record<string, { url: string; sha256: string }>
@@ -269,7 +311,7 @@ describe('Release manifest generation and asset verification scripts', () => {
       sha256: sha256(remoteBytes),
     })
 
-    const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+    const verifyOut = execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
       env: fixtureEnv,
@@ -282,7 +324,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     let failed = false
     let stderr = ''
     try {
-      execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir], {
+      execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], {
         cwd: REPO_ROOT,
         encoding: 'utf8',
         env: fixtureEnv,
@@ -321,7 +363,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     const existingSums = readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8')
     writeFileSync(join(dir, 'SHA256SUMS.txt'), `${existingSums}${extraLines.join('\n')}\n`, 'utf8')
 
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir, '--require-arm64', '--require-android'], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir, '--require-arm64', '--require-android'], { cwd: REPO_ROOT })
     const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as {
       platforms: Record<string, { url: string; signature: string }>
     }
@@ -336,7 +378,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     expect(manifest.platforms['linux-aarch64']?.url).toContain('_aarch64.AppImage')
     expect(manifest.platforms['windows-aarch64']?.url).toContain('_arm64-setup.exe')
 
-    const verifyOut = execFileSync(process.execPath, [VERIFY_SCRIPT, '--dir', dir, '--require-arm64', '--require-android'], {
+    const verifyOut = execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir, '--require-arm64', '--require-android'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
       env: fixtureEnv,
@@ -344,9 +386,38 @@ describe('Release manifest generation and asset verification scripts', () => {
     expect(verifyOut).toContain('[RELEASE VERIFY OK]')
   })
 
+  it.each([{args: []}, {args: ['--tag', 'staging-latest']}])('refuses development manifest publication even with complete signed fixture assets ($args)', ({args}) => {
+    const dir = buildReleaseFixture(PKG_VERSION)
+    const script = releaseScript(dir, GEN_SCRIPT, 'development')
+    let stderr = ''
+    try {
+      execFileSync(process.execPath, [script, '--dist-dir', dir, ...args], { cwd: REPO_ROOT, encoding: 'utf8' })
+    } catch (err) {
+      stderr = (err as { stderr?: string }).stderr ?? ''
+    }
+    expect(stderr).toContain('exact reviewed non-development release')
+    expect(() => readFileSync(join(dir, 'latest.json'))).toThrow()
+  })
+
+  it('rejects a release manifest with substituted notes', () => {
+    const dir = buildReleaseFixture(PKG_VERSION)
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT })
+    const manifestPath = join(dir, 'latest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.notes = 'Plausible but unreviewed release claims.'
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    let stderr = ''
+    try {
+      execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir], { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
+    } catch (err) {
+      stderr = (err as { stderr?: string }).stderr ?? ''
+    }
+    expect(stderr).toContain('notes do not match the reviewed')
+  })
+
   it('supports --tag staging-latest for staging updater manifest generation', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
-    execFileSync(process.execPath, [GEN_SCRIPT, '--dist-dir', dir, '--tag', 'staging-latest'], { cwd: REPO_ROOT })
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir, '--tag', 'staging-latest'], { cwd: REPO_ROOT })
     const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as {
       release_url?: string
       platforms: Record<string, { url: string; signature: string }>

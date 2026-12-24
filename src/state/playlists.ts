@@ -290,6 +290,7 @@ export function createPlaylistImportOwners() {
       return owner
     },
     isCurrent: (id: string, owner: PlaylistImportOwner) => active.get(id) === owner,
+    isBusy: () => active.size > 0,
     finish: (id: string, owner: PlaylistImportOwner) => {
       if (active.get(id) === owner) active.delete(id)
     },

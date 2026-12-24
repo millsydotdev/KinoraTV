@@ -21,6 +21,7 @@ const { execFileSync } = require('child_process');
 
 const rootDir = path.resolve(__dirname, '..');
 const packageJsonPath = path.join(rootDir, 'package.json');
+const cargoLockPath = path.join(rootDir, 'src-tauri', 'Cargo.lock');
 const cargoTomlPath = path.join(rootDir, 'src-tauri', 'Cargo.toml');
 const tauriConfPath = path.join(rootDir, 'src-tauri', 'tauri.conf.json');
 const packageLockPath = path.join(rootDir, 'package-lock.json');
@@ -67,6 +68,22 @@ if (updatedCargoToml === cargoToml && !cargoToml.includes(`version = "${newVersi
 }
 fs.writeFileSync(cargoTomlPath, updatedCargoToml);
 console.log(`[SYNC] Updated src-tauri/Cargo.toml package.version -> "${newVersion}"`);
+
+// Synchronize only the named local package in the generated Cargo.lock.
+if (!fs.existsSync(cargoLockPath)) fail('Missing src-tauri/Cargo.lock.');
+const cargoLock = fs.readFileSync(cargoLockPath, 'utf8');
+const packageEntries = cargoLock.split(/(^\[\[package\]\]\s*$)/m);
+const kinoraIndices = packageEntries.map((entry, idx) => /^name = "kinora"\r?$/m.test(entry) ? idx : -1)
+  .filter((idx) => idx !== -1);
+if (kinoraIndices.length !== 1) fail('Cargo.lock must contain exactly one Kinora package entry.');
+const kinoraIndex = kinoraIndices[0];
+if (!/^version = "[^"]+"\r?$/m.test(packageEntries[kinoraIndex])) fail('Cargo.lock Kinora package has no version.');
+packageEntries[kinoraIndex] = packageEntries[kinoraIndex].replace(
+  /^version = "[^"]+"(\r?)$/m,
+  `version = "${newVersion}"$1`,
+);
+fs.writeFileSync(cargoLockPath, packageEntries.join(''));
+console.log(`[SYNC] Updated Cargo.lock Kinora package.version -> "${newVersion}"`);
 
 // 2. Synchronize package-lock.json
 if (fs.existsSync(packageLockPath)) {

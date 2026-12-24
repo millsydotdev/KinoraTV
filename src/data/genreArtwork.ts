@@ -13,7 +13,6 @@
 
 import {
   getGenreById,
-  getParentForSubgenre,
   type ArtworkProvenance,
   type GenreDefinition,
 } from './genreTaxonomy'
@@ -22,6 +21,7 @@ export interface ResolvedGenreArt {
   url: string
   variant: 'landscape' | 'portrait' | 'banner'
   provenance: ArtworkProvenance
+  inheritedFrom?: { genreId: string; source: 'user' | 'verified' }
   ambient: {
     primaryHue: number
     secondaryHue: number
@@ -113,9 +113,14 @@ export function resolveGenreArtwork(
     }
   }
 
-  // Priority 2: Verified dedicated genre artwork
+  // Explicit shared parent assets are inheritance, not dedicated child art.
+  // Distinct paths may still be declared byte-copy aliases by the taxonomy.
+  const parent = genre.parentId ? getGenreById(genre.parentId) : undefined
   const dedicated = genre.artwork[variant] || genre.artwork.landscape
-  if (dedicated && !dedicated.includes('default')) {
+  const parentArt = parent?.artwork[variant] || parent?.artwork.landscape
+  const sharedParentArt = Boolean(parent && (genre.artwork.inheritedFromParent ||
+    (dedicated && [parent.artwork.landscape, parent.artwork.portrait, parent.artwork.banner].includes(dedicated))))
+  if (dedicated && !dedicated.includes('default') && !sharedParentArt) {
     return {
       url: dedicated,
       variant,
@@ -126,33 +131,31 @@ export function resolveGenreArtwork(
   }
 
   // Priority 3 & 4: Parent genre artwork (inherited)
-  if (genre.parentId) {
-    const parent = getParentForSubgenre(genre.id)
-    if (parent) {
-      // Check user custom on parent first
-      if (userCustomArtwork && userCustomArtwork[parent.id]) {
-        const parentCustom = userCustomArtwork[parent.id]
-        const customUrl = parentCustom?.[variant] || parentCustom?.landscape || parentCustom?.banner
-        if (customUrl && customUrl.trim()) {
-          return {
-            url: customUrl.trim(),
-            variant,
-            provenance: 'inherited',
-            ambient: parent.artwork.ambient,
-            cssGradient,
-          }
-        }
-      }
-
-      const parentArt = parent.artwork[variant] || parent.artwork.landscape
-      if (parentArt) {
+  if (parent) {
+    // Check user custom on parent first
+    if (userCustomArtwork && userCustomArtwork[parent.id]) {
+      const parentCustom = userCustomArtwork[parent.id]
+      const customUrl = parentCustom?.[variant] || parentCustom?.landscape || parentCustom?.banner || parentCustom?.portrait
+      if (customUrl && customUrl.trim()) {
         return {
-          url: parentArt,
+          url: customUrl.trim(),
           variant,
           provenance: 'inherited',
+          inheritedFrom: { genreId: parent.id, source: 'user' },
           ambient: parent.artwork.ambient,
           cssGradient,
         }
+      }
+    }
+
+    if (parentArt && !parentArt.includes('default')) {
+      return {
+        url: parentArt,
+        variant,
+        provenance: 'inherited',
+        inheritedFrom: { genreId: parent.id, source: 'verified' },
+        ambient: parent.artwork.ambient,
+        cssGradient,
       }
     }
   }
@@ -165,4 +168,16 @@ export function resolveGenreArtwork(
     ambient,
     cssGradient,
   }
+}
+
+
+/** User-facing disclosure is about selected art ownership, not external title or licence verification. */
+export function genreArtworkLabel(art: ResolvedGenreArt, inheritedName?: string): string {
+  if (art.provenance === 'user') return 'Custom Artwork'
+  if (art.provenance === 'verified') return 'Built-in Art'
+  if (art.provenance === 'inherited' && art.inheritedFrom) {
+    const name = inheritedName || getGenreById(art.inheritedFrom.genreId)?.name || 'Parent Genre'
+    return art.inheritedFrom.source === 'user' ? `Inherited custom art from ${name}` : `Inherited from ${name}`
+  }
+  return 'Stylized Fallback'
 }

@@ -143,7 +143,7 @@ describe('MediaCategoryPage discovery result groups', () => {
     expect(host.textContent).not.toContain('Zeta Station')
   })
 
-  it('moves focus to the persistent filter group when a reset action disappears', async () => {
+  it('returns keyboard reset focus to search and pointer reset focus to the filter group', async () => {
     await setSearch('nothing matches this catalogue term')
     const reset = [...host.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === 'Reset all filters')!
@@ -154,9 +154,16 @@ describe('MediaCategoryPage discovery result groups', () => {
     const filters = host.querySelector('[role="group"][aria-label="Catalogue filters"]')
     expect(reset.isConnected).toBe(false)
     expect(filters).toBeTruthy()
-    expect(document.activeElement).toBe(filters)
-    expect(host.querySelector<HTMLInputElement>('[type="search"]')?.value).toBe('')
+    const search = host.querySelector<HTMLInputElement>('[type="search"]')!
+    expect(document.activeElement).toBe(search)
+    expect(search.value).toBe('')
     expect(section('Discovery sources')?.textContent).toContain('Station Index')
+    await setSearch('nothing matches this catalogue term')
+    const pointerReset = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Reset all filters')!
+    await act(async () => pointerReset.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+    expect(pointerReset.isConnected).toBe(false)
+    expect(document.activeElement).toBe(filters)
+    expect(search.value).toBe('')
   })
 
   it('keeps search and favourites working for both types without merging their sections', async () => {

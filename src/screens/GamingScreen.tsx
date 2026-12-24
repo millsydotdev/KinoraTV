@@ -8,8 +8,7 @@ export function GamingScreen() {
         <span className="media-hero-kicker">PRESERVATION, SPEEDRUNS & GAME CULTURE</span>
         <h2 className="media-hero-title">Gaming & Interactive Media</h2>
         <p className="media-hero-subtitle">
-          Historical MS-DOS games preservation, world record speedrun databases, developer lectures from the GDC Vault,
-          and interactive media history archives.
+          Explore game preservation, speedrun records and developer talks. Archive listings and databases are discovery references, not games Kinora can launch.
         </p>
 
         <div className="media-hero-stats">

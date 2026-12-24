@@ -1,6 +1,9 @@
+import { AudioQueuePersistenceNotice } from '../components/AudioQueuePersistenceNotice'
 import { useFeatureFlag } from '../lib/featureFlags'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
+import { getLastInputSource } from '../lib/inputManager'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { PodcastFeedModal } from '../components/PodcastFeedModal'
@@ -9,6 +12,7 @@ import { useStore } from '../state/store'
 import { inNativeShell } from '../lib/native'
 import type { PodcastEpisode, PodcastSubscription } from '../lib/podcast'
 import {
+  canSavePodcastQueue,
   getEpisodePlaybackProgress,
   getPodcastEpisodes,
   getPodcastSubscriptions,
@@ -16,14 +20,30 @@ import {
 } from '../state/podcastSubscriptions'
 import type { MediaResource } from '../data/personalLibrary'
 
+// One one-shot return intent for this launcher, not pathname-wide focus memory.
+let podcastSourcesReturn: { entry: string; profileId: string } | null = null
+
 export function PodcastsScreen() {
   const store = useStore()
   const profileId = store.activeProfile.id
   const [searchParams, setSearchParams] = useSearchParams()
+  const { key: historyEntry } = useLocation()
+  const navigationType = useNavigationType()
+  const manageFeeds = useRef<HTMLAnchorElement>(null)
+  useLayoutEffect(() => {
+    if (navigationType !== 'POP' || podcastSourcesReturn?.entry !== historyEntry) return
+    const requested = podcastSourcesReturn
+    podcastSourcesReturn = null
+    if (requested.profileId !== profileId || getTopOverlay() || document.querySelector('[data-material-surface="tourGuidance"]')) return
+    const source = getLastInputSource()
+    if (source === 'pointer' || source === 'touch') return
+    manageFeeds.current?.focus({ preventScroll: true })
+  }, [historyEntry, navigationType, profileId])
   const sourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
   const fromOnboarding = searchParams.get('onboarding') === 'podcasts'
   const toast = useToast()
-  const [subscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions(profileId))
+  const [storedSubscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions(profileId))
+  const subscriptions=inNativeShell()&&!canSavePodcastQueue(profileId)?[]:storedSubscriptions
   const [inboxVersion, setInboxVersion] = useState(0)
   const [episodeQuery, setEpisodeQuery] = useState('')
   const [activeSubResource, setActiveSubResource] = useState<MediaResource | null>(null)
@@ -33,6 +53,13 @@ export function PodcastsScreen() {
     setEpisodeQuery('')
     setInboxVersion((version) => version + 1)
   }, [profileId])
+  // A checked native queue write/recovery can retire or refresh the full
+  // profile cache. Do not present stale cached episode rows after that event.
+  useEffect(()=>{
+    if(!inNativeShell())return
+    setSubscriptions(getPodcastSubscriptions(profileId))
+    setInboxVersion(version=>version+1)
+  },[profileId,store.mediaLibrary.audioQueueStatus])
 
   const unplayedInbox = useMemo(() => {
     void inboxVersion
@@ -51,6 +78,18 @@ export function PodcastsScreen() {
     items.sort((a, b) => b.dateMs - a.dateMs)
     return items.slice(0, 12)
   }, [subscriptions, inboxVersion, profileId, episodeQuery])
+
+  const inboxList = useRef<HTMLDivElement>(null)
+  const inboxHeading = useRef<HTMLHeadingElement>(null)
+  const markFocus = useRef<{ profileId: string; index: number } | null>(null)
+  useLayoutEffect(() => {
+    const pending = markFocus.current
+    markFocus.current = null
+    if (pending?.profileId !== profileId) return
+    const remaining = inboxList.current?.querySelectorAll<HTMLButtonElement>('[data-podcast-inbox-mark]')
+    const next = remaining?.[Math.min(pending.index, remaining.length - 1)]
+    ;(next ?? inboxHeading.current)?.focus()
+  }, [inboxVersion, profileId])
 
   const playInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode) => {
     store.mediaLibrary.playAudio({
@@ -84,8 +123,21 @@ export function PodcastsScreen() {
     }
   }, [profileId, playInboxEpisode, searchParams, setSearchParams, subscriptions])
 
+  const queuedToast = useRef<{ profile: string; title: string; id: string; url: string; count: number } | null>(null)
+  useEffect(() => {
+    const pending = queuedToast.current
+    if (!pending || pending.profile !== profileId) { queuedToast.current = null; return }
+    if (store.mediaLibrary.audioQueueStatus === 'saved') {
+      const count = store.mediaLibrary.audioQueue.filter(track => track.id === pending.id && track.streamUrl === pending.url).length
+      if (count < pending.count) { queuedToast.current = null; return }
+      queuedToast.current = null
+      toast('Queued "' + pending.title + '"')
+    } else if (store.mediaLibrary.audioQueueStatus === 'unconfirmed' || store.mediaLibrary.audioQueueStatus === 'session-only' || store.mediaLibrary.audioQueueStatus === 'unavailable' || store.mediaLibrary.audioQueueStatus === 'conflict') {
+      queuedToast.current = null
+    }
+  }, [profileId, store.mediaLibrary.audioQueueStatus, store.mediaLibrary.audioQueue, toast])
   const queueInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode) => {
-    store.mediaLibrary.addToQueue({
+    const queued = store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
       provider: sub.author || 'RSS Feed',
@@ -94,7 +146,9 @@ export function PodcastsScreen() {
       artworkUrl: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
       mediaType: 'podcast',
     })
-    toast(`Queued "${ep.title}"`)
+    if (queued) queuedToast.current = { profile: profileId, title: ep.title, id: ep.id, url: ep.audioUrl,
+      count: store.mediaLibrary.audioQueue.filter(track => track.id === ep.id && track.streamUrl === ep.audioUrl).length + 1 }
+    else queuedToast.current = null
   }
 
   const openSubscription = (sub: PodcastSubscription) => {
@@ -124,13 +178,21 @@ export function PodcastsScreen() {
       <div className="media-hero-content">
         {fromOnboarding && <Link className="btn btn-secondary btn-small" to="/setup">{store.setupStep === 'done' ? 'Return to setup review' : 'Return to setup'}</Link>}
         <span className="media-hero-kicker">SPOKEN AUDIO &amp; FEEDS</span>
-        <h2 className="media-hero-title">Podcasts &amp; Audio Series</h2>
+        <h2 ref={inboxHeading} tabIndex={-1} className="media-hero-title">Podcasts &amp; Audio Series</h2>
         <p className="media-hero-subtitle">
           Browse shows, continue unplayed episodes and queue audio across sessions. Manage podcast feeds and OPML in Sources.
         </p>
+        <AudioQueuePersistenceNotice status={store.mediaLibrary.audioQueueStatus} onRetry={store.mediaLibrary.retryAudioQueue} />
         {!inNativeShell() && <p className="muted" role="note">External podcast feeds can be fetched in the Kinora desktop app. Browser preview cannot connect to feed addresses.</p>}
         <div className="title-actions">
-          <Link to={`/sources?tab=my-sources${fromOnboarding ? '&onboarding=podcasts' : ''}`} className="btn btn-secondary"
+          <Link to={`/sources?tab=my-sources${fromOnboarding ? '&onboarding=podcasts' : ''}`} className="btn btn-secondary podcast-manage-feeds"
+            ref={manageFeeds} data-preserve-route-focus
+            onClick={(event) => {
+              if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+              // A trusted keyboard/assistive activation, not a pointer click, owns Back focus.
+              podcastSourcesReturn = event.detail === 0 && event.nativeEvent.isTrusted
+                ? { entry: historyEntry, profileId } : null
+            }}
             data-tour="podcast-feed">Manage podcast feeds in Sources</Link>
         </div>
 
@@ -166,8 +228,8 @@ export function PodcastsScreen() {
               <strong style={{ fontSize: '0.875rem' }}>{episodeQuery.trim() ? 'Matching Unplayed Episodes' : 'Latest Unplayed Episodes'} ({unplayedInbox.length})</strong>
               <span className="muted" style={{ fontSize: '0.75rem' }}>Across your subscribed shows</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto' }}>
-              {unplayedInbox.map(({ sub, ep }) => (
+            <div ref={inboxList} style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto' }}>
+              {unplayedInbox.map(({ sub, ep }, index) => (
                 <div
                   key={`${sub.id}:${ep.id}`}
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '6px 8px', borderRadius: '6px', background: 'var(--surface-2)' }}
@@ -186,12 +248,14 @@ export function PodcastsScreen() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
+                      data-podcast-inbox-mark
                       aria-label={`Mark ${ep.title} as played`}
                       onClick={() => {
                         if (!saveEpisodePlaybackProgress(ep.id, 0, true, profileId)) {
                           toast('Could not mark this episode as played. Try again.')
                           return
                         }
+                        markFocus.current = { profileId, index }
                         setInboxVersion((v) => v + 1)
                         toast(`Marked "${ep.title}" as played`)
                       }}

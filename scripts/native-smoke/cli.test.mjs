@@ -38,7 +38,7 @@ test('fresh phase validates without connecting to the native driver', () => {
   assert.equal(result.stdout, '')
 })
 
-function runGate(t, { nativeStatus = 0, ready = true } = {}) {
+function runGate(t, { nativeStatus = 0, ready = true, requireNative = false } = {}) {
   const repo = temporaryDirectory(t)
   const bin = join(repo, 'bin')
   const native = join(repo, 'scripts', 'native-smoke')
@@ -59,7 +59,7 @@ function runGate(t, { nativeStatus = 0, ready = true } = {}) {
     'exit ' + nativeStatus,
   ].join('\n'))
   return spawnSync('bash', [join(repo, 'scripts', 'quality-gate.sh')], {
-    env: { ...process.env, PATH: bin + ':' + process.env.PATH, TMPDIR: repo },
+    env: { ...process.env, PATH: bin + ':' + process.env.PATH, TMPDIR: repo, KINORA_REQUIRE_NATIVE_SMOKE: requireNative ? '1' : '0' },
     encoding: 'utf8', timeout: 5000,
   })
 }
@@ -76,6 +76,13 @@ test('Gate 5 reports NOT RUN rather than a pass if a prerequisite is missing', (
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /NATIVE GATE 5 NOT RUN/)
   assert.doesNotMatch(result.stdout, /PASS: Native|Native stub|ALL KINORA/)
+})
+
+test('Gate 5 fails closed when native runtime evidence is required and unavailable', (t) => {
+  const result = runGate(t, { ready: false, requireNative: true })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Native Gate 5 is required/)
+  assert.doesNotMatch(result.stdout, /PASS: Native|ALL KINORA/)
 })
 
 test('Gate 5 propagates a failed smoke without printing a pass', (t) => {

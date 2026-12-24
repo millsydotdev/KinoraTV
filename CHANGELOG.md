@@ -5,12 +5,22 @@ All notable changes to Kinora are maintained in `src/data/changelog.json` and re
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.0] - 2026-12-24 (0.7.0 Development Target (Unreleased))
+## [0.7.0] - Unreleased (snapshot 2026-12-24) (0.7.0 Development Target (Unreleased))
 
 This development branch targets Kinora 0.7.0. The backlog and UI work are ongoing; no public release or completed feature is implied.
 
+### UI Upgrades
+- **Notification Center read feedback:** Improved compact Notification Center layout and accessible notification read-state controls.
+
+### Books and Reading
+- **Bookshelf storage and recovery:** Existing saved books are retained when the bookshelf reaches capacity, instead of silently evicting them.
+
+### Reliability Improvements
+- **Release note acknowledgement recovery:** Release note choices now remain open if storage refuses the acknowledgement, so a user can retry without losing their choice.
+
 ### Developer and Infrastructure Improvements
 - **Development Version Target:** Development now targets 0.7.0; the existing stable release and main branch are unchanged.
+- **Structured changelog transaction and review workflow:** Reviewed, version-bound change fragments feed the offline app history and release documents through the same generator.
 
 ---
 

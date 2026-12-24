@@ -87,6 +87,42 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: false
 
+  changelog-validation:
+    name: Changelog validation and source-delta draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact revision and complete tag history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Validate structured release record and pending fragments
+        run: |
+          npm run changelog:validate
+          node --test scripts/generate-changelog.node-test.cjs scripts/draft-changelog.node-test.cjs
+
+      - name: Generate read-only engineering draft
+        run: |
+          mkdir -p "$RUNNER_TEMP/kinora-changelog-draft"
+          node scripts/draft-changelog.cjs > "$RUNNER_TEMP/kinora-changelog-draft/source-delta.md"
+
+      - name: Retain engineering evidence (not release notes)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: changelog-engineering-draft
+          path: ${{ runner.temp }}/kinora-changelog-draft/source-delta.md
+          if-no-files-found: error
+          retention-days: 7
+
   quality-gate:
     name: Application Quality Gate & Security Audit
     runs-on: ubuntu-24.04
@@ -135,6 +171,27 @@ jobs:
 
       - name: Run complete CI validation suite
         run: bash scripts/ci-local.sh
+
+      - name: Install native runtime smoke prerequisites
+        run: |
+          sudo apt-get install -y webkit2gtk-driver xvfb xauth dbus-x11 ffmpeg gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          cargo install --locked --version 2.2.0 tauri-driver
+
+      - name: Build exact native fixture-only development binary
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features loopback-fixtures --bin kinora
+
+      - name: Run required native startup, playback and Guide smoke
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x960x24' bash scripts/native-smoke/ci.sh
+
+      - name: Retain native runtime evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinora-native-smoke
+          path: ${{ runner.temp }}/kinora-native-smoke/evidence
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Validate Linux store packaging metadata
         run: |
@@ -298,7 +355,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build Web Development Container
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7

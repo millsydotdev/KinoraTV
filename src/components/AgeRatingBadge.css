@@ -13,7 +13,16 @@
   color: var(--text);
   font-size: 0.6875rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
   text-align: center;
   white-space: nowrap;
+}
+
+/* Source provenance remains visible in narrow programme/metadata layouts. */
+.age-rating-source-labelled {
+  flex-shrink: 1;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

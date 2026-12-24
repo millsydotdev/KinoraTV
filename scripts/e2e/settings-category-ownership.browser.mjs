@@ -14,9 +14,9 @@ const hash=b=>createHash('sha256').update(b).digest('hex')
 const index=await readFile(path.join(outDir,'index.html'))
 
 const settingsRegistry = [
- ['Experience & Controls', [['appearance','Appearance'],['playback','Playback & Video'],['audio','Audio & Sound'],['subtitles','Subtitles & Captions'],['epg','TV Guide & EPG'],['shortcuts','Remotes, Gamepads & Shortcuts'],['casting','Casting & Displays'],['notifications','Notifications']]],
- ['Content & Libraries', [['sources','Sources & Providers'],['library','Library & History'],['storage','Local Media Library'],['metadata','Metadata & Art'],['genres','Genres & Discovery Art']]],
- ['Recording & Household', [['dvr','DVR & Recording'],['profiles','User Profile'],['privacy','Privacy & Security']]],
+ ['Personal', [['appearance','Appearance'],['profiles','User Profile'],['privacy','Privacy & Security'],['shortcuts','Remotes, Gamepads & Shortcuts'],['notifications','Notifications']]],
+ ['Media', [['playback','Playback & Video'],['audio','Audio & Sound'],['subtitles','Subtitles & Captions'],['epg','TV Guide & EPG'],['dvr','DVR & Recording'],['library','Library & History'],['storage','Local Media Library'],['metadata','Metadata & Art'],['genres','Genres & Discovery Art']]],
+ ['Connected', [['sources','Sources & Providers'],['casting','Casting & Displays']]],
  ['System', [['data','Advanced'],['labs','Labs & Feature Flags'],['about','About Kinora']]],
 ]
 async function verifyOrderedSettingsRoutes(page, origin, touch) {
@@ -74,20 +74,20 @@ async function verifyOrderedSettingsRoutes(page, origin, touch) {
    assert.equal(await select.inputValue(),'notifications')
    const buttons=await select.evaluate(el=>({tag:el.tagName,owned:el.matches('select.settings-mobile-section-select'),
      next:el.options[el.selectedIndex+1]?.value,group:el.selectedOptions[0]?.parentElement.label}))
-   assert.deepEqual(buttons,{tag:'SELECT',owned:true,next:'sources',group:'Experience & Controls'})
+   assert.deepEqual(buttons,{tag:'SELECT',owned:true,next:'playback',group:'Personal'})
    const unchanged=await prefs()
    await search.focus()
    await page.keyboard.press('Tab')
    assert.equal(await select.evaluate(el=>el===document.activeElement),true)
    await page.keyboard.press('ArrowDown')
-   await show('sources','Sources & Providers','Content & Libraries')
-   assert.equal(await select.inputValue(),'sources')
+   await show('playback','Playback & Video','Media')
+   assert.equal(await select.inputValue(),'playback')
    assert.equal(await prefs(),unchanged)
    await page.goBack()
-   await show('notifications','Notifications','Experience & Controls')
+   await show('notifications','Notifications','Personal')
    assert.equal(await select.inputValue(),'notifications')
    assert.equal(await prefs(),unchanged)
-   console.log(JSON.stringify({scope:'202-trusted-compact-group-select',travel:'notifications → sources → Back',physicalPicker:false}))
+   console.log(JSON.stringify({scope:'202-trusted-compact-group-select',travel:'notifications → playback → Back',physicalPicker:false}))
    return
  }
 
@@ -114,7 +114,7 @@ async function verifyOrderedSettingsRoutes(page, origin, touch) {
  assert.equal(await target.evaluate(el=>document.activeElement===el),true)
  if(touch) await select.selectOption('audio')
  else await nav.getByRole('button',{name:'Audio & Sound',exact:true}).press('Enter')
- await show('audio','Audio & Sound','Experience & Controls',true)
+ await show('audio','Audio & Sound','Media',true)
  await page.goBack()
  await page.waitForURL(u=>u.pathname==='/settings/sources'&&u.searchParams.get('highlight')==='set-refresh-sources')
  await page.waitForFunction(()=>document.activeElement?.id==='set-refresh-sources')
@@ -126,7 +126,7 @@ async function verifyOrderedSettingsRoutes(page, origin, touch) {
   await page.waitForFunction(()=>document.activeElement?.id==='set-refresh-sources')
  }
  await page.goto(origin+'/settings/audio?section=sources&highlight=set-refresh-sources')
- await show('audio','Audio & Sound','Experience & Controls')
+ await show('audio','Audio & Sound','Media')
  assert.equal(await page.locator('#set-refresh-sources').count(),0)
  assert.equal(await page.evaluate(()=>document.activeElement?.id==='set-refresh-sources'),false)
  assert.equal(await prefs(),savedPrefs)

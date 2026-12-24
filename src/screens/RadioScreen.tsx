@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { useStore } from '../state/store'
-import { useToast } from '../components/Toast'
 import { requestAudioNowPlaying } from '../lib/audioNowPlaying'
 import { filterKidSafeResources } from '../lib/kidsMode'
 import { canLinkRadioStation, isRadioStationLinkId } from '../lib/radioStationLinks'
@@ -36,7 +35,6 @@ export function RadioScreen() {
     returnFromStation.current = false
     heroHeading.current?.focus({ preventScroll: true })
   }, [hasStationLink])
-  const toast = useToast()
   const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, recentlyPlayedStations, playAudio } = mediaLibrary
   const playableRecents = recentlyPlayedStations.flatMap((recent) => {
     // A one-off custom stream exists only in this profile's current session.
@@ -53,6 +51,8 @@ export function RadioScreen() {
   const isRadioSelected = Boolean(currentAudio && (currentAudio.mediaType === 'radio' || !currentAudio.mediaType))
   const stationStatus = radioPlaybackConfirmed ? 'Now playing' : isAudioPlaying ? 'Tuning into' : 'Not playing'
   const tuneFormId = useId()
+  const customUrlInput = useRef<HTMLInputElement>(null)
+  const [customUrlInvalid, setCustomUrlInvalid] = useState(false)
   const selectedStatusId = useId()
   const nowPlayingButton = useRef<HTMLButtonElement>(null)
   const tuneFocusRequest = useRef<{ id: string; url: string; opener: HTMLElement } | null>(null)
@@ -77,11 +77,13 @@ export function RadioScreen() {
     try {
       parsedUrl = new URL(url)
     } catch {
-      toast('Enter a valid http:// or https:// radio stream address.')
+      setCustomUrlInvalid(true)
+      customUrlInput.current?.focus()
       return
     }
     if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      toast('Enter a valid http:// or https:// radio stream address.')
+      setCustomUrlInvalid(true)
+      customUrlInput.current?.focus()
       return
     }
     const name = customName.trim() || parsedUrl.hostname
@@ -98,6 +100,7 @@ export function RadioScreen() {
     })
     setCustomName('')
     setCustomUrl('')
+    setCustomUrlInvalid(false)
     setCustomOpen(false)
   }
 
@@ -112,7 +115,7 @@ export function RadioScreen() {
         <button
           type="button"
           className="btn btn-secondary btn-small"
-          onClick={() => setCustomOpen((open) => !open)}
+          onClick={() => { setCustomUrlInvalid(false); setCustomOpen((open) => !open) }}
           aria-expanded={customOpen}
           aria-controls={customOpen ? tuneFormId : undefined}
           data-tour="radio-custom"
@@ -136,9 +139,11 @@ export function RadioScreen() {
               onChange={(event) => setCustomName(event.target.value)} />
           </label>
           <label>Radio stream URL
-            <input type="url" className="input" placeholder="https://stream.example.org/radio.mp3" value={customUrl}
-              onChange={(event) => setCustomUrl(event.target.value)} required />
+            <input ref={customUrlInput} type="url" className="input" placeholder="https://stream.example.org/radio.mp3" value={customUrl}
+              aria-invalid={customUrlInvalid || undefined} aria-describedby={customUrlInvalid ? tuneFormId + "-error" : undefined}
+              onChange={(event) => { setCustomUrl(event.target.value); setCustomUrlInvalid(false) }} required />
           </label>
+          {customUrlInvalid && <p id={tuneFormId + '-error'} role="alert" className="field-error">Enter a valid http:// or https:// radio stream address.</p>}
           <button type="submit" className="btn btn-primary btn-small">
             <Icon name="play" size={14} />
             <span>Play Stream</span>

@@ -8,7 +8,8 @@ import type { PlaylistChannel, PlaylistReport } from '../lib/native'
 import { addressLabel, createSource, removeSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
 import { Home } from './Home'
-import { LiveTV } from './LiveTV'
+import { LiveTV, ProgrammePanel } from './LiveTV'
+import type { Programme } from '../data/types'
 import { Player } from './Player'
 import { Search } from './Search'
 import { Settings } from './Settings'
@@ -51,6 +52,29 @@ const chips = (html: string) => [...parseHtml(html).querySelectorAll('button.chi
 const hrefs = (html: string) => [...parseHtml(html).querySelectorAll('a[href]')].map((link) => link.getAttribute('href') ?? '')
 
 describe('Live TV catalogue', () => {
+
+  it('does not borrow a rating from a same-title demo film, and respects the guide-source authority',()=>{
+    const now=Date.now()
+    const programme:Programme={id:'independent-programme',channelId:toons.id,title:'Harbour Lights',category:'Fixture',episode:null,desc:'Different scheduled work',start:now-1000,stop:now+60_000}
+    const renderRating=(p:Programme)=>parseHtml(render('/live',<ProgrammePanel programme={p} channel={toons} now={now} hasActiveStreamSession={false} isSelection onTune={()=>{}} onClear={()=>{}} onSelect={()=>{}}/>))
+    expect(renderRating(programme).querySelector('.age-rating-badge')).toBeNull()
+    expect(renderRating({...programme,rating:'15',ratingSystem:'BBFC'}).querySelector('.age-rating-badge')).toBeNull()
+    expect(renderRating({...programme,rating:'15',ratingSystem:null}).querySelector('.age-rating-badge')?.textContent).toBe('Source rating (territory/authority not reported): 15')
+    const prefsKey = 'kinora.prefs.v2'
+    const before = localStorage.getItem(prefsKey)
+    try {
+      localStorage.setItem(prefsKey, JSON.stringify({ showMediaRatings: false }))
+      const hidden = renderRating({...programme,rating:'15',ratingSystem:null})
+      expect(hidden.querySelector('.age-rating-badge')).toBeNull()
+      expect(hidden.body.textContent).toContain(programme.title)
+      localStorage.setItem(prefsKey, JSON.stringify({ showMediaRatings: true }))
+      expect(renderRating({...programme,rating:'15',ratingSystem:null}).querySelector('.age-rating-badge')?.textContent).toBe('Source rating (territory/authority not reported): 15')
+    } finally {
+      if (before === null) localStorage.removeItem(prefsKey)
+      else localStorage.setItem(prefsKey, before)
+    }
+  })
+
   it('shows the demonstration catalogue when there are no playlist sources', () => {
     const t = text(render('/live', <LiveTV />, []))
     expect(t).toContain('Northlight One')
@@ -158,12 +182,23 @@ describe('other channel screens and Sources', () => {
     expect(t).not.toMatch(/Refresh sources automatically|Default refresh interval|Drop a stream after|Streams checked at once/)
   })
 
-  it('Add Source offers address and file import, and says streams are not checked and sources are saved', () => {
+  it('groups the alternative source routes into two separately named links without offering them to a publisher feed', () => {
+    const html = render('/sources/add', <AddSource />)
+    const nav = html.match(/<nav[^>]+aria-label="Other ways to add a source"[^>]*>(.*?)<\/nav>/)?.[1]
+    expect(nav).toBeDefined()
+    expect(nav?.match(/<a\b/g)).toHaveLength(2)
+    expect(nav).toMatch(/href="\/sources\?section=local-folders"[^>]*>Connect a local media folder in Sources<\/a>/)
+    expect(nav).toMatch(/href="\/sources\?section=opds"[^>]*>Connect an OPDS book catalogue in Sources<\/a>/)
+    expect(render('/sources/add?kind=custom&sportsFeed=1', <AddSource />)).not.toContain('aria-label="Other ways to add a source"')
+    expect(render('/sources/add?kind=custom&newsFeed=1', <AddSource />)).not.toContain('aria-label="Other ways to add a source"')
+  })
+
+  it('Add Source describes native-only playlist and guide import truthfully in a browser preview', () => {
     const t = text(render('/sources/add', <AddSource />))
     expect(t).toContain('Scan & Validate')
     expect(t).toContain('Import a playlist file')
-    expect(t).toContain('It does not open or test any stream')
-    expect(t).toContain('Sources are saved on this device.')
+    expect(t).toContain('Playlist and XMLTV guide imports require the installed Kinora app')
+    expect(t).toContain('This browser preview cannot fetch, read or save these sources.')
     expect(t).not.toMatch(/Refresh every|Check before adding|Every 12 hours/)
   })
 })

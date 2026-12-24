@@ -14,7 +14,7 @@ import { StoreProvider } from '../state/store'
 import { LiveTV } from './LiveTV'
 import { AddSource, Sources } from './Sources'
 
-const native = vi.hoisted(() => ({ fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(), testSourceConnection: vi.fn() }))
+const native = vi.hoisted(() => ({ inNativeShell: vi.fn(() => false), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(), testSourceConnection: vi.fn() }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -87,6 +87,7 @@ const navigate = (to: string) => act(async () => { go(to) })
 const cardNames = () => [...document.querySelectorAll('.channel-wordmark')].map((e) => e.textContent)
 
 beforeEach(() => {
+  native.inNativeShell.mockReturnValue(false)
   native.fetchPlaylist.mockReset()
   native.readPlaylistFile.mockReset()
   native.testSourceConnection.mockReset()
@@ -145,7 +146,22 @@ describe('Sources tab navigation', () => {
   })
 })
 
+describe('browser playlist and guide import capability', () => {
+  it('explains the unavailable parser before allowing file or URL import', async () => {
+    await mount('/sources/add')
+    expect(text()).toContain('Playlist and XMLTV guide imports require the installed Kinora app')
+    expect(button('Scan & Validate').disabled).toBe(true)
+    expect(button('Import a playlist file').disabled).toBe(true)
+    expect(document.querySelector<HTMLInputElement>('input[type=file]')!.disabled).toBe(true)
+    await act(async () => { document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+    expect(native.readPlaylistFile).not.toHaveBeenCalled()
+  })
+})
+
 describe('adding a playlist by address', () => {
+  // This group supplies a mocked desktop parser, not a supported web preview.
+  beforeEach(() => { native.inNativeShell.mockReturnValue(true) })
   it('shows a loading state, ignores repeat submits, then adds the source with its real count', async () => {
     await mount('/sources/add')
     const pending = deferred<PlaylistReport>()
@@ -203,6 +219,7 @@ describe('adding a playlist by address', () => {
 })
 
 describe('importing a playlist file', () => {
+  beforeEach(() => { native.inNativeShell.mockReturnValue(true) })
   it('does nothing when the file picker is cancelled', async () => {
     await mount('/sources/add')
     await pickFile(null)

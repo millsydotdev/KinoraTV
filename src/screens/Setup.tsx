@@ -26,8 +26,8 @@ import {
 import { uniqueImportName } from '../lib/sourceIndex'
 import { readGuideForPreview } from '../state/guides'
 import { addressLabel, readForPreview } from '../state/playlists'
-import { defaultPrefs, useStore, type Prefs } from '../state/store'
-import { loadMetadataConfig, saveMetadataConfig } from '../data/metadataProviders'
+import { defaultPrefs, prefsForViewMode, useStore, type Prefs } from '../state/store'
+import { loadMetadataConfig, saveMetadataPublicPreference } from '../data/metadataProviders'
 import { getOnboardingWorkflowSteps, hasInterruptedOnboardingStep, isSavedOnlyOnboardingStep, type OnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import { loadBookshelf } from '../state/bookshelf'
@@ -342,6 +342,7 @@ export function Setup() {
         )}
         {step === 'appearance' && (
           <AppearanceStep
+            key={`appearance-step:${store.activeProfile.id}`}
             onComplete={() => advance('appearance', 'completed')}
             onSkip={() => advance('appearance', 'deferred')}
             onBack={() => goBack('appearance')}
@@ -349,6 +350,7 @@ export function Setup() {
         )}
         {step === 'devices' && (
           <DevicesStep
+            key={`devices-step:${store.activeProfile.id}`}
             onComplete={() => advance('devices', 'completed')}
             onSkip={() => advance('devices', 'deferred')}
             onBack={() => goBack('devices')}
@@ -561,8 +563,15 @@ function AdvancedStep({ workflow, onBack, onContinue, onFinish, onChooseStep, on
             </section>
           </div>
           <details className="setup-studio-compact-preview">
-            <summary>Setup preview</summary>
-            <SetupPlan steps={workflow} completedSteps={store.setupCompletedSteps} unresolvedRequirements={store.setupUnresolvedRequirements} interruptedOperations={store.setupInterruptedOperations} />
+            <summary>
+              <span>Setup plan details</span>
+              <Icon name="down" size={18} className="setup-studio-plan-chevron" aria-hidden="true" />
+            </summary>
+            <div className="setup-studio-plan-details">
+              <p>Path: <strong>{store.setupPath === 'easy' ? 'Easy Setup' : 'Advanced Setup'}</strong></p>
+              <p>The checklist above shows your selected steps. Optional activities can be finished later.</p>
+              <p>Connecting or signing in can make a catalogue available, but does not confirm playback.</p>
+            </div>
           </details>
         </div>
         <div className="setup-studio-footer">
@@ -1005,30 +1014,28 @@ function ArtworkStep({
   onBack: () => void
 }) {
   const store = useStore()
-  const { prefs, setPref } = store
-  const [metaConfig, setMetaConfig] = useState(() => loadMetadataConfig())
+  const { prefs } = store
+  const [autoEnrichEpg, setAutoEnrichEpg] = useState(() => loadMetadataConfig().autoEnrichEpg)
   const [artworkSaveError, setArtworkSaveError] = useState(false)
+  const [cinematicSaveError, setCinematicSaveError] = useState(false)
   const [metadataSaveError, setMetadataSaveError] = useState(false)
-  const metadataSaveRequest = useRef(0)
 
-  const updateMetaEnrichment = async (enabled: boolean) => {
-    const updated = { ...metaConfig, autoEnrichEpg: enabled }
-    const request = ++metadataSaveRequest.current
-    try {
-      const status = await saveMetadataConfig(updated)
-      if (request !== metadataSaveRequest.current) return
-      if (status === 'failed') {
-        setMetaConfig(loadMetadataConfig())
-        setMetadataSaveError(true)
-      } else {
-        setMetaConfig(updated)
-        setMetadataSaveError(false)
-      }
-    } catch {
-      if (request !== metadataSaveRequest.current) return
-      setMetaConfig(loadMetadataConfig())
-      setMetadataSaveError(true)
+  useEffect(() => {
+    const readCurrent = () => setAutoEnrichEpg(loadMetadataConfig().autoEnrichEpg)
+    window.addEventListener('kinora:metadata-config-changed', readCurrent)
+    window.addEventListener('storage', readCurrent)
+    return () => {
+      window.removeEventListener('kinora:metadata-config-changed', readCurrent)
+      window.removeEventListener('storage', readCurrent)
     }
+  }, [])
+
+  const updateMetaEnrichment = (enabled: boolean) => {
+    // Setup edits exactly one public preference. Never submit a credential
+    // snapshot or stale sibling settings from when this step was mounted.
+    const saved = saveMetadataPublicPreference('autoEnrichEpg', enabled)
+    setAutoEnrichEpg(loadMetadataConfig().autoEnrichEpg)
+    setMetadataSaveError(!saved)
   }
 
   return (
@@ -1063,7 +1070,7 @@ function ArtworkStep({
           </div>
           <Switch
             checked={prefs.showArtworkBackgrounds}
-            onChange={(v) => setPref('showArtworkBackgrounds', v)}
+            onChange={(showArtworkBackgrounds) => setCinematicSaveError(!store.importPrefs({ showArtworkBackgrounds }))}
             label="Cinematic Artwork Backgrounds"
           />
         </div>
@@ -1074,17 +1081,18 @@ function ArtworkStep({
             <span className="faint">Optional lookup for synopsis, episode names, and poster art for known titles.</span>
           </div>
           <Switch
-            checked={metaConfig.autoEnrichEpg}
+            checked={autoEnrichEpg}
             onChange={updateMetaEnrichment}
             label="Open Metadata Enrichment"
           />
         </div>
       </div>
       {artworkSaveError && <p className="field-error" role="alert">Kinora could not save your programme artwork setting. Check available storage and try again.</p>}
-      {metadataSaveError && <p className="field-error" role="alert">Kinora could not save this preference. Check available storage and try again.</p>}
+      {cinematicSaveError && <p className="field-error" role="alert">Kinora could not save your cinematic artwork setting. Check available storage and try again.</p>}
+      {metadataSaveError && <p className="field-error" role="alert">Kinora could not save your metadata enrichment preference. Check available storage and try again.</p>}
 
       <div className="setup-actions">
-        <button type="button" className="btn btn-primary" onClick={onNext} data-tour="setup-current-action">
+        <button type="button" className="btn btn-primary" onClick={onNext} disabled={artworkSaveError || cinematicSaveError || metadataSaveError} data-tour="setup-current-action">
           Continue setup
           <Icon name="right" size={18} />
         </button>
@@ -1108,21 +1116,10 @@ function AppearanceStep({
 }) {
   const store = useStore()
   const savedPrefs = store.prefs
-  const profileId = store.activeProfile.id
   const [draft, setDraft] = useState<AppearanceLookSettings>(() => appearanceLookSettings(savedPrefs))
   const [reduceMotionDraft, setReduceMotionDraft] = useState(savedPrefs.reduceMotion)
   const [reduceTransparencyDraft, setReduceTransparencyDraft] = useState(savedPrefs.reduceTransparency)
   const [saveError, setSaveError] = useState(false)
-
-  const draftOwner = useRef(profileId)
-
-  useEffect(() => {
-    if (draftOwner.current === profileId) return
-    draftOwner.current = profileId
-    setDraft(appearanceLookSettings(savedPrefs))
-    setReduceMotionDraft(savedPrefs.reduceMotion)
-    setReduceTransparencyDraft(savedPrefs.reduceTransparency)
-  }, [profileId])
 
   const systemTheme = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   const dirty = JSON.stringify(draft) !== JSON.stringify(appearanceLookSettings(savedPrefs)) ||
@@ -1371,14 +1368,13 @@ function DevicesStep({
 
   const [viewingModeError, setViewingModeError] = useState(false)
   const setViewingMode = (mode: 'desktop' | 'tv') => {
-    const layoutMode = mode === 'tv' ? 'tv' : 'standard'
-    if (store.prefs.viewMode === mode && store.prefs.layoutMode === layoutMode) {
+    const { viewMode, layoutMode, desktopLayoutMode } = prefsForViewMode(store.prefs, mode)
+    if (store.prefs.viewMode === viewMode && store.prefs.layoutMode === layoutMode && store.prefs.desktopLayoutMode === desktopLayoutMode) {
       setViewingModeError(false)
       return
     }
-    setViewingModeError(!store.importPrefs({ viewMode: mode, layoutMode }))
+    setViewingModeError(!store.importPrefs({ viewMode, layoutMode, desktopLayoutMode }))
   }
-  useEffect(() => setViewingModeError(false), [store.activeProfile.id])
 
   return (
     <section className="setup-card setup-wide setup-devices-step" aria-labelledby="setup-title">
@@ -1426,9 +1422,10 @@ function DevicesStep({
               {hasGamepadApi
                 ? connectedGamepads > 0
                   ? `${connectedGamepads} controller${connectedGamepads === 1 ? '' : 's'} detected by this runtime.`
-                  : 'Gamepad input API is supported. Connect a controller any time; no device is paired yet.'
+                  : 'Gamepad input API is available, but this runtime has not detected a controller. Remote companion pairing is separate.'
                 : 'Gamepad API is unavailable in this environment. Standard keyboard shortcuts remain supported.'}
             </span>
+            <span className="faint">Fire TV / Firestick remotes may work as keyboard or gamepad input when connected to this host. Use Controls to review mappings. Setup does not install a Fire TV app or verify a physical remote.</span>
           </div>
           <Link className="btn btn-secondary btn-small" to="/settings/shortcuts" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
             Controls
@@ -1440,7 +1437,7 @@ function DevicesStep({
             <strong>Casting &amp; local network receivers</strong>
             <span className="faint">
               {isNative
-                ? 'Supported in this desktop app. Network discovery runs only when you choose Scan Network in Casting settings.'
+                ? 'Review casting in this desktop app. Receiver availability is unknown until you choose Scan Network in Casting settings.'
                 : 'Requires the Kinora desktop app. Browser preview cannot scan your local network for receivers.'}
             </span>
           </div>
@@ -1453,12 +1450,25 @@ function DevicesStep({
           <div className="set-text">
             <strong>Kinora Remote companion</strong>
             <span className="faint">
-              Off by default. Pair a phone or tablet over your LAN only when you explicitly start the remote service.
+              {isNative
+                ? 'Off by default. Pair a phone or tablet over your LAN only when you explicitly start the remote service.'
+                : 'A Kinora desktop app is required to start the companion service. Review the device hub without starting a service here.'}
             </span>
           </div>
-          <Link className="btn btn-secondary btn-small" to="/settings/remote" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
+          <Link className="btn btn-secondary btn-small" to="/settings/data?highlight=set-connected-devices-hub" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
             Remote
           </Link>
+        </div>
+
+        <div className="setup-option-card">
+          <div className="set-text">
+            <strong>Audio and video preferences</strong>
+            <span className="faint">Review language, decoding and playback preferences. Setup does not configure physical audio devices or verify their output.</span>
+          </div>
+          <div className="setup-device-mode-toggle">
+            <Link className="btn btn-secondary btn-small" to="/settings/audio" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>Audio &amp; Sound</Link>
+            <Link className="btn btn-secondary btn-small" to="/settings/playback" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>Playback &amp; Video</Link>
+          </div>
         </div>
 
         <div className="setup-option-card">
@@ -1469,6 +1479,7 @@ function DevicesStep({
                 ? 'Voice is optional. Review supported options in Settings. Kinora only listens when you explicitly start it.'
                 : 'Speech recognition is unavailable in this browser runtime. Typed search and on-screen keyboard are always available.'}
             </span>
+            <span className="faint">Amazon Alexa and other external voice assistants are not connected or configured by this setup. Voice search here does not link an assistant account.</span>
           </div>
           <Link className="btn btn-secondary btn-small" to="/settings/data?highlight=set-ai-voice-services" onClick={(event) => { if (!store.pauseSetup()) event.preventDefault() }}>
             Voice settings
@@ -1477,7 +1488,7 @@ function DevicesStep({
       </div>
 
       <div className="setup-actions">
-        <button type="button" className="btn btn-primary" onClick={onComplete}>
+        <button type="button" className="btn btn-primary" onClick={onComplete} disabled={viewingModeError}>
           I have reviewed devices &amp; controls
           <Icon name="right" size={18} />
         </button>

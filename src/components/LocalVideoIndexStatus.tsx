@@ -14,7 +14,7 @@ export function LocalVideoIndexStatus({ scope, status, hasIndexedVideo, refresh 
     ? hasIndexedVideo ? 'Refreshing local video titles…' : 'Checking local video titles…'
     : status === 'unavailable'
       ? hasIndexedVideo ? 'Could not check local video titles. Showing the last checked titles.' : 'Could not check local video titles.'
-      : 'Local video index'
+      : hasIndexedVideo ? 'Local video index' : 'No local video titles are indexed.'
 
   async function refreshOnce() {
     if (checking || requested.current) return

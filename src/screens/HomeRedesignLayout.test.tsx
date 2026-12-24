@@ -1,14 +1,18 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
+import { clearProfileRegistryFixture, seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { LocalMediaProvider } from '../state/localMedia'
 import { ToastProvider } from '../components/Toast'
 import { NotificationProvider } from '../components/Notifications'
 import { Home } from './Home'
+
+beforeEach(() => seedProfileRegistryFixture())
+afterEach(clearProfileRegistryFixture)
 
 describe('Home Redesign Layout and Visual Composition', () => {
   it('renders the two-column home layout container with independent content flow', () => {

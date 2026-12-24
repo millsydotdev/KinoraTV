@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../../components/Icon'
 import { InputControllerSettings } from '../../components/InputControllerSettings'
 import { KPlayMark } from '../../components/KPlayMark'
@@ -37,21 +37,69 @@ import { TASK_FEEDBACK_LABELS, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } f
 import { useOptionalUpdater } from '../../state/updater'
 import { Group, Row } from './SettingsPrimitives'
 
+type DesktopAlertPermission = NotificationPermission | 'unsupported'
+
+function readDesktopAlertPermission(): DesktopAlertPermission {
+  try {
+    if (typeof window === 'undefined' || typeof window.Notification !== 'function' ||
+        typeof window.Notification.requestPermission !== 'function') return 'unsupported'
+    const permission = window.Notification.permission
+    return permission === 'granted' || permission === 'denied' || permission === 'default' ? permission : 'unsupported'
+  } catch {
+    return 'unsupported'
+  }
+}
+
 export function NotificationsSection() {
   const store = useStore()
   const { prefs, setPref, activeProfile, importPrefs } = store
   const [detailErrorProfile, setDetailErrorProfile] = useState<string | null>(null)
   const remindersCount = store.library.reminders?.length ?? 0
-  const [permission, setPermission] = useState<string>(() => {
-    return typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
-  })
+  const [permission, setPermission] = useState<DesktopAlertPermission>(readDesktopAlertPermission)
+  const [requesting, setRequesting] = useState(false)
+  const [permissionError, setPermissionError] = useState<string | null>(null)
+  const requestingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    const refresh = () => {
+      if (requestingRef.current) return
+      const next = readDesktopAlertPermission()
+      setPermission(next)
+      if (next !== 'default') setPermissionError(null)
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      mountedRef.current = false
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
 
   const requestPermission = async () => {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      try {
-        const perm = await Notification.requestPermission()
-        setPermission(perm)
-      } catch {}
+    if (requestingRef.current) return
+    const before = readDesktopAlertPermission()
+    setPermission(before)
+    if (before !== 'default') return
+    requestingRef.current = true
+    setRequesting(true)
+    setPermissionError(null)
+    try {
+      await window.Notification.requestPermission()
+      if (!mountedRef.current) return
+      const next = readDesktopAlertPermission()
+      setPermission(next)
+      if (next === 'default') setPermissionError('Desktop alerts were not enabled. You can try again.')
+    } catch {
+      if (!mountedRef.current) return
+      const next = readDesktopAlertPermission()
+      setPermission(next)
+      if (next === 'default') setPermissionError('Could not request desktop alert permission. Try again.')
+    } finally {
+      requestingRef.current = false
+      if (mountedRef.current) setRequesting(false)
     }
   }
 
@@ -90,11 +138,11 @@ export function NotificationsSection() {
         </Row>
         <Row id="set-task-feedback-detail" title="Background task detail" htmlFor="task-feedback-detail"
           hint="Choose what the Background Tasks menu shows. All levels keep the actual outcome visible.">
-          <div>
+          <div className="settings-task-feedback-control">
             <select
               id="task-feedback-detail"
               className="select"
-              aria-describedby="task-feedback-detail-hint"
+              aria-describedby={detailErrorProfile === activeProfile.id ? "task-feedback-detail-hint task-feedback-detail-error" : "task-feedback-detail-hint"}
               value={prefs.taskFeedbackDetail}
               onChange={(event) => {
                 const detail = event.target.value as TaskFeedbackDetail
@@ -108,23 +156,26 @@ export function NotificationsSection() {
             <p id="task-feedback-detail-hint" className="faint">
               Essential shows status. Detailed adds known stages and results. Technical adds this profile’s operation references.
             </p>
-            {detailErrorProfile === activeProfile.id && <p className="field-error" role="alert">
+            {detailErrorProfile === activeProfile.id && <p id="task-feedback-detail-error" className="field-error" role="alert">
               Could not save the background task detail. Your previous setting is still active.
             </p>}
           </div>
         </Row>
-        <Row title="Desktop Alerts" hint="Deliver native desktop notifications when programmes air or recordings start.">
-          {permission === 'granted' ? (
-            <span className="muted">Enabled</span>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-secondary btn-small"
-              onClick={requestPermission}
-            >
-              Enable Desktop Alerts
-            </button>
-          )}
+        <Row title="Desktop Alerts" hint="Use the device’s notification permission when available. On-screen alerts are independent.">
+          <div>
+            {permission === 'granted' ? (
+              <span className="muted" role="status">Permission granted</span>
+            ) : permission === 'denied' ? (
+              <span className="muted" role="status">Blocked. Allow notifications in your browser or system settings.</span>
+            ) : permission === 'unsupported' ? (
+              <span className="muted" role="status">Desktop alerts are unavailable on this device.</span>
+            ) : (
+              <button type="button" className="btn btn-secondary btn-small" onClick={requestPermission} disabled={requesting}>
+                {requesting ? 'Requesting permission…' : 'Enable Desktop Alerts'}
+              </button>
+            )}
+            {permissionError && <p className="field-error" role="alert">{permissionError}</p>}
+          </div>
         </Row>
       </Group>
     </>
@@ -216,17 +267,19 @@ export function ShortcutsSection() {
 }
 
 export function PrivacySection() {
+  const native = inNativeShell()
+  const unavailable = 'Requires the desktop app'
   return (
     <>
       <Group title="Security & Network Boundaries">
-        <Row id="set-privacy" title="Strict Guarded Resolver" hint="All network connections strictly bypass system proxies and refuse private, loopback, or LAN destinations.">
-          <span className="muted" style={{ color: 'var(--success, #22c55e)' }}>Active (Rust Enforced)</span>
+        <Row id="set-privacy" title="Strict Guarded Resolver" hint="The desktop app checks destinations before making native network requests.">
+          <span className="muted">{native ? 'Desktop resolver' : unavailable}</span>
         </Row>
-        <Row title="Stream Address Obfuscation" hint="Upstream stream addresses and private tokens are rewritten into opaque 128-bit handles and never exposed to the DOM or logs.">
-          <span className="muted" style={{ color: 'var(--success, #22c55e)' }}>Active (kstream://)</span>
+        <Row title="Stream Address Obfuscation" hint="For supported native playback, the desktop app gives the player an opaque stream address.">
+          <span className="muted">{native ? 'Native stream handles' : unavailable}</span>
         </Row>
-        <Row title="Encrypted Credential Vault" hint="Provider credentials and parental PINs are stored in an encrypted local vault with strict filesystem permissions (0700/0600).">
-          <span className="muted" style={{ color: 'var(--success, #22c55e)' }}>AES-256-GCM Vault</span>
+        <Row title="Encrypted Credential Vault" hint="The encrypted local credential vault is a desktop feature.">
+          <span className="muted">{native ? 'Local encrypted vault' : unavailable}</span>
         </Row>
       </Group>
 
@@ -242,9 +295,11 @@ export function PrivacySection() {
   )
 }
 
-/** Version and shell details from Rust via the `app_info` IPC command; browser-only runs say so. */
-function BuildRow() {
-  const [state, setState] = useState<{ info: AppInfo | null } | { error: string } | 'loading'>('loading')
+type BuildInfoState = { info: AppInfo | null } | { error: string } | 'loading'
+
+/** One owner for version and shell details from Rust; browser-only runs say so. */
+function useBuildInfo(): BuildInfoState {
+  const [state, setState] = useState<BuildInfoState>('loading')
   useEffect(() => {
     let live = true
     getAppInfo()
@@ -252,7 +307,10 @@ function BuildRow() {
       .catch((e: unknown) => { if (live) setState({ error: e instanceof Error ? e.message : 'Could not read app information.' }) })
     return () => { live = false }
   }, [])
+  return state
+}
 
+function BuildRow({ state }: { state: BuildInfoState }) {
   const appDisplayName = isStaging() ? 'Kinora Staging' : 'Kinora'
   const envLabel = isStaging() ? 'Staging' : isProduction() ? 'Production' : 'Development'
 
@@ -261,7 +319,7 @@ function BuildRow() {
   if (!state.info) {
     const releaseMaturity = formatChannelName(getVersionChannel(APP_VERSION, 'preview'))
     return (
-      <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Release maturity: ${releaseMaturity}. App updates are unavailable in a browser preview.`}>
+      <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Release maturity: ${releaseMaturity}. App updates are unavailable in a browser preview. Native revision and data directory are not available here.`}>
         <span className="muted tnum">v{APP_VERSION} ({envLabel} Preview)</span>
       </Row>
     )
@@ -270,17 +328,17 @@ function BuildRow() {
   const effectiveName = name || appDisplayName
   const releaseMaturity = formatChannelName(getVersionChannel(version, profile))
   const devBuildNotice = profile === 'debug' ? ' [Source / Development Build]' : ''
-  const commitText = commitHash ? ` Commit: ${commitHash.slice(0, 7)}.` : ''
+  const commitText = commitHash ? ` Commit: ${commitHash.slice(0, 7)}.` : ' Commit: unavailable.'
   return (
     <>
       <Row title={effectiveName} hint={`Native shell: Tauri ${tauriVersion} on ${os} (${arch}). Release maturity: ${releaseMaturity}.${commitText} Build mode: ${envLabel}.`}>
         <span className="muted tnum">v{version} ({profile}) [{envLabel}]{devBuildNotice}</span>
       </Row>
-      {dataDir && (
-        <Row title="Active data directory" hint="Storage location for sources, cached guides, and credentials.">
-          <span className="muted tnum" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>{dataDir}</span>
-        </Row>
-      )}
+      <Row title="Active data directory" hint="Storage location for sources, cached guides, and credentials.">
+        {dataDir
+          ? <span className="muted tnum" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>{dataDir}</span>
+          : <span className="muted">Unavailable</span>}
+      </Row>
     </>
   )
 }
@@ -691,13 +749,10 @@ export function About() {
   const store = useStore()
   const sharedUpdater = useOptionalUpdater()
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
-  const [appVersion, setAppVersion] = useState<string>(APP_VERSION)
+  const buildInfo = useBuildInfo()
+  const appVersion = buildInfo === 'loading' || 'error' in buildInfo
+    ? null : buildInfo.info?.version ?? APP_VERSION
 
-  useEffect(() => {
-    void getAppInfo().then((info) => {
-      if (info) setAppVersion(info.version)
-    })
-  }, [])
   const shortcuts: [string, string][] = [
     ['/', 'Search from anywhere'],
     ['Page Up / Page Down', 'Change channel in Live TV'],
@@ -756,13 +811,13 @@ export function About() {
             className="btn btn-secondary btn-small"
             onClick={() => setWhatsNewOpen(true)}
           >
-            <Icon name="sparkles" size={14} /> What's New in v{appVersion}
+            <Icon name="sparkles" size={14} /> What's New{appVersion ? ` in v${appVersion}` : ''}
           </button>
         </div>
       </div>
 
       <Group title="This build">
-        <BuildRow />
+        <BuildRow state={buildInfo} />
         <UpdatesRow onOpenWhatsNew={() => setWhatsNewOpen(true)} />
         <Row title="Your content" hint="Kinora has no channels or films of its own. It plays the sources you add, and is not responsible for what they contain."><span className="muted">Your sources</span></Row>
         <Row title="Sample mode" hint="Optional. Its films, series, channels and schedules are fictional, and its artwork was generated by AI for this project."><span className="muted">{store.channelMode === 'demo' ? 'On' : 'Off'}</span></Row>
@@ -782,6 +837,7 @@ export function About() {
       </Group>
 
       <WhatsNewModal
+        key={store.activeProfile.id}
         open={whatsNewOpen}
         onClose={() => setWhatsNewOpen(false)}
         canStartFeatureTours={store.setupDone}

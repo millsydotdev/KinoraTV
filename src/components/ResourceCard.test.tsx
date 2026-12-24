@@ -71,6 +71,26 @@ describe('ResourceCard interaction semantics', () => {
     expect(onOpenDetails).toHaveBeenCalledOnce()
   })
 
+  it('routes the resource context menu to source actions, not title lists or invented links', async () => {
+    const ownerFavourite = vi.fn(() => true), ownerSave = vi.fn(() => true)
+    await act(async () => root.render(<MemoryRouter><StoreProvider initialDemo><ToastProvider>
+      <ResourceCard resource={{...resource,url:'https://private.example/user/token'}} inLibrary={false} isFavourite={false}
+        onToggleLibrary={ownerSave} onToggleFavourite={ownerFavourite} onOpenDetails={() => {}} />
+    </ToastProvider></StoreProvider></MemoryRouter>))
+    const primary=host.querySelector<HTMLButtonElement>('[data-rail-primary]')!
+    primary.focus()
+    await act(async () => primary.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true})))
+    const menu=document.body.querySelector('[role="menu"]')!
+    expect(menu).not.toBeNull()
+    expect(menu.textContent).toContain('Copy Source ID')
+    expect(menu.textContent).not.toContain('Watchlist')
+    expect(menu.textContent).not.toContain('Mark as Watched')
+    const item=[...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b=>b.textContent?.includes('Add to Favourites'))!
+    await act(async () => item.click())
+    expect(ownerFavourite).toHaveBeenCalledOnce()
+    expect(ownerSave).not.toHaveBeenCalled()
+  })
+
   it.each(['compact', 'wide'] as const)('exposes the same controlled enable switch in %s cards', async (variant) => {
     const onOpenDetails = vi.fn()
     const onToggleLibrary = vi.fn()

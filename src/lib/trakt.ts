@@ -2,6 +2,7 @@
 // Enables OAuth2 device code authorization, real-time playback scrobbling, and history sync.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
+import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { clearTraktCredentialsVault, fetchTrakt, isTauri, loadTraktCredentialsVault, saveTraktCredentialsVault, type TraktVaultCredentials } from './native'
 
 export const TRAKT_STORAGE_KEY = 'kinora.trakt_config.v1'
@@ -12,6 +13,15 @@ export type TraktCredentialStatus = 'not_configured' | 'encrypted' | 'session_on
 const traktCredentials = new Map<string, TraktVaultCredentials>()
 const traktStatuses = new Map<string, TraktCredentialStatus>()
 const hydratedProfiles = new Set<string>()
+const activeSyncProfiles = new Set<string>()
+const credentialEpochs = new Map<string, number>()
+// Per-profile single-flight native work. A disconnect waits for previously
+// admitted writes, so a late migration cannot recreate a cleared vault.
+const hydrationFlights = new Map<string, Promise<TraktConfig>>()
+const credentialSaveFlights = new Map<string, Promise<boolean>>()
+const disconnectFlights = new Map<string, Promise<TraktConfig>>()
+const blockedDisconnects = new Set<string>()
+const bumpCredentialEpoch = (profileId: string) => credentialEpochs.set(profileId, (credentialEpochs.get(profileId) ?? 0) + 1)
 
 function configKey(profileId: string): string {
   return `${TRAKT_CONFIG_PREFIX}${profileId}`
@@ -35,6 +45,7 @@ export interface TraktConfig {
   expiresAt?: number
   user?: TraktUser | null
   lastSyncAt?: string
+  lastSyncUnmatched?: { movies: number; episodes: number; local: number }
 }
 
 export interface TraktDeviceCode {
@@ -112,26 +123,44 @@ export function getDefaultTraktConfig(): TraktConfig {
   }
 }
 
+function hasDisconnectMarker(profileId: string): boolean {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(configKey(profileId))
+    return raw !== null && JSON.parse(raw)?.disconnectPending === true
+  } catch { return false }
+}
+
+function disconnectBlocked(profileId: string): boolean {
+  return blockedDisconnects.has(profileId) || hasDisconnectMarker(profileId)
+}
+
+function withoutConnection(config: TraktConfig): TraktConfig {
+  return { ...config, enabled: false, clientSecret: '', accessToken: '', refreshToken: '', expiresAt: 0,
+    user: null, lastSyncAt: undefined, lastSyncUnmatched: undefined }
+}
+
 export function loadTraktConfig(profileId = 'default'): TraktConfig {
-  if (typeof localStorage === 'undefined') return getDefaultTraktConfig()
+  const finish = (config: TraktConfig) => disconnectBlocked(profileId) ? withoutConnection(config) : config
+  if (typeof localStorage === 'undefined') return finish(getDefaultTraktConfig())
   try {
     const raw = localStorage.getItem(configKey(profileId)) ?? (profileId === 'default' ? localStorage.getItem(TRAKT_STORAGE_KEY) : null)
-    if (!raw) return { ...getDefaultTraktConfig(), ...traktCredentials.get(profileId) }
-    const parsed = JSON.parse(raw) as Partial<TraktConfig>
-    const { clientSecret: _clientSecret, accessToken: _accessToken, refreshToken: _refreshToken, expiresAt: _expiresAt, ...safe } = parsed
-    return {
+    if (!raw) return finish({ ...getDefaultTraktConfig(), ...traktCredentials.get(profileId) })
+    const parsed = JSON.parse(raw) as Partial<TraktConfig> & { disconnectPending?: boolean }
+    const { clientSecret: _clientSecret, accessToken: _accessToken, refreshToken: _refreshToken, expiresAt: _expiresAt, disconnectPending: _disconnectPending, ...safe } = parsed
+    return finish({
       ...getDefaultTraktConfig(),
       ...safe,
       ...traktCredentials.get(profileId),
       clientId: safe.clientId?.trim() || DEFAULT_TRAKT_CLIENT_ID,
-    }
+    })
   } catch {
-    return { ...getDefaultTraktConfig(), ...traktCredentials.get(profileId) }
+    return finish({ ...getDefaultTraktConfig(), ...traktCredentials.get(profileId) })
   }
 }
 
 export function saveTraktConfig(updates: Partial<TraktConfig>, profileId = 'default'): TraktConfig {
   const current = loadTraktConfig(profileId)
+  if (disconnectBlocked(profileId)) { traktStatuses.set(profileId, 'failed'); return current }
   const { clientSecret, accessToken, refreshToken, expiresAt, ...safeUpdates } = updates
   if (clientSecret !== undefined || accessToken !== undefined || refreshToken !== undefined || expiresAt !== undefined) {
     traktCredentials.set(profileId, {
@@ -142,7 +171,10 @@ export function saveTraktConfig(updates: Partial<TraktConfig>, profileId = 'defa
     })
   }
   const merged: TraktConfig = { ...current, ...safeUpdates, ...traktCredentials.get(profileId) }
-  if (!persistTraktConfig(merged, profileId)) traktStatuses.set(profileId, 'failed')
+  if (!persistTraktConfig(merged, profileId)) {
+    traktStatuses.set(profileId, 'failed')
+    return loadTraktConfig(profileId)
+  }
   return merged
 }
 
@@ -152,14 +184,14 @@ export function saveTraktPlaybackPreference(
   value: boolean,
   profileId: string,
 ): boolean {
-  return persistTraktConfig({ ...loadTraktConfig(profileId), [name]: value }, profileId)
+  return !disconnectBlocked(profileId) && persistTraktConfig({ ...loadTraktConfig(profileId), [name]: value }, profileId)
 }
 
-function persistTraktConfig(config: TraktConfig, profileId: string): boolean {
+function persistTraktConfig(config: TraktConfig, profileId: string, disconnectPending = false): boolean {
   if (typeof localStorage === 'undefined') return true
   try {
     const { clientSecret: _clientSecret, accessToken: _accessToken, refreshToken: _refreshToken, expiresAt: _expiresAt, ...safe } = config
-    localStorage.setItem(configKey(profileId), JSON.stringify(safe))
+    localStorage.setItem(configKey(profileId), JSON.stringify(disconnectPending ? { ...safe, disconnectPending: true } : safe))
     return true
   } catch {
     return false
@@ -167,7 +199,23 @@ function persistTraktConfig(config: TraktConfig, profileId: string): boolean {
 }
 
 export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktConfig> {
+  if (disconnectBlocked(profileId)) return loadTraktConfig(profileId)
+  const saving = credentialSaveFlights.get(profileId)
+  if (saving) { await saving; return loadTraktConfig(profileId) }
+  const existing = hydrationFlights.get(profileId)
+  if (existing) return existing
   if (hydratedProfiles.has(profileId)) return loadTraktConfig(profileId)
+  const epoch = credentialEpochs.get(profileId) ?? 0
+  const current = () => !disconnectBlocked(profileId) && (credentialEpochs.get(profileId) ?? 0) === epoch
+  const flight = hydrateTraktConfigOwned(profileId, current)
+  hydrationFlights.set(profileId, flight)
+  try { return await flight } finally {
+    if (hydrationFlights.get(profileId) === flight) hydrationFlights.delete(profileId)
+  }
+}
+
+async function hydrateTraktConfigOwned(profileId: string, current: () => boolean): Promise<TraktConfig> {
+  if (!current()) return loadTraktConfig(profileId)
   let legacy: Partial<TraktConfig> = {}
   let raw: string | null = null
   try {
@@ -190,9 +238,10 @@ export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktCo
   try {
     stored = await loadTraktCredentialsVault(profileId)
   } catch {
-    traktStatuses.set(profileId, 'failed')
+    if (current()) traktStatuses.set(profileId, 'failed')
     return loadTraktConfig(profileId)
   }
+  if (!current()) return loadTraktConfig(profileId)
   if (hasLegacyCredentials) {
     const migrated: TraktVaultCredentials = {
       clientSecret: stored?.clientSecret || legacyCredentials.clientSecret,
@@ -201,7 +250,10 @@ export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktCo
       expiresAt: stored?.expiresAt || legacyCredentials.expiresAt,
     }
     if (native) {
-      if (await saveTraktCredentialsVault(profileId, migrated)) stored = migrated
+      let saved = false
+      try { saved = await saveTraktCredentialsVault(profileId, migrated) } catch {}
+      if (!current()) return loadTraktConfig(profileId)
+      if (saved) stored = migrated
       else {
         traktCredentials.set(profileId, migrated)
         traktStatuses.set(profileId, 'failed')
@@ -226,6 +278,7 @@ export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktCo
     clientId: typeof legacy.clientId === 'string' ? legacy.clientId.trim() : DEFAULT_TRAKT_CLIENT_ID,
     user: legacy.user && typeof legacy.user === 'object' ? legacy.user : null,
     lastSyncAt: typeof legacy.lastSyncAt === 'string' ? legacy.lastSyncAt : undefined,
+    lastSyncUnmatched: legacy.lastSyncUnmatched && ['movies','episodes','local'].every(key => Number.isSafeInteger(legacy.lastSyncUnmatched?.[key as keyof NonNullable<TraktConfig['lastSyncUnmatched']>]) && legacy.lastSyncUnmatched![key as keyof NonNullable<TraktConfig['lastSyncUnmatched']>] >= 0) ? legacy.lastSyncUnmatched : undefined,
   }
   const config = { ...getDefaultTraktConfig(), ...safe, ...traktCredentials.get(profileId) }
   if (native || !hasLegacyCredentials) {
@@ -242,39 +295,82 @@ export async function hydrateTraktConfig(profileId = 'default'): Promise<TraktCo
 }
 
 export async function saveTraktCredentials(profileId: string, credentials: TraktVaultCredentials): Promise<boolean> {
-  if (isTauri()) {
-    const saved = await saveTraktCredentialsVault(profileId, credentials)
-    if (saved) traktCredentials.set(profileId, credentials)
-    traktStatuses.set(profileId, saved ? 'encrypted' : 'failed')
-    if (saved) hydratedProfiles.add(profileId)
-    return saved
+  if (disconnectBlocked(profileId) || credentialSaveFlights.has(profileId)) return false
+  bumpCredentialEpoch(profileId)
+  const epoch = credentialEpochs.get(profileId)
+  const current = () => !disconnectBlocked(profileId) && credentialEpochs.get(profileId) === epoch
+  const flight = (async () => {
+    // A migration may already have entered the native vault write. Finish that
+    // write before the new pairing, but never publish migration's stale result.
+    const hydration = hydrationFlights.get(profileId)
+    if (hydration) await hydration.catch(() => undefined)
+    if (!current()) return false
+    if (isTauri()) {
+      let saved = false
+      try { saved = await saveTraktCredentialsVault(profileId, credentials) } catch {}
+      if (!current()) return false
+      if (saved) traktCredentials.set(profileId, credentials)
+      traktStatuses.set(profileId, saved ? 'encrypted' : 'failed')
+      if (saved) hydratedProfiles.add(profileId)
+      return saved
+    }
+    traktCredentials.set(profileId, credentials)
+    traktStatuses.set(profileId, 'session_only')
+    hydratedProfiles.add(profileId)
+    return true
+  })()
+  credentialSaveFlights.set(profileId, flight)
+  try { return await flight } finally {
+    if (credentialSaveFlights.get(profileId) === flight) credentialSaveFlights.delete(profileId)
   }
-  traktCredentials.set(profileId, credentials)
-  traktStatuses.set(profileId, 'session_only')
-  hydratedProfiles.add(profileId)
-  return true
 }
 
 export function getTraktCredentialStatus(profileId = 'default'): TraktCredentialStatus {
-  return traktStatuses.get(profileId) ?? 'not_configured'
+  return disconnectBlocked(profileId) ? 'failed' : traktStatuses.get(profileId) ?? 'not_configured'
 }
 
 export async function clearTraktTokens(profileId = 'default'): Promise<TraktConfig> {
-  if (isTauri() && !await clearTraktCredentialsVault(profileId)) {
-    traktStatuses.set(profileId, 'failed')
-    throw new Error('Kinora could not remove the saved Trakt credentials.')
-  }
+  const existing = disconnectFlights.get(profileId)
+  if (existing) return existing
+  // Fence active and future sync immediately, even if the first durable step
+  // fails. Keep the vault intact until legacy plaintext can no longer migrate.
+  blockedDisconnects.add(profileId)
+  bumpCredentialEpoch(profileId)
   traktCredentials.delete(profileId)
-  traktStatuses.set(profileId, 'not_configured')
   hydratedProfiles.delete(profileId)
-  return saveTraktConfig({
-    enabled: false,
-    accessToken: '',
-    refreshToken: '',
-    expiresAt: 0,
-    clientSecret: '',
-    user: null,
-  }, profileId)
+  traktStatuses.set(profileId, 'failed')
+  const flight = (async () => {
+    const cleared = withoutConnection(loadTraktConfig(profileId))
+    if (typeof localStorage === 'undefined' || !persistTraktConfig(cleared, profileId, true)) {
+      throw new Error('Trakt preferences could not be saved; credential removal was not attempted.')
+    }
+    if (profileId === 'default') {
+      try {
+        localStorage.removeItem(TRAKT_STORAGE_KEY)
+        if (localStorage.getItem(TRAKT_STORAGE_KEY) !== null) throw new Error('Legacy credentials remain')
+      } catch {
+        throw new Error('Legacy Trakt credentials could not be removed; vault removal was not attempted.')
+      }
+    }
+    // The disable marker is already durable if the process stops while an
+    // admitted migration/save finishes. No new operation can enter this owner.
+    await Promise.allSettled([hydrationFlights.get(profileId), credentialSaveFlights.get(profileId)])
+    if (isTauri() && !await clearTraktCredentialsVault(profileId)) {
+      throw new Error('Kinora could not remove the saved Trakt credentials.')
+    }
+    // The durable pending marker blocks hydration after an interrupted clear.
+    // Remove it only once both storage and the credential vault are confirmed.
+    if (!persistTraktConfig(cleared, profileId)) {
+      throw new Error('Saved credentials were removed, but Trakt preferences could not be finalized.')
+    }
+    blockedDisconnects.delete(profileId)
+    traktStatuses.set(profileId, 'not_configured')
+    return loadTraktConfig(profileId)
+  })()
+  disconnectFlights.set(profileId, flight)
+  try { return await flight } finally {
+    if (disconnectFlights.get(profileId) === flight) disconnectFlights.delete(profileId)
+  }
 }
 
 /**
@@ -289,7 +385,7 @@ export async function requestDeviceCode(clientIdOverride?: string, profileId = '
   const payload = JSON.stringify({ client_id: clientId })
 
   const raw = await fetchTrakt(
-    'https://api.trakt.tv/oauth/device/code',
+    'https://auth.trakt.tv/oauth/device/code',
     'POST',
     clientId,
     null,
@@ -304,12 +400,19 @@ export async function requestDeviceCode(clientIdOverride?: string, profileId = '
     interval: number
   }
 
+  if (!parsed || typeof parsed.device_code !== 'string' || !parsed.device_code.trim()
+    || typeof parsed.user_code !== 'string' || !parsed.user_code.trim()
+    || !Number.isSafeInteger(parsed.expires_in) || parsed.expires_in <= 0
+    || !Number.isSafeInteger(parsed.interval) || parsed.interval <= 0
+    || !['https://auth.trakt.tv/activate', 'https://trakt.tv/activate'].includes(parsed.verification_url)) {
+    throw new Error('Trakt returned an invalid device authorization response.')
+  }
   return {
     deviceCode: parsed.device_code,
     userCode: parsed.user_code,
-    verificationUrl: parsed.verification_url || 'https://trakt.tv/activate',
-    expiresIn: parsed.expires_in || 600,
-    interval: parsed.interval || 5,
+    verificationUrl: parsed.verification_url,
+    expiresIn: parsed.expires_in,
+    interval: parsed.interval,
   }
 }
 
@@ -322,7 +425,7 @@ export type PollResult =
   | { status: 'error'; message: string }
 
 /**
- * Polls the Trakt token endpoint while user enters code at https://trakt.tv/activate.
+ * Polls the Trakt token endpoint while user enters code at the verified Trakt activation URL.
  */
 export async function pollDeviceToken(
   deviceCode: string,
@@ -344,7 +447,7 @@ export async function pollDeviceToken(
 
   try {
     const raw = await fetchTrakt(
-      'https://api.trakt.tv/oauth/device/token',
+      'https://auth.trakt.tv/oauth/device/token',
       'POST',
       clientId,
       null,
@@ -358,8 +461,9 @@ export async function pollDeviceToken(
       created_at?: number
     }
 
-    if (parsed.access_token) {
-      const expiresAt = Date.now() + (parsed.expires_in ?? 7776000) * 1000
+    if (typeof parsed?.access_token === 'string' && parsed.access_token.trim()
+      && typeof parsed.expires_in === 'number' && Number.isSafeInteger(parsed.expires_in) && parsed.expires_in > 0) {
+      const expiresAt = Date.now() + parsed.expires_in * 1000
       return {
         status: 'success',
         accessToken: parsed.access_token,
@@ -367,15 +471,16 @@ export async function pollDeviceToken(
         expiresAt,
       }
     }
-    return { status: 'pending' }
+    return { status: 'error', message: 'Trakt returned an invalid token response.' }
   } catch (err: any) {
     const msg = String(err?.message || err)
     if (msg.includes('400')) return { status: 'pending' }
     if (msg.includes('404')) return { status: 'error', message: 'Invalid device code.' }
-    if (msg.includes('409')) return { status: 'denied' }
+    if (msg.includes('409')) return { status: 'error', message: 'This device code has already been used. Start a new pairing.' }
+    if (msg.includes('418')) return { status: 'denied' }
     if (msg.includes('410')) return { status: 'expired' }
     if (msg.includes('429')) return { status: 'slow_down' }
-    return { status: 'error', message: msg }
+    return { status: 'error', message: 'Trakt authorization could not be confirmed.' }
   }
 }
 
@@ -392,14 +497,14 @@ export async function fetchUserProfile(accessToken: string, clientId?: string, p
       accessToken
     )
     const data = JSON.parse(raw)
+    if (typeof data?.username !== 'string' || !data.username.trim()) return null
     return {
-      username: data.username || 'Trakt User',
+      username: data.username,
       name: data.name || data.username || 'Trakt User',
       avatarUrl: data.images?.avatar?.full || undefined,
       vip: Boolean(data.vip || data.vip_ep),
     }
-  } catch (e) {
-    console.error('Failed to fetch Trakt user profile:', e)
+  } catch {
     return null
   }
 }
@@ -411,9 +516,11 @@ export async function scrobbleMedia(
   action: 'start' | 'pause' | 'stop',
   payload: TraktScrobblePayload,
   profileId = 'default',
+  isCurrent?: () => boolean,
 ): Promise<boolean> {
+  const epoch = credentialEpochs.get(profileId) ?? 0
   const config = await hydrateTraktConfig(profileId)
-  if (!config.enabled || !config.accessToken || !config.autoScrobble) {
+  if (getTraktCredentialStatus(profileId) === 'failed' || !config.enabled || !config.accessToken || !config.clientId || !config.autoScrobble || !Number.isFinite(payload.progress) || (config.expiresAt && config.expiresAt <= Date.now())) {
     return false
   }
 
@@ -424,18 +531,23 @@ export async function scrobbleMedia(
     progress: clampedProgress,
   }
 
+  if (isCurrent?.() === false || (credentialEpochs.get(profileId) ?? 0) !== epoch) return false
+  const identity = payload.movie?.ids || payload.show?.ids
+  if (!identity || !(identity.imdb || identity.tmdb || identity.trakt) ||
+      (!payload.movie && (!payload.episode || !payload.show))) return false
   try {
     const endpoint = `https://api.trakt.tv/scrobble/${action}`
-    await fetchTrakt(
+    const result = await fetchTrakt(
       endpoint,
       'POST',
       config.clientId,
       config.accessToken,
       JSON.stringify(bodyPayload)
     )
-    return true
-  } catch (e) {
-    console.error(`Trakt scrobble ${action} failed:`, e)
+    const receipt = JSON.parse(result)
+    return Boolean(receipt && Number.isSafeInteger(receipt.id) && receipt.id > 0 &&
+      (action === 'stop' ? ['scrobble','pause'].includes(receipt.action) : receipt.action === action))
+  } catch {
     return false
   }
 }
@@ -443,81 +555,89 @@ export async function scrobbleMedia(
 /**
  * Fetches user's full watched movies list from Trakt.
  */
-export async function fetchWatchedMovies(accessToken?: string, clientId?: string, profileId = 'default'): Promise<TraktWatchedMovie[]> {
+export async function fetchWatchedMovies(accessToken?: string, clientId?: string, profileId = 'default', assertCurrent?: () => void): Promise<TraktWatchedMovie[]> {
   const config = await hydrateTraktConfig(profileId)
   const token = accessToken || config.accessToken
   const cId = clientId || config.clientId
 
-  if (!token) return []
+  if (!token || !cId) throw new Error('Trakt credentials are unavailable.')
+  assertCurrent?.()
+  const raw = await fetchTrakt('https://api.trakt.tv/sync/watched/movies', 'GET', cId, token)
+  const list: unknown = JSON.parse(raw)
+  if (!Array.isArray(list)) throw new Error('Trakt returned invalid movie history.')
+  return list.map((item) => ({
+    plays: historyPlays(item?.plays),
+    lastWatchedAt: historyTimestamp(item?.last_watched_at),
+    movie: historyTitle(item?.movie),
+  }))
+}
 
-  try {
-    const raw = await fetchTrakt(
-      'https://api.trakt.tv/sync/watched/movies',
-      'GET',
-      cId,
-      token
-    )
-    const list = JSON.parse(raw)
-    if (!Array.isArray(list)) return []
-    return list.map((item: any) => ({
-      plays: item.plays || 1,
-      lastWatchedAt: item.last_watched_at || new Date().toISOString(),
-      movie: {
-        title: item.movie?.title || 'Unknown Title',
-        year: item.movie?.year,
-        ids: item.movie?.ids || {},
-      },
-    }))
-  } catch (e) {
-    console.error('Failed to fetch Trakt watched movies:', e)
-    return []
+function historyPlays(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error('Trakt returned an invalid play count.')
   }
+  return value
+}
+
+function historyTimestamp(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || !Number.isFinite(Date.parse(value))) {
+    throw new Error('Trakt returned an invalid history timestamp.')
+  }
+  return value
+}
+
+function historyNumber(value: unknown, minimum: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) {
+    throw new Error('Trakt returned an invalid episode number.')
+  }
+  return value
+}
+
+function historyTitle(value: any): TraktWatchedMovie['movie'] {
+  if (typeof value?.title !== 'string' || !value.title.trim()) {
+    throw new Error('Trakt returned a history entry without a title.')
+  }
+  const ids: TraktWatchedMovie['movie']['ids'] = {}
+  for (const key of ['tmdb', 'trakt'] as const) {
+    if (Number.isSafeInteger(value.ids?.[key]) && value.ids[key] > 0) ids[key] = value.ids[key]
+  }
+  for (const key of ['imdb', 'slug'] as const) {
+    if (typeof value.ids?.[key] === 'string' && value.ids[key].trim()) ids[key] = value.ids[key]
+  }
+  return { title: value.title.trim(), year: Number.isSafeInteger(value.year) ? value.year : undefined, ids }
 }
 
 /**
  * Fetches user's full watched television shows and episodes from Trakt.
  */
-export async function fetchWatchedShows(accessToken?: string, clientId?: string, profileId = 'default'): Promise<TraktWatchedShow[]> {
+export async function fetchWatchedShows(accessToken?: string, clientId?: string, profileId = 'default', assertCurrent?: () => void): Promise<TraktWatchedShow[]> {
   const config = await hydrateTraktConfig(profileId)
   const token = accessToken || config.accessToken
   const cId = clientId || config.clientId
-
-  if (!token) return []
-
-  try {
-    const raw = await fetchTrakt(
-      'https://api.trakt.tv/sync/watched/shows',
-      'GET',
-      cId,
-      token
-    )
-    const list = JSON.parse(raw)
-    if (!Array.isArray(list)) return []
-    return list.map((item: any) => ({
-      plays: item.plays || 1,
-      lastWatchedAt: item.last_watched_at || new Date().toISOString(),
-      show: {
-        title: item.show?.title || 'Unknown Show',
-        year: item.show?.year,
-        ids: item.show?.ids || {},
-      },
-      seasons: Array.isArray(item.seasons)
-        ? item.seasons.map((s: any) => ({
-            number: s.number,
-            episodes: Array.isArray(s.episodes)
-              ? s.episodes.map((ep: any) => ({
-                  number: ep.number,
-                  plays: ep.plays || 1,
-                  lastWatchedAt: ep.last_watched_at || new Date().toISOString(),
-                }))
-              : [],
-          }))
-        : [],
-    }))
-  } catch (e) {
-    console.error('Failed to fetch Trakt watched shows:', e)
-    return []
-  }
+  if (!token || !cId) throw new Error('Trakt credentials are unavailable.')
+  assertCurrent?.()
+  const raw = await fetchTrakt('https://api.trakt.tv/sync/watched/shows', 'GET', cId, token)
+  const list: unknown = JSON.parse(raw)
+  if (!Array.isArray(list)) throw new Error('Trakt returned invalid show history.')
+  return list.map((item) => {
+    if (!Array.isArray(item?.seasons)) throw new Error('Trakt returned invalid season history.')
+    return {
+      plays: historyPlays(item.plays),
+      lastWatchedAt: historyTimestamp(item.last_watched_at),
+      show: historyTitle(item.show),
+      seasons: item.seasons.map((season: any) => {
+        if (!Array.isArray(season?.episodes)) throw new Error('Trakt returned invalid episode history.')
+        return {
+          number: historyNumber(season.number, 0),
+          episodes: season.episodes.map((episode: any) => ({
+            number: historyNumber(episode?.number, 1),
+            plays: historyPlays(episode?.plays),
+            lastWatchedAt: historyTimestamp(episode?.last_watched_at),
+          })),
+        }
+      }),
+    }
+  })
 }
 
 /**
@@ -531,6 +651,8 @@ export interface TraktLocalWatchedItem {
   tmdbId?: number
   imdbId?: string
   showTitle?: string
+  showImdbId?: string
+  showTmdbId?: number
   season?: number
   episode?: number
   watchedAt?: string
@@ -545,6 +667,62 @@ export interface TraktSyncSummary {
   moviesExported: number
   episodesExported: number
   timestamp: string
+  unmatchedMovies: number
+  unmatchedEpisodes: number
+  unmatchedLocal: number
+}
+
+/** Only catalogue identities explicitly bound to provider IDs are eligible.
+ * Source/title-only rows remain unmatched until their identity is verified.
+ */
+export function traktCatalogueIdentities(): TraktLocalWatchedItem[] {
+  return [
+    ...OPEN_MOVIES.filter(movie => movie.imdbId).map(movie => ({
+      ref: `movie:${movie.id}`, kind: 'movie' as const, title: movie.title, year: movie.year, imdbId: movie.imdbId,
+    })),
+    ...OPEN_SERIES.filter(series => series.imdbId).flatMap(series => series.seasons.flatMap(season => season.map(episode => ({
+      ref: `episode:${series.id}/${episode.id}`, kind: 'episode' as const, showTitle: series.title,
+      showImdbId: series.imdbId, season: episode.season, episode: episode.number,
+    })))),
+  ]
+}
+
+export function canonicalTraktScrobble(ref: string | undefined, progress: number): TraktScrobblePayload | null {
+  const item = traktCatalogueIdentities().find(candidate => candidate.ref === ref)
+  if (!item || !Number.isFinite(progress)) return null
+  if (item.kind === 'movie' && item.title && (item.imdbId || item.tmdbId)) {
+    return { movie:{title:item.title,year:item.year,ids:{imdb:item.imdbId,tmdb:item.tmdbId}}, progress }
+  }
+  if (item.kind === 'episode' && item.showTitle && (item.showImdbId || item.showTmdbId)
+    && item.season !== undefined && item.episode !== undefined) {
+    return {show:{title:item.showTitle,ids:{imdb:item.showImdbId,tmdb:item.showTmdbId}},episode:{season:item.season,number:item.episode},progress}
+  }
+  return null
+}
+
+export function collectTraktLocalWatched(
+  watched: readonly string[],
+  history: readonly { ref: string; at: number }[],
+): { items: TraktLocalWatchedItem[]; unmatchedLocal: number } {
+  const identities = new Map(traktCatalogueIdentities().map(item => [item.ref, item]))
+  const items: TraktLocalWatchedItem[] = []
+  let unmatchedLocal = 0
+  for (const ref of new Set(watched)) {
+    const item = identities.get(ref)
+    if (item) {
+      const at = history.find(entry => entry.ref === ref)?.at
+      items.push({ ...item, ...(typeof at === 'number' && Number.isFinite(new Date(at).getTime()) ? { watchedAt: new Date(at).toISOString() } : {}) })
+    } else if (/^(movie|episode|local-movie|local-episode):/.test(ref)) unmatchedLocal++
+  }
+  return { items, unmatchedLocal }
+}
+
+function identifiersMatch(local: { imdbId?: string; tmdbId?: number }, remote: TraktWatchedMovie['movie']['ids']): boolean {
+  const imdb = Boolean(local.imdbId && remote.imdb === local.imdbId)
+  const tmdb = Boolean(local.tmdbId && remote.tmdb === local.tmdbId)
+  if (local.imdbId && remote.imdb && !imdb) return false
+  if (local.tmdbId && remote.tmdb && !tmdb) return false
+  return imdb || tmdb
 }
 
 /**
@@ -555,34 +733,39 @@ export async function pushWatchedHistory(
   accessToken?: string,
   clientId?: string,
   profileId = 'default',
+  assertCurrent?: () => void,
 ): Promise<{ moviesExported: number; episodesExported: number }> {
   const config = await hydrateTraktConfig(profileId)
   const token = accessToken || config.accessToken
   const cId = (clientId || config.clientId).trim()
-  if (!token || !cId || items.length === 0) {
+  if (items.length === 0) {
     return { moviesExported: 0, episodesExported: 0 }
   }
 
+  if (!token || !cId) throw new Error('Trakt credentials are unavailable.')
+
   const moviesPayload: Array<Record<string, unknown>> = []
-  const showsMap = new Map<string, { title: string; year?: number; seasons: Map<number, Array<{ number: number; watched_at?: string }>> }>()
+  const showsMap = new Map<string, { title?: string; year?: number; ids: Record<string, string | number>; seasons: Map<number, Array<{ number: number; watched_at?: string }>> }>()
 
   for (const item of items) {
     if (item.kind === 'movie') {
       const ids: Record<string, string | number> = {}
       if (item.tmdbId) ids.tmdb = item.tmdbId
       if (item.imdbId) ids.imdb = item.imdbId
-      if (Object.keys(ids).length === 0 && !item.title?.trim()) continue
+      if (Object.keys(ids).length === 0) continue
       moviesPayload.push({
         ...(item.title?.trim() ? { title: item.title.trim() } : {}),
         ...(item.year ? { year: item.year } : {}),
         ...(Object.keys(ids).length > 0 ? { ids } : {}),
         ...(item.watchedAt ? { watched_at: item.watchedAt } : {}),
       })
-    } else if (item.kind === 'episode' && item.showTitle?.trim() && item.season && item.episode) {
-      const key = item.showTitle.trim().toLowerCase()
+    } else if (item.kind === 'episode' && (item.showImdbId || item.showTmdbId)
+      && typeof item.season === 'number' && Number.isSafeInteger(item.season) && item.season >= 0
+      && typeof item.episode === 'number' && Number.isSafeInteger(item.episode) && item.episode > 0) {
+      const key = item.showImdbId ? `imdb:${item.showImdbId}` : `tmdb:${item.showTmdbId}`
       let entry = showsMap.get(key)
       if (!entry) {
-        entry = { title: item.showTitle.trim(), year: item.year, seasons: new Map() }
+        entry = { title: item.showTitle?.trim(), year: item.year, ids: { ...(item.showImdbId ? { imdb: item.showImdbId } : {}), ...(item.showTmdbId ? { tmdb: item.showTmdbId } : {}) }, seasons: new Map() }
         showsMap.set(key, entry)
       }
       const epList = entry.seasons.get(item.season) ?? []
@@ -597,7 +780,8 @@ export async function pushWatchedHistory(
   }
 
   const showsPayload = Array.from(showsMap.values()).map((show) => ({
-    title: show.title,
+    ...(show.title ? { title: show.title } : {}),
+    ids: show.ids,
     ...(show.year ? { year: show.year } : {}),
     seasons: Array.from(show.seasons.entries()).map(([number, episodes]) => ({
       number,
@@ -613,25 +797,25 @@ export async function pushWatchedHistory(
   if (moviesPayload.length > 0) body.movies = moviesPayload
   if (showsPayload.length > 0) body.shows = showsPayload
 
-  try {
-    const raw = await fetchTrakt(
-      'https://api.trakt.tv/sync/history',
-      'POST',
-      cId,
-      token,
-      JSON.stringify(body),
-    )
-    const parsed = JSON.parse(raw) as { added?: { movies?: number; episodes?: number } }
-    return {
-      moviesExported: typeof parsed?.added?.movies === 'number' ? parsed.added.movies : moviesPayload.length,
-      episodesExported: typeof parsed?.added?.episodes === 'number'
-        ? parsed.added.episodes
-        : showsPayload.reduce((acc, s) => acc + s.seasons.reduce((n, sn) => n + sn.episodes.length, 0), 0),
-    }
-  } catch (e) {
-    console.error('Failed to push Trakt watched history:', e)
-    return { moviesExported: 0, episodesExported: 0 }
+  assertCurrent?.()
+  const raw = await fetchTrakt(
+    'https://api.trakt.tv/sync/history', 'POST', cId, token, JSON.stringify(body),
+  )
+  const parsed = JSON.parse(raw) as {
+    added?: { movies?: number; episodes?: number }
+    not_found?: { movies?: unknown[]; shows?: unknown[]; episodes?: unknown[] }
   }
+  const moviesExported = parsed?.added?.movies
+  const episodesExported = parsed?.added?.episodes
+  const episodeCount = showsPayload.reduce((acc, show) => acc + show.seasons.reduce((n, season) => n + season.episodes.length, 0), 0)
+  if (typeof moviesExported !== 'number' || typeof episodesExported !== 'number'
+    || !Number.isSafeInteger(moviesExported) || !Number.isSafeInteger(episodesExported)
+    || moviesExported < 0 || episodesExported < 0
+    || moviesExported !== moviesPayload.length || episodesExported !== episodeCount
+    || Object.values(parsed.not_found ?? {}).some((value) => !Array.isArray(value) || value.length > 0)) {
+    throw new Error('Trakt did not confirm all requested history exports.')
+  }
+  return { moviesExported, episodesExported }
 }
 
 /**
@@ -641,79 +825,114 @@ export async function performTraktSync(
   onImportWatchedRef: (ref: string, title: string, timestamp: number) => void,
   localWatchedItems: TraktLocalWatchedItem[] = [],
   profileId = 'default',
+  options: { isCurrent?: () => boolean; identities?: readonly TraktLocalWatchedItem[]; unmatchedLocal?: number; commitImports?: (rows: readonly { ref: string; title: string; timestamp: number }[]) => boolean | Promise<boolean> } = {},
 ): Promise<TraktSyncSummary> {
-  const config = await hydrateTraktConfig(profileId)
-  if (!config.enabled || !config.accessToken) {
-    throw new Error('Trakt account is not connected.')
-  }
-
-  const [movies, shows] = await Promise.all([
-    fetchWatchedMovies(config.accessToken, config.clientId, profileId),
-    fetchWatchedShows(config.accessToken, config.clientId, profileId),
-  ])
-
-  let moviesImported = 0
-  let episodesImported = 0
-  const remoteMovieKeys = new Set<string>()
-  const remoteEpisodeKeys = new Set<string>()
-
-  // 1. Process remote watched movies
-  for (const m of movies) {
-    const title = m.movie.title
-    const tmdbId = m.movie.ids?.tmdb
-    const imdbId = m.movie.ids?.imdb
-    const ref = tmdbId ? `movie:tmdb:${tmdbId}` : imdbId ? `movie:imdb:${imdbId}` : `movie:name:${title.toLowerCase()}`
-    if (tmdbId) remoteMovieKeys.add(`tmdb:${tmdbId}`)
-    if (imdbId) remoteMovieKeys.add(`imdb:${imdbId}`)
-    remoteMovieKeys.add(`title:${title.toLowerCase()}`)
-    const time = new Date(m.lastWatchedAt).getTime() || Date.now()
-    onImportWatchedRef(ref, title, time)
-    moviesImported++
-  }
-
-  // 2. Process remote watched series and episodes
-  for (const s of shows) {
-    const showTitle = s.show.title
-    for (const season of s.seasons) {
-      for (const ep of season.episodes) {
-        const epRef = `episode:${showTitle.toLowerCase()}:s${season.number}e${ep.number}`
-        remoteEpisodeKeys.add(`${showTitle.toLowerCase()}:s${season.number}e${ep.number}`)
-        const time = new Date(ep.lastWatchedAt).getTime() || Date.now()
-        onImportWatchedRef(epRef, `${showTitle} S${season.number}E${ep.number}`, time)
-        episodesImported++
+  if (activeSyncProfiles.has(profileId)) throw new Error('A Trakt sync is already running for this profile.')
+  activeSyncProfiles.add(profileId)
+  const epoch = credentialEpochs.get(profileId) ?? 0
+  try {
+    const config = await hydrateTraktConfig(profileId)
+    if (getTraktCredentialStatus(profileId) === 'failed' || !config.enabled || !config.accessToken || !config.clientId || (config.expiresAt && config.expiresAt <= Date.now())) {
+      throw new Error('Trakt account is not connected or has expired.')
+    }
+    const assertCurrent = () => {
+      const latest = loadTraktConfig(profileId)
+      if (options.isCurrent?.() === false || (credentialEpochs.get(profileId) ?? 0) !== epoch || !latest.enabled || latest.accessToken !== config.accessToken || latest.clientId !== config.clientId) {
+        throw new Error('The Trakt sync owner changed.')
       }
     }
-  }
+    assertCurrent()
 
-  // 3. Push local watched items missing from Trakt
-  const toExport = localWatchedItems.filter((item) => {
-    if (item.kind === 'movie') {
-      if (item.tmdbId && remoteMovieKeys.has(`tmdb:${item.tmdbId}`)) return false
-      if (item.imdbId && remoteMovieKeys.has(`imdb:${item.imdbId}`)) return false
-      if (item.title && remoteMovieKeys.has(`title:${item.title.trim().toLowerCase()}`)) return false
-      return Boolean(item.tmdbId || item.imdbId || item.title?.trim())
+    const [movies, shows] = await Promise.all([
+      fetchWatchedMovies(config.accessToken, config.clientId, profileId, assertCurrent),
+      fetchWatchedShows(config.accessToken, config.clientId, profileId, assertCurrent),
+    ])
+
+    assertCurrent()
+    const imports: { ref: string; title: string; timestamp: number }[] = []
+    let unmatchedMovies = 0
+    let unmatchedEpisodes = 0
+    let unmatchedLocal = options.unmatchedLocal ?? 0
+    const identities = options.identities ?? traktCatalogueIdentities()
+    const matched = new Map<string, { ref: string; title: string; timestamp: number; kind: 'movie' | 'episode' }>()
+    const recordMatch = (candidates: TraktLocalWatchedItem[], title: string, timestamp: number, kind: 'movie' | 'episode') => {
+      if (candidates.length !== 1) {
+        if (kind === 'movie') unmatchedMovies++
+        else unmatchedEpisodes++
+        return
+      }
+      const ref = candidates[0]!.ref
+      if (!matched.has(ref) || matched.get(ref)!.timestamp < timestamp) matched.set(ref, {ref, title, timestamp, kind})
     }
-    if (item.kind === 'episode' && item.showTitle && item.season && item.episode) {
-      return !remoteEpisodeKeys.has(`${item.showTitle.trim().toLowerCase()}:s${item.season}e${item.episode}`)
+
+    for (const movie of movies) {
+      recordMatch(identities.filter(item => item.kind === 'movie' && identifiersMatch(item, movie.movie.ids)),
+        movie.movie.title, Date.parse(movie.lastWatchedAt), 'movie')
     }
-    return false
-  })
+    for (const show of shows) {
+      for (const season of show.seasons) {
+        for (const episode of season.episodes) {
+          recordMatch(identities.filter(item => item.kind === 'episode' && item.season === season.number && item.episode === episode.number
+            && identifiersMatch({imdbId:item.showImdbId,tmdbId:item.showTmdbId}, show.show.ids)),
+            `${show.show.title} S${season.number}E${episode.number}`, Date.parse(episode.lastWatchedAt), 'episode')
+        }
+      }
+    }
+    const moviesImported = [...matched.values()].filter(item => item.kind === 'movie').length
+    const episodesImported = matched.size - moviesImported
+    for (const {kind: _kind, ...row} of matched.values()) imports.push(row)
 
-  const { moviesExported, episodesExported } = await pushWatchedHistory(
-    toExport,
-    config.accessToken,
-    config.clientId,
-    profileId,
-  )
+    // Export only stable external identities. Titles are display information, never join keys.
+    const toExport = localWatchedItems.filter(item => {
+      if (item.kind === 'movie' && (item.tmdbId || item.imdbId)) {
+        if (movies.some(remote => identifiersMatch(item, remote.movie.ids))) return false
+        if (item.watchedAt && Number.isFinite(Date.parse(item.watchedAt))) return true
+        unmatchedLocal++
+        return false
+      }
+      if (item.kind === 'episode' && (item.showTmdbId || item.showImdbId)
+        && typeof item.season === 'number' && Number.isSafeInteger(item.season) && item.season >= 0
+        && typeof item.episode === 'number' && Number.isSafeInteger(item.episode) && item.episode > 0) {
+        if (shows.some(show => identifiersMatch({imdbId:item.showImdbId,tmdbId:item.showTmdbId}, show.show.ids)
+          && show.seasons.some(season => season.number === item.season && season.episodes.some(ep => ep.number === item.episode)))) return false
+        if (item.watchedAt && Number.isFinite(Date.parse(item.watchedAt))) return true
+        unmatchedLocal++
+        return false
+      }
+      unmatchedLocal++
+      return false
+    })
 
-  const now = new Date().toISOString()
-  saveTraktConfig({ lastSyncAt: now }, profileId)
+    assertCurrent()
+    const { moviesExported, episodesExported } = await pushWatchedHistory(
+      toExport,
+      config.accessToken,
+      config.clientId,
+      profileId,
+      assertCurrent,
+    )
 
-  return {
-    moviesImported,
-    episodesImported,
-    moviesExported,
-    episodesExported,
-    timestamp: now,
+    assertCurrent()
+    if (options.commitImports) {
+      if (!await options.commitImports(imports)) throw new Error('Kinora could not save imported history.')
+    } else {
+      for (const item of imports) onImportWatchedRef(item.ref, item.title, item.timestamp)
+    }
+    assertCurrent()
+    const now = new Date().toISOString()
+    if (!persistTraktConfig({ ...loadTraktConfig(profileId), lastSyncAt: now, lastSyncUnmatched: {movies:unmatchedMovies,episodes:unmatchedEpisodes,local:unmatchedLocal} }, profileId)) {
+      throw new Error('Kinora could not save the sync timestamp.')
+    }
+
+    return {
+      moviesImported,
+      episodesImported,
+      moviesExported,
+      episodesExported,
+      timestamp: now,
+      unmatchedMovies, unmatchedEpisodes, unmatchedLocal,
+    }
+  } finally {
+    activeSyncProfiles.delete(profileId)
   }
 }

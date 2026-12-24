@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Channel } from '../data/types'
-import { IngestError, type GuideAnswer, type GuideSummary } from '../lib/native'
+import { IngestError, parseGuideAnswers, type GuideAnswer, type GuideSummary } from '../lib/native'
 import {
   checkGuideUrl, createGuide, guideQueries, guideStatusText, guideStatusTone, includePlaylistsInGuides, noListingsText, programmesFor, readGuideForPreview, resolveMatches,
   restoreGuide, runGuideImport, toSavedGuide, type GuideSource, type Mapping,
@@ -65,6 +65,37 @@ describe('saving and restoring guides', () => {
 })
 
 describe('refreshing a guide', () => {
+  it('retains the old file and schedule during a held/refused replacement, then commits the applied file and warning together', async () => {
+    const old = guide('gd-a', [], { origin: 'file', url: null, label: 'old.xml', summary: summary({ programmes: 3 }) })
+    const sibling = guide('gd-b', [], { origin: 'file', url: null, label: 'sibling.xml' })
+    const h = harness([old, sibling])
+    let rejectLoad!: (error: Error) => void
+    const held = new Promise<GuideSummary | null>((_, reject) => { rejectLoad = reject })
+    const failed = runGuideImport(h.update, old.id, 1, () => held, () => NOW + 1, () => true, 'rejected.xml')
+    expect(h.get()[0]).toMatchObject({ status: 'importing', label: 'old.xml', lastSuccess: NOW })
+    rejectLoad(new Error('Malformed XMLTV'))
+    expect(await failed).toMatchObject({ kind: 'failed' })
+    expect(h.get()[0]).toMatchObject({ status: 'failed', label: 'old.xml', lastSuccess: NOW, summary: { programmes: 3 } })
+    expect(await runGuideImport(h.update, old.id, 2, async () => summary({ programmes: 7, warnings: ['Skipped'] }), () => NOW + 2, () => true, 'applied.xml'))
+      .toEqual({ kind: 'applied', warningCount: 1 })
+    expect(h.get()[0]).toMatchObject({ status: 'ready', label: 'applied.xml', lastSuccess: NOW + 2, summary: { programmes: 7 } })
+    expect(h.get()[1]).toBe(sibling)
+  })
+
+  it('does not install a file label on a retired operation or on a URL owner', async () => {
+    const local = guide('gd-a', [], { origin: 'file', url: null, label: 'original.xml' })
+    const remote = guide('gd-b', [])
+    const h = harness([local, remote])
+    let owned = true
+    expect(await runGuideImport(h.update, local.id, 1, async () => {
+      owned = false
+      return summary()
+    }, () => NOW, () => owned, 'late.xml')).toEqual({ kind: 'superseded' })
+    expect(h.get()[0]?.label).toBe('original.xml')
+    await runGuideImport(h.update, remote.id, 2, async () => summary(), () => NOW, () => true, 'not-a-file.xml')
+    expect(h.get()[1]?.label).toBe(remote.label)
+  })
+
   it('a success replaces the summary and stamps the time', async () => {
     const h = harness([guide('gd-a', [], { status: 'saved', summary: summary({ programmes: 3 }), lastSuccess: 1 })])
     const outcome = await runGuideImport(h.update, 'gd-a', 1, async () => summary({ programmes: 7, warnings: ['A listing was skipped.'] }), () => 99)
@@ -209,7 +240,7 @@ describe('matching playlist channels to guides', () => {
     expect(programmesFor(m, answers).get('pl-1~a')).toEqual([{
       id: `pl-1~a@${NOW}`, channelId: 'pl-1~a', start: NOW, stop: NOW + HOUR, title: 'News', subtitle: 'Midday', desc: 'Headlines',
       category: 'News', episode: 'S1 E2', art: undefined, stopEstimated: true, icon: null, credits: null,
-      isNew: undefined, isRepeat: undefined, rating: null,
+      isNew: undefined, isRepeat: undefined, rating: null, ratingSystem: null,
     }])
   })
 
@@ -224,6 +255,25 @@ describe('matching playlist channels to guides', () => {
     expect(list[0]).toMatchObject({ art: undefined, icon: 'https://img.example/match.jpg' })
     expect(list[1]).toMatchObject({ art: undefined, icon: null })
     expect(list[2]).toMatchObject({ art: undefined, icon: null })
+  })
+
+  it('keeps exact native guide/channel/publication artwork origin across renderer channel projection', () => {
+    const origin={guide:'gd-first',channel:'one.UK',start:NOW,stop:NOW+HOUR,publication:'a'.repeat(32),role:'programme-icon' as const,urlDigest:'b'.repeat(64)}
+    const raw=answer('gd-first',[['One.uk','one.UK']],[{...prog('one.UK',NOW,'Owned'),icon:'https://images.example/art.png',artworkOrigin:origin}])
+    const parsed=parseGuideAnswers([raw])
+    const m=resolveMatches(channels.slice(0,1),guides,[],parsed)
+    const row=programmesFor(m,parsed).get('pl-1~a')![0]!
+    expect(row.id).toBe(`pl-1~a@${NOW}`)
+    expect(row.artworkOrigin).toEqual(origin)
+    const replacement={...origin,publication:'c'.repeat(32)}
+    const current=parseGuideAnswers([{...raw,programmes:[{...raw.programmes[0],artworkOrigin:replacement}]}])
+    expect(programmesFor(m,current).get('pl-1~a')![0]!.artworkOrigin).toEqual(replacement)
+    for(const bad of [{...origin,channel:'ONE.UK'},{...origin,guide:'gd-other'},{...origin,start:NOW+1},{...origin,role:'logo'},
+      {...origin,publication:'a'},{...origin,urlDigest:'b'}, {...origin,url:'https://arbitrary.example/x'}]){
+      expect(()=>parseGuideAnswers([{...raw,programmes:[{...raw.programmes[0],artworkOrigin:bad}]}])).toThrow()
+    }
+    const mismatch:GuideAnswer={...raw,programmes:[{...raw.programmes[0]!,artworkOrigin:{...origin,guide:'gd-other'}}]}
+    expect(programmesFor(m,[mismatch]).get('pl-1~a')![0]!.artworkOrigin).toBeUndefined()
   })
 
   it('labels empty guide rows honestly', () => {

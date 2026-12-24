@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
+import { clearProfileRegistryFixture, seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { LocalMediaProvider } from '../state/localMedia'
 import { ToastProvider } from '../components/Toast'
 import { NotificationProvider } from '../components/Notifications'
 import { Home, HomeQuickJump } from './Home'
+
+beforeEach(() => seedProfileRegistryFixture())
+afterEach(clearProfileRegistryFixture)
 
 describe('Home TV Launcher & Screen Hierarchy (Phase 3)', () => {
   it('renders HomeQuickJump ribbon with all core destinations', () => {
@@ -45,7 +49,7 @@ describe('Home TV Launcher & Screen Hierarchy (Phase 3)', () => {
     expect(html.indexOf('href="/books"')).toBeLessThan(html.indexOf('href="/recordings"'))
   })
 
-  it('renders Hero Spotlight with cinematic actions and metadata', () => {
+  it('renders Hero Spotlight with exact available cinematic actions and metadata', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
         <ProfileProvider>
@@ -64,9 +68,18 @@ describe('Home TV Launcher & Screen Hierarchy (Phase 3)', () => {
 
     // Hero element and actions
     expect(html).toContain('home-hero-cinematic')
-    expect(html).toContain('home-btn-watch')
-    expect(html).toContain('home-btn-info')
+    // The real open-catalogue title has metadata but no playable source:
+    // one exact title action, not a duplicate More Info or misleading Watch.
+    const primary = html.match(/<a[^>]*class="home-btn-watch"[^>]*>.*?<\/a>/g)
+    expect(primary).toHaveLength(1)
+    expect(primary?.[0]).toContain('href="/movies/big-buck-bunny"')
+    expect(primary?.[0]).toContain('View title')
+    expect(primary?.[0]).not.toContain('Watch Now')
+    expect(html).not.toContain('class="home-btn-info ')
     expect(html).toContain('home-btn-bookmark')
+    expect(html).toContain('home-hero-meta')
+    expect(html).toContain('Big Buck Bunny')
+    expect(html).toContain('OPEN CINEMA')
 
     // Desktop without completed setup interests does not gain a ribbon.
     expect(html).not.toContain('home-quick-jump')

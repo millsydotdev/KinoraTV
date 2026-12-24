@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { selectFeaturedSlides, isValidProgrammeTitle, hasGenuineProgrammeArt } from './featuredSelection'
-import type { Channel, Programme, XtreamTitle } from '../data/types'
+import { selectFeaturedSlides, isValidProgrammeTitle, hasGenuineProgrammeArt, featuredLiveAction } from './featuredSelection'
+import type { Channel, Programme, XtreamTitle, StreamVariant } from '../data/types'
+import { movies, series } from '../data/catalog'
+import { isTitleKidSafe } from './kidsMode'
 import type { MediaResource } from '../data/personalLibrary'
 
 describe('featuredSelection', () => {
@@ -79,7 +81,9 @@ describe('featuredSelection', () => {
       })
       expect(slides.length).toBeGreaterThan(0)
       for (const slide of slides) {
-        expect(['U', 'PG', '12', '12A']).toContain(slide.certificate)
+        const title = [...movies, ...series].find((title) => title.id === slide.id && title.kind === slide.kind)
+        expect(title).toBeDefined()
+        expect(isTitleKidSafe(title!)).toBe(true)
       }
     })
   })
@@ -89,6 +93,49 @@ describe('featuredSelection', () => {
     const channelA = dummyChannel('ch-news', 'BBC News', 'News')
     const channelB = dummyChannel('ch-drama', 'BBC One', 'General')
     const channelC = dummyChannel('ch-doc', 'BBC Four', 'Documentaries')
+
+    it('offers exact details for every metadata-only open title, never a player route', () => {
+      const slides = selectFeaturedSlides({now,demoTitles:false})
+      expect(slides).toHaveLength(3)
+      for (const slide of slides) {
+        expect(slide.kind).toBe('movie')
+        expect(slide.primaryAction).toEqual({kind:'title',to:slide.to})
+        expect(slide.to).toBe('/movies/'+slide.id)
+      }
+    })
+
+    it('keeps sample intent details-only and no-source fallback schedule-only', () => {
+      const slides = selectFeaturedSlides({now,demoTitles:true})
+      for (const slide of slides) expect(slide.primaryAction).toEqual({kind:'title',to:slide.to})
+      expect(featuredLiveAction()).toEqual({kind:'schedule',to:'/live'})
+      expect(featuredLiveAction(channelA,undefined,true)).toEqual({kind:'schedule',to:'/live?focusChannel=ch-news'})
+    })
+
+    it('distinguishes live exact route from cached channels and lone catalogue IDs', () => {
+      const cached={...channelA,id:'cached:name + one',streamUrl:null,xtreamStreamId:'unresolved-id'}
+      const slides = selectFeaturedSlides({now,demoTitles:false,channels:[cached]})
+      expect(slides[0]?.primaryAction).toEqual({kind:'schedule',to:'/live?focusChannel='+encodeURIComponent(cached.id)})
+      expect(featuredLiveAction(channelA)).toEqual({kind:'live',to:'/live?channel=ch-news'})
+      expect(featuredLiveAction({...channelA,sourceId:null})).toEqual({kind:'schedule',to:'/live?focusChannel=ch-news'})
+      expect(featuredLiveAction({...channelA,streamUrl:'  '})).toEqual({kind:'schedule',to:'/live?focusChannel=ch-news'})
+    })
+
+    it('honours the actual preferred stream, not a stale direct stream or available sibling', () => {
+      const unavailable: StreamVariant = {id:'offline',channelId:channelA.id,sourceId:'src-1',sourceName:'Primary',name:'Primary',streamUrl:null}
+      const available: StreamVariant = {...unavailable,id:'ready',sourceId:'src-2',sourceName:'Second',streamUrl:'https://example.invalid/live.m3u8'}
+      const merged={...channelA,streamOptions:[unavailable,available]}
+      expect(featuredLiveAction(merged,unavailable).kind).toBe('schedule')
+      expect(featuredLiveAction(merged,available).kind).toBe('live')
+      expect(featuredLiveAction(merged).kind).toBe('schedule')
+      expect(featuredLiveAction(merged,available,true).kind).toBe('schedule')
+    })
+
+    it('keeps owned provider poster and typed landscape backdrop independent in Home', () => {
+      const movie: XtreamTitle = {id:'7',name:'Owned Film',categoryId:null,year:2024,plot:null,sourceId:'xt-fixture',kind:'movie',extension:'webm',artworkKey:'xt-fixture:movie:7',backdropArtworkKey:'xt-fixture:movie:7:backdrop:0123456789abcdef01234567'}
+      const show: XtreamTitle = {...movie,name:'Owned Series',kind:'series',artworkKey:'xt-fixture:series:7',backdropArtworkKey:'xt-fixture:series:7:backdrop:0123456789abcdef01234567'}
+      expect(selectFeaturedSlides({now,demoTitles:false,xtreamCatalogue:{movies:[movie],series:[]}})[0]).toMatchObject({ref:'movie:xt:xt-fixture:7',artworkKey:movie.artworkKey,backdropArtworkKey:movie.backdropArtworkKey,primaryAction:{kind:'title',to:'/movies/xt%3Axt-fixture%3A7'}})
+      expect(selectFeaturedSlides({now,demoTitles:false,xtreamCatalogue:{movies:[],series:[show]}})[0]).toMatchObject({ref:'series:xt:xt-fixture:7',artworkKey:show.artworkKey,backdropArtworkKey:show.backdropArtworkKey,primaryAction:{kind:'title',to:'/series/xt%3Axt-fixture%3A7'}})
+    })
 
     it('bounds Home programme lookups to its first 100 live channels', () => {
       const manyChannels = Array.from({ length: 101 }, (_, i) => dummyChannel(`ch-${i}`, `Channel ${i}`, `Group ${i}`))
@@ -283,7 +330,7 @@ describe('featuredSelection', () => {
       expect(mediaSlide).toBeDefined()
       expect(mediaSlide?.title).toBe('NASA Live Deep Space Stream')
       expect(mediaSlide?.kicker).toBe('FEATURED NATURE SCIENCE')
-      expect(mediaSlide?.playUrl).toBe('/library?resource=res-nasa')
+      expect(mediaSlide?.primaryAction).toEqual({kind:'source',to:'/library?resource=res-nasa'})
     })
 
     it('never features raw API or EPG schedule endpoints on the Home hero', () => {
@@ -315,7 +362,7 @@ describe('featuredSelection', () => {
 
       expect(slides.length).toBeGreaterThan(0)
       expect(slides.some((s) => s.id === 'res-epg-tvmaze-api')).toBe(false)
-      expect(slides.every((s) => !s.playUrl.startsWith('http'))).toBe(true)
+      expect(slides.every((s) => !s.primaryAction.to.startsWith('http'))).toBe(true)
     })
   })
 })

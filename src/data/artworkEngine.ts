@@ -9,6 +9,7 @@
  */
 
 import type { Channel, Programme, XtreamTitle } from './types'
+import { declaredProgrammeArtworkAddress } from '../lib/programmeArtworkAddress'
 import { movies as demoMovies, series as demoSeries } from './catalog'
 import { DISCOVERED_RESOURCES } from './discoveredResources'
 import {
@@ -16,9 +17,18 @@ import {
   loadMetadataConfig,
   searchMovieMetadata,
   searchSeriesMetadata,
+  searchExactArtworkMetadata,
+  normalizeArtworkImdbId,
   type MovieMetadataDetails,
   type SeriesMetadataDetails,
 } from './metadataProviders'
+import { canonicalizeTitle, isGenericOrPromoGraphic, KNOWN_REMAKES, type ArtworkVerificationStatus } from './artworkMatch'
+export { canonicalizeTitle, isGenericOrPromoGraphic, KNOWN_REMAKES, scoreArtworkMatch } from './artworkMatch'
+
+/** Source-specific identifiers cannot be established by a title-only metadata search. */
+export function isSourceQualifiedArtworkIdentity(contentId?: string): boolean {
+  return !!contentId && /^(?:(?:movie|series|episode):(?:xt|ms|stalker|res|resource):|local-[a-z-]+:|(?:xt|ms|stalker|res|resource|local):)/.test(contentId)
+}
 
 export type ArtworkType =
   | 'movie-poster'
@@ -73,13 +83,7 @@ export type ArtworkProvider =
   | 'media-server'
   | 'stalker'
 
-export type ArtworkVerificationStatus =
-  | 'verified'
-  | 'cached'
-  | 'pending'
-  | 'failed'
-  | 'unresolved'
-  | 'ambiguous'
+export type { ArtworkVerificationStatus } from './artworkMatch'
 
 export interface CandidateMatch {
   title: string
@@ -101,6 +105,7 @@ export interface ArtworkRecord {
   sourceUrl: string
   sourceProvider: ArtworkProvider
   sourceIdentifier?: string
+  identityBinding?: { kind: 'imdb'; ownerId: string; value: string }
   aspectRatio: ArtworkAspectRatio
   orientation: ArtworkOrientation
   width?: number
@@ -112,6 +117,16 @@ export interface ArtworkRecord {
   attribution?: string
   failureReason?: string
   candidateMatches?: CandidateMatch[]
+}
+
+export function hasImportedMetadataBinding(record: ArtworkRecord): boolean {
+  const source = record.sourceProvider
+  if (!isSourceQualifiedArtworkIdentity(record.contentId) ||
+      (source !== 'tmdb' && source !== 'tvmaze' && source !== 'tvdb')) return true
+  const binding = record.identityBinding
+  const value = normalizeArtworkImdbId(binding?.value)
+  return !!value && binding?.kind === 'imdb' && binding.ownerId === record.contentId &&
+    value === normalizeArtworkImdbId(record.sourceIdentifier)
 }
 
 export interface ArtworkCategoryMetrics {
@@ -128,7 +143,7 @@ export interface ArtworkCategoryMetrics {
   ambiguous: number
   excluded: number
   excludedReason?: string
-  averageConfidence: number
+  averageConfidence: number | null
   genuinePercent: number
 }
 
@@ -225,7 +240,7 @@ export interface ArtworkCompletenessAudit {
     totalAmbiguous: number
     totalExcluded: number
     genuinePercent: number
-    averageConfidence: number
+    averageConfidence: number | null
   }
   categories: Record<TrackedAuditArtworkType, ArtworkCategoryMetrics>
   providerMetrics: ProviderMetrics[]
@@ -245,193 +260,6 @@ export interface EnrichmentProgress {
   ambiguous: number
   currentStage: string
   lastEnrichedTime?: number
-}
-
-/** Known remakes and multi-edition works requiring explicit release year to avoid ambiguous guesses. */
-export const KNOWN_REMAKES: Record<string, number[]> = {
-  'solaris': [1972, 2002],
-  'dune': [1984, 2021],
-  'king kong': [1933, 1976, 2005],
-  'the thing': [1951, 1982, 2011],
-  'doctor who': [1963, 2005],
-  'battlestar galactica': [1978, 2004],
-  'true grit': [1969, 2010],
-  'cape fear': [1962, 1991],
-  'total recall': [1990, 2012],
-  'robocop': [1987, 2014],
-  'the italian job': [1969, 2003],
-  'the mummy': [1932, 1999, 2017],
-  'ocean\'s eleven': [1960, 2001],
-}
-
-/**
- * Normalises a media title, stripping feed tags, resolution marks, and extracting year.
- */
-export function canonicalizeTitle(raw: string): {
-  cleanTitle: string
-  extractedYear?: number
-  tags: string[]
-} {
-  if (!raw) return { cleanTitle: '', tags: [] }
-  let title = raw.trim()
-  const tags: string[] = []
-
-  // Extract bracketed quality/feed tags: [HD], (FHD), [4K], (UHD), [SD], etc.
-  title = title.replace(/\[(HD|FHD|4K|UHD|SD|HEVC|H\.264|H\.265|\+1)\]/gi, (_, tag) => {
-    tags.push(tag.toUpperCase())
-    return ' '
-  })
-  title = title.replace(/\((HD|FHD|4K|UHD|SD|HEVC|H\.264|H\.265|\+1)\)/gi, (_, tag) => {
-    tags.push(tag.toUpperCase())
-    return ' '
-  })
-
-  // Extract 4-digit release year in parentheses or brackets: (2024), [1999]
-  let extractedYear: number | undefined
-  const yearMatch = title.match(/(?:\(|\[)(19\d{2}|20\d{2})(?:\)|\])/)
-  if (yearMatch?.[1]) {
-    extractedYear = Number.parseInt(yearMatch[1], 10)
-    title = title.replace(yearMatch[0], ' ')
-  }
-
-  // Remove common feed noise at the end: " +1", " HD", " East", " West", " Feed 1"
-  title = title.replace(/\s+(?:\+1|HD|FHD|4K|SD|East|West|Feed \d+)\b/gi, '')
-
-  // Normalise spaces and punctuation
-  const cleanTitle = title
-    .replace(/[._-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-
-  return { cleanTitle, extractedYear, tags }
-}
-
-function isTitlePrefixMatch(full: string, prefix: string): boolean {
-  if (!full.startsWith(prefix)) return false
-  if (full.length === prefix.length) return true
-  const nextChar = full.charAt(prefix.length)
-  return /[\s:\-,._()\[\]]/.test(nextChar)
-}
-
-/**
- * Detects generic category stock graphics, broadcaster promotional cards, or franchise title graphics.
- * These must never be used as programme stills, episode artwork, or hero backdrops.
- */
-export function isGenericOrPromoGraphic(url: string | null | undefined, title?: string | null): boolean {
-  if (!url || !url.trim()) return false
-  const trimmed = url.trim()
-
-  // Known broadcaster/CDN stock graphics used for generic categories (e.g. JioTV 3D silver "NEWS" ring graphic)
-  if (/fef7d9e050359f02bbc034eb3ecef417/i.test(trimmed)) {
-    return true
-  }
-
-  // Known broadcaster promotional channel cards with embedded logos and "Special" text
-  if (
-    /a1fdd5b63f0433c2b9f0ec27a8e14698|f68b7a646049941d1dbaeb2d8e4be5e4|3db83422f7fd65db69b5421517771705|2e9594243b355788c38d7457de7cdbc0|00fe8c03fa792d1c1704ddeba9847635|1c919287aaf7fa651bb584b5447bcfea/i.test(
-      trimmed,
-    )
-  ) {
-    return true
-  }
-
-  // Promotional franchise specials (e.g. NCISverse 1000 promotional graphic)
-  if (/49KZ0pe0n6E3AapZmOx94oAmWMl|ncisverse/i.test(trimmed)) {
-    return true
-  }
-
-  // Generic category keywords in URLs
-  if (/\/placeholder|generic[-_]news|default[-_]show|no[-_]image|stock[-_]art/i.test(trimmed)) {
-    return true
-  }
-
-  // If a title is provided, check if it is a generic category that should not use non-photographic art
-  if (title) {
-    const norm = title.trim().toLowerCase()
-    const isGenericCategory = /^(news|न्यूज़|breaking news|daily news|weather|मौसम|special|स्पेशल|आस्था स्पेशल|आस्था भजन स्पेशल|teleshopping|shopping|live|off air|no information)$/i.test(norm)
-    if (isGenericCategory && /dare_images\/shows\/epgdata/i.test(trimmed)) {
-      // Broadcaster epgdata images for generic category names are stock graphics, not episode stills
-      return true
-    }
-  }
-
-  return false
-}
-
-/**
- * Scores an artwork match against candidate metadata, handling remakes and ambiguous releases.
- */
-export function scoreArtworkMatch(
-  queryTitle: string,
-  queryYear: number | undefined,
-  candidateTitle: string,
-  candidateYear: number | undefined,
-): {
-  confidence: number
-  status: ArtworkVerificationStatus
-  reason?: string
-} {
-  const normQuery = queryTitle.toLowerCase().trim()
-  const normCandidate = candidateTitle.toLowerCase().trim()
-
-  if (!normQuery || !normCandidate) {
-    return { confidence: 0.0, status: 'unresolved', reason: 'Missing title metadata' }
-  }
-
-  const isExactTitle = normQuery === normCandidate
-
-  // Check known remakes table
-  const knownYears = KNOWN_REMAKES[normQuery]
-  if (knownYears && knownYears.length > 1) {
-    if (!queryYear) {
-      return {
-        confidence: 0.50,
-        status: 'ambiguous',
-        reason: `Ambiguous title match: multiple productions exist (${knownYears.join(', ')}). Release year required.`,
-      }
-    }
-    if (candidateYear && queryYear !== candidateYear) {
-      return {
-        confidence: 0.40,
-        status: 'ambiguous',
-        reason: `Production year mismatch: requested ${queryYear}, candidate is ${candidateYear}.`,
-      }
-    }
-  }
-
-  if (isExactTitle) {
-    if (queryYear && candidateYear) {
-      if (queryYear === candidateYear) {
-        return { confidence: 1.0, status: 'verified' }
-      }
-      if (Math.abs(queryYear - candidateYear) <= 1) {
-        // Minor regional release year difference (e.g. 2023 festival vs 2024 theatrical)
-        return { confidence: 0.90, status: 'verified' }
-      }
-      return {
-        confidence: 0.45,
-        status: 'ambiguous',
-        reason: `Release year mismatch between releases (${queryYear} vs ${candidateYear}).`,
-      }
-    }
-    // Exact title without conflicting remake
-    return { confidence: 0.85, status: 'verified' }
-  }
-
-  // Subtitle / prefix match (e.g. "Dune" matching "Dune: Part One")
-  if (isTitlePrefixMatch(normCandidate, normQuery) || isTitlePrefixMatch(normQuery, normCandidate)) {
-    if (queryYear && candidateYear && Math.abs(queryYear - candidateYear) <= 1) {
-      return { confidence: 0.75, status: 'verified' }
-    }
-    // Subtitle or spin-off title without verified matching year is ambiguous
-    return {
-      confidence: 0.45,
-      status: 'ambiguous',
-      reason: `Subtitle or spin-off title match requires verified production year (${candidateTitle}).`,
-    }
-  }
-
-  return { confidence: 0.0, status: 'unresolved', reason: 'No significant title correlation' }
 }
 
 /**
@@ -459,11 +287,31 @@ interface PendingArtworkEnrichment {
   resolve: (enriched: boolean) => void
 }
 
+/** Structural mutations are the sole registry write path. Programme lookup
+ * misses must not scan the entire artwork library once per visible channel. */
+class ArtworkRegistry extends Map<string,ArtworkRecord>{
+  programmeRevision=0
+  override set(key:string,record:ArtworkRecord):this{
+    if(this.get(key)?.artworkType==='epg-programme-artwork'||record.artworkType==='epg-programme-artwork')this.programmeRevision++
+    return super.set(key,record)
+  }
+  override delete(key:string):boolean{
+    if(this.get(key)?.artworkType==='epg-programme-artwork')this.programmeRevision++
+    return super.delete(key)
+  }
+  override clear():void{
+    this.programmeRevision++
+    super.clear()
+  }
+}
+
 /**
  * In-memory artwork registry, rich metadata cache, and disk persistence bridge.
  */
 class ContentArtworkEngine {
-  private registry = new Map<string, ArtworkRecord>()
+  private registry = new ArtworkRegistry()
+  private programmeLookupRevision=-1
+  private programmeLookup=new Map<string,ArtworkRecord>()
   private metadataDetails = new Map<string, MovieMetadataDetails | SeriesMetadataDetails>()
   private failedUrls = new Map<string, { reason: string; count: number; lastTried: number }>()
   private listeners = new Set<(progress: EnrichmentProgress) => void>()
@@ -524,13 +372,11 @@ class ContentArtworkEngine {
 
   public getMetadataDetails(contentId: string): MovieMetadataDetails | SeriesMetadataDetails | null {
     if (!contentId) return null
-    const direct = this.metadataDetails.get(contentId)
-    if (direct) return direct
-    const norm = contentId.replace(/^(movie|series):/, '')
-    return this.metadataDetails.get(norm) ?? this.metadataDetails.get(`movie:${norm}`) ?? this.metadataDetails.get(`series:${norm}`) ?? null
+    return this.metadataDetails.get(contentId) ?? null
   }
 
   public setMetadataDetails(contentId: string, details: MovieMetadataDetails | SeriesMetadataDetails): void {
+    if (isSourceQualifiedArtworkIdentity(contentId)) return
     this.metadataDetails.set(contentId, details)
     // Also register discovered artwork variants from rich metadata
     const isSeries = 'seasons' in details
@@ -658,7 +504,7 @@ class ContentArtworkEngine {
       existing.sourceProvider !== 'embedded' &&
       existing.sourceProvider !== 'fallback' &&
       existing.sourceUrl &&
-      existing.confidence > record.confidence
+      hasImportedMetadataBinding(existing) && existing.confidence > record.confidence
     ) {
       return false
     }
@@ -671,6 +517,9 @@ class ContentArtworkEngine {
    * Deduplicates requests, enforces max concurrency of 2, and yields automatically during playback.
    */
   public requestEnrichment(candidate: EnrichmentCandidate): Promise<boolean> {
+    if (isSourceQualifiedArtworkIdentity(candidate.id) && (!normalizeArtworkImdbId(candidate.imdbId) ||
+      (candidate.type !== 'movie' && candidate.type !== 'series'))) return Promise.resolve(false)
+
     const config = loadMetadataConfig()
     const hasProvider =
       (candidate.type === 'movie' && ((config.tmdbEnabled && Boolean(config.tmdbApiKey.trim())) || (config.tvdbEnabled && Boolean(config.tvdbApiKey?.trim())))) ||
@@ -678,7 +527,7 @@ class ContentArtworkEngine {
 
     if (!hasProvider || !candidate.id || !candidate.title.trim()) return Promise.resolve(false)
 
-    const attemptKey = `${candidate.type}:${candidate.id}`
+    const attemptKey = `${candidate.type}:${candidate.id}${isSourceQualifiedArtworkIdentity(candidate.id) ? `:${normalizeArtworkImdbId(candidate.imdbId)}` : ''}`
     const pending = this.onDemandRequests.get(attemptKey)
     if (pending) return pending
     const now = Date.now()
@@ -721,13 +570,21 @@ class ContentArtworkEngine {
     }
   }
 
+  private searchEnrichment(item: EnrichmentCandidate) {
+    if (isSourceQualifiedArtworkIdentity(item.id)) {
+      const imdbId = normalizeArtworkImdbId(item.imdbId)
+      return imdbId && (item.type === 'movie' || item.type === 'series')
+        ? searchExactArtworkMetadata(item.type, imdbId) : Promise.resolve([])
+    }
+    return item.type === 'movie'
+      ? searchMovieMetadata(item.title, item.year, { imdbId: item.imdbId })
+      : searchSeriesMetadata(item.title, item.year, { imdbId: item.imdbId })
+  }
+
   private async enrichSingleCandidate(item: EnrichmentCandidate): Promise<boolean> {
     if (this.playbackActive) return false
     try {
-      const results =
-        item.type === 'movie'
-          ? await searchMovieMetadata(item.title, item.year, { imdbId: item.imdbId })
-          : await searchSeriesMetadata(item.title, item.year, { imdbId: item.imdbId })
+      const results = await this.searchEnrichment(item)
 
       if (results.length === 0) return false
 
@@ -738,7 +595,7 @@ class ContentArtworkEngine {
         const key = `${res.artworkType}:${item.id}`
         const previous = this.registry.get(key)
         if (previous?.sourceUrl === url && previous.sourceProvider === res.provider
-          && previous.sourceIdentifier === (res.imdbId || res.providerId)) continue
+          && previous.sourceIdentifier === (res.imdbId || res.providerId) && hasImportedMetadataBinding(previous)) continue
         const accepted = this.upsertEnrichedRecord({
           id: key,
           contentId: item.id,
@@ -748,6 +605,9 @@ class ContentArtworkEngine {
           sourceUrl: url,
           sourceProvider: res.provider,
           sourceIdentifier: res.imdbId || res.providerId,
+          ...(isSourceQualifiedArtworkIdentity(item.id) && normalizeArtworkImdbId(item.imdbId) ? {
+            identityBinding: { kind: 'imdb' as const, ownerId: item.id, value: normalizeArtworkImdbId(item.imdbId)! },
+          } : {}),
           aspectRatio: res.aspectRatio,
           orientation: res.artworkType.includes('backdrop') ? 'landscape' : 'portrait',
           retrievalTime: Date.now(),
@@ -766,7 +626,7 @@ class ContentArtworkEngine {
           else this.registry.delete(key)
         }
         // A write refusal may be retried immediately without waiting out provider backoff.
-        this.onDemandAttempted.delete(`${item.type}:${item.id}`)
+        this.onDemandAttempted.delete(`${item.type}:${item.id}${isSourceQualifiedArtworkIdentity(item.id) ? `:${normalizeArtworkImdbId(item.imdbId)}` : ''}`)
         return false
       }
       this.notifyArtworkSubscribers()
@@ -865,30 +725,11 @@ class ContentArtworkEngine {
         })
       }
 
-      // Seasons and episodes
-      s.seasons.forEach((seasonEps, sIdx) => {
-        const seasonNum = sIdx + 1
-        const seasonId = `season:${s.id}:${seasonNum}`
-        const seasonStill = seasonEps[0]?.still || s.art
-        this.registry.set(seasonId, {
-          id: seasonId,
-          contentId: `series:${s.id}`,
-          artworkType: 'season-artwork',
-          title: `${s.title} - Season ${seasonNum}`,
-          seasonNumber: seasonNum,
-          sourceUrl: seasonStill,
-          sourceProvider: 'embedded',
-          sourceIdentifier: `${s.id}-s${seasonNum}`,
-          aspectRatio: '2:3',
-          orientation: 'portrait',
-          retrievalTime: Date.now(),
-          verificationStatus: 'verified',
-          confidence: 1.0,
-          cacheKey: seasonId,
-          attribution: 'Kinora Original Artwork',
-        })
-
+      // Episode stills are not season posters. The sample catalogue does not
+      // supply independent season artwork; report absence rather than inventing it.
+      s.seasons.forEach((seasonEps) => {
         for (const ep of seasonEps) {
+          if (!ep.still?.trim()) continue // Decorative sampleArtwork is not an exact episode source.
           const epId = `episode:still:${s.id}:${ep.season}:${ep.number}`
           this.registry.set(epId, {
             id: epId,
@@ -968,6 +809,16 @@ class ContentArtworkEngine {
       if (stored) {
         const parsed = JSON.parse(stored) as Record<string, ArtworkRecord>
         for (const [k, v] of Object.entries(parsed)) {
+          // Legacy seed entries mislabelled the first episode still as a season poster.
+          if (v.sourceProvider === 'embedded' && v.artworkType === 'season-artwork') continue
+          // Earlier bundled demo builds registered recycled series illustrations as episode stills.
+          // Preserve only an exact current catalogue-provided still, never a legacy invented role.
+          if (v.sourceProvider === 'embedded' && v.artworkType === 'episode-still') {
+            const seeded = this.registry.get(k)
+            if (!seeded || seeded.artworkType !== 'episode-still' || !seeded.sourceUrl?.trim() ||
+                seeded.id !== v.id || seeded.contentId !== v.contentId ||
+                seeded.sourceUrl !== v.sourceUrl || seeded.sourceProvider !== 'embedded') continue
+          }
           if (v.sourceProvider === 'embedded' && (v.artworkType === 'movie-backdrop' || v.artworkType === 'series-backdrop')) {
             const backdrop = v.artworkType === 'movie-backdrop'
               ? demoMovies.find((m) => m.id === v.sourceIdentifier)?.backdropUrl
@@ -1027,11 +878,26 @@ class ContentArtworkEngine {
     if (preferredType) {
       const directKey = `${preferredType}:${contentId}`
       const direct = this.registry.get(directKey)
-      if (direct) return direct
+      if (direct && direct.artworkType === preferredType && (!isSourceQualifiedArtworkIdentity(contentId) || direct.contentId === contentId)) return direct
     }
     const exactId = this.registry.get(contentId)
-    if (exactId && (!preferredType || exactId.artworkType === preferredType)) {
+    if (exactId && (!preferredType || exactId.artworkType === preferredType) &&
+      (!isSourceQualifiedArtworkIdentity(contentId) || exactId.contentId === contentId)) {
       return exactId
+    }
+    // Preserve direct/exact-key precedence above and original Map insertion
+    // order in the fallback. One lazy index build per programme mutation now
+    // replaces O(registry size) on each distinct channel-card miss.
+    if(preferredType==='epg-programme-artwork'){
+      if(this.programmeLookupRevision!==this.registry.programmeRevision){
+        const indexed=new Map<string,ArtworkRecord>()
+        for(const record of this.registry.values()){
+          if(record.artworkType===preferredType&&!indexed.has(record.contentId))indexed.set(record.contentId,record)
+        }
+        this.programmeLookup=indexed
+        this.programmeLookupRevision=this.registry.programmeRevision
+      }
+      return this.programmeLookup.get(contentId)??null
     }
     // Search by contentId
     for (const record of this.registry.values()) {
@@ -1083,10 +949,7 @@ class ContentArtworkEngine {
     }
 
     // Sky metadata pd-image hosts the official 16:9 landscape still at /16-9
-    const landscapeUrl =
-      iconUrl.includes('images.metadata.sky.com/pd-image/') && iconUrl.endsWith('/cover')
-        ? iconUrl.replace(/\/cover$/, '/16-9')
-        : iconUrl
+    const landscapeUrl = declaredProgrammeArtworkAddress(iconUrl) ?? iconUrl
 
     // Classify title logos and wordmarks separately from backdrops and stills
     const isTitleLogo = Boolean(
@@ -1207,7 +1070,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'movie-backdrop': {
@@ -1223,7 +1086,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'movie-logo': {
@@ -1239,7 +1102,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'series-poster': {
@@ -1255,7 +1118,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'series-backdrop': {
@@ -1271,7 +1134,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'series-logo': {
@@ -1287,7 +1150,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'season-artwork': {
@@ -1303,7 +1166,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'episode-still': {
@@ -1319,7 +1182,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 1.0,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'epg-programme-artwork': {
@@ -1335,7 +1198,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 0.95,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'radio-station-artwork': {
@@ -1351,7 +1214,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 0.95,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'album-artwork': {
@@ -1367,7 +1230,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 0.95,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'podcast-artwork': {
@@ -1383,7 +1246,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 0.95,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'audiobook-cover': {
@@ -1399,7 +1262,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 0.95,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'documentary-artwork': {
@@ -1415,7 +1278,7 @@ class ContentArtworkEngine {
         failed: 0,
         ambiguous: 0,
         excluded: 0,
-        averageConfidence: 0.95,
+        averageConfidence: null,
         genuinePercent: 0,
       },
       'channel-logo': {
@@ -1432,7 +1295,7 @@ class ContentArtworkEngine {
         ambiguous: 0,
         excluded: 0,
         excludedReason: 'Channel logos are fetched through guarded Rust image path and strictly excluded from programme artwork counts',
-        averageConfidence: 0.98,
+        averageConfidence: null,
         genuinePercent: 0,
       },
     }
@@ -1441,118 +1304,107 @@ class ContentArtworkEngine {
     const failedDownloads: FailedArtworkDetail[] = []
     const ambiguousMatches: AmbiguousArtworkDetail[] = []
 
-    // 1. Movie posters and backdrops
-    for (const _m of demoMovies) {
-      categories['movie-poster'].totalEligible++
-      categories['movie-poster'].alreadyPresent++
-      categories['movie-backdrop'].totalEligible++
-      categories['movie-backdrop'].alreadyPresent++
+    // These are declared candidate counts, not decoded-image receipts.
+    const count = (role: TrackedAuditArtworkType, present: boolean) => {
+      categories[role].totalEligible++
+      if (present) categories[role].alreadyPresent++
+      else categories[role].missing++
     }
-    for (const xm of xtreamMovies) {
-      categories['movie-poster'].totalEligible++
-      if (xm.artworkKey) {
-        categories['movie-poster'].alreadyPresent++
-      } else {
-        categories['movie-poster'].missing++
-        missingItems.push({
-          contentId: `xt:${xm.sourceId}:${xm.id}`,
-          title: xm.name,
-          artworkType: 'movie-poster',
-          category: 'Movies',
-          sourceName: 'Xtream Provider',
-          reason: 'Source metadata returned no poster artwork identifier.',
-        })
-      }
-      categories['movie-backdrop'].totalEligible++
-      if (xm.artworkKey) {
-        categories['movie-backdrop'].alreadyPresent++
-      } else {
-        categories['movie-backdrop'].missing++
+    const hasUrl = (value: string | null | undefined) => Boolean(value?.trim())
+    const hasBundledRole = (url: string | null | undefined) => Boolean(url?.startsWith('/art/') && url.trim())
+    const config = loadMetadataConfig()
+    const eligibleRecord = (record: ArtworkRecord | null | undefined, role: ArtworkType) => {
+      if (!record || record.artworkType !== role || !isGenuineArtwork(record) || !hasImportedMetadataBinding(record)) return false
+      if (record.sourceProvider === 'tmdb') return config.tmdbEnabled && Boolean(config.tmdbApiKey?.trim())
+      if (record.sourceProvider === 'tvmaze') return config.tvmazeEnabled
+      if (record.sourceProvider === 'tvdb') return config.tvdbEnabled && Boolean(config.tvdbApiKey?.trim())
+      return true
+    }
+    let bundledEligible = 0
+    let bundledPresent = 0
+    const countBundled = (role: TrackedAuditArtworkType, present: boolean) => {
+      count(role, present)
+      bundledEligible++
+      if (present) bundledPresent++
+    }
+    // 1. Keep distinct declared poster and landscape roles.
+    for (const m of demoMovies) {
+      countBundled('movie-poster', hasBundledRole(m.posterUrl || m.art))
+      countBundled('movie-backdrop', hasBundledRole(m.backdropUrl) && m.backdropUrl !== (m.posterUrl || m.art))
+    }
+    const countXtream = (title: XtreamTitle, role: 'movie' | 'series') => {
+      const contentId = `xt:${title.sourceId}:${title.id}`
+      const posterRole = `${role}-poster` as const
+      const backdropRole = `${role}-backdrop` as const
+      const poster = hasUrl(title.artworkKey)
+      const backdrop = hasUrl(title.backdropArtworkKey) && title.backdropArtworkKey !== title.artworkKey
+      count(posterRole, poster)
+      count(backdropRole, backdrop)
+      for (const [artworkType, present] of [[posterRole, poster], [backdropRole, backdrop]] as const) {
+        if (!present) missingItems.push({ contentId, title: title.name, artworkType, category: role === 'movie' ? 'Movies' : 'Series',
+          sourceName: 'Xtream Provider', reason: 'Source metadata does not declare a distinct artwork identifier for this role.' })
       }
     }
+    for (const xm of xtreamMovies) countXtream(xm, 'movie')
 
-    // 2. Series, season, and episode artwork
-    for (const s of demoSeries) {
-      categories['series-poster'].totalEligible++
-      categories['series-poster'].alreadyPresent++
-      categories['series-backdrop'].totalEligible++
-      categories['series-backdrop'].alreadyPresent++
-
-      s.seasons.forEach((seasonEps) => {
-        categories['season-artwork'].totalEligible++
-        categories['season-artwork'].alreadyPresent++
-        for (const ep of seasonEps) {
-          categories['episode-still'].totalEligible++
-          if (ep.still) {
-            categories['episode-still'].alreadyPresent++
-          } else {
-            categories['episode-still'].missing++
-          }
+    // 2. A series poster or episode still is not exact season artwork.
+    for (const series of demoSeries) {
+      const owner = `series:${series.id}`
+      const poster = series.posterUrl || series.art
+      countBundled('series-poster', hasBundledRole(poster))
+      countBundled('series-backdrop', hasBundledRole(series.backdropUrl) && series.backdropUrl !== poster)
+      series.seasons.forEach((episodes, index) => {
+        const seasonNumber = episodes[0]?.season ?? index + 1
+        const seasonRecord = [
+          this.registry.get(`season-artwork:${owner}:s${seasonNumber}`),
+          this.registry.get(`season:${series.id}:${seasonNumber}`),
+        ].find(record => record?.contentId === owner && record.seasonNumber === seasonNumber &&
+          eligibleRecord(record, 'season-artwork') && record.sourceUrl !== poster &&
+          !episodes.some(ep => ep.still === record.sourceUrl))
+        count('season-artwork', Boolean(seasonRecord))
+        bundledEligible++
+        if (seasonRecord && (seasonRecord.sourceProvider === 'embedded' || seasonRecord.sourceProvider === 'curated')) bundledPresent++
+        for (const ep of episodes) {
+          countBundled('episode-still', hasBundledRole(ep.still) && ep.still !== poster && ep.still !== series.backdropUrl)
         }
       })
     }
-    for (const xs of xtreamSeries) {
-      categories['series-poster'].totalEligible++
-      if (xs.artworkKey) {
-        categories['series-poster'].alreadyPresent++
-      } else {
-        categories['series-poster'].missing++
-        missingItems.push({
-          contentId: `xt:${xs.sourceId}:${xs.id}`,
-          title: xs.name,
-          artworkType: 'series-poster',
-          category: 'Series',
-          sourceName: 'Xtream Provider',
-          reason: 'Source metadata returned no series artwork identifier.',
-        })
-      }
-      categories['series-backdrop'].totalEligible++
-      if (xs.artworkKey) categories['series-backdrop'].alreadyPresent++
-      else categories['series-backdrop'].missing++
-    }
+    for (const xs of xtreamSeries) countXtream(xs, 'series')
 
     // 3. EPG programmes and inventory reconciliation
     const progMap = new Map<string, Programme>()
     let activeWindowProgrammes = 0
     let nativeIconCount = 0
 
-    // Discover all genuine broadcaster icons to enable cross-guide matching
-    const titleToIconMap = new Map<string, string>()
-    for (const p of programmes) {
-      if (p.icon && p.icon.trim()) {
-        const { cleanTitle } = canonicalizeTitle(p.title)
-        if (cleanTitle) {
-          titleToIconMap.set(cleanTitle.toLowerCase(), p.icon.trim())
-        }
-      }
+    const channelById = new Map(channels.map(channel => [channel.id, channel]))
+    const isProgrammeCandidate = (url: string | null | undefined, p: Programme) =>
+      Boolean(url?.trim() && url !== channelById.get(p.channelId)?.logoUrl &&
+        !/\/tv-logo\/|\/channel-logo\/|channel_icon|\/logos?\/|title[-_]logo|wordmark|clearart|(?:\/cover$|poster|folder\.jpg)/i.test(url) &&
+        !isGenericOrPromoGraphic(url, p.title))
+    const programmePresence = (p: Programme) => {
+      const icon = declaredProgrammeArtworkAddress(p.icon)
+      const native = isProgrammeCandidate(icon, p) && p.icon !== channelById.get(p.channelId)?.logoUrl
+      const exactId = `epg:${p.id}`
+      const generic = /^(news|न्यूज़|breaking news|daily news|weather|मौसम|special|स्पेशल|आस्था स्पेशल|आस्था भजन स्पेशल|teleshopping|shopping|live|off air|no information)$/i.test(p.title.trim())
+      const record = p.id && channelById.has(p.channelId) && !generic
+        ? this.getArtwork(exactId, 'epg-programme-artwork') : null
+      const exact = Boolean(record?.contentId === exactId && (record.id===exactId||record.id===`epg-programme-artwork:${exactId}`) && record.sourceIdentifier === p.channelId &&
+        record.title === p.title && record.sourceProvider === 'local' && record.verificationStatus === 'verified' &&
+        eligibleRecord(record, 'epg-programme-artwork') && isProgrammeCandidate(record.sourceUrl, p))
+      // An old XMLTV registry record is not evidence that the refreshed row has
+      // an icon. Programme.art can also be a bundled genre fallback. Count only
+      // the current supplied still or independently verified exact-owner candidate.
+      return { native, present: native || exact }
     }
-
-    let crossGuideResolvedCount = 0
+    const crossGuideResolvedCount = 0
     let broadcastsWithArtwork = 0
-
     for (const p of programmes) {
       activeWindowProgrammes++
-      const { cleanTitle } = canonicalizeTitle(p.title)
-      const hasNativeIcon = Boolean(p.icon && p.icon.trim())
-      const hasArt = Boolean(p.art && p.art.trim())
-      const hasEnriched = this.registry.has(`epg:${p.title}`) || this.registry.has(p.id)
-
-      let hasArtwork = hasNativeIcon || hasArt || hasEnriched
-      if (hasNativeIcon) {
-        nativeIconCount++
-      } else if (!hasArtwork && cleanTitle && titleToIconMap.has(cleanTitle.toLowerCase())) {
-        hasArtwork = true
-        crossGuideResolvedCount++
-      }
-
-      if (hasArtwork) {
-        broadcastsWithArtwork++
-      }
-
-      const dedupKey = `${cleanTitle.toLowerCase()}:${p.episode ?? ''}`
-      if (!progMap.has(dedupKey)) {
-        progMap.set(dedupKey, p)
-      }
+      const result = programmePresence(p)
+      if (result.native) nativeIconCount++
+      if (result.present) broadcastsWithArtwork++
+      const dedupKey = JSON.stringify([p.channelId, p.id, p.start])
+      if (!progMap.has(dedupKey)) progMap.set(dedupKey, p)
     }
 
     // Check for ambiguous titles against known remakes to guarantee disambiguation
@@ -1587,13 +1439,7 @@ class ContentArtworkEngine {
 
     for (const p of progMap.values()) {
       categories['epg-programme-artwork'].totalEligible++
-      const { cleanTitle } = canonicalizeTitle(p.title)
-      const hasIcon = Boolean(p.icon && p.icon.trim())
-      const hasArt = Boolean(p.art && p.art.trim())
-      const hasEnriched = this.registry.has(`epg:${p.title}`) || this.registry.has(p.id)
-      const hasCrossGuide = Boolean(cleanTitle && titleToIconMap.has(cleanTitle.toLowerCase()))
-
-      if (hasIcon || hasArt || hasEnriched || hasCrossGuide) {
+      if (programmePresence(p).present) {
         categories['epg-programme-artwork'].alreadyPresent++
         verifiedArtworkCount++
       } else {
@@ -1606,7 +1452,7 @@ class ContentArtworkEngine {
             artworkType: 'epg-programme-artwork',
             category: p.category || 'Television',
             sourceName: 'XMLTV Guide',
-            reason: 'Broadcaster XMLTV schedule does not provide an <icon> element; TMDB and TVmaze are disabled in Settings.',
+            reason: 'No distinct suitable icon or exact channel-owned artwork record is declared for this airing.',
           })
         }
       }
@@ -1620,7 +1466,7 @@ class ContentArtworkEngine {
       : 0
 
     const epgInventory: EpgInventoryMetrics = {
-      totalCachedRecords: totalCachedGuideRecords > 0 ? totalCachedGuideRecords : 414_472,
+      totalCachedRecords: Math.max(0, totalCachedGuideRecords),
       activeWindowProgrammes,
       broadcastsWithArtwork,
       broadcastLevelPercent,
@@ -1632,7 +1478,7 @@ class ContentArtworkEngine {
       eligibleForEnrichment,
       verifiedArtworkCount,
       reconciliationExplanation:
-        'The 414,472 count represents the total historical XMLTV database cached on disk across all 8 guide files. The active schedule window measures broadcasts within the 48-hour guide window for mapped channels to eliminate redundancy and measure real enrichment coverage.',
+        'Cached XMLTV count is the supplied guide summary total. Coverage counts declared suitable artwork candidates for exact channel/airing identities, not downloaded or decoded images. Same-title broadcasts are not automatically matched.',
     }
 
     // 4. Media resources
@@ -1708,62 +1554,53 @@ class ContentArtworkEngine {
       })
     }
 
-    // Provider metrics table
-    let totalSeasons = 0
-    let totalEpisodes = 0
-    for (const s of demoSeries) {
-      totalSeasons += s.seasons.length
-      for (const seasonEps of s.seasons) {
-        totalEpisodes += seasonEps.length
-      }
-    }
-    const localAssetCount = demoMovies.length * 2 + demoSeries.length * 2 + totalSeasons + totalEpisodes + DISCOVERED_RESOURCES.length
-
-    const config = loadMetadataConfig()
+    // Provider operation totals are not measured in this catalogue census.
+    // Counts below describe candidates or registry records, not actual requests or decoded images.
+    const localAssetCount = bundledPresent + DISCOVERED_RESOURCES.filter(r => hasUrl(r.artworkUrl)).length
     const providerMetrics: ProviderMetrics[] = [
       {
         providerName: 'Existing broadcaster metadata (XMLTV)',
         providerKey: 'broadcaster',
-        queries: activeWindowProgrammes,
+        queries: 0,
         matches: nativeIconCount,
-        imagesRetrieved: nativeIconCount,
+        imagesRetrieved: 0,
         failed: 0,
         rejected: 0,
-        statusNote: 'Active (Broadcaster XMLTV schedule feeds; raster validated & cached)',
+        statusNote: 'Declared XMLTV icon candidates; requests and image retrieval not measured',
       },
       {
         providerName: 'The Movie Database (TMDB)',
         providerKey: 'tmdb',
-        queries: config.tmdbEnabled ? (this.registry.size > 0 ? demoMovies.length : 0) : 0,
-        matches: config.tmdbEnabled ? demoMovies.length : 0,
-        imagesRetrieved: config.tmdbEnabled ? demoMovies.length * 2 : 0,
+        queries: 0,
+        matches: 0,
+        imagesRetrieved: 0,
         failed: 0,
         rejected: 0,
         statusNote: config.tmdbEnabled
-          ? 'Enabled (Explicit opt-in active; rate limited to 4 req/s)'
+          ? 'Enabled configuration; request/match/retrieval totals not measured'
           : 'Disabled by default (Requires explicit opt-in and user API key in Settings > Metadata)',
       },
       {
         providerName: 'TVmaze Television API',
         providerKey: 'tvmaze',
-        queries: config.tvmazeEnabled ? (this.registry.size > 0 ? demoSeries.length : 0) : 0,
-        matches: config.tvmazeEnabled ? demoSeries.length : 0,
-        imagesRetrieved: config.tvmazeEnabled ? demoSeries.length * 2 : 0,
+        queries: 0,
+        matches: 0,
+        imagesRetrieved: 0,
         failed: 0,
         rejected: 0,
         statusNote: config.tvmazeEnabled
-          ? 'Enabled (Explicit opt-in active; rate limited to 20 req/10s)'
+          ? 'Enabled configuration; request/match/retrieval totals not measured'
           : 'Disabled by default (Requires explicit opt-in in Settings > Metadata)',
       },
       {
         providerName: 'Existing local artwork & curated assets',
         providerKey: 'local',
-        queries: localAssetCount,
+        queries: 0,
         matches: localAssetCount,
-        imagesRetrieved: localAssetCount,
+        imagesRetrieved: 0,
         failed: 0,
         rejected: 0,
-        statusNote: 'Active (Local assets and curated catalogues; zero outbound queries)',
+        statusNote: 'Declared local/curated candidates; decode and retrieval not measured',
       },
     ]
 
@@ -1772,10 +1609,10 @@ class ContentArtworkEngine {
       {
         sourceId: 'curated-cinema',
         sourceName: 'Curated Theatrical Catalogue',
-        totalEligible: demoMovies.length * 2 + demoSeries.length * 2,
-        genuineFound: demoMovies.length * 2 + demoSeries.length * 2,
-        missing: 0,
-        genuinePercent: 100,
+        totalEligible: bundledEligible,
+        genuineFound: bundledPresent,
+        missing: bundledEligible - bundledPresent,
+        genuinePercent: bundledEligible ? Math.round(bundledPresent / bundledEligible * 100) : 0,
         primaryType: 'Theatrical Posters & Backdrops',
       },
       {
@@ -1801,7 +1638,7 @@ class ContentArtworkEngine {
         totalAmbiguous,
         totalExcluded,
         genuinePercent: totalEligible > 0 ? Math.round((totalGenuine / totalEligible) * 100) : 0,
-        averageConfidence: 0.96,
+        averageConfidence: null,
       },
       categories,
       providerMetrics,
@@ -1898,6 +1735,8 @@ class ContentArtworkEngine {
     this.queuedCandidates = []
     const queuedIds = new Set<string>()
     const enqueue = (c: EnrichmentCandidate) => {
+      if (isSourceQualifiedArtworkIdentity(c.id) && (!normalizeArtworkImdbId(c.imdbId) ||
+          (c.type !== 'movie' && c.type !== 'series'))) return
       if (queuedIds.has(c.id)) return
       queuedIds.add(c.id)
       this.queuedCandidates.push(c)
@@ -1929,7 +1768,7 @@ class ContentArtworkEngine {
       }
     }
 
-    this.enrichmentState.totalEligible = Math.max(this.queuedCandidates.length, 10)
+    this.enrichmentState.totalEligible = this.queuedCandidates.length
     if (onProgress) onProgress(this.enrichmentState)
     this.notifyListeners()
 
@@ -1985,10 +1824,12 @@ class ContentArtworkEngine {
         batch.map(async (item) => {
           this.enrichmentState.currentStage = `Enriching: ${item.title}`
           try {
-            const results =
-              item.type === 'movie'
-                ? await searchMovieMetadata(item.title, item.year, { imdbId: item.imdbId })
-                : await searchSeriesMetadata(item.title, item.year, { imdbId: item.imdbId })
+            if (isSourceQualifiedArtworkIdentity(item.id)) {
+              if (await this.enrichSingleCandidate(item)) this.enrichmentState.succeeded++
+              else this.enrichmentState.ambiguous++
+              return
+            }
+            const results = await this.searchEnrichment(item)
 
             if (results.length > 0) {
               let stored = false
@@ -2060,44 +1901,49 @@ class ContentArtworkEngine {
     this.notifyArtworkSubscribers()
   }
 
-  public findArtwork(title: string, type?: ArtworkType, year?: number | null, channelId?: string): ArtworkRecord | null {
+  public findArtwork(
+    title: string,
+    type?: ArtworkType,
+    year?: number | null,
+    channelId?: string,
+    accepts?: (record: ArtworkRecord) => boolean,
+  ): ArtworkRecord | null {
     const { cleanTitle } = canonicalizeTitle(title)
     const norm = cleanTitle.toLowerCase()
 
     // Prevent generic titles from matching cross-channel EPG artwork
     const isGenericCategory = /^(news|न्यूज़|breaking news|daily news|weather|मौसम|special|स्पेशल|आस्था स्पेशल|आस्था भजन स्पेशल|teleshopping|shopping|live|off air|no information)$/i.test(norm)
-    if (isGenericCategory && type === 'epg-programme-artwork') {
+    if (type === 'epg-programme-artwork' && (isGenericCategory || !channelId)) {
       return null
     }
 
-    let fallbackMatch: ArtworkRecord | null = null
-    let fallbackRank = Number.POSITIVE_INFINITY
+    const { extractedYear } = canonicalizeTitle(title)
+    if (year != null && extractedYear != null && year !== extractedYear) return null
+    const requestedYear = year ?? extractedYear
+    const matches: ArtworkRecord[] = []
+    const identityEvidence: ArtworkRecord[] = []
     for (const record of this.registry.values()) {
       if (type && record.artworkType !== type) continue
-      if (!record.sourceUrl || !record.sourceUrl.trim()) continue
-
-      // For EPG programme artwork, channelId must match if provided, and never share across different channels
-      if (type === 'epg-programme-artwork' && channelId && record.sourceIdentifier && record.sourceIdentifier !== channelId) {
-        continue
-      }
-
-      const recNorm = canonicalizeTitle(record.title).cleanTitle.toLowerCase()
-      if (recNorm !== norm) continue
-
-      const distance = year != null && record.year != null ? Math.abs(record.year - year) : null
-      if (distance != null && distance > 1) continue
-      const isExternal = record.sourceProvider !== 'embedded'
-      if (isExternal && (year == null || distance === 0)) return record
-
-      // Exact release year beats an adjacent or missing year regardless of cache insertion order.
-      // With equal year evidence, prefer enriched artwork over embedded records.
-      const rank = (distance ?? 2) * 2 + (isExternal ? 0 : 1)
-      if (rank < fallbackRank) {
-        fallbackRank = rank
-        fallbackMatch = record
-      }
+      if (!record.sourceUrl?.trim()) continue
+      if (record.artworkType === 'epg-programme-artwork' &&
+          (isGenericCategory || !channelId || record.sourceIdentifier !== channelId)) continue
+      const normalized = canonicalizeTitle(record.title)
+      if (normalized.cleanTitle.toLowerCase() !== norm) continue
+      if (normalized.extractedYear != null && record.year != null &&
+          normalized.extractedYear !== record.year) continue
+      if (requestedYear != null && record.year !== requestedYear) continue
+      if (record.artworkType !== 'epg-programme-artwork' &&
+          (record.verificationStatus === 'verified' || record.verificationStatus === 'cached')) identityEvidence.push(record)
+      if (accepts && !accepts(record)) continue
+      matches.push(record)
     }
-    return fallbackMatch
+    if (requestedYear == null && identityEvidence.length > 0 &&
+        ((KNOWN_REMAKES[norm]?.length ?? 0) > 1 ||
+          new Set(identityEvidence.map(record => record.year ?? null)).size > 1 ||
+          (identityEvidence.every(record => record.year == null) &&
+            new Set(identityEvidence.map(record => record.contentId)).size > 1))) return null
+    return matches.find(record => record.sourceProvider !== 'embedded' && record.sourceProvider !== 'curated')
+      ?? matches[0] ?? null
   }
 
   public retryFailed(): void {

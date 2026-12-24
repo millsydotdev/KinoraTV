@@ -7,6 +7,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { movies, series } from '../data/catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { localMovieRef, localSeriesRef, movieRef, seriesRef } from '../data/refs'
+import { groupLocalMusic, localAlbumArtworkRef, localArtistArtworkRef, localAlbumSourceLabels } from '../lib/localMusicBrowse'
 import { filterKidSafeTitles } from '../lib/kidsMode'
 import type { LocalLibrary, LocalMediaCatalogue } from '../lib/native'
 import {
@@ -21,6 +22,8 @@ import {
 import './ArtworkLibraryScreen.css'
 
 const ARTWORK_TYPES: { id: CustomArtworkType; label: string; ratio: CustomArtworkAspectRatio }[] = [
+  { id: 'album-artwork', label: 'Album Cover', ratio: '1:1' },
+  { id: 'artist-artwork', label: 'Artist Portrait', ratio: '1:1' },
   { id: 'channel-logo', label: 'Channel Logo', ratio: '1:1' },
   { id: 'movie-poster', label: 'Movie Poster', ratio: '2:3' },
   { id: 'movie-backdrop', label: 'Movie Backdrop', ratio: '16:9' },
@@ -30,23 +33,26 @@ const ARTWORK_TYPES: { id: CustomArtworkType; label: string; ratio: CustomArtwor
   { id: 'epg-programme-artwork', label: 'EPG Programme Artwork', ratio: '16:9' },
 ]
 
-type AssignmentKind = 'channel' | 'movie' | 'series' | 'custom'
-type CatalogueKind = 'movie' | 'series'
+type CatalogueKind = 'movie' | 'series' | 'local-album' | 'local-artist'
+type AssignmentKind = CatalogueKind | 'channel' | 'custom'
 type CatalogueTarget = { kind: CatalogueKind; ref: string; title: string; source: string; year?: string | number | null; edition?: string | null }
 const ASSIGNMENT_KINDS: { id: AssignmentKind; label: string }[] = [
   { id: 'channel', label: 'TV Channel' }, { id: 'movie', label: 'Movie' },
-  { id: 'series', label: 'TV Series' }, { id: 'custom', label: 'Custom ID' },
+  { id: 'series', label: 'TV Series' }, { id: 'local-album', label: 'Local Album' }, { id: 'local-artist', label: 'Local Artist' }, { id: 'custom', label: 'Custom ID' },
 ]
 const MAX_ARTWORK_MATCHES = 50
 
 function mediaArtworkKind(type: CustomArtworkType): CatalogueKind | undefined {
+  if (type === 'album-artwork') return 'local-album'
+  if (type === 'artist-artwork') return 'local-artist'
   if (type === 'movie-poster' || type === 'movie-backdrop') return 'movie'
   if (type === 'series-poster' || type === 'series-backdrop') return 'series'
 }
 
-function catalogueArtworkTargets({ includeSamples, kids, catalogue, libraries, xtreamSources, providerMovies, providerSeries }: {
+function catalogueArtworkTargets({ includeSamples, kids, localAlbumsReady, catalogue, libraries, xtreamSources, providerMovies, providerSeries }: {
   includeSamples: boolean
   kids: boolean
+  localAlbumsReady: boolean
   catalogue: LocalMediaCatalogue
   libraries: LocalLibrary[]
   xtreamSources: XtreamSource[]
@@ -81,6 +87,20 @@ function catalogueArtworkTargets({ includeSamples, kids, catalogue, libraries, x
     const localLabel = (libraryId: string) => libraryNames.has(libraryId) ? `Local: ${libraryNames.get(libraryId)}` : 'Local library'
     for (const row of catalogue.movies) rows.push({ kind: 'movie', ref: localMovieRef(row.id), title: row.title, year: row.year, edition: row.edition, source: localLabel(row.libraryId) })
     for (const row of catalogue.series) rows.push({ kind: 'series', ref: localSeriesRef(row.id), title: row.title, year: row.year, source: localLabel(row.libraryId) })
+    if (localAlbumsReady) {
+      const musicLibraries = libraries.filter((library) => library.mediaType === 'music')
+      const liveIds = new Set(musicLibraries.map((library) => library.id))
+      const { albums, artists } = groupLocalMusic((catalogue.music ?? []).filter((track) => liveIds.has(track.libraryId)))
+      for (const artist of artists) rows.push({
+        kind: 'local-artist', ref: localArtistArtworkRef(artist.key), title: artist.name,
+        source: 'Local music artist tag',
+      })
+      const sourceLabels = localAlbumSourceLabels(albums, musicLibraries)
+      for (const album of albums) rows.push({
+        kind: 'local-album', ref: localAlbumArtworkRef(album.key), title: album.name,
+        source: sourceLabels.get(album.key) ?? localLabel(album.libraryId), edition: album.artist,
+      })
+    }
   }
 
   const byRef = new Map<string, CatalogueTarget>()
@@ -438,13 +458,14 @@ function ArtworkUploadModal({
   const hasExplicitChoice = useRef(false)
   const imageSelectionGeneration = useRef(0)
   useEffect(() => () => { imageSelectionGeneration.current++ }, [])
-  const { catalogue, libraries } = useLocalMedia()
+  const { catalogue, libraries, catalogueStatus } = useLocalMedia()
+  const openedForProfile = useRef(store.activeProfile.id)
   const { demoTitles, isKidsMode, xtreamSources, xtreamCatalogue } = store
   const includeSamples = demoTitles || (typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1')
-  const targets = useMemo(() => replacing ? [] : catalogueArtworkTargets({
-    includeSamples, kids: isKidsMode, catalogue, libraries, xtreamSources,
+  const targets = useMemo(() => replacing && replacing.artworkType !== 'album-artwork' && replacing.artworkType !== 'artist-artwork' ? [] : catalogueArtworkTargets({
+    includeSamples, kids: isKidsMode, localAlbumsReady: catalogueStatus === 'ready', catalogue, libraries, xtreamSources,
     providerMovies: xtreamCatalogue.movies, providerSeries: xtreamCatalogue.series,
-  }), [replacing, includeSamples, isKidsMode, catalogue, libraries, xtreamSources, xtreamCatalogue.movies, xtreamCatalogue.series])
+  }), [replacing, includeSamples, isKidsMode, catalogueStatus, catalogue, libraries, xtreamSources, xtreamCatalogue.movies, xtreamCatalogue.series])
 
   const [fileData, setFileData] = useState<{
     width: number
@@ -476,9 +497,9 @@ function ArtworkUploadModal({
   const [isProcessing, setIsProcessing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  const isCatalogueTarget = targetKind === 'movie' || targetKind === 'series'
+  const isCatalogueTarget = targetKind !== 'custom' && targetKind !== 'channel'
   const roleKind = mediaArtworkKind(artworkType)
-  const targetNoun = targetKind === 'movie' ? 'movie' : 'TV series'
+  const targetNoun = targetKind === 'local-artist' ? 'local artist' : targetKind === 'local-album' ? 'local album' : targetKind === 'movie' ? 'movie' : 'TV series'
   const hasCatalogueRows = isCatalogueTarget && targets.some((row) => row.kind === targetKind)
   const query = targetQuery.trim().toLowerCase()
   const matches = isCatalogueTarget ? targets.filter((row) => row.kind === targetKind &&
@@ -508,6 +529,8 @@ function ArtworkUploadModal({
 
   function chooseTargetKind(next: AssignmentKind) {
     hasExplicitChoice.current = true
+    if (next === 'local-album') setArtworkType('album-artwork')
+    if (next === 'local-artist') setArtworkType('artist-artwork')
     if (next === 'channel') setArtworkType('channel-logo')
     if (next === 'movie' || next === 'series') setArtworkType(`${next}-${artworkType.endsWith('-backdrop') ? 'backdrop' : 'poster'}`)
     resetTarget(next)
@@ -557,6 +580,21 @@ function ArtworkUploadModal({
 
     let contentId = replacing?.contentId ?? selectedTargetId.trim()
     let title = replacing?.title ?? customTitle.trim()
+
+    if (roleKind === 'local-album' || roleKind === 'local-artist') {
+      if (store.activeProfile.id !== openedForProfile.current || isKidsMode) {
+        setErrorMsg('The active profile changed. Reopen Artwork to make this change.')
+        return
+      }
+      const target = targets.find((row) => row.kind === roleKind && row.ref === contentId)
+      if (!target || (!replacing && targetKind !== roleKind)) {
+        const noun = roleKind === 'local-album' ? 'album' : 'artist'
+        setErrorMsg(replacing ? `This ${noun} is unavailable. Reconnect its music folder to replace the artwork, or remove the saved override.`
+          : `Choose an available local ${noun} from the results.`)
+        return
+      }
+      title = target.title
+    }
 
     if (!replacing && roleKind) {
       const match = targets.find((row) => row.kind === roleKind && row.ref === contentId)
@@ -822,10 +860,10 @@ function ArtworkUploadModal({
                       })}
                     </select>}
                     <p className="faint artwork-catalogue-status" aria-live="polite">
-                      {!hasCatalogueRows ? 'No titles available in this catalogue.'
+                      {!hasCatalogueRows ? (targetKind === 'local-artist' ? 'No indexed local artists are available. Connect a music folder or wait for it to finish loading.' : targetKind === 'local-album' ? 'No indexed local albums are available. Connect a music folder or wait for it to finish loading.' : 'No titles available in this catalogue.')
                         : shown.length === 0 ? 'No catalogue matches. Try another title or ID.'
                         : matches.length > shown.length ? `Showing the first ${shown.length} of ${matches.length} matches. Narrow your search by title or ID.`
-                        : 'Select the exact title. Check its year and source if names match.'}
+                        : (targetKind === 'local-artist' ? 'Select the artist tag shown by your local music library.' : targetKind === 'local-album' ? 'Select the album from its music folder.' : 'Select the exact title. Check its year and source if names match.')}
                     </p>
                     {selectedRow && <div className="artwork-target-row faint">Target: <code>{selectedRow.ref}</code></div>}
                   </div>

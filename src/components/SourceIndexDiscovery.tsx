@@ -6,7 +6,7 @@
  * Zero hardcoded third-party providers or channels.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { DemoNote, StateBlock } from './ui'
 import { useToast } from './Toast'
@@ -44,19 +44,27 @@ export function SourceIndexDiscovery() {
   const [indexUrl, setIndexUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [importingUrl, setImportingUrl] = useState<string | null>(null)
+  const importOwner = useRef<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loadState, setLoadState] = useState<'checking' | 'ready' | 'unavailable' | 'desktop-required'>('checking')
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   useEffect(() => {
     let current = true
     void loadSourceIndexes().then((saved) => {
-      if (!current || !saved) return
+      if (!current) return
+      if (!saved) {
+        setLoadState('desktop-required')
+        return
+      }
       setIndexes(saved)
       setSelectedId(saved[0]?.id ?? null)
-    }).catch((err) => {
-      if (current) setError(err instanceof Error ? err.message : 'Could not load saved source indexes.')
+      setLoadState('ready')
+    }).catch(() => {
+      if (current) setLoadState('unavailable')
     })
     return () => { current = false }
-  }, [])
+  }, [loadAttempt])
 
   const [kindFilter, setKindFilter] = useState<SourceIndexEntryKind | 'all'>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
@@ -88,7 +96,7 @@ export function SourceIndexDiscovery() {
   const handleAddIndex = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = indexUrl.trim()
-    if (!trimmed) return
+    if (!trimmed || loadState !== 'ready') return
     setBusy(true)
     setError(null)
     try {
@@ -150,7 +158,8 @@ export function SourceIndexDiscovery() {
   }
 
   const handleImportEntry = async (entry: SourceIndexEntry) => {
-    if (!activeIndex) return
+    if (!activeIndex || importOwner.current !== null) return
+    importOwner.current = entry.url
     setImportingUrl(entry.url)
     try {
       if (entry.kind === 'guide') {
@@ -204,6 +213,7 @@ export function SourceIndexDiscovery() {
     } catch (err) {
       toast(err instanceof Error ? err.message : `Could not import ${entry.name}`)
     } finally {
+      importOwner.current = null
       setImportingUrl(null)
     }
   }
@@ -235,7 +245,7 @@ export function SourceIndexDiscovery() {
           disabled={busy}
           required
         />
-        <button type="submit" className="btn btn-primary btn-small" disabled={busy || !indexUrl.trim()}>
+        <button type="submit" className="btn btn-primary btn-small" disabled={busy || loadState !== 'ready' || !indexUrl.trim()}>
           <Icon name="plus" size={16} />
           {busy ? 'Reading Index...' : 'Add Source Index'}
         </button>
@@ -276,7 +286,22 @@ export function SourceIndexDiscovery() {
         </div>
       )}
 
-      {!activeIndex ? (
+      {loadState === 'checking' ? (
+        <p role="status">Checking saved source indexes…</p>
+      ) : loadState === 'unavailable' ? (
+        <StateBlock icon="radar" title="Saved source indexes could not be read" action={
+          <button type="button" className="btn btn-secondary" onClick={() => {
+            setLoadState('checking')
+            setLoadAttempt((attempt) => attempt + 1)
+          }}>Retry reading indexes</button>
+        }>
+          Your previously saved indexes were not changed.
+        </StateBlock>
+      ) : loadState === 'desktop-required' ? (
+        <StateBlock icon="radar" title="Source indexes require the Kinora desktop app">
+          The browser preview cannot read saved indexes or import their entries.
+        </StateBlock>
+      ) : !activeIndex ? (
         <StateBlock icon="radar" title="No source indexes added yet">
           Paste a GitHub repository URL, Markdown playlist index, or JSON source manifest above to
           browse playlists and XMLTV guides locally without hardcoding any third-party provider.
@@ -367,6 +392,7 @@ export function SourceIndexDiscovery() {
             </p>
           ) : (
             <>
+              {importingUrl && <p className="faint" role="status">Import in progress. Wait before importing another source.</p>}
               <ul className="source-list">
                 {filteredEntries.slice(0, shown).map((entry) => {
                   const alreadyImported =
@@ -389,7 +415,9 @@ export function SourceIndexDiscovery() {
                       <button
                         type="button"
                         className={`btn btn-small ${alreadyImported ? 'btn-ghost' : 'btn-secondary'}`}
-                        disabled={alreadyImported || isImporting}
+                        disabled={alreadyImported}
+                        aria-disabled={!alreadyImported && importingUrl !== null ? true : undefined}
+                        aria-busy={isImporting || undefined}
                         onClick={() => void handleImportEntry(entry)}
                       >
                         <Icon name={alreadyImported ? 'check' : 'plus'} size={15} />

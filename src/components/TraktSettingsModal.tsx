@@ -2,7 +2,7 @@
 // Provides OAuth2 device pairing flow, real-time sync trigger, and playback scrobbling controls.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react'
 import { Icon } from './Icon'
 import { writeClipboardText } from '../lib/clipboard'
 import {
@@ -14,15 +14,14 @@ import {
   pollDeviceToken,
   fetchUserProfile,
   performTraktSync,
+  collectTraktLocalWatched,
   hydrateTraktConfig,
   saveTraktCredentials,
   getTraktCredentialStatus,
   type TraktConfig,
   type TraktDeviceCode,
-  type TraktLocalWatchedItem,
   type TraktSyncSummary,
 } from '../lib/trakt'
-import { resolve } from '../data/refs'
 import { useStore } from '../state/store'
 import './TraktSettingsModal.css'
 
@@ -41,6 +40,8 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const [preferenceError, setPreferenceError] = useState<{ profileId: string; message: string } | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [syncSummary, setSyncSummary] = useState<TraktSyncSummary | null>(null)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const [disconnecting, setDisconnecting] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -48,9 +49,32 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const [customClientSecret, setCustomClientSecret] = useState('')
 
   const pollingRef = useRef<number | null>(null)
+  const pairingDeadline = useRef<number | null>(null)
+  const pairingAttempt = useRef<object | null>(null)
   const profileLoadRef = useRef(0)
+  const syncAttempt = useRef<object | null>(null)
+  const disconnectAttempt = useRef<object | null>(null)
+  const currentOwner = useRef({ profileId, open })
+  currentOwner.current = { profileId, open }
+  const stopSync = useCallback(() => { syncAttempt.current = null }, [])
+  const [pairingActive, setPairingActive] = useState(false)
+  const [pairingCommitting, setPairingCommitting] = useState(false)
+  const [loadedProfile, setLoadedProfile] = useState<string | null>(null)
+  const stopPairing = useCallback(() => {
+    pairingAttempt.current = null
+    if (pollingRef.current !== null) window.clearTimeout(pollingRef.current)
+    if (pairingDeadline.current !== null) window.clearTimeout(pairingDeadline.current)
+    pollingRef.current = null
+    pairingDeadline.current = null
+  }, [])
+  const closeModal = useCallback(() => {
+    stopPairing()
+    stopSync()
+    disconnectAttempt.current = null
+    onClose()
+  }, [onClose, stopPairing, stopSync])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       const request = ++profileLoadRef.current
       void hydrateTraktConfig(profileId).then((cfg) => {
@@ -59,19 +83,26 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
         setCustomClientId(cfg.clientId)
         setCustomClientSecret(cfg.clientSecret ?? '')
         setCredentialStatus(getTraktCredentialStatus(profileId))
+        setLoadedProfile(profileId)
       })
+      setPairingActive(false)
+      setPairingCommitting(false)
+      setLoadedProfile(null)
       setPairingCode(null)
       setPairingStatus(null)
       setPreferenceError(null)
       setSyncSummary(null)
-    } else {
-      if (pollingRef.current) {
-        clearInterval(pollingRef.current)
-        pollingRef.current = null
-      }
+      setSyncError(null)
+      setSyncing(false)
+      setDisconnecting(false)
     }
-    return () => { profileLoadRef.current++ }
-  }, [open, profileId])
+    return () => {
+      profileLoadRef.current++
+      stopPairing()
+      stopSync()
+      disconnectAttempt.current = null
+    }
+  }, [open, profileId, stopPairing, stopSync])
 
   useEffect(() => {
     if (!open) return
@@ -79,107 +110,151 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        closeModal()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, onClose])
-
-  // Stop polling on unmount
-  useEffect(() => {
-    return () => {
-      if (pollingRef.current) {
-        clearInterval(pollingRef.current)
-      }
-    }
-  }, [])
+  }, [open, closeModal])
 
   if (!open) return null
 
   const handleStartPairing = async () => {
+    if (pairingAttempt.current || loadedProfile !== profileId) return
+    const attempt = {}
+    pairingAttempt.current = attempt
+    setPairingActive(true)
+    const clientId = customClientId.trim() || undefined
+    const clientSecret = customClientSecret.trim()
+    const ownsAttempt = () => pairingAttempt.current === attempt
+    const finish = (message: string | null) => {
+      if (!ownsAttempt()) return
+      stopPairing()
+      setPairingActive(false)
+      setPairingCommitting(false)
+      setPairingCode(null)
+      setPairingStatus(message)
+    }
+
+    setPairingStatus('Requesting device authorization...')
     try {
-      setPairingStatus('Requesting device authorization...')
-      const code = await requestDeviceCode(customClientId.trim() || undefined, profileId)
+      const code = await requestDeviceCode(clientId, profileId)
+      if (!ownsAttempt()) return
+      const expiresAt = Date.now() + code.expiresIn * 1000
+      if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+        finish('Device code has expired. Please try again.')
+        return
+      }
+      pairingDeadline.current = window.setTimeout(() => finish('Device code has expired. Please try again.'), Math.max(0, expiresAt - Date.now()))
       setPairingCode(code)
-      setPairingStatus('Waiting for authorization on trakt.tv/activate...')
-
-      // Start polling interval
-      const intervalMs = Math.max(code.interval, 5) * 1000
-      if (pollingRef.current) clearInterval(pollingRef.current)
-
-      pollingRef.current = window.setInterval(async () => {
-        const res = await pollDeviceToken(
-          code.deviceCode,
-          customClientId.trim() || undefined,
-          customClientSecret.trim() || undefined,
-          profileId,
-        )
-
-        if (res.status === 'success') {
-          if (pollingRef.current) clearInterval(pollingRef.current)
+      setPairingStatus('Waiting for authorization on Trakt...')
+      let intervalMs = Math.max(Number(code.interval) || 5, 5) * 1000
+      const schedulePoll = () => {
+        const remaining = expiresAt - Date.now()
+        if (remaining <= 0) {
+          finish('Device code has expired. Please try again.')
+          return
+        }
+        pollingRef.current = window.setTimeout(poll, Math.min(intervalMs, remaining))
+      }
+      const poll = async () => {
+        pollingRef.current = null
+        if (!ownsAttempt()) return
+        if (Date.now() >= expiresAt) {
+          finish('Device code has expired. Please try again.')
+          return
+        }
+        try {
+          const res = await pollDeviceToken(code.deviceCode, clientId, clientSecret || undefined, profileId)
+          if (!ownsAttempt()) return
+          if (Date.now() >= expiresAt) {
+            finish('Device code has expired. Please try again.')
+            return
+          }
+          if (res.status === 'pending' || res.status === 'slow_down') {
+            if (res.status === 'slow_down') intervalMs += 5000
+            schedulePoll()
+            return
+          }
+          if (res.status === 'denied' || res.status === 'expired' || res.status === 'error') {
+            finish(res.status === 'denied' ? 'Authorization request was declined.'
+              : res.status === 'expired' ? 'Device code has expired. Please try again.'
+              : 'Could not confirm Trakt authorization. Check the connection and try again.')
+            return
+          }
+          if (pairingDeadline.current !== null) window.clearTimeout(pairingDeadline.current)
+          pairingDeadline.current = null
+          setPairingCommitting(true)
           setPairingCode(null)
-          setPairingStatus(null)
-
+          setPairingStatus('Saving authorized connection…')
           const saved = await saveTraktCredentials(profileId, {
-            clientSecret: customClientSecret.trim(),
+            clientSecret,
             accessToken: res.accessToken,
             refreshToken: res.refreshToken,
             expiresAt: res.expiresAt,
           })
+          if (!ownsAttempt()) return
           if (!saved) {
-            setPairingStatus('Kinora could not save the Trakt credentials securely. Check device storage and try again.')
             setCredentialStatus('failed')
+            finish('Kinora could not save the Trakt credentials securely. Check device storage and try again.')
             return
           }
-          const user = await fetchUserProfile(res.accessToken, customClientId.trim() || undefined, profileId)
-          const updated = saveTraktConfig({
-            enabled: true,
-            clientId: customClientId.trim() || config.clientId,
-            user,
-          }, profileId)
+          const user = await fetchUserProfile(res.accessToken, clientId, profileId)
+          if (!ownsAttempt()) return
+          const updated = saveTraktConfig({ enabled: true, clientId: clientId || config.clientId, user }, profileId)
+          const status = getTraktCredentialStatus(profileId)
           setConfig(updated)
-          setCredentialStatus(getTraktCredentialStatus(profileId))
-          if (getTraktCredentialStatus(profileId) === 'session_only') {
-            setPairingStatus('Connected for this session. Kinora cannot save Trakt credentials securely in a browser.')
+          setCredentialStatus(status)
+          if (status === 'failed' || !updated.enabled || !updated.accessToken) {
+            finish('Trakt credentials may have been saved, but Kinora could not save the connection settings. Reconnect after checking storage.')
+            return
           }
-        } else if (res.status === 'denied') {
-          if (pollingRef.current) clearInterval(pollingRef.current)
-          setPairingCode(null)
-          setPairingStatus('Authorization request was declined.')
-        } else if (res.status === 'expired') {
-          if (pollingRef.current) clearInterval(pollingRef.current)
-          setPairingCode(null)
-          setPairingStatus('Device code has expired. Please try again.')
+          finish(status === 'session_only' ? 'Connected for this session. Kinora cannot save Trakt credentials securely in a browser.' : null)
+        } catch {
+          finish('Could not confirm Trakt authorization. Check the connection and try again.')
         }
-      }, intervalMs)
-    } catch (err: any) {
-      setPairingStatus(`Failed to initiate pairing: ${err?.message || err}`)
+      }
+      schedulePoll()
+    } catch {
+      finish('Failed to start Trakt pairing. Check the connection and try again.')
     }
   }
 
   const handleCancelPairing = () => {
-    if (pollingRef.current) {
-      clearInterval(pollingRef.current)
-      pollingRef.current = null
-    }
+    stopPairing()
+    setPairingActive(false)
     setPairingCode(null)
-    setPairingStatus(null)
+    setPairingStatus('Trakt pairing cancelled.')
   }
 
   const handleDisconnect = async () => {
-    if (pollingRef.current) {
-      clearInterval(pollingRef.current)
-      pollingRef.current = null
-    }
+    if (loadedProfile !== profileId || disconnectAttempt.current) return
+    stopPairing()
+    stopSync()
+    setSyncing(false)
+    setSyncSummary(null)
+    setSyncError(null)
+    const attempt = {}
+    disconnectAttempt.current = attempt
+    const ownsAttempt = () => disconnectAttempt.current === attempt &&
+      currentOwner.current.open && currentOwner.current.profileId === profileId
+    setDisconnecting(true)
     try {
       const cleared = await clearTraktTokens(profileId)
+      if (!ownsAttempt()) return
       setConfig(cleared)
       setCredentialStatus('not_configured')
       setPairingStatus(null)
-    } catch (error) {
+    } catch {
+      if (!ownsAttempt()) return
+      setConfig(loadTraktConfig(profileId))
       setCredentialStatus('failed')
-      setPairingStatus(error instanceof Error ? error.message : 'Kinora could not remove the saved Trakt credentials.')
+      setSyncError('Kinora could not confirm complete removal of Trakt credentials and settings. Check storage and try again.')
+    } finally {
+      if (ownsAttempt()) {
+        disconnectAttempt.current = null
+        setDisconnecting(false)
+      }
     }
   }
 
@@ -194,50 +269,41 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   }
 
   const handleManualSync = async () => {
+    if (syncAttempt.current || disconnectAttempt.current || loadedProfile !== profileId || !isConnected || authorizationExpired) return
+    const attempt = {}
+    syncAttempt.current = attempt
+    const ownsAttempt = () => syncAttempt.current === attempt &&
+      currentOwner.current.open && currentOwner.current.profileId === profileId
+    // Empty checked imports are a no-write receipt for the current standalone profile.
+    // Never send Sample or paired-server watched history to Trakt.
+    const isCurrent = () => ownsAttempt() && store.importTraktWatchedChecked([], profileId)
     setSyncing(true)
     setSyncSummary(null)
+    setSyncError(null)
     try {
-      const localItems: TraktLocalWatchedItem[] = []
-      const watchedRefs = Array.isArray(store?.library?.watched) ? store.library.watched : []
-      for (const ref of watchedRefs) {
-        if (ref.startsWith('movie:tmdb:')) {
-          const tmdbId = Number(ref.slice('movie:tmdb:'.length))
-          if (Number.isFinite(tmdbId) && tmdbId > 0) {
-            localItems.push({ ref, kind: 'movie', tmdbId })
-          }
-          continue
-        }
-        if (ref.startsWith('movie:imdb:')) {
-          const imdbId = ref.slice('movie:imdb:'.length).trim()
-          if (imdbId) localItems.push({ ref, kind: 'movie', imdbId })
-          continue
-        }
-        const resolved = resolve(ref, Date.now(), store.findChannel, store.programmeAt, store.demoTitles)
-        if (resolved?.kind === 'movie') {
-          const yr = 'year' in resolved.item && typeof resolved.item.year === 'number' ? resolved.item.year : undefined
-          localItems.push({ ref, kind: 'movie', title: resolved.title, year: yr })
-        } else if (resolved?.kind === 'episode') {
-          const showTitle = resolved.series
-            ? ('title' in resolved.series ? resolved.series.title : resolved.series.name)
-            : undefined
-          const season = 'season' in resolved.item ? resolved.item.season : resolved.item.seasonNumber
-          const episode = resolved.item.number
-          if (showTitle && season && episode) {
-            localItems.push({ ref, kind: 'episode', showTitle, season, episode })
-          }
-        }
+      if (!isCurrent()) {
+        setSyncError('Trakt history sync requires the current standalone personal library. No history was sent.')
+        return
       }
+      const {items: localItems, unmatchedLocal} = collectTraktLocalWatched(store.library?.watched ?? [], store.library?.history ?? [])
 
-      const summary = await performTraktSync((ref) => {
-        store.setWatched([ref], true)
-        store.recordView(ref)
-      }, localItems, profileId)
+      const summary = await performTraktSync(() => {}, localItems, profileId, {
+        isCurrent,
+        unmatchedLocal,
+        commitImports: (rows) => isCurrent() && store.importTraktWatchedChecked(rows, profileId),
+      })
+      if (!isCurrent()) return
       setSyncSummary(summary)
       setConfig(loadTraktConfig(profileId))
-    } catch (e: any) {
-      setPairingStatus(`Sync failed: ${e?.message || e}`)
+    } catch {
+      if (!ownsAttempt()) return
+      setSyncError('Trakt history sync did not complete. Some changes may have reached Trakt; previous sync time is unchanged. Retry after checking the connection.')
+      setConfig(loadTraktConfig(profileId))
     } finally {
-      setSyncing(false)
+      if (ownsAttempt()) {
+        syncAttempt.current = null
+        setSyncing(false)
+      }
     }
   }
 
@@ -249,10 +315,11 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
     if (success) setTimeout(() => setCopied(false), 2000)
   }
 
-  const isConnected = Boolean(config.enabled && config.accessToken)
+  const isConnected = loadedProfile === profileId && credentialStatus !== 'failed' && Boolean(config.enabled && config.accessToken)
+  const authorizationExpired = Boolean(config.expiresAt && config.expiresAt <= Date.now())
 
   return (
-    <div className="trakt-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="trakt-modal-backdrop" onClick={closeModal} role="dialog" aria-modal="true">
       <div className="trakt-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="trakt-modal-header">
           <div className="trakt-modal-title">
@@ -262,7 +329,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
           <button
             type="button"
             className="btn btn-ghost btn-icon-only"
-            onClick={onClose}
+            onClick={closeModal}
             aria-label="Close"
           >
             <Icon name="x" size={18} />
@@ -279,9 +346,11 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
           {credentialStatus === 'failed' && (
             <div role="alert">Kinora could not confirm secure Trakt storage. Credential changes may not persist.</div>
           )}
-          {isConnected && config.user ? (
+          {isConnected && authorizationExpired && <p role="status">Trakt authorization has expired. Disconnect and connect again before syncing.</p>}
+          {syncError && <p role="alert">{syncError}</p>}
+          {isConnected ? (
             <>
-              <div className="trakt-account-card">
+              {config.user && <div className="trakt-account-card">
                 <div className="trakt-avatar">
                   {config.user.avatarUrl ? (
                     <img src={config.user.avatarUrl} alt={config.user.username} />
@@ -296,8 +365,8 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                   </div>
                   <span className="trakt-user-handle">@{config.user.username}</span>
                 </div>
-                <span className="status-dot online" title="Connected" />
-              </div>
+                <span className="faint">{authorizationExpired ? 'Authorization expired' : 'Authorization saved'}</span>
+              </div>}
 
               <div className="trakt-switch-row">
                 <div className="trakt-switch-label">
@@ -331,17 +400,22 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
 
               {preferenceError?.profileId === profileId && <p role="alert">{preferenceError.message}</p>}
               {syncSummary && (
-                <div className="trakt-sync-status">
-                  Sync complete: {syncSummary.moviesImported} movies and {syncSummary.episodesImported} episodes synchronized
+                <div className="trakt-sync-status" role="status">
+                  {syncSummary.unmatchedMovies + syncSummary.unmatchedEpisodes + syncSummary.unmatchedLocal > 0 ? 'Matched history sync complete: ' : 'Sync complete: '}
+                  {syncSummary.moviesImported} movies and {syncSummary.episodesImported} episodes synchronized
                   {(syncSummary.moviesExported > 0 || syncSummary.episodesExported > 0)
                     ? ` (${syncSummary.moviesExported} movies and ${syncSummary.episodesExported} episodes pushed)`
                     : ''}.
+                  {(syncSummary.unmatchedMovies + syncSummary.unmatchedEpisodes + syncSummary.unmatchedLocal > 0) &&
+                    <p>{syncSummary.unmatchedMovies} remote movies, {syncSummary.unmatchedEpisodes} remote episodes and {syncSummary.unmatchedLocal} local video entries remain unmatched; no identity was guessed.</p>}
                 </div>
               )}
 
               {config.lastSyncAt && !syncSummary && (
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                   Last synchronized: {new Date(config.lastSyncAt).toLocaleString()}
+                  {config.lastSyncUnmatched && config.lastSyncUnmatched.movies + config.lastSyncUnmatched.episodes + config.lastSyncUnmatched.local > 0 &&
+                    <p>{config.lastSyncUnmatched.movies} remote movies, {config.lastSyncUnmatched.episodes} remote episodes and {config.lastSyncUnmatched.local} local video entries were unmatched.</p>}
                 </div>
               )}
             </>
@@ -439,28 +513,37 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={handleDisconnect}
+                disabled={disconnecting}
               >
-                Disconnect
+                {disconnecting ? 'Disconnecting…' : 'Disconnect'}
               </button>
               <button
                 type="button"
                 className="btn btn-primary btn-small"
                 onClick={handleManualSync}
-                disabled={syncing}
+                disabled={syncing || disconnecting || authorizationExpired}
               >
                 <Icon name="refresh" size={14} />
                 {syncing ? 'Syncing...' : 'Sync History Now'}
               </button>
             </>
-          ) : pairingCode ? (
+          ) : credentialStatus === 'failed' ? (
+            <>
+              <div />
+              <button type="button" className="btn btn-primary btn-small" onClick={handleDisconnect} disabled={disconnecting || loadedProfile !== profileId}>
+                {disconnecting ? 'Clearing…' : 'Retry clearing Trakt connection'}
+              </button>
+            </>
+          ) : pairingActive ? (
             <>
               <div />
               <button
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={handleCancelPairing}
+                disabled={pairingCommitting}
               >
-                Cancel
+                {pairingCommitting ? 'Saving connection…' : 'Cancel'}
               </button>
             </>
           ) : (
@@ -470,6 +553,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                 type="button"
                 className="btn btn-primary btn-small"
                 onClick={handleStartPairing}
+                disabled={loadedProfile !== profileId}
               >
                 Connect with Trakt
               </button>

@@ -1,4 +1,5 @@
 import type { Channel } from '../data/types'
+import { parseBackupBouquets } from './backupCollectionRestore'
 
 export interface Bouquet {
   id: string
@@ -44,12 +45,21 @@ export function loadBouquetConfig(profileId?: string): BouquetConfig {
   }
 }
 
-export function saveBouquetConfig(config: BouquetConfig, profileId?: string): void {
-  if (typeof localStorage === 'undefined') return
+function readWritableBouquetConfig(profileId?: string): BouquetConfig | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(getBouquetStorageKey(profileId))
+    return raw === null ? { ...DEFAULT_CONFIG } : parseBackupBouquets(JSON.parse(raw))
+  } catch { return null }
+}
+
+export function saveBouquetConfig(config: BouquetConfig, profileId?: string): boolean {
+  if (typeof localStorage === 'undefined') return false
   try {
     localStorage.setItem(getBouquetStorageKey(profileId), JSON.stringify(config))
+    return true
   } catch {
-    // LocalStorage quota or access error handled gracefully
+    return false
   }
 }
 
@@ -58,44 +68,31 @@ export function isCategoryHidden(category: string, config: BouquetConfig): boole
 }
 
 export function toggleCategoryVisibility(category: string, profileId?: string): boolean {
-  const config = loadBouquetConfig(profileId)
+  const config = readWritableBouquetConfig(profileId)
+  if (!config) return !isCategoryHidden(category, loadBouquetConfig(profileId))
   const isHidden = config.hiddenCategories.includes(category)
-  let nextHidden: string[]
-  if (isHidden) {
-    nextHidden = config.hiddenCategories.filter((c) => c !== category)
-  } else {
-    nextHidden = [...config.hiddenCategories, category]
-  }
-  const nextConfig: BouquetConfig = {
-    ...config,
-    hiddenCategories: nextHidden,
-  }
-  saveBouquetConfig(nextConfig, profileId)
-  return isHidden // Returns true if it was unhidden (now visible), false if hidden
+  return setCategoryVisibility(category, isHidden, profileId) ? isHidden : !isHidden
 }
 
-export function setCategoryVisibility(category: string, visible: boolean, profileId?: string): void {
-  const config = loadBouquetConfig(profileId)
+export function setCategoryVisibility(category: string, visible: boolean, profileId?: string): boolean {
+  const config = readWritableBouquetConfig(profileId)
+  if (!config) return false
   const isCurrentlyHidden = config.hiddenCategories.includes(category)
-  if (visible && isCurrentlyHidden) {
-    saveBouquetConfig({
-      ...config,
-      hiddenCategories: config.hiddenCategories.filter((c) => c !== category),
-    }, profileId)
-  } else if (!visible && !isCurrentlyHidden) {
-    saveBouquetConfig({
-      ...config,
-      hiddenCategories: [...config.hiddenCategories, category],
-    }, profileId)
-  }
+  if (visible === !isCurrentlyHidden) return true
+  return saveBouquetConfig({
+    ...config,
+    hiddenCategories: visible ? config.hiddenCategories.filter(c => c !== category) : [...config.hiddenCategories, category],
+  }, profileId)
 }
 
-export function reorderCategories(newOrder: string[], profileId?: string): void {
-  const config = loadBouquetConfig(profileId)
-  saveBouquetConfig({
-    ...config,
-    categoryOrder: newOrder,
-  }, profileId)
+export function reorderCategories(newOrder: string[], profileId?: string): boolean {
+  const config = readWritableBouquetConfig(profileId)
+  return config !== null && saveBouquetConfig({ ...config, categoryOrder: newOrder }, profileId)
+}
+
+export function resetCategoryPreferences(profileId?: string): boolean {
+  const config = readWritableBouquetConfig(profileId)
+  return config !== null && saveBouquetConfig({ ...config, hiddenCategories: [], categoryOrder: [] }, profileId)
 }
 
 export function applyCategoryPreferences(categories: string[], config: BouquetConfig): string[] {
@@ -125,23 +122,25 @@ export function createBouquet(
   channelIds: string[],
   icon?: string,
   profileId?: string,
-): Bouquet {
-  const config = loadBouquetConfig(profileId)
+): Bouquet | null {
+  const config = readWritableBouquetConfig(profileId)
+  if (!config) return null
   const trimmed = name.trim() || 'My Channels'
+  const timestamp = Date.now()
   const bouquet: Bouquet = {
-    id: `bq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: `bq-${timestamp}-${Math.random().toString(36).slice(2, 7)}`,
     name: trimmed,
     channelIds: Array.from(new Set(channelIds)),
     icon: icon || 'sparkles',
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
   }
   const nextConfig: BouquetConfig = {
     ...config,
     bouquets: [...config.bouquets, bouquet],
   }
-  saveBouquetConfig(nextConfig, profileId)
-  return bouquet
+  if (config.bouquets.some(existing => existing.id === bouquet.id)) return null
+  return saveBouquetConfig(nextConfig, profileId) ? bouquet : null
 }
 
 export function updateBouquet(
@@ -149,7 +148,8 @@ export function updateBouquet(
   updates: Partial<Pick<Bouquet, 'name' | 'channelIds' | 'icon'>>,
   profileId?: string,
 ): Bouquet | null {
-  const config = loadBouquetConfig(profileId)
+  const config = readWritableBouquetConfig(profileId)
+  if (!config) return null
   const index = config.bouquets.findIndex((b) => b.id === id)
   if (index === -1) return null
 
@@ -164,23 +164,15 @@ export function updateBouquet(
 
   const nextBouquets = [...config.bouquets]
   nextBouquets[index] = updated
-  saveBouquetConfig({
-    ...config,
-    bouquets: nextBouquets,
-  }, profileId)
-
-  return updated
+  return saveBouquetConfig({ ...config, bouquets: nextBouquets }, profileId) ? updated : null
 }
 
 export function deleteBouquet(id: string, profileId?: string): boolean {
-  const config = loadBouquetConfig(profileId)
+  const config = readWritableBouquetConfig(profileId)
+  if (!config) return false
   const filtered = config.bouquets.filter((b) => b.id !== id)
   if (filtered.length === config.bouquets.length) return false
-  saveBouquetConfig({
-    ...config,
-    bouquets: filtered,
-  }, profileId)
-  return true
+  return saveBouquetConfig({ ...config, bouquets: filtered }, profileId)
 }
 
 export function getChannelsForBouquet(bouquet: Bouquet, allChannels: Channel[]): Channel[] {

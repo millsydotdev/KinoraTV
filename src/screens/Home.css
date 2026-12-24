@@ -657,6 +657,11 @@
   z-index: 0;
 }
 
+.home-hero-art-layer > .xtream-art {
+  position: absolute;
+  inset: 0;
+}
+
 .home-hero-art-layer img {
   width: 100%;
   height: 100%;
@@ -947,16 +952,6 @@ without remapping the action role tokens. */
 .header-hub-toggle-btn[aria-expanded="true"] { background-color: var(--state-hover); }
 .header-hub-toggle-btn[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
 .header-hub-toggle-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
-/* Let the shared toolbar surface dominate even when the upstream shader is ready. */
-.header-hub-toggle-btn > canvas { opacity: 0.28; }
-.header-hub-glass-backdrop {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  z-index: -1;
-  background: color-mix(in oklab, var(--surface-2) 28%, transparent);
-  pointer-events: none;
-}
 @media (max-width: 620px) {
   .header-hub-toggle-btn { inline-size: 44px; padding: 0; }
   .header-hub-btn-label { display: none; }
@@ -1465,6 +1460,7 @@ without remapping the action role tokens. */
 .home-library-hud-num {
   font-size: 0.9375rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
   line-height: 1.15;
   white-space: nowrap;
@@ -2261,11 +2257,20 @@ without remapping the action role tokens. */
 }
 .home-hero-cinematic.is-art-free { min-height: 360px; }
 .home-hero-art-layer .art-fallback { display: none; }
-/* The featured stage is a landscape canvas, not a second poster shelf.
-   Keep portrait covers in the rails and do not paint a blurred copy behind them. */
+/* A title-owned portrait fallback remains visible as contained cover art,
+   never stretched to fill the landscape canvas or used as a title logo. */
 .home-hero-art-layer > .is-portrait-art,
 .home-hero-art-layer > .xtream-art.is-portrait {
-  visibility: hidden;
+  position: absolute;
+  inset: 16px 72px 16px auto;
+  width: 42%;
+  height: auto;
+  visibility: visible;
+}
+.home-hero-art-layer > .is-portrait-art img:not(.art-ambient-blur),
+.home-hero-art-layer > .xtream-art.is-portrait img:not(.art-ambient-blur) {
+  object-fit: contain !important;
+  object-position: center !important;
 }
 .home-hero-art-layer .art-ambient-blur { display: none; }
 
@@ -2277,7 +2282,7 @@ without remapping the action role tokens. */
     linear-gradient(0deg, #080c13 0%, #080c136b 29%, transparent 63%);
 }
 .home-hero-inner { max-width: min(55%, 565px); }
-.home-hero-cinematic:is(.is-art-free, :has(.home-hero-art-layer > .is-portrait-art, .home-hero-art-layer > .xtream-art.is-portrait)) .home-hero-inner {
+.home-hero-cinematic.is-art-free .home-hero-inner {
   max-width: min(100%, 610px);
 }
 .home-hero-inner .home-hero-tag { letter-spacing: 0.12em; }
@@ -2286,9 +2291,15 @@ without remapping the action role tokens. */
 .home-hero-nav-arrow { min-width: 44px; min-height: 44px; }
 @media (max-width: 760px) {
   .home-hero-cinematic { min-height: 365px; padding-top: 112px; }
-  .home-hero-cinematic:is(.is-art-free, :has(.home-hero-art-layer > .is-portrait-art, .home-hero-art-layer > .xtream-art.is-portrait)) {
-    min-height: 0;
-    padding-top: 28px;
+  .home-hero-cinematic.is-art-free { min-height: 0; padding-top: 28px; }
+  .home-hero-cinematic:has(.home-hero-art-layer > .is-portrait-art, .home-hero-art-layer > .xtream-art.is-portrait) {
+    padding-top: 168px;
+  }
+  .home-hero-art-layer > .is-portrait-art,
+  .home-hero-art-layer > .xtream-art.is-portrait {
+    inset: 12px 12px auto auto;
+    width: 44%;
+    height: 144px;
   }
   .home-hero-inner { max-width: 100%; }
   .home-hero-art-layer img { object-position: 64% top; }
@@ -2314,4 +2325,124 @@ without remapping the action role tokens. */
 @media (forced-colors: active) {
   .home-hero-art-layer { display: none; }
   .home-hero-cinematic { border: 1px solid CanvasText; }
+}
+
+/* Independently credited artwork must not clip title, attribution or actions
+   when text is enlarged; keep the genuine image in the backdrop role. */
+.hero.home-hero-cinematic.has-editorial-art:has(.open-title-artwork-credit) {
+  height: auto;
+  max-height: none;
+  flex-shrink: 0;
+  padding-bottom: 66px;
+}
+/* Real portrait fallback is a complete, separate stage on compact viewports.
+   Keep the title and action row below it, never on bright poster pixels. */
+@media (max-width: 760px) {
+  /* All compact hero states share the same content-driven height; the old
+     cinematic fixed height otherwise clips real source titles and large text. */
+  .hero.home-hero-cinematic {
+    height: auto;
+    max-height: none;
+    flex-shrink: 0;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding-bottom: 66px;
+  }
+  .hero.home-hero-cinematic > .home-hero-inner {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    flex: none;
+  }
+  .hero.home-hero-cinematic .home-hero-main-title,
+  .hero.home-hero-cinematic .home-hero-tag {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* Respect the actual root text preference while scaling the cinematic
+     heading to the available phone width. Ordinary words wrap as units,
+     with anywhere retained only as an emergency for unusually long names. */
+  .hero.home-hero-cinematic .home-hero-main-title {
+    font-size: calc(clamp(1.5rem, calc(8vw * var(--type-scale-body, 1)), 2.35rem) * var(--type-scale-heading, 1));
+    text-wrap: balance;
+    word-break: normal;
+    hyphens: none;
+  }
+  .hero.home-hero-cinematic .home-hero-genre-tags {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .hero.home-hero-cinematic .home-hero-genre-chip { min-width: 0; overflow-wrap: anywhere; }
+  .hero.home-hero-cinematic .home-hero-btns { width: 100%; flex-wrap: wrap; }
+  .hero.home-hero-cinematic.has-editorial-art:has(.open-title-artwork-credit[data-artwork-role="poster"]) {
+    /* Beat the earlier absolute portrait 168px inset rule; this stage
+       occupies its own flow row. The legacy .hero height/max-height clips the flowing poster stage and
+       enlarged CTA row. Only a decoded portrait fallback uses intrinsic height. */
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    flex-shrink: 0;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 16px 18px 66px;
+    gap: 12px;
+  }
+  .home-hero-cinematic:has(.open-title-artwork-credit[data-artwork-role="poster"]) > .home-hero-inner {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    flex: none;
+  }
+  .home-hero-cinematic:has(.open-title-artwork-credit[data-artwork-role="poster"]) > .home-hero-art-layer {
+    position: relative;
+    inset: auto;
+    height: clamp(124px, 38vw, 160px);
+    flex: none;
+  }
+  .home-hero-cinematic:has(.open-title-artwork-credit[data-artwork-role="poster"]) > .home-hero-art-layer > .is-portrait-art {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: 100%;
+  }
+  .home-hero-cinematic:has(.open-title-artwork-credit[data-artwork-role="poster"]) > .home-hero-art-layer::after { display: none; }
+  .home-hero-cinematic:has(.open-title-artwork-credit[data-artwork-role="poster"]) .home-hero-btns { width: 100%; flex-wrap: wrap; }
+  .hero.home-hero-cinematic.has-editorial-art:has(.open-title-artwork-credit[data-artwork-role="backdrop"]) {
+    height: auto;
+    min-height: 365px;
+    max-height: none;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding-top: 112px;
+    padding-bottom: 66px;
+    background: #080c13;
+  }
+  .hero.home-hero-cinematic.has-editorial-art:has(.open-title-artwork-credit[data-artwork-role="backdrop"]) > .home-hero-art-layer {
+    /* A percentage height resolves to the intrinsic 16:9 image inside the
+       auto-height hero. Use a bounded actual stage so the art extends behind
+       the complete compact title, with the remaining content on the dark field. */
+    height: clamp(300px, 90vw, 420px);
+    bottom: auto;
+  }
+  .hero.home-hero-cinematic.has-editorial-art:has(.open-title-artwork-credit[data-artwork-role="backdrop"]) > .home-hero-art-layer > .home-hero-art {
+    width: 100%;
+    height: 100%;
+  }
+  .hero.home-hero-cinematic.has-editorial-art:has(.open-title-artwork-credit[data-artwork-role="backdrop"]) > .home-hero-art-layer::after {
+    background: linear-gradient(180deg, rgba(8, 12, 19, 0.15) 0%, rgba(8, 12, 19, 0.45) 22%, rgba(8, 12, 19, 0.76) 45%, rgba(8, 12, 19, 0.88) 72%, #080c13 100%);
+  }
+  .hero.home-hero-cinematic.has-editorial-art:has(.open-title-artwork-credit[data-artwork-role="backdrop"]) > .home-hero-inner {
+    flex: none;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .home-hero-cinematic:has(> .home-hero-art-layer .art-fallback):not(:has(> .home-hero-art-layer img.is-loaded)) {
+    min-height: 0;
+    padding-top: 28px;
+    padding-bottom: 66px;
+  }
 }

@@ -3,13 +3,31 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { ProfileProvider } from '../state/profiles'
-import { StoreProvider } from '../state/store'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
+import { emptyLibrary, StoreProvider } from '../state/store'
+import { readProfileLibrary } from '../state/profileLibraryStorage'
+import type { Library as LibraryData } from '../data/types'
 import { Library } from './Library'
+import { clientSyncManager } from '../lib/clientSync'
 
+beforeEach(() => seedProfileRegistryFixture('sibling'))
 afterEach(() => localStorage.clear())
+
+// Render tests that exercise a readable current profile must author a valid
+// storage record. An unknown field or malformed collection belongs in the
+// dedicated unavailable-library tests, not these artwork/history tests.
+function seedReadyPrimaryLibrary(overrides: Partial<LibraryData>) {
+  const library = { ...emptyLibrary, ...overrides }
+  localStorage.setItem('kinora.active_profile.v1', 'default')
+  localStorage.setItem('kinora.library.v2', JSON.stringify(library))
+  expect(readProfileLibrary(localStorage, 'default')).toEqual({
+    status: 'ready', profileId: 'default', raw: JSON.stringify(library),
+    legacyRaw: null, value: library,
+  })
+}
 
 describe('Library Xtream progress', () => {
   it('shows persisted Xtream movie progress in Continue Watching', () => {
@@ -35,6 +53,93 @@ describe('Library Xtream progress', () => {
     expect(html).toContain('Real Indie Documentary')
   })
 
+  it('routes paired resume backdrop and history poster to the same exact owner, falling back only to its own poster', async () => {
+    const id = 'xt-library-art:101'
+    const ref = `movie:xt:kinora-server:${id}`
+    const seriesRef = `series:xt:kinora-server:${id}`
+    const poster = 'xt-library-art:movie:101:poster:' + '1'.repeat(24)
+    const backdrop = 'xt-library-art:movie:101:backdrop:' + '2'.repeat(24)
+    const seriesPoster = 'xt-library-art:series:101:poster:' + '3'.repeat(24)
+    const movieIdentity = { kind: 'movie', mediaId: id }
+    const seriesIdentity = { kind: 'series', mediaId: id }
+    seedReadyPrimaryLibrary({
+      progress: { [ref]: { pos: 1200, dur: 3600, at: Date.now() } },
+      history: [{ ref, at: Date.now() }, { ref: seriesRef, at: Date.now() - 1 }],
+    })
+    const sync = vi.spyOn(clientSyncManager, 'getState').mockReturnValue({
+      ...clientSyncManager.getState(), status:'connected',
+      media: [
+        { kind:'movie', id, sourceId: 'xt-library-art', title:'Owned Film', genres:[], artworkKey: poster, backdropKey: backdrop },
+        { kind:'series', id, sourceId: 'xt-library-art', title:'Owned Series', genres:[], artworkKey: seriesPoster },
+      ],
+    })
+    // Valid authored 2 × 3 raster; Happy DOM may decode it before the assertion.
+    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAHUlEQVR4nGM4I2gs6DKTQSm0PLRDkME4raN8lQsAPvgGYVwTRuQAAAAASUVORK5CYII='
+    const acknowledgeOwnDecode = async (scope: Element, expectedRole: string) => {
+      const img = scope.querySelector<HTMLImageElement>('img:not(.art-ambient-blur)')!
+      const renderedRole = () => scope.querySelector('.xtream-art')?.getAttribute('data-artwork-role')
+      expect(img.getAttribute('src')).toBe(image)
+      if (renderedRole() === expectedRole) {
+        // Some Happy DOM versions decode valid data URLs automatically. Only
+        // accept that path with the exact intrinsic image dimensions.
+        expect(img.complete).toBe(true)
+        expect([img.naturalWidth, img.naturalHeight]).toEqual([2, 3])
+      } else {
+        expect(renderedRole()).toBe('artwork-loading')
+        Object.defineProperties(img, { naturalWidth: { value: 2 }, naturalHeight: { value: 3 } })
+        await act(async () => img.dispatchEvent(new Event('load')))
+      }
+      expect(renderedRole()).toBe(expectedRole)
+      expect(scope.querySelector<HTMLImageElement>('img:not(.art-ambient-blur)')?.getAttribute('src')).toBe(image)
+    }
+    const fetchArt = vi.spyOn(clientSyncManager, 'fetchPairedMediaArtwork')
+      .mockImplementation(async (identity, key) => identity.kind === 'movie' && key === poster ? image : null)
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const actEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const previousAct = actEnv.IS_REACT_ACT_ENVIRONMENT
+    actEnv.IS_REACT_ACT_ENVIRONMENT = true
+    vi.stubGlobal('IntersectionObserver', undefined)
+    try {
+      await act(async () => root.render(<MemoryRouter initialEntries={['/library?focus=continue-watching']}>
+        <ProfileProvider><StoreProvider initialDemo={false}>
+          <ToastProvider><Library /></ToastProvider>
+        </StoreProvider></ProfileProvider>
+      </MemoryRouter>))
+      const resume = host.querySelector('#library-continue-watching')!
+      expect(resume.querySelector('.xtream-art')?.getAttribute('data-artwork-request-role')).toBe('movie-backdrop')
+      await acknowledgeOwnDecode(resume, 'source-portrait-fallback')
+      expect(resume.querySelector('.xtream-art')?.getAttribute('data-artwork-role')).toBe('source-portrait-fallback')
+      expect(resume.querySelector('img')?.getAttribute('src')).toBe(image)
+      expect(fetchArt).toHaveBeenCalledWith(movieIdentity, backdrop)
+      expect(fetchArt).toHaveBeenCalledWith(movieIdentity, poster)
+
+      fetchArt.mockClear()
+      await act(async () => { host.querySelector<HTMLButtonElement>('#lib-tab-history')!.click() })
+      const history = Array.from(host.querySelectorAll('.history-link'))
+      const film = history.find(row => row.textContent?.includes('Owned Film'))
+      const show = history.find(row => row.textContent?.includes('Owned Series'))
+      expect(film?.querySelector('.xtream-art')?.getAttribute('data-artwork-request-role')).toBe('movie-poster')
+      await acknowledgeOwnDecode(film!, 'movie-poster')
+      expect(film?.querySelector('.xtream-art')?.getAttribute('data-artwork-role')).toBe('movie-poster')
+      expect(film?.querySelector('img')?.getAttribute('src')).toBe(image)
+      expect(show?.querySelector('.xtream-art')?.getAttribute('data-artwork-request-role')).toBe('series-poster')
+      expect(show?.querySelector('.xtream-art')?.getAttribute('data-artwork-role')).toBe('artwork-unavailable')
+      expect(show?.querySelector('.xtream-art-fallback')?.getAttribute('aria-label')).toBe('Owned Series, artwork unavailable')
+      expect(show?.querySelector('img')).toBeNull()
+      expect(fetchArt).toHaveBeenCalledWith(movieIdentity, poster)
+      expect(fetchArt).toHaveBeenCalledWith(seriesIdentity, seriesPoster)
+      expect(fetchArt).not.toHaveBeenCalledWith(seriesIdentity, poster)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      actEnv.IS_REACT_ACT_ENVIRONMENT = previousAct
+      vi.unstubAllGlobals()
+      fetchArt.mockRestore()
+      sync.mockRestore()
+    }
+  })
+
   it('keeps a direct resume link meaningful after the last saved position is gone', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/library?focus=continue-watching']}>
@@ -51,8 +156,8 @@ describe('Library Xtream progress', () => {
 })
 
 describe('Library viewing history cleanup', () => {
-  function renderHistory(library: object) {
-    localStorage.setItem('kinora.library.v2', JSON.stringify(library))
+  function renderHistory(library: Partial<LibraryData>) {
+    seedReadyPrimaryLibrary(library)
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ keepHistory: false }))
     return renderToStaticMarkup(
       <MemoryRouter initialEntries={['/library?tab=history']}>
@@ -74,7 +179,7 @@ describe('Library viewing history cleanup', () => {
   })
 
   it('leaves Clear history disabled when no viewing data remains', () => {
-    const html = renderHistory({ collections: [{ id: 'keep', name: 'Keep', items: [] }] })
+    const html = renderHistory({ collections: [{ id: 'keep', name: 'Keep', items: [], createdAt: 1 }] })
     const clear = new DOMParser().parseFromString(html, 'text/html').querySelector('.lib-toolbar button')
     expect(clear?.textContent).toBe('Clear history')
     expect(clear?.hasAttribute('disabled')).toBe(true)

@@ -1,8 +1,9 @@
 .stream-telemetry-hud {
   position: absolute;
   top: 72px;
-  right: 24px;
-  width: 320px;
+  right: min(24px, 3vw);
+  width: min(320px, calc(100% - 24px));
+  box-sizing: border-box;
   background: rgba(18, 20, 24, 0.94);
   backdrop-filter: blur(var(--glass-blur-optical));
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -54,6 +55,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   font-size: 0.75rem;
   line-height: 1.4;
 }
@@ -140,3 +143,5 @@
 .watchdog-reconnecting {
   color: var(--bad, #ff7070);
 }
+
+.telemetry-note { color: var(--text-2); font-size: 0.6875rem; margin: 0; overflow-wrap: anywhere; }

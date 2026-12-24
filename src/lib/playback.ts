@@ -145,13 +145,15 @@ export interface LevelInfo {
 export interface Tracks {
   audio: Track[]
   audioId: number
+  /** Rendition observed by the playback engine; never physical audio output. */
+  activeAudioId?: number
   subtitles: Track[]
   subtitleId: number
   levels: LevelInfo[]
   levelId: number
   activeLevelId?: number
 }
-const NO_TRACKS: Tracks = { audio: [], audioId: -1, subtitles: [], subtitleId: -1, levels: [], levelId: -1, activeLevelId: -1 }
+const NO_TRACKS: Tracks = { audio: [], audioId: -1, activeAudioId: -1, subtitles: [], subtitleId: -1, levels: [], levelId: -1, activeLevelId: -1 }
 
 export interface PlaybackPrefs {
   quality: string
@@ -203,11 +205,19 @@ export function levelCap(levels: { height: number }[], quality: string): number 
   return best
 }
 
+export type PlaybackPipeline = 'hls' | 'dash' | 'direct'
+
 export interface Playback {
   state: PlaybackState
   tracks: Tracks
   /** The displayed roster was observed in this exact source URL and retry attempt. */
   hasCurrentTrackReport: boolean
+  /** Opaque exact effect attempt identity; contains no provider address. */
+  telemetryOwner?: object
+  /** The current status itself belongs to this exact source attempt. */
+  telemetryStateCurrent?: boolean
+  telemetryFormat?: PlaybackPipeline
+  telemetryReady?: boolean
   setAudioTrack: (id: number) => void
   setSubtitleTrack: (id: number) => void
   setLevel: (id: number) => void
@@ -256,17 +266,22 @@ export async function attachHlsMedia(
   }
   signal?.addEventListener('abort', destroy, { once: true })
   hls.on(Hls.Events.ERROR, (_event, data) => {
-    if (!data.fatal) return
+    if (detached || signal?.aborted || !data.fatal) return
     if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaError) {
       recoveredMediaError = true
       hls.recoverMediaError()
       return
     }
-    onFatalError?.(fromHlsError(data).message ?? 'Unable to play HLS audio stream.')
     destroy()
+    onFatalError?.(fromHlsError(data).message ?? 'Unable to play HLS audio stream.')
   })
-  hls.attachMedia(el)
-  hls.loadSource(url)
+  try {
+    hls.attachMedia(el)
+    hls.loadSource(url)
+  } catch (error) {
+    destroy()
+    throw error
+  }
   return destroy
 }
 
@@ -278,25 +293,29 @@ export interface PlaybackHistoryObservation {
 
 /** Plays `streamUrl` (a playlist channel's address, held in memory only) into `video`. `null` plays nothing. */
 export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS, historyObservation?: PlaybackHistoryObservation, isLive = true): Playback {
-  const [current, setCurrent] = useState<PlaybackState>(streamUrl ? LOADING : IDLE)
+  const [statusReceipt,setStatusReceipt] = useState<{owner:object|null;state:PlaybackState}>(()=>({owner:null,state:streamUrl?LOADING:IDLE}))
+  const current=statusReceipt.state
   const [trackSnapshot, setTrackSnapshot] = useState<{
     tracks: Tracks
     owner: { streamUrl: string; attempt: number } | null
   }>({ tracks: NO_TRACKS, owner: null })
-  const tracks = trackSnapshot.tracks
   const prefsRef = useRef(prefs)
   const userPaused = useRef(false)
   prefsRef.current = prefs
   const hlsRef = useRef<import('hls.js').default | null>(null)
   const dashRef = useRef<import('dashjs').MediaPlayerClass | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const telemetryOwner = useMemo(() => ({}), [streamUrl, attempt, video, historyObservation, isLive])
+  const [pipelineReceipt, setPipelineReceipt] = useState<{owner:object; format:PlaybackPipeline}|null>(null)
+  const tracks = trackSnapshot.owner?.streamUrl === streamUrl && trackSnapshot.owner?.attempt === attempt
+    ? trackSnapshot.tracks : NO_TRACKS
   const [muted, setMuted] = useState(false)
   const [volume, setVolumeState] = useState(1)
 
   useEffect(() => {
     const el = video.current
     if (!streamUrl || !el) {
-      setCurrent(IDLE)
+      setStatusReceipt({owner:telemetryOwner,state:IDLE})
       return
     }
     // Everything below belongs to this channel and attempt; once superseded it must not touch state.
@@ -308,11 +327,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let hls: { destroy: () => void } | null = null
     let dash: import('dashjs').MediaPlayerClass | null = null
     let directCleanup: (() => void) | null = null
+    let hlsPlayRetry: (() => void) | null = null
+    const clearHlsPlayRetry=()=>{if(hlsPlayRetry)el.removeEventListener('canplay',hlsPlayRetry);hlsPlayRetry=null}
     let directFetchController: AbortController | null = null
     let stalling = false
     let stallAt = 0
     let directObjectUrl: string | null = null
-    const set = (s: PlaybackState) => { if (live) setCurrent(s) }
+    const set = (s: PlaybackState) => { if (live) setStatusReceipt(previous=>previous.owner===telemetryOwner&&previous.state===s?previous:{owner:telemetryOwner,state:s}) }
     set(LOADING)
     setTrackSnapshot({ tracks: NO_TRACKS, owner: null })
     const publishTracks = (next: Tracks, observed = true) => {
@@ -330,13 +351,16 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
     const stopAttempt = () => {
       cancelDirectFetch()
+      attached=false
+      confirmedDecoderSource=null
       historyAttached = false
       resetHistoryDecoder()
       receiverSources.delete(el)
       disarm()
       directCleanup?.()
       directCleanup = null
-      hls?.destroy()
+      clearHlsPlayRetry()
+      try { hls?.destroy() } catch {}
       hls = null
       hlsRef.current = null
       if (dash) {
@@ -374,7 +398,23 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       ? state('unsupported', CODEC_HELP)
       : state('error', 'The stream did not start within 30 seconds. It may be offline, blocked where you are, or too slow.', true)))
 
+    // The DOM node is reused; listeners installed for the next attempt can
+    // still receive queued events from the detached media. Do not credit them,
+    // including while a native open is pending. Direct media must match its
+    // assigned URL; adaptive media gets its distinct URL from the MSE attachment.
+    const previousDecoderSource=el.currentSrc
+    let attached=false
+    let expectedDecoderSource:string|null=null
+    let confirmedDecoderSource:string|null=null
+    const attachedSourceCurrent=()=>live&&attached&&video.current===el&&!!el.currentSrc&&
+      (expectedDecoderSource!==null ? el.currentSrc===expectedDecoderSource : el.currentSrc===el.src&&el.currentSrc!==previousDecoderSource)
+    const decoderCurrent=()=>attachedSourceCurrent()&&confirmedDecoderSource===el.currentSrc
+    const onAttemptMetadata=()=>{
+      if(attachedSourceCurrent()&&el.readyState>=1)confirmedDecoderSource=el.currentSrc
+    }
+    const onAttemptEmptied=()=>{if(!attachedSourceCurrent()||el.readyState===0)confirmedDecoderSource=null}
     const onPlaying = () => {
+      if (!decoderCurrent()||el.readyState<2) return
       if (stalling && el.currentTime <= stallAt) return
       userPaused.current = false
       stalling = false
@@ -382,34 +422,34 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       set(state('playing'))
     }
     const onEnded = () => {
-      if (isLive || !el.ended) return
+      if (!decoderCurrent() || isLive || !el.ended) return
       stalling = false
       userPaused.current = false
       disarm()
       set(state('ended'))
     }
     const onPause = () => {
-      if (!isLive && el.ended) return
+      if (!decoderCurrent() || (!isLive && el.ended)) return
       if (stalling && !userPaused.current) return
       stalling = false
       disarm()
       set(state('paused'))
     }
     const onWaiting = () => {
-      if (stalling) return
+      if (!decoderCurrent() || stalling) return
       stalling = true
       stallAt = el.currentTime
       set(state('buffering'))
       arm(STALL_TIMEOUT_MS, () => state('error', 'The stream stopped sending video for 30 seconds.', true))
     }
     const onTimeUpdate = () => {
-      if (!stalling || el.currentTime <= stallAt) return
+      if (!decoderCurrent() || !stalling || el.currentTime <= stallAt) return
       stalling = false
       disarm()
       set(state('playing'))
     }
     const onMediaError = () => {
-      if (!el.error) return
+      if (!attachedSourceCurrent() || !el.error) return
       stalling = false
       receiverSources.delete(el)
       disarm()
@@ -429,6 +469,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let historySample: number | null = null
     let historyEmitted = false
     function watchHistoryAttachment(expectedSource: string | null = null) {
+      attached=true
+      expectedDecoderSource=expectedSource
+      confirmedDecoderSource=null
       historyAttached = true
       historyExpectedSource = expectedSource
     }
@@ -471,7 +514,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     ]
     if (historyObservation) for (const [name, fn] of historyEvents) el.addEventListener(name, fn)
 
-    const events: [string, () => void][] = [['playing', onPlaying], ['pause', onPause], ['ended', onEnded], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
+    const events: [string, () => void][] = [['loadedmetadata',onAttemptMetadata], ['emptied',onAttemptEmptied], ['playing', onPlaying], ['pause', onPause], ['ended', onEnded], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
     for (const [name, fn] of events) el.addEventListener(name, fn)
 
     const start = async () => {
@@ -570,6 +613,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         else if (opened.session > 0) void closeStream(opened.session)
         return
       }
+      if (opened.format === 'hls' || opened.format === 'dash' || opened.format === 'direct') {
+        setPipelineReceipt({owner:telemetryOwner, format:opened.format})
+      }
       session = remoteProxySessionKey || opened.session <= 0 ? null : opened.session
       if (opened.format === 'direct') {
         let sourceUrl = opened.url
@@ -607,6 +653,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           const audioList = videoWithTracks.audioTracks
           const audio: Track[] = []
           let audioId = -1
+          let activeAudioId = -1
           if (audioList && typeof audioList.length === 'number') {
             for (let i = 0; i < audioList.length; i++) {
               const t = audioList[i]
@@ -616,7 +663,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
                 label: trackLabel({ id: i, name: t.label || undefined, lang: t.language || undefined }),
                 lang: t.language || null,
               })
-              if (t.enabled) audioId = i
+              if (t.enabled) { audioId = i; activeAudioId = i }
             }
             if (applyDefaults && audio.length > 1) {
               const preferred = matchLanguage(audio, prefsRef.current.audioLanguage)
@@ -663,6 +710,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           publishTracks({
             audio,
             audioId,
+            activeAudioId: metadataSeen ? activeAudioId : -1,
             subtitles,
             subtitleId,
             levels: [],
@@ -672,6 +720,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         }
 
         const onLoadedMeta = () => {
+          if(!decoderCurrent())return
           metadataSeen = true
           syncDirectTracks(true)
         }
@@ -680,16 +729,20 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         el.src = sourceUrl
         watchHistoryAttachment(el.src)
         const tryPlay = () => el.play().catch((e: unknown) => {
-          if (!live) return
-          if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', onCanPlay, { once: true })
-          else { disarm(); set(state('paused', 'Press Play to start.')) }
+          if (!live||!attached||video.current!==el) return
+          // Abort is not confirmation; keep listening until the newly attached
+          // decoder actually owns canplay. A stale event cannot consume it.
+          if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', onCanPlay)
+          else if(attachedSourceCurrent()) { disarm(); set(state('paused', 'Press Play to start.')) }
         })
         const onCanPlay = () => {
-          if (!live) return
+          if (!decoderCurrent()||el.readyState<2) return
+          el.removeEventListener('canplay',onCanPlay)
           void tryPlay()
         }
         const onError = () => {
-          if (!live) return
+          if (!attachedSourceCurrent()||!el.error) return
+          el.removeEventListener('error',onError)
           disarm()
           set(state('error', 'Direct stream playback could not be decoded or was interrupted.', true))
         }
@@ -706,8 +759,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           el.textTracks?.removeEventListener?.('change', onTrackChanged)
         }
         el.addEventListener('loadedmetadata', onLoadedMeta)
-        el.addEventListener('canplay', onCanPlay, { once: true })
-        el.addEventListener('error', onError, { once: true })
+        el.addEventListener('canplay', onCanPlay)
+        el.addEventListener('error', onError)
         videoWithTracks.audioTracks?.addEventListener?.('addtrack', onTrackChanged)
         videoWithTracks.audioTracks?.addEventListener?.('removetrack', onTrackChanged)
         videoWithTracks.audioTracks?.addEventListener?.('change', onTrackChanged)
@@ -742,17 +795,28 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         dashPlayer.updateSettings({
           debug: { logLevel: 0 },
           streaming: {
+            // Native manifests remove remote UTC sources; do not use the engine's
+            // default out-of-band clock endpoint either.
+            utcSynchronization: { enabled: false },
             abr: {
               autoSwitchBitrate: { video: true, audio: true },
             },
           },
         })
 
+        let renderedDashAudio: import('dashjs').MediaInfo | null = null
         const syncDashTracks = () => {
           if (!live) return
           const audioInfos = dashPlayer.getTracksFor('audio') ?? []
           const curAudio = dashPlayer.getCurrentTrackFor('audio')
           const audioId = curAudio ? audioInfos.findIndex((t) => t.id === curAudio.id && t.lang === curAudio.lang) : -1
+          const activeAudioMatches = renderedDashAudio && (renderedDashAudio.id != null || renderedDashAudio.index != null)
+            ? audioInfos.flatMap((t, index) => t.id === renderedDashAudio?.id &&
+                t.index === renderedDashAudio?.index && t.lang === renderedDashAudio?.lang &&
+                t.streamInfo?.id === renderedDashAudio?.streamInfo?.id ? [index] : [])
+            : []
+          const activeAudioId = activeAudioMatches.length === 1 ? activeAudioMatches[0]! : -1
+          if (activeAudioId < 0) renderedDashAudio = null
           const textInfos = dashPlayer.getTracksFor('text') ?? []
           const subtitleId = dashPlayer.getCurrentTextTrackIndex()
           const reps = dashPlayer.getRepresentationsByType('video') ?? []
@@ -767,6 +831,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
               audioCodec: t.codec ?? undefined,
             })),
             audioId,
+            activeAudioId,
             subtitles: textInfos.map((t, idx) => ({
               id: idx,
               label: trackLabel({ id: idx, name: t.labels?.[0]?.text, lang: t.lang ?? undefined }),
@@ -821,7 +886,11 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           syncDashTracks()
         })
         dashPlayer.on(eventsApi.QUALITY_CHANGE_RENDERED, syncDashTracks)
-        dashPlayer.on(eventsApi.TRACK_CHANGE_RENDERED, syncDashTracks)
+        dashPlayer.on(eventsApi.TRACK_CHANGE_RENDERED, (event) => {
+          if (!live) return
+          if (event.mediaType === 'audio' && event.newMediaInfo) renderedDashAudio = event.newMediaInfo
+          syncDashTracks()
+        })
         dashPlayer.on(eventsApi.TEXT_TRACKS_ADDED, syncDashTracks)
         dashPlayer.on(eventsApi.ERROR, (ev: unknown) => {
           if (!live) return
@@ -859,8 +928,15 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       })
       hls = player
       hlsRef.current = player
+      let observedHlsAudio: { id: number; groupId: string; name: string; url: string } | null = null
       const showTracks = () => {
         if (!live) return
+        // IDs are local to a rendition group. Do not transfer a switched
+        // receipt to another group merely because its numeric ID is reused.
+        const activeAudio = observedHlsAudio && player.audioTracks.find((t) =>
+          t.id === observedHlsAudio?.id && t.groupId === observedHlsAudio?.groupId &&
+          t.name === observedHlsAudio?.name && t.url === observedHlsAudio?.url)
+        if (!activeAudio) observedHlsAudio = null
         publishTracks({
           audio: player.audioTracks.map((t) => ({
             id: t.id,
@@ -870,6 +946,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             audioChannels: t.channels,
           })),
           audioId: player.audioTrack,
+          activeAudioId: activeAudio?.id ?? -1,
           subtitles: player.subtitleTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null })),
           subtitleId: player.subtitleTrack,
           levels: player.levels.map((l, id) => {
@@ -902,18 +979,24 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         })
       }
       player.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_e, data) => {
+        if (!live) return
         const list = data.audioTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null }))
         const pick = matchLanguage(list, prefsRef.current.audioLanguage)
         if (pick && pick.id !== player.audioTrack) player.audioTrack = pick.id
         showTracks()
       })
       player.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
+        if (!live) return
         const list = data.subtitleTracks.map((t) => ({ id: t.id, label: trackLabel(t), lang: t.lang ?? null }))
         const pick = prefsRef.current.subtitles ? matchLanguage(list, prefsRef.current.subtitleLanguage) ?? list[0] : undefined
         player.subtitleTrack = pick ? pick.id : -1
         showTracks()
       })
-      player.on(Hls.Events.AUDIO_TRACK_SWITCHED, showTracks)
+      player.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
+        if (!live) return
+        observedHlsAudio = { id: data.id, groupId: data.groupId, name: data.name, url: data.url }
+        showTracks()
+      })
       player.on(Hls.Events.SUBTITLE_TRACK_SWITCH, showTracks)
       player.on(Hls.Events.LEVEL_SWITCHED, showTracks)
       let recovered = false
@@ -926,6 +1009,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           return
         }
         set(fromHlsError(data))
+        live = false
         stopAttempt()
       })
       player.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -934,10 +1018,18 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         if (cap >= 0) player.autoLevelCapping = cap
         showTracks()
         const tryPlay = () => el.play().catch((e: unknown) => {
-          if (!live) return
-          // Interrupted by the media pipeline (seen on live streams): try again once there is data, watchdog still running.
-          if (e instanceof DOMException && e.name === 'AbortError') el.addEventListener('canplay', () => void tryPlay(), { once: true })
-          else { disarm(); set(state('paused', 'Press Play to start.')) }
+          if (!live||!attached||video.current!==el) return
+          // An interrupted pipeline retries only on admitted current metadata
+          // and data. Stale canplay cannot consume the listener or disarm the watchdog.
+          if (e instanceof DOMException && e.name === 'AbortError') {
+            clearHlsPlayRetry()
+            hlsPlayRetry=()=>{
+              if(!decoderCurrent()||el.readyState<2)return
+              clearHlsPlayRetry()
+              void tryPlay()
+            }
+            el.addEventListener('canplay',hlsPlayRetry)
+          } else if(attachedSourceCurrent()) { disarm(); set(state('paused', 'Press Play to start.')) }
         })
         void tryPlay()
       })
@@ -953,6 +1045,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       receiverSources.delete(el)
       disarm()
       set(state('error', 'Playback could not start.', true))
+      live = false
+      stopAttempt()
     })
 
     return () => {
@@ -961,6 +1055,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       receiverSources.delete(el)
       directCleanup?.()
       directCleanup = null
+      clearHlsPlayRetry()
       for (const [name, fn] of events) el.removeEventListener(name, fn)
       if (historyObservation) for (const [name, fn] of historyEvents) el.removeEventListener(name, fn)
       disarm()
@@ -1006,8 +1101,10 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         }
       }
     }
-    setTrackSnapshot((report) => ({ ...report, tracks: { ...report.tracks, audioId: id } }))
-  }, [video])
+    setTrackSnapshot((report) => report.owner?.streamUrl === streamUrl && report.owner?.attempt === attempt
+      ? { ...report, tracks: { ...report.tracks, audioId: id } }
+      : report)
+  }, [video, streamUrl, attempt])
 
   const setSubtitleTrack = useCallback((id: number) => {
     const h = hlsRef.current
@@ -1051,12 +1148,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     if (!v) return
     if (v.paused) {
       userPaused.current = false
-      v.play().catch(() => setCurrent(state('paused', 'Press Play to start.')))
+      v.play().catch(() => setStatusReceipt(previous=>video.current===v&&previous.owner===telemetryOwner&&['playing','paused','buffering','ended'].includes(previous.state.status)
+        ? {owner:telemetryOwner,state:state('paused','Press Play to start.')} : previous))
     } else {
       userPaused.current = true
       v.pause()
     }
-  }, [video])
+  }, [video,telemetryOwner])
 
   const toggleMute = useCallback(() => {
     const v = video.current
@@ -1074,8 +1172,16 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const hasCurrentTrackReport = trackSnapshot.owner?.streamUrl === streamUrl
     && trackSnapshot.owner?.attempt === attempt
 
+  const telemetryFormat = pipelineReceipt?.owner === telemetryOwner ? pipelineReceipt.format : undefined
+  const telemetryStateCurrent=statusReceipt.owner===telemetryOwner
+  const telemetryReady = Boolean(streamUrl && ready && hasCurrentTrackReport && telemetryFormat && telemetryStateCurrent)
+
   return useMemo(() => ({
     state: current,
+    telemetryOwner,
+    telemetryStateCurrent,
+    telemetryFormat,
+    telemetryReady,
     tracks,
     hasCurrentTrackReport,
     setAudioTrack,
@@ -1088,5 +1194,5 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     togglePlay,
     toggleMute,
     setVolume,
-  }), [current, tracks, hasCurrentTrackReport, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
+  }), [current, tracks, hasCurrentTrackReport, telemetryOwner, telemetryStateCurrent, telemetryFormat, telemetryReady, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
 }

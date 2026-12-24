@@ -56,7 +56,7 @@ const appearanceStep: OnboardingWorkflowStep = {
 
 const generalSteps: OnboardingWorkflowStep[] = [
   { id: 'household', title: 'Profiles and household', description: 'Review profile and parental-control settings. Existing profile data is kept in place.', destinations: [{ label: 'Open Profile settings', to: '/settings/profiles' }] },
-  { id: 'devices', title: 'Devices and controls', description: 'Review supported casting, display, remote, and controller settings. Kinora does not discover devices until you start it from the relevant screen.', destinations: [{ label: 'Open Casting settings', to: '/settings/casting' }, { label: 'Open Remote and controller settings', to: '/settings/shortcuts' }] },
+  { id: 'devices', title: 'Devices and controls', description: 'Review supported casting, display, remote, and controller settings. Kinora does not discover devices until you start it from the relevant screen.', destinations: [{ label: 'Open Casting settings', to: '/settings/casting' }, { label: 'Open controller and shortcut settings', to: '/settings/shortcuts' }, { label: 'Open the Remote companion hub', to: '/settings/data?highlight=set-connected-devices-hub' }] },
 ]
 
 export function hasInterruptedOnboardingStep(stepId: string, operations: readonly string[]): boolean {

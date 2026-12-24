@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistReport, SourceIndexReport } from '../lib/native'
 import { ProfileProvider, useProfiles } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { StoreProvider, useStore } from '../state/store'
 import { reloadPodcastProfile } from '../state/podcastSubscriptions'
 import { Home } from './Home'
@@ -30,6 +31,7 @@ const native = vi.hoisted(() => ({
   loadPodcastProfileVault: vi.fn(),
   savePodcastProfileVault: vi.fn(),
   clearPodcastProfileVault: vi.fn(),
+  saveMetadataCredentialsVault: vi.fn(),
 }))
 const podcast = vi.hoisted(() => ({ fetchPodcastFeed: vi.fn() }))
 const opds = vi.hoisted(() => ({ fetchOpdsCatalogue: vi.fn() }))
@@ -106,6 +108,7 @@ function SetupConcurrentSourceProbe() {
   }, report)}>Fixture add unrelated playlist</button>
 }
 async function mount(path: string, withProfiles = false, sourceProbe = false) {
+  if (withProfiles && localStorage.getItem('kinora.profiles.v1') === null && localStorage.getItem('kinora.active_profile.v1') === null) seedProfileRegistryFixture()
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -157,10 +160,20 @@ beforeEach(async () => {
   native.inNativeShell.mockReturnValue(true)
   native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
   native.saveSources.mockResolvedValue(undefined)
-  native.loadPodcastProfileVault.mockResolvedValue(null)
+  // Native IPC's success is an exact durable receipt, not an unconditional
+  // true while the subsequent read still returns null. Keep fixture bytes.
+  const podcastVault = new Map<string, string>()
+  native.loadPodcastProfileVault.mockImplementation(async (profileId: string) => podcastVault.get(profileId) ?? null)
   await reloadPodcastProfile('default')
-  native.savePodcastProfileVault.mockResolvedValue(true)
-  native.clearPodcastProfileVault.mockResolvedValue(true)
+  native.savePodcastProfileVault.mockImplementation(async (profileId: string, raw: string) => {
+    podcastVault.set(profileId, raw)
+    return podcastVault.get(profileId) === raw
+  })
+  native.clearPodcastProfileVault.mockImplementation(async (profileId: string) => {
+    podcastVault.delete(profileId)
+    return !podcastVault.has(profileId)
+  })
+  native.saveMetadataCredentialsVault.mockResolvedValue(true)
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   native.fetchPlaylist.mockResolvedValue(report)
   native.fetchGuide.mockResolvedValue({ programmes: 1200, channels: 25, start: 0, stop: 0 })
@@ -431,7 +444,7 @@ describe('a new user', () => {
       podcast: { id: 'show-1', feedUrl: 'https://feeds.example.test/show.xml', title: 'Example Show', description: '', categories: [], episodesCount: 1 },
       episodes: [{ id: 'episode-1', podcastId: 'show-1', guid: 'ep-1', title: 'First episode', description: '', publishedDate: '', duration: '', audioUrl: 'https://audio.example.test/first.mp3', mimeType: 'audio/mpeg' }],
     })
-    await mount('/setup')
+    await mount('/setup', true)
     await click('Podcasts')
     await click('Easy Setup')
     await click('Open Podcasts')
@@ -445,6 +458,11 @@ describe('a new user', () => {
     expect(podcast.fetchPodcastFeed).toHaveBeenCalledWith('https://feeds.example.test/show.xml')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'appearance', completedSteps: ['podcasts'] })
     expect(native.savePodcastProfileVault).toHaveBeenCalledWith('default', expect.stringContaining('https://feeds.example.test/show.xml'))
+    expect(JSON.parse(await native.loadPodcastProfileVault('default'))).toMatchObject({
+      subscriptions: [{ id: 'show-1', feedUrl: 'https://feeds.example.test/show.xml' }],
+      episodes: { 'show-1': [{ id: 'episode-1', audioUrl: 'https://audio.example.test/first.mp3' }] },
+      queue: [],
+    })
     await click('Return to setup')
     expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
     await click('Continue without configuring')
@@ -457,22 +475,34 @@ describe('a new user', () => {
     expect(text()).not.toContain('channel source is saved')
   })
 
-  it('recognizes an existing profile podcast subscription as configured', async () => {
+  it.each([true, false])('recognizes an existing profile podcast subscription as configured (native=%s)', async (nativeShell) => {
+    native.inNativeShell.mockReturnValue(nativeShell)
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'in_progress', path: 'easy', step: 'podcasts', interests: ['podcasts'],
       startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
     }))
     localStorage.setItem('kinora.podcast.subscriptions.v1', JSON.stringify([{ id: 'show-1', title: 'Existing show', feedUrl: 'https://feeds.example.test/show.xml' }]))
 
-    await mount('/setup')
+    await mount('/setup', true)
 
     expect(text()).toContain('1 of 3 complete')
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('data-state')).toBe('complete')
     expect(document.querySelector('.setup-checklist-item')?.getAttribute('aria-label')).toContain('Podcasts: Done')
+    if (nativeShell) {
+      expect(JSON.parse(await native.loadPodcastProfileVault('default'))).toMatchObject({
+        subscriptions: [{ id: 'show-1', feedUrl: 'https://feeds.example.test/show.xml' }],
+      })
+      expect(localStorage.getItem('kinora.podcast.subscriptions.v1')).toBeNull()
+    } else {
+      expect(native.savePodcastProfileVault).not.toHaveBeenCalled()
+      expect(JSON.parse(localStorage.getItem('kinora.podcast.subscriptions.v1')!)).toMatchObject([
+        { id: 'show-1', feedUrl: 'https://feeds.example.test/show.xml' },
+      ])
+    }
   })
 
   it('returns from Books and completes after an OPDS catalogue is saved and connected', async () => {
-    await mount('/setup')
+    await mount('/setup',true)
     await click('Books')
     await click('Easy Setup')
     await click('Open Books')
@@ -514,7 +544,7 @@ describe('a new user', () => {
 
   it('does not save the OPDS source or complete Books when the shared connector cannot verify it', async () => {
     opds.fetchOpdsCatalogue.mockRejectedValue(new Error('Catalogue unavailable.'))
-    await mount('/setup')
+    await mount('/setup',true)
     await click('Books')
     await click('Easy Setup')
     await click('Open Books')
@@ -531,7 +561,7 @@ describe('a new user', () => {
   })
 
   it('completes Books after a local file opens and its bookshelf record persists for the profile', async () => {
-    await mount('/setup')
+    await mount('/setup',true)
     await click('Books')
     await click('Easy Setup')
     await click('Open Books')
@@ -848,7 +878,7 @@ describe('a new user', () => {
 
     const preview = document.querySelector<HTMLElement>('.setup-preview-plan')
     expect(preview?.textContent).toContain('Appearance and accessibility')
-    expect(document.querySelector('.setup-studio-compact-preview summary')?.textContent).toBe('Setup preview')
+    expect(document.querySelector('.setup-studio-compact-preview summary')?.textContent).toBe('Setup plan details')
 
     await click('Easy Setup')
     await click('Live TV')
@@ -916,7 +946,10 @@ describe('a new user', () => {
       const guideRow = [...preview.querySelectorAll('li')].find((item) => item.querySelector('span')?.textContent === 'TV guide')
       expect(guideRow?.querySelector('small')?.textContent).toBe('Review needed')
     }
-    expect(document.querySelectorAll('.setup-preview-plan')).toHaveLength(2)
+    expect(document.querySelectorAll('.setup-preview-plan')).toHaveLength(1)
+    expect(document.querySelector('.setup-studio-compact-preview')?.textContent).toContain('Path: Advanced Setup')
+    expect(document.querySelector('.setup-studio-compact-preview')?.textContent).toContain('The checklist above shows your selected steps')
+    expect(document.querySelector('.setup-studio-compact-preview .setup-preview-plan')).toBeNull()
     await click('Save and leave')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('paused')
     expect(text()).toContain('Connect a Live TV source')
@@ -1204,6 +1237,62 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
   })
 
+  it('saves only the selected Artwork privacy preference, preserves newer peers and refuses false completion', async () => {
+    const metadataKey = 'kinora.metadataConfig.v1'
+    const prefsKey = 'kinora.prefs.v2'
+    localStorage.setItem(metadataKey, JSON.stringify({ autoEnrichEpg: false, tvmazeEnabled: false, language: 'en' }))
+    localStorage.setItem(prefsKey, JSON.stringify({ guideArt: true, showArtworkBackgrounds: true, keepHistory: false }))
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'easy', step: 'artwork', interests: ['tv'],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Logos & Artwork Privacy')
+    const toggle = (label: string) => document.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${label}"]`)!
+    const activate = async (label: string) => {
+      await act(async () => toggle(label).click())
+      await settle()
+    }
+    const next = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue setup'))!
+    const newestPublic = { autoEnrichEpg: false, tvmazeEnabled: true, language: 'fr', seriesProviderPriority: ['tvmaze', 'tmdb', 'tvdb'] }
+    // Independent metadata owner changed sibling settings after Setup mounted.
+    localStorage.setItem(metadataKey, JSON.stringify(newestPublic))
+    native.saveMetadataCredentialsVault.mockClear()
+    const original = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((key, val) => {
+      if (key === prefsKey || key === metadataKey) throw new DOMException('Fixture refusal', 'QuotaExceededError')
+      original(key, val)
+    })
+    const previousPrefs = localStorage.getItem(prefsKey)
+    try {
+      await activate('Show Programme Artwork')
+      await activate('Cinematic Artwork Backgrounds')
+      await activate('Open Metadata Enrichment')
+      expect(localStorage.getItem(prefsKey)).toBe(previousPrefs)
+      expect(JSON.parse(localStorage.getItem(metadataKey)!)).toEqual(newestPublic)
+      expect(toggle('Show Programme Artwork').getAttribute('aria-checked')).toBe('true')
+      expect(toggle('Cinematic Artwork Backgrounds').getAttribute('aria-checked')).toBe('true')
+      expect(toggle('Open Metadata Enrichment').getAttribute('aria-checked')).toBe('false')
+      expect(next().disabled).toBe(true)
+      expect(text()).toContain('could not save your programme artwork setting')
+      expect(text()).toContain('could not save your cinematic artwork setting')
+      expect(text()).toContain('could not save your metadata enrichment preference')
+      await click('Continue setup')
+      expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')!)).toMatchObject({ step: 'artwork' })
+    } finally { write.mockRestore() }
+    await activate('Show Programme Artwork')
+    expect(next().disabled).toBe(true) // the other refused writes remain unresolved
+    await activate('Cinematic Artwork Backgrounds')
+    expect(next().disabled).toBe(true)
+    await activate('Open Metadata Enrichment')
+    expect(next().disabled).toBe(false)
+    expect(JSON.parse(localStorage.getItem(prefsKey)!)).toMatchObject({ guideArt: false, showArtworkBackgrounds: false, keepHistory: false })
+    expect(JSON.parse(localStorage.getItem(metadataKey)!)).toEqual({ ...newestPublic, autoEnrichEpg: true })
+    expect(native.saveMetadataCredentialsVault).not.toHaveBeenCalled()
+    await click('Continue setup')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')!)).toMatchObject({ step: 'appearance' })
+  })
+
   it('recovers the Setup screen after progress persistence fails', async () => {
     await mount('/setup')
     const originalSetItem = localStorage.setItem.bind(localStorage)
@@ -1361,6 +1450,10 @@ describe('a new user', () => {
     await mount('/setup')
     expect(text()).toContain('Devices and controls')
     expect(text()).toContain('Nothing scans your network, starts a remote server, or opens your microphone during setup.')
+    expect(text()).toContain('Fire TV / Firestick remotes may work as keyboard or gamepad input when connected to this host.')
+    expect(text()).toContain('Setup does not install a Fire TV app or verify a physical remote.')
+    expect(text()).toContain('Amazon Alexa and other external voice assistants are not connected or configured by this setup.')
+    expect(text()).toContain('Voice search here does not link an assistant account.')
 
     await click('TV Mode (10ft)')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').viewMode).toBe('tv')
@@ -1368,6 +1461,37 @@ describe('a new user', () => {
     await click('I have reviewed devices & controls')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps).toContain('devices')
   })
+
+  it('preserves the desktop layout and blocks reviewing a refused device mode', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'desktop', layoutMode: 'compact', desktopLayoutMode: 'compact', keepHistory: false }))
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'devices', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    await mount('/setup')
+    const before = localStorage.getItem('kinora.prefs.v2')
+    await click('Desktop')
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+    const original = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((key, val) => {
+      if (key === 'kinora.prefs.v2') throw new DOMException('Fixture refusal', 'QuotaExceededError')
+      original(key, val)
+    })
+    try {
+      await click('TV Mode (10ft)')
+      expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+      expect(text()).toContain('Kinora could not save the viewing mode.')
+      const review = [...document.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('I have reviewed devices & controls'))!
+      expect(review.disabled).toBe(true)
+    } finally { write.mockRestore() }
+    await click('TV Mode (10ft)')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!)).toMatchObject({viewMode:'tv',layoutMode:'tv',desktopLayoutMode:'compact',keepHistory:false})
+    await click('Desktop')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!)).toMatchObject({viewMode:'desktop',layoutMode:'compact',desktopLayoutMode:'compact',keepHistory:false})
+    const remote = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(el=>el.textContent?.trim()==='Remote')
+    expect(remote?.getAttribute('href')).toBe('/settings/data?highlight=set-connected-devices-hub')
+  })
+
 })
 
 describe('Watching follows the player, not the selection', () => {

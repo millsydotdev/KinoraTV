@@ -1,5 +1,6 @@
+import { isPairedArtworkContentId } from '../lib/pairedXtreamArtwork'
 import { uiScrollBehavior } from '../lib/motion'
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type Ref, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
@@ -9,14 +10,16 @@ import type { OnboardingInterest } from '../lib/onboarding'
 import { navigationTourTarget } from '../lib/tourNavigationTargets'
 import { Card } from '../components/design-system/Card'
 import { PageHeader } from '../components/PageHeader'
-import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
-import type { GlassLayerOptions } from '../vendor/liquid-glass/glass-layer'
 import { SetupChecklist } from '../components/SetupChecklist'
 import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLabel } from '../components/Tiles'
 import { ContentRail } from '../components/ContentRail'
+import { HOME_CONTINUATION_WIDGET, HOME_EPG_WIDGET } from '../lib/contentWidgetRegistry'
+import { missingEpgSlot, presentOwnedEpgWindow } from '../lib/epgWidgetPresentation'
 import { useToast } from '../components/Toast'
-import { ChannelMark, Art } from '../components/ui'
-import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
+import { ChannelMark, Art, type RenderedArtwork } from '../components/ui'
+import { OpenTitleArtworkCredit } from '../components/OpenTitleArtworkCredit'
+import { TitleClassificationBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from '../components/TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { useNow, clock } from '../lib/time'
@@ -34,36 +37,29 @@ import { isLogoArtwork } from '../components/ResourceCard'
 import { radioStationDetailsHref } from '../lib/radioStationLinks'
 import type { MediaResource } from '../data/personalLibrary'
 import { HomeCustomizeModal } from '../components/HomeCustomizeModal'
+import { HomeHubChannelSchedule } from '../components/HomeHubChannelSchedule'
+import { HomeHubCurrentActivity, HomeHubLivePlaybackBadge, presentHomeHubLivePlayback } from '../components/HomeHubCurrentActivity'
 import { HomeSampleStatus } from '../components/HomeSampleStatus'
 import { GenreCard } from '../components/GenreCard'
-import { DEFAULT_HOME_SECTIONS, normalizeHomeSections } from '../state/userPreferences'
+import { DEFAULT_HOME_SECTIONS, homeHubScheduleSize, homeHubScheduleVisible, normalizeHomeSections } from '../state/userPreferences'
+import { HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET, type HomeHubScheduleSize } from '../lib/contentWidgetRegistry'
 import {
   buildHomeFeed,
   type FeaturedSlide,
   type HomeFeedData,
 } from '../lib/homeFeed'
 import { bundledEditorialStill } from '../lib/bundledEditorialStill'
+import { featuredLiveAction, type FeaturedAction } from '../lib/featuredSelection'
 import { useArtwork } from '../lib/useArtwork'
-import { isGenericOrPromoGraphic } from '../data/artworkEngine'
 import './Home.css'
-
-const HubGlassLayer = lazy<React.ComponentType<GlassLayerOptions>>(() => import('../vendor/liquid-glass/glass-layer').then(
-  ({ GlassLayer }) => ({ default: GlassLayer }),
-  () => ({ default: () => null }),
-))
-
-// Same pinned kit as the header search. Keep the layer decorative and the native trigger stable.
-const HUB_OPTICS = { cursorLight: false, reflection: 0.1, rim: 0.24, shadow: 0.25 } satisfies GlassLayerOptions['optics']
 
 function HomeHubHeaderButton({ expanded, onClick, buttonRef }: {
   expanded: boolean
   onClick: () => void
   buttonRef: Ref<HTMLButtonElement>
 }) {
-  const glass = useOpticalLayerSettings('command')
   return (
     <span className="header-hub-toolbar-control">
-      {glass && <span className="header-hub-glass-backdrop" aria-hidden="true" />}
       <button
         type="button"
         ref={buttonRef}
@@ -73,17 +69,9 @@ function HomeHubHeaderButton({ expanded, onClick, buttonRef }: {
         aria-controls="home-side-hub"
         title="Live & Library"
         onClick={onClick}
-        data-glass-host={glass ? '' : undefined}
       >
         <Icon name="live" size={18} />
         <span className="header-hub-btn-label">Live &amp; Library</span>
-        {glass && (
-          <Suspense fallback={null}>
-            <HubGlassLayer material="clear" backdrop=".header-hub-toolbar-control"
-              tint={glass.tint} blur={glass.blur} live={false} swell={false} optics={HUB_OPTICS}
-            />
-          </Suspense>
-        )}
       </button>
     </span>
   )
@@ -99,13 +87,33 @@ function HomeHero({
   previewChannel,
 }: HomeHeroProps) {
   const store = useStore()
-  const toast = useToast()
+  const membership = useSavedMembershipAction()
   const [carouselIndex, setCarouselIndex] = useState(0)
   const heroTabsId = useId()
   const selectedSlide = carouselIndex % Math.max(1, slides.length)
 
   const currentSlide = slides[selectedSlide]
+  const [heroArtworkReceipt, setHeroArtworkReceipt] = useState<{owner?: string; artwork: RenderedArtwork}>()
+  const rememberHeroArtwork = useCallback((artwork: RenderedArtwork) => setHeroArtworkReceipt({owner: currentSlide?.ref, artwork}), [currentSlide?.ref])
+  const creditedHeroUrl = heroArtworkReceipt && heroArtworkReceipt.owner === currentSlide?.ref && heroArtworkReceipt.artwork.status === 'loaded' ? heroArtworkReceipt.artwork.sourceUrl : undefined
   const sampleMode = store.demoTitles
+  const liveChannel = currentSlide?.kind === 'live' ? currentSlide.channel : !currentSlide ? previewChannel : undefined
+  // Re-evaluate the current preferred stream at render time rather than
+  // advertise a stale/default variant after the user's preference changes.
+  const primaryAction = currentSlide && currentSlide.kind !== 'live'
+    ? currentSlide.primaryAction
+    : featuredLiveAction(liveChannel, liveChannel ? store.getPreferredServer(liveChannel) : undefined, sampleMode)
+  const primaryPresentation: Record<FeaturedAction['kind'], {label: string; icon: IconName}> = {
+    title: { label: 'View title', icon: 'info' },
+    source: { label: 'View source', icon: 'sources' },
+    schedule: { label: 'View schedule', icon: 'calendar' },
+    live: { label: 'Watch Live', icon: 'play' },
+    movie: { label: 'Watch Now', icon: 'play' },
+  }
+  const secondaryHref = primaryAction.kind === 'live'
+    ? featuredLiveAction(liveChannel, undefined, true).to
+    : primaryAction.kind === 'movie' ? currentSlide?.to : undefined
+  const secondaryLabel = primaryAction.kind === 'live' ? 'View schedule' : 'More Info'
 
   const isLiveMovie = currentSlide?.kind === 'live' && Boolean(
     (currentSlide.genres && currentSlide.genres.some((g) => /movie|film|cinema/i.test(g))) ||
@@ -116,32 +124,43 @@ function HomeHero({
     : (currentSlide?.kind === 'live' && !isLiveMovie)
       ? 'series-backdrop'
       : 'movie-backdrop'
+  const pairedHero=isPairedArtworkContentId(currentSlide?.ref)
+  const resourceHero = currentSlide?.kind === 'media'
   const resolvedHero = useArtwork({
-    contentId: currentSlide?.ref,
-    title: currentSlide?.title || '',
+    contentId: pairedHero || resourceHero ? undefined : currentSlide?.ref,
+    title: pairedHero || resourceHero ? '' : currentSlide?.title || '',
     type: heroArtType,
-    providerArt: currentSlide?.backdropUrl,
-    imdbId: currentSlide?.imdbId,
+    providerArt: pairedHero?undefined:currentSlide?.backdropUrl,
+    imdbId: pairedHero?undefined:currentSlide?.imdbId,
     year: typeof currentSlide?.yearOrYears === 'number' ? currentSlide.yearOrYears : Number(String(currentSlide?.yearOrYears ?? '').slice(0, 4)) || null,
-    autoEnrich: Boolean(currentSlide && (currentSlide.kind === 'movie' || currentSlide.kind === 'series' || (currentSlide.kind === 'live' && currentSlide.title))),
+    autoEnrich: !pairedHero && Boolean(currentSlide && (currentSlide.kind === 'movie' || currentSlide.kind === 'series' || (currentSlide.kind === 'live' && currentSlide.title))),
   })
 
-  // Guard against title logos, wordmarks, promotional franchise graphics, or portrait covers being enlarged to fill the hero background.
-  // Backdrops must strictly be genuine landscape visuals.
-  // For live slides, prioritize the broadcaster's authentic 16:9 episode still when available.
-  const liveBroadcasterStill = (currentSlide?.kind === 'live' && currentSlide?.backdropUrl && !isGenericOrPromoGraphic(currentSlide.backdropUrl, currentSlide.title))
-    ? currentSlide.backdropUrl
-    : null
+  // A genuine same-title landscape is first choice. When a catalogue supplies
+  // only a poster, show that title-owned portrait in a separate contained region.
+  // Never enlarge a title logo or unrelated article image into a landscape.
+  const ownPosterType = currentSlide?.kind === 'series' ? 'series-poster' : 'movie-poster'
+  const ownPoster = useArtwork({
+    contentId: pairedHero || resourceHero ? undefined : currentSlide?.ref,
+    title: pairedHero || resourceHero ? '' : currentSlide?.title || '',
+    type: ownPosterType,
+    providerArt: !pairedHero && (currentSlide?.kind === 'movie' || currentSlide?.kind === 'series') ? currentSlide.posterUrl || currentSlide.art : undefined,
+    year: typeof currentSlide?.yearOrYears === 'number' ? currentSlide.yearOrYears : Number(String(currentSlide?.yearOrYears ?? '').slice(0, 4)) || null,
+    autoEnrich: false,
+  })
   const sampleStill = sampleMode && currentSlide ? bundledEditorialStill(currentSlide.art) : undefined
-  const candidateHeroArt = liveBroadcasterStill || resolvedHero.src || currentSlide?.backdropUrl || sampleStill
-  const isInvalidBackdrop = Boolean(
-    candidateHeroArt && (
-      /\/logos?\/|title[-_]logo|wordmark|clearart|ncisverse/i.test(candidateHeroArt) ||
-      (/\/cover$|poster|folder\.jpg/i.test(candidateHeroArt) && !candidateHeroArt.includes('/16-9') && !candidateHeroArt.includes('backdrop')) ||
-      isGenericOrPromoGraphic(candidateHeroArt, currentSlide?.title)
-    )
-  )
-  const effectiveHeroArt = isInvalidBackdrop ? null : candidateHeroArt
+  const stills = (pairedHero || resourceHero ? [] : [
+    ...(resolvedHero.isGenuine ? [resolvedHero.src, ...(resolvedHero.candidateSrcs ?? [])] : []),
+    sampleStill,
+  ]).filter((url): url is string => Boolean(url))
+  // The resolver has already checked all these candidates against the exact title and role.
+  // Do not reapply public-URL heuristics to legitimate local or provider-owned artwork.
+  const posters = !pairedHero && ownPoster.isGenuine && (currentSlide?.kind === 'movie' || currentSlide?.kind === 'series')
+    ? [ownPoster.src, ...(ownPoster.candidateSrcs ?? [])].filter((url): url is string => Boolean(url))
+    : []
+  const candidateHeroArt = stills[0]
+  const effectiveHeroArt = candidateHeroArt || posters[0] || null
+  const heroAlternatives = [...new Set([...stills,...posters])].filter(url=>url!==effectiveHeroArt)
 
   // Only genuine transparent wordmarks and clearart graphics can serve as hero title logos.
   // Posters, album covers, and photographic stills must never be used as title logos.
@@ -150,9 +169,9 @@ function HomeHero({
     if (/poster|cover|backdrop|still|thumb|fanart|banner|folder|\.jpg|\.jpeg/i.test(url)) return false
     return /\/logos?\/|title[-_]logo|wordmark|clearart|\.svg/i.test(url)
   }
-  const heroTitleLogo = isWordmarkLogo(currentSlide?.logoUrl)
+  const heroTitleLogo = !pairedHero && isWordmarkLogo(currentSlide?.logoUrl)
     ? currentSlide?.logoUrl
-    : (isWordmarkLogo(candidateHeroArt) ? candidateHeroArt : null)
+    : null
 
   const inLibrary = currentSlide ? (
     currentSlide.kind === 'live'
@@ -161,14 +180,15 @@ function HomeHero({
   ) : false
 
   return (
-    <section className={`hero home-hero-cinematic${effectiveHeroArt || currentSlide?.artworkKey ? ' has-editorial-art' : ' is-art-free'}`} aria-labelledby="hero-title" data-tour="home-featured" tabIndex={-1}>
+    <section className={`hero home-hero-cinematic${effectiveHeroArt || currentSlide?.backdropArtworkKey || currentSlide?.artworkKey ? ' has-editorial-art' : ' is-art-free'}`} aria-labelledby="hero-title" data-tour="home-featured" tabIndex={-1}>
       {currentSlide && (
         <div className="home-hero-art-layer" aria-hidden="true">
           {effectiveHeroArt ? (
-            <Art src={effectiveHeroArt} fitMode="backdrop" focus={currentSlide.focus} contentId={currentSlide.ref} eager className="home-hero-art" />
-          ) : currentSlide.artworkKey ? (
+            <Art key={currentSlide.ref} src={effectiveHeroArt} candidateSrcs={heroAlternatives} fitMode="backdrop" focus={currentSlide.focus} contentId={currentSlide.ref} eager className="home-hero-art" onArtworkState={rememberHeroArtwork} />
+          ) : currentSlide.backdropArtworkKey || currentSlide.artworkKey ? (
             <XtreamArt
-              artworkKey={currentSlide.artworkKey}
+              artworkKey={currentSlide.backdropArtworkKey || currentSlide.artworkKey}
+              fallbackArtworkKey={currentSlide.backdropArtworkKey ? currentSlide.artworkKey : undefined}
               contentId={currentSlide.ref}
               artType={heroArtType}
               fallbackTitle={currentSlide.title}
@@ -217,9 +237,7 @@ function HomeHero({
               <span>{currentSlide.runtime}</span>
             </>
           )}
-          {currentSlide?.certificate && (
-            <AgeRatingBadge rating={currentSlide.certificate} />
-          )}
+          {store.prefs.showMediaRatings && <TitleClassificationBadge display={currentSlide?.classification} />}
           {currentSlide?.isLive && (
             <span className="badge">SCHEDULED</span>
           )}
@@ -240,23 +258,23 @@ function HomeHero({
           {currentSlide?.synopsis ??
             'Stream live television, browse guides and discover curated media.'}
         </p>
+        <OpenTitleArtworkCredit owner={currentSlide?.ref} sourceUrl={creditedHeroUrl} />
         <div className="home-hero-btns">
           <Link
-            to={sampleMode ? currentSlide?.to ?? '/live' : currentSlide?.playUrl ?? (previewChannel ? `/live?channel=${previewChannel.id}` : '/live')}
+            to={primaryAction.to}
             className="home-btn-watch"
           >
-            <Icon name={sampleMode ? currentSlide?.kind === 'live' ? 'calendar' : 'info' : 'play'} size={18} />
-            <span>{sampleMode ? currentSlide?.kind === 'live' ? 'View schedule' : 'View title' : currentSlide?.kind === 'live' || !currentSlide ? 'Watch Live' : 'Watch Now'}</span>
+            <Icon name={primaryPresentation[primaryAction.kind].icon} size={18} />
+            <span>{primaryPresentation[primaryAction.kind].label}</span>
           </Link>
-          {!sampleMode && <Link to={currentSlide?.to ?? '/live'} className="home-btn-info material-surface" data-material-surface="homeControls" title="More Info" aria-label="More Info">
-            <Icon name="info" size={18} />
-            <span className="home-btn-info-text">More Info</span>
-            <span className="sr-only">View Details</span>
+          {secondaryHref && secondaryHref !== primaryAction.to && <Link to={secondaryHref} className="home-btn-info material-surface" data-material-surface="homeControls" title={secondaryLabel} aria-label={secondaryLabel}>
+            <Icon name={primaryAction.kind === 'live' ? 'calendar' : 'info'} size={18} />
+            <span className="home-btn-info-text">{secondaryLabel}</span>
           </Link>}
-          <button
+          {!resourceHero && <button
             type="button"
             className={`home-btn-bookmark${inLibrary ? ' is-active' : ''}`}
-            aria-pressed={inLibrary}
+            aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inLibrary}
             title={
               currentSlide?.kind === 'live'
                 ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
@@ -267,20 +285,16 @@ function HomeHero({
                 ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
                 : (inLibrary ? 'Remove from watchlist' : 'Add to Library')
             }
+            disabled={membership.unavailable || !currentSlide || membership.isPending(currentSlide.kind === 'live' ? 'favourites' : 'watchlist', currentSlide.ref)}
             onClick={() => {
               if (!currentSlide) return
-              if (currentSlide.kind === 'live') {
-                store.toggleFavourite(currentSlide.ref)
-                toast(inLibrary ? 'Removed from favourites' : 'Added to favourites')
-              } else {
-                store.toggleWatchlist(currentSlide.ref)
-                toast(inLibrary ? 'Removed from watchlist' : 'Added to watchlist')
-              }
+              const list = currentSlide.kind === 'live' ? 'favourites' : 'watchlist'
+              membership.change(list, currentSlide.ref, !inLibrary, inLibrary ? `Removed from ${list}` : `Added to ${list}`)
             }}
           >
             <Icon name={inLibrary ? 'check' : 'plus'} size={18} />
             <span className="sr-only">{currentSlide?.kind === 'live' ? 'Toggle Favourite' : 'Add to Library'}</span>
-          </button>
+          </button>}
         </div>
         {store.demoTitles && <HomeSampleStatus />}
       </div>
@@ -349,6 +363,8 @@ function HomeHero({
 
 interface HomeSideHubProps {
   channels: Channel[]
+  showChannelSchedule: boolean
+  channelScheduleSize: HomeHubScheduleSize
   now: number
   previewChannel?: Channel
   totalMovies: number
@@ -362,6 +378,8 @@ interface HomeSideHubProps {
 
 function HomeSideHub({
   channels,
+  showChannelSchedule,
+  channelScheduleSize,
   now,
   previewChannel,
   totalMovies,
@@ -375,28 +393,15 @@ function HomeSideHub({
   const store = useStore()
   const navigate = useNavigate()
   const playbackCtx = useUniversalPlayback()
-  const [channelsTab, setChannelsTab] = useState<'now' | 'next'>('now')
-
-  const scheduleId = useId()
-  const scheduleTabRefs = useRef<Record<'now' | 'next', HTMLButtonElement | null>>({ now: null, next: null })
   const previewProg = previewChannel ? store.programmeAt(previewChannel, now) : undefined
   const isThisActive = Boolean(previewChannel && playbackCtx.activeStream?.channel?.id === previewChannel.id)
   const isPlaying = isThisActive && playbackCtx.playbackState.status === 'playing'
   const canTune = Boolean(previewChannel?.streamUrl) && !store.demoTitles
-  const isConnecting = isThisActive && ['loading', 'buffering'].includes(playbackCtx.playbackState.status)
-  const liveStatus = isPlaying ? 'Playing' : isConnecting ? 'Connecting' : previewProg ? 'On schedule' : 'Schedule unavailable'
+  const { previewPlayback, activityStatus } = presentHomeHubLivePlayback(playbackCtx, store.findChannel, previewChannel)
+  const activityWidget = HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET
   const scheduleProgress = previewProg && previewProg.stop > previewProg.start
     ? Math.min(1, Math.max(0, (now - previewProg.start) / (previewProg.stop - previewProg.start)))
     : null
-
-  const moveScheduleTab = (event: ReactKeyboardEvent<HTMLButtonElement>, current: 'now' | 'next') => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || event.altKey || event.metaKey || event.ctrlKey) return
-    event.preventDefault()
-    event.stopPropagation()
-    const target = event.key === 'Home' ? 'now' : event.key === 'End' ? 'next' : current === 'now' ? 'next' : 'now'
-    setChannelsTab(target)
-    scheduleTabRefs.current[target]?.focus()
-  }
 
   return (
     <aside
@@ -430,7 +435,13 @@ function HomeSideHub({
           <div className="home-mini-live-header">
             {previewChannel && <ChannelMark channel={previewChannel} size={28} />}
             <span className="home-mini-ch-name">{previewChannel?.name ?? 'Live Television'}</span>
-            {previewChannel && <span className={`home-mini-schedule-status${isPlaying ? ' is-playing' : ''}`}>{liveStatus}</span>}
+            {previewChannel && (
+              <HomeHubLivePlaybackBadge
+                playback={previewPlayback}
+                playbackLabel={activityWidget.playbackLabel}
+                scheduleText={previewProg ? 'On schedule' : 'Schedule unavailable'}
+              />
+            )}
           </div>
           <p className="home-mini-prog-title">
             {previewProg?.title ?? (previewChannel ? idleLabel(previewChannel) : 'Connect a source to watch live TV.')}
@@ -462,44 +473,16 @@ function HomeSideHub({
         </div>
       </section>
 
-      {channels.length > 0 && (
-        <section className="home-channels-box" aria-label="Channel schedules">
-          <div className="home-channels-subtabs" role="tablist" aria-label="Programme timing">
-            {(['now', 'next'] as const).map(key => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                id={`${scheduleId}-${key}`}
-                aria-controls={`${scheduleId}-panel`}
-                tabIndex={channelsTab === key ? 0 : -1}
-                ref={el => { scheduleTabRefs.current[key] = el }}
-                className={`home-channels-tab-btn${channelsTab === key ? ' is-active' : ''}`}
-                onClick={() => setChannelsTab(key)}
-                onKeyDown={event => moveScheduleTab(event, key)}
-                aria-selected={channelsTab === key}
-              >
-                {key === 'now' ? 'On Now' : 'Next'}
-              </button>
-            ))}
-          </div>
-          <div className="home-channels-list" id={`${scheduleId}-panel`} role="tabpanel" aria-labelledby={`${scheduleId}-${channelsTab}`}>
-            {channels.slice(0, 4).map((c) => {
-              const prog = channelsTab === 'now' ? store.programmeAt(c, now) : store.nextProgramme(c, now)
-              return (
-                <Link key={c.id} to={`/live?channel=${encodeURIComponent(c.id)}`} className="home-quick-channel-row">
-                  <ChannelMark channel={c} size={30} />
-                  <div className="home-quick-ch-info">
-                    <span className="home-quick-ch-title">{prog?.title ?? c.name}</span>
-                    <span className="home-quick-ch-time">{prog ? `${c.name} · ${clock(prog.start, store.prefs.timeFormat)} – ${clock(prog.stop, store.prefs.timeFormat)}` : 'Schedule unavailable'}</span>
-                  </div>
-                  <Icon name="chevronRight" size={14} className="home-quick-channel-chevron" />
-                </Link>
-              )
-            })}
-          </div>
-        </section>
-      )}
+      <HomeHubChannelSchedule
+        enabled={showChannelSchedule}
+        size={channelScheduleSize}
+        channels={channels}
+        now={now}
+        programmeAt={store.programmeAt}
+        nextProgramme={store.nextProgramme}
+        guideWindowReadiness={store.guideWindowReadiness}
+        timeFormat={store.prefs.timeFormat}
+      />
 
       <div className="home-quick-actions-bar" role="group" aria-label="Quick Navigation">
         <Link to="/live" className="home-quick-act-btn"><Icon name="calendar" size={17} /> <span>TV Guide</span></Link>
@@ -507,6 +490,15 @@ function HomeSideHub({
         <Link to="/live?tab=reminders" className="home-quick-act-btn"><Icon name="bell" size={17} /> <span>Reminders</span></Link>
         <Link to="/library?tab=favourites" className="home-quick-act-btn"><Icon name="star" size={17} /> <span>Favourites</span></Link>
       </div>
+
+      {!collapsed && (
+        <HomeHubCurrentActivity
+          title={activityWidget.title}
+          playbackLabel={activityWidget.playbackLabel}
+          tasksLabel={activityWidget.tasksLabel}
+          activityStatus={activityStatus}
+        />
+      )}
 
       <section className="home-library-hud" aria-label="Library summary">
         <Link to="/library" className="home-library-hud-header">
@@ -718,9 +710,9 @@ export function Home() {
   const {
     library,
     prefs,
-    setPref,
     channels,
     requestGuideDay,
+    guideWindowReadiness,
     findChannel,
     channelMode,
     programmeAt,
@@ -739,17 +731,26 @@ export function Home() {
   const providerTitlesPresent = providerCatalogue.movies.length > 0 || providerCatalogue.series.length > 0
 
   const [customizeOpen, setCustomizeOpen] = useState(false)
+  const customizeTriggerRef = useRef<HTMLButtonElement>(null)
+  const customizeWasOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (!customizeOpen && customizeWasOpen.current) {
+      customizeTriggerRef.current?.focus({ preventScroll: true })
+    }
+    customizeWasOpen.current = customizeOpen
+  }, [customizeOpen])
   const { isKidsMode } = useProfiles()
   const hasLocalVideo = (localCatalogue?.movies?.length ?? 0) + (localCatalogue?.series?.length ?? 0) > 0
   const showLocalIndex = !demoTitles && !isKidsMode && inNativeShell() &&
     (hasLocalVideo || localLibraries.some(library => (library.mediaType === 'movies' || library.mediaType === 'tv') && library.folders.length > 0))
 
   const guideDay = startOfDay(now)
+  const nextGuideDay = addDays(guideDay, 1)
   useEffect(() => {
     const ids = channels.slice(0, 16).map((c) => c.id)
     requestGuideDay(guideDay, ids)
-    requestGuideDay(addDays(guideDay, 1), ids)
-  }, [requestGuideDay, guideDay, channels])
+    requestGuideDay(nextGuideDay, ids)
+  }, [requestGuideDay, guideDay, nextGuideDay, channels])
 
   const homeSections = useMemo(() => normalizeHomeSections(userPreferences?.preferences.homeSectionsConfig) ??
     DEFAULT_HOME_SECTIONS, [userPreferences?.preferences.homeSectionsConfig])
@@ -814,19 +815,19 @@ export function Home() {
 
   // Map section IDs to renderers, strictly adhering to deduplicated feed data
   const sectionRenderers: Record<string, () => React.ReactNode> = {
-    'continue-watching': () => {
+    [HOME_CONTINUATION_WIDGET.id]: () => {
       if (feed.continueWatching.length === 0) {
         return null
       }
       return (
         <ContentRail
-          key="continue-watching"
-          id="continue-watching"
-          icon="play"
-          title={demoTitles ? 'Sample activity' : 'Jump Back In'}
-          sub={demoTitles ? 'Simulated progress, separate from your history' : 'Pick up where you left off'}
-          viewAll="/library?focus=continue-watching"
-          layout="wide"
+          key={HOME_CONTINUATION_WIDGET.id}
+          id={HOME_CONTINUATION_WIDGET.id}
+          icon={HOME_CONTINUATION_WIDGET.icon}
+          title={demoTitles ? 'Sample activity' : HOME_CONTINUATION_WIDGET.title}
+          sub={demoTitles ? 'Simulated progress, separate from your history' : HOME_CONTINUATION_WIDGET.subtitle}
+          viewAll={HOME_CONTINUATION_WIDGET.viewAll}
+          layout={HOME_CONTINUATION_WIDGET.layout}
         >
           {feed.continueWatching.map((r) => (
             <WideCard
@@ -834,7 +835,10 @@ export function Home() {
               to={demoTitles ? r.href : r.play}
               title={r.title}
               sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${r.remainingFormatted}`}
+              art={r.art}
               backdropUrl={demoTitles ? bundledEditorialStill(r.art) : undefined}
+              artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined}
+              backdropArtworkKey={'backdropArtworkKey' in r ? r.backdropArtworkKey : undefined}
               focus={r.focus}
               progress={r.progress}
               flag={demoTitles ? 'Sample' : undefined}
@@ -858,18 +862,8 @@ export function Home() {
                   })
                   return
                 }
-                // Preserve paired-library handling; local storage is not its authority.
-                const saved = library.progress[r.ref]
-                store.removeProgress(r.ref)
-                toast(`Removed “${r.title}” from Jump Back In`, {
-                  label: 'Undo',
-                  run: () => {
-                    if (saved) {
-                      store.restoreProgress(r.ref, saved)
-                      toast(`Restored “${r.title}” to Jump Back In`)
-                    }
-                  },
-                })
+                // The paired server cannot yet confirm a safe, reversible removal.
+                toast('This resume point is managed by the paired server. It was not removed on this device.')
               }}
               playable={!demoTitles}
             />
@@ -878,29 +872,41 @@ export function Home() {
       )
     },
 
-    'live-tv-right-now': () => {
+    [HOME_EPG_WIDGET.id]: () => {
       if (feed.liveChannels.length > 0) {
         return (
           <ContentRail
-            key="live-tv-right-now"
-            id="live-tv-right-now"
-            icon="live"
-            title="Live TV Right Now"
-            sub="Broadcasts on air right now"
-            viewAll="/live"
-            layout="wide"
+            key={HOME_EPG_WIDGET.id}
+            id={HOME_EPG_WIDGET.id}
+            icon={HOME_EPG_WIDGET.icon}
+            title={HOME_EPG_WIDGET.title}
+            sub={HOME_EPG_WIDGET.subtitle}
+            viewAll={HOME_EPG_WIDGET.viewAll}
+            layout={HOME_EPG_WIDGET.layout}
           >
-            {feed.liveChannels.slice(0, 16).map((item) => (
-              <ChannelCard
-                key={item.channel.id}
-                channel={item.channel}
-                now={item.now}
-                next={item.next}
-                to={`/live?channel=${item.channel.id}`}
-                format={prefs.timeFormat}
-                at={now}
-              />
-            ))}
+            {feed.liveChannels.slice(0, 16).map((item) => {
+              const { channel } = item
+              const listing = presentOwnedEpgWindow({
+                at: now, nextDay: nextGuideDay,
+                todayState: guideWindowReadiness(guideDay, channel),
+                tomorrowState: guideWindowReadiness(nextGuideDay, channel),
+                currentCandidate: item.now,
+                nextCandidate: item.next,
+              })
+              return (
+                <ChannelCard
+                  key={channel.id}
+                  channel={channel}
+                  now={listing.current ?? listing.lastKnownCurrent}
+                  nowConfirmed={listing.todayState === 'ready'}
+                  next={listing.next}
+                  programmePlaceholder={channel.sourceId === null ? undefined : missingEpgSlot(listing.todayState, 'now')}
+                  to={`/live?channel=${channel.id}`}
+                  format={prefs.timeFormat}
+                  at={now}
+                />
+              )
+            })}
           </ContentRail>
         )
       }
@@ -909,7 +915,10 @@ export function Home() {
           <HomeLiveTvSetupBanner
             key="live-tv-setup"
             onLookAround={() => {
-              setPref('demoMode', true)
+              if (!store.enableSampleModeChecked()) {
+                toast('Could not enable sample mode. Check storage and try again.')
+                return
+              }
               toast('Sample mode enabled: exploring with fictional channels, films and series')
               if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
                 window.scrollTo({ top: 0, behavior: uiScrollBehavior() })
@@ -949,6 +958,7 @@ export function Home() {
                 to={m.to}
                 title={m.title}
                 art={m.art}
+                itemRef={m.ref.startsWith('local-movie:') ? m.ref : undefined}
                 badges={m.badges}
                 line={m.line}
               />
@@ -986,6 +996,7 @@ export function Home() {
                 to={s.to}
                 title={s.title}
                 art={s.art}
+                itemRef={s.ref.startsWith('local-series:') ? s.ref : undefined}
                 line={s.line}
               />
             )
@@ -1068,6 +1079,15 @@ export function Home() {
                 focus={r.focus}
                 badges={'badges' in r ? (r.badges as TechnicalFormat[]) : undefined}
                 line={'year' in r && r.year ? `${r.year}` : undefined}
+              />
+            ) : 'sourceKind' in r && r.sourceKind === 'media-server' ? (
+              <PosterCard
+                key={r.ref}
+                itemRef={r.ref}
+                to={r.to}
+                title={r.title}
+                art={r.art}
+                line={r.reason}
               />
             ) : (
               <XtreamPosterCard
@@ -1337,6 +1357,7 @@ export function Home() {
                 <button
                   type="button"
                   className="home-customise-btn"
+                  ref={customizeTriggerRef}
                   onClick={() => setCustomizeOpen(true)}
                   title="Personalise Discovery Rails and Display Density"
                 >
@@ -1374,10 +1395,12 @@ export function Home() {
         <HomeSideHub
           panelRef={homeHubRef}
           channels={channels}
+          showChannelSchedule={homeHubScheduleVisible(homeSections)}
+          channelScheduleSize={homeHubScheduleSize(homeSections)}
           now={now}
           previewChannel={previewChannel}
-          totalMovies={(demoTitles ? movies.length : 0) + providerCatalogue.movies.length + (localCatalogue?.movies?.length || 0)}
-          totalSeries={(demoTitles ? series.length : 0) + providerCatalogue.series.length + (localCatalogue?.series?.length || 0)}
+          totalMovies={(demoTitles ? movies.length : 0) + providerCatalogue.movies.length + (localCatalogue?.movies?.length || 0) + feed.personalServerCounts.movies}
+          totalSeries={(demoTitles ? series.length : 0) + providerCatalogue.series.length + (localCatalogue?.series?.length || 0) + feed.personalServerCounts.series}
           totalChannels={channels.length || (demoTitles ? 45 : 0)}
           storageText={
             storageSummary && storageSummary.totalDiskBytes > 0

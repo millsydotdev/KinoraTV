@@ -95,3 +95,7 @@ yarn-error.log*
 /test-env/
 /local-fixtures/
 /scripts/native-smoke/tmp/
+
+# Local changelog writer lock and interrupted atomic-replacement staging
+/changelog/.generate.lock
+.*.changelog-tmp

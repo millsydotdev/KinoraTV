@@ -8,8 +8,7 @@ export function NatureScienceScreen() {
         <span className="media-hero-kicker">EXPLORATION, ASTRONOMY & WILDLIFE</span>
         <h2 className="media-hero-title">Nature, Science & Space</h2>
         <p className="media-hero-subtitle">
-          Live wildlife webcams from around the planet, NASA spaceflight video archives, ocean sanctuary cameras,
-          and astronomical exploration feeds from deep space observatories.
+          Discover wildlife cameras, space archives and ocean resources. Source listings point to providers; playable entries are shown separately when available.
         </p>
 
         <div className="media-hero-stats">

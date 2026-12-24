@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
@@ -9,9 +9,13 @@ import './EducationScreen.css'
 export function EducationScreen() {
   const { mediaLibrary, isKidsMode } = useStore()
   const lessonsHeading = useId()
+  const [lessonQuery, setLessonQuery] = useState('')
+  const ownedLessons = isKidsMode ? [] : playableEducationLessons(mediaLibrary.mySources)
+  const needle = lessonQuery.trim().toLocaleLowerCase()
   const lessonGroups = new Map<string, ReturnType<typeof playableEducationLessons>>()
-  if (!isKidsMode) {
-    for (const lesson of playableEducationLessons(mediaLibrary.mySources)) {
+  {
+    for (const lesson of ownedLessons) {
+      if (needle && ![lesson.name, lesson.subcategory, lesson.provider].some((value) => value.toLocaleLowerCase().includes(needle))) continue
       const topic = lesson.subcategory.trim() || 'Other lessons'
       const group = lessonGroups.get(topic) ?? []
       group.push(lesson)
@@ -40,6 +44,12 @@ export function EducationScreen() {
           {!isKidsMode && <Link to="/sources/add?kind=custom&lesson=1" className="btn btn-secondary"><Icon name="plus" size={16} /> Add lesson</Link>}
         </header>
 
+        {ownedLessons.length > 0 && (
+          <label className="field">
+            <span>Find a lesson</span>
+            <input type="search" className="input" value={lessonQuery} onChange={(event) => setLessonQuery(event.target.value)} />
+          </label>
+        )}
         {[...lessonGroups].sort(([a], [b]) => a.localeCompare(b)).map(([topic, lessons]) => (
           <div className="education-lessons__topic" key={topic}>
             <h3>{topic}</h3>
@@ -59,7 +69,8 @@ export function EducationScreen() {
             </ul>
           </div>
         ))}
-        {!isKidsMode && lessonGroups.size === 0 && <p className="education-lessons__empty">No lesson videos yet. Add an HLS playlist you have permission to watch, or browse discovery resources below.</p>}
+        {!isKidsMode && ownedLessons.length === 0 && <p className="education-lessons__empty">No lesson videos yet. Add an HLS playlist you have permission to watch, or browse discovery resources below.</p>}
+        {ownedLessons.length > 0 && lessonGroups.size === 0 && <p className="education-lessons__empty" role="status">No saved lessons match this search.</p>}
       </section>
     </>
   )

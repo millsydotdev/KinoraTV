@@ -17,10 +17,11 @@
  */
 
 import { getCustomArtwork, type CustomArtworkType } from '../state/customArtwork'
-import { artworkEngine, type ArtworkType } from '../data/artworkEngine'
+import { artworkEngine, isSourceQualifiedArtworkIdentity, hasImportedMetadataBinding, canonicalizeTitle, type ArtworkRecord, type ArtworkType } from '../data/artworkEngine'
 import { curatedMovies, curatedSeries } from '../data/catalog'
-import { METADATA_ATTRIBUTIONS, loadMetadataConfig } from '../data/metadataProviders'
+import { METADATA_ATTRIBUTIONS, loadMetadataConfig, getArtworkSourcePreference, normalizeArtworkImdbId } from '../data/metadataProviders'
 import { validateArtworkSuitability } from './artworkSuitability'
+import { declaredProgrammeArtworkAddress } from './programmeArtworkAddress'
 import type { MediaKind, SourceType, ArtworkRole } from '../data/sourceCompatibility'
 
 export interface ArtworkDiagnostics {
@@ -38,10 +39,14 @@ export interface ArtworkDiagnostics {
 export interface ArtworkResolution {
   src: string | null
   candidateSrcs?: string[]
+  /** Provenance of every admitted candidate, in actual precedence order.
+   * A lower-tier provider/local image is never relabelled as metadata. */
+  candidateDetails?: {src:string;provider:ArtworkResolution['provider'];attribution?:string}[]
   provider: 'custom' | 'local' | 'metadata' | 'provider' | 'bundled' | 'fallback'
   isGenuine: boolean
   aspectRatio: '2:3' | '16:9' | '1:1'
   attribution?: string
+  registrySourceProvider?: ArtworkRecord['sourceProvider']
   diagnostics?: ArtworkDiagnostics
 }
 
@@ -58,6 +63,37 @@ export interface ResolveArtworkOptions {
   year?: number | null
   seasonNumber?: number | null
   episodeNumber?: number | null
+}
+
+/**
+ * Saved metadata URLs are not a consent or licence receipt. Recheck the live
+ * provider configuration before offering any registry image to a renderer.
+ * A positive result admits display of an already matched role, not proof of
+ * current availability, account entitlement or redistribution rights.
+ */
+export function isArtworkRecordDisplayEligible(
+  record: ArtworkRecord | null | undefined,
+  config = loadMetadataConfig(),
+): record is ArtworkRecord {
+  if (!record?.sourceUrl?.trim() || !hasImportedMetadataBinding(record) ||
+      (record.verificationStatus !== 'verified' && record.verificationStatus !== 'cached')) return false
+  switch (record.sourceProvider) {
+    case 'tmdb': return config.tmdbEnabled === true && Boolean(config.tmdbApiKey?.trim())
+    case 'tvmaze': return config.tvmazeEnabled === true
+    case 'tvdb': return config.tvdbEnabled === true && Boolean(config.tvdbApiKey?.trim())
+    case 'xmltv':
+    case 'xtream':
+    case 'embedded':
+    case 'curated':
+    case 'tv-logo':
+    case 'local':
+    case 'user-custom':
+    case 'media-server':
+    case 'stalker':
+      return true
+    default:
+      return false
+  }
 }
 
 function metadataAttribution(provider: string): string {
@@ -131,21 +167,34 @@ export function toCustomArtworkType(t: ArtworkType): CustomArtworkType | undefin
   }
 }
 
-function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution | null {
+export { isSourceQualifiedArtworkIdentity } from '../data/artworkEngine'
+
+function lookupMetadataEngine(options: ResolveArtworkOptions, config = loadMetadataConfig(), tier: 'metadata' | 'bundled' = 'metadata'): ArtworkResolution | null {
   const { contentId, title, type, year, seasonNumber, episodeNumber, channelId } = options
   const aspectRatio = getExpectedAspectRatio(type)
+  const isBundled = (record: ArtworkRecord): boolean => record.sourceProvider === 'embedded' || record.sourceProvider === 'curated'
+  const isExternal=(record:ArtworkRecord):boolean=>record.sourceProvider==='tmdb'||record.sourceProvider==='tvmaze'||record.sourceProvider==='tvdb'
+  // Persisted local/provider/XMLTV/user-custom registry rows are not
+  // consented metadata. Current source/local/explicit-custom arguments own
+  // their tiers; a historical registry row cannot substitute for admission.
+  const eligible = (record: ArtworkRecord | null | undefined): record is ArtworkRecord =>
+    isArtworkRecordDisplayEligible(record, config) && record.artworkType === type &&
+    (tier === 'bundled' ? isBundled(record) : isExternal(record)) &&
+    isValidArtForRole(record.sourceUrl, type, title)
 
   // Season artwork lookup
-  if (type === 'season-artwork' && contentId && seasonNumber != null) {
+  if (type === 'season-artwork' && contentId && seasonNumber != null && !isSourceQualifiedArtworkIdentity(contentId)) {
     const cleanId = contentId.replace(/^series:/, '')
-    const seasonRec =
-      artworkEngine.getArtwork(`season-artwork:${contentId}:s${seasonNumber}`, 'season-artwork') ||
-      artworkEngine.getArtwork(`season-artwork:series:${cleanId}:s${seasonNumber}`, 'season-artwork') ||
-      artworkEngine.getArtwork(`season:${cleanId}:${seasonNumber}`, 'season-artwork')
-    if (seasonRec?.sourceUrl?.trim() && isValidArtForRole(seasonRec.sourceUrl, type, title)) {
+    const seasonKeys = [`season-artwork:${cleanId}:s${seasonNumber}`, `season-artwork:series:${cleanId}:s${seasonNumber}`, `season:${cleanId}:${seasonNumber}`]
+    const seasonRec = !/^[^:/]+$/.test(cleanId) ? undefined : seasonKeys
+      .map(key => ({key, record: artworkEngine.getArtwork(key, 'season-artwork')}))
+      .find(({key,record}) => eligible(record) && record.id === key &&
+        (record.contentId === cleanId || record.contentId === `series:${cleanId}`) &&
+        record.seasonNumber === seasonNumber)?.record
+    if (eligible(seasonRec)) {
       return {
         src: seasonRec.sourceUrl.trim(),
-        provider: seasonRec.sourceProvider === 'embedded' ? 'bundled' : 'metadata',
+        provider: tier,
         isGenuine: true,
         aspectRatio,
         attribution: seasonRec.attribution,
@@ -153,7 +202,7 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
           mediaId: contentId,
           title,
           role: type,
-          selectedProvider: seasonRec.sourceProvider === 'embedded' ? 'bundled' : 'metadata',
+          selectedProvider: tier,
           selectedUrl: seasonRec.sourceUrl.trim(),
           suitabilityScore: 0.95,
           confidence: seasonRec.confidence,
@@ -163,23 +212,37 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
     }
   }
 
-  // Episode still lookup
+  // Episode still lookup: source-scoped external records require their
+  // canonical full episode owner plus explicit verified metadata binding.
   if (type === 'episode-still' && contentId && seasonNumber != null && episodeNumber != null) {
-    const cleanId = contentId.replace(/^(series|episode):/, '').split('/')[0] || contentId
+    const imported = isSourceQualifiedArtworkIdentity(contentId)
+    const episodeRef = contentId.match(imported ? /^episode:((?:ms|xt):[^:/]+:[^:/]+)\/([^:/]+)$/ : /^episode:([^:/]+)\/([^:/]+)$/)
+    const cleanId = episodeRef?.[1] ?? contentId.replace(/^series:/, '')
     const epKey = `episode:still:${cleanId}:${seasonNumber}:${episodeNumber}`
-    const epStill = artworkEngine.getArtwork(epKey, 'episode-still')
-    if (epStill?.sourceUrl?.trim() && isValidArtForRole(epStill.sourceUrl, type, title)) {
+    const curated = !imported ? curatedSeries.find(series => series.id === cleanId) : undefined
+    const curatedEpisode = curated?.seasons.flat().find(ep => ep.season === seasonNumber && ep.number === episodeNumber)
+    const expectedEpisode = episodeRef ? contentId : curatedEpisode ? `episode:${cleanId}/${curatedEpisode.id}` : undefined
+    const exactCoordinate = !curated || Boolean(curatedEpisode && (!episodeRef || episodeRef[2] === curatedEpisode.id))
+    const epStill = (imported ? Boolean(episodeRef) : /^[^:/]+$/.test(cleanId)) && exactCoordinate
+      ? artworkEngine.getArtwork(epKey, 'episode-still') : null
+    if (eligible(epStill) && epStill.id === epKey && epStill.seasonNumber === seasonNumber &&
+        epStill.episodeNumber === episodeNumber &&
+        (imported ? epStill.contentId === contentId && tier === 'metadata' &&
+          (epStill.sourceProvider === 'tmdb' || epStill.sourceProvider === 'tvmaze' || epStill.sourceProvider === 'tvdb') &&
+          hasImportedMetadataBinding(epStill) :
+          (epStill.contentId === epKey || (expectedEpisode && epStill.contentId === expectedEpisode)))) {
       return {
         src: epStill.sourceUrl.trim(),
-        provider: epStill.sourceProvider === 'embedded' ? 'bundled' : 'metadata',
+        provider: tier,
         isGenuine: true,
         aspectRatio,
         attribution: epStill.attribution,
+        registrySourceProvider: epStill.sourceProvider,
         diagnostics: {
           mediaId: contentId,
           title,
           role: type,
-          selectedProvider: epStill.sourceProvider === 'embedded' ? 'bundled' : 'metadata',
+          selectedProvider: tier,
           selectedUrl: epStill.sourceUrl.trim(),
           suitabilityScore: 0.95,
           confidence: epStill.confidence,
@@ -189,16 +252,30 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
     }
   }
 
+  // Bundled season/episode records are a separate, lowest-priority tier.
+  // Other bundled roles retain their curated catalogue lookup below.
+  if (tier === 'bundled') return null
+
   // Direct contentId lookup in metadata engine
   if (contentId && type !== 'season-artwork' && type !== 'episode-still') {
     const byId = artworkEngine.getArtwork(contentId, type)
-    if (byId?.sourceUrl?.trim() && byId.sourceProvider !== 'embedded' && isValidArtForRole(byId.sourceUrl, type, title)) {
+    const isExternalMetadata = byId?.sourceProvider === 'tmdb' || byId?.sourceProvider === 'tvmaze' || byId?.sourceProvider === 'tvdb'
+    const imdb=normalizeArtworkImdbId(options.imdbId)
+    const matchingImdb=Boolean(imdb&&byId?.identityBinding?.kind==='imdb'&&
+      byId.identityBinding.ownerId===contentId&&normalizeArtworkImdbId(byId.identityBinding.value)===imdb&&
+      normalizeArtworkImdbId(byId.sourceIdentifier)===imdb)
+    const externalIdentityMatches = !isExternalMetadata || !isSourceQualifiedArtworkIdentity(contentId) || !options.imdbId || matchingImdb
+    const displayIdentityMatches=Boolean(byId&&(matchingImdb||
+      (canonicalizeTitle(byId.title).cleanTitle.toLowerCase()===canonicalizeTitle(title).cleanTitle.toLowerCase()&&
+        (year==null||year===byId.year))))
+    if (eligible(byId) && byId.contentId === contentId && externalIdentityMatches && displayIdentityMatches) {
       return {
         src: byId.sourceUrl.trim(),
         provider: 'metadata',
         isGenuine: true,
         aspectRatio,
         attribution: byId.attribution || metadataAttribution(byId.sourceProvider),
+        registrySourceProvider:byId.sourceProvider,
         diagnostics: {
           mediaId: contentId,
           title,
@@ -214,9 +291,10 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
   }
 
   // Title + year lookup in metadata engine (external enriched records only; bundled handled separately)
-  if (title && type !== 'season-artwork' && type !== 'episode-still') {
-    const enriched = artworkEngine.findArtwork(title, type, year, channelId)
-    if (enriched?.sourceUrl?.trim() && isValidArtForRole(enriched.sourceUrl, type, title)) {
+  // Imported owners require an exact registry binding; a same-name sibling is not proof.
+  if (title && !isSourceQualifiedArtworkIdentity(contentId) && !/^(?:movie|series|episode):(?:tmdb|tvmaze|tvdb):/i.test(contentId??'') && type !== 'season-artwork' && type !== 'episode-still') {
+    const enriched = artworkEngine.findArtwork(title, type, year, channelId, eligible)
+    if (eligible(enriched)) {
       const isExternal = enriched.sourceProvider === 'tmdb' || enriched.sourceProvider === 'tvmaze' || enriched.sourceProvider === 'tvdb'
       if (isExternal) {
         return {
@@ -225,6 +303,7 @@ function lookupMetadataEngine(options: ResolveArtworkOptions): ArtworkResolution
           isGenuine: true,
           aspectRatio,
           attribution: enriched.attribution || metadataAttribution(enriched.sourceProvider),
+          registrySourceProvider:enriched.sourceProvider,
           diagnostics: {
             mediaId: contentId,
             title,
@@ -251,11 +330,19 @@ export function isValidArtForRole(url: string | null | undefined, targetRole: Ar
  * Resolves artwork using the configurable priority hierarchy while keeping
  * user custom artwork strictly at Priority 1.
  */
+// Direct episode surfaces keep their explicit source/local/custom priority but
+// must use the same canonical owner/coordinate and provider-consent admission.
+export function resolveRegistryEpisodeStill(options: ResolveArtworkOptions): ArtworkResolution | null {
+  if (options.type !== 'episode-still') return null
+  const config = loadMetadataConfig()
+  return lookupMetadataEngine(options, config) ?? lookupMetadataEngine(options, config, 'bundled')
+}
+
 export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolution {
-  const { contentId, title, type, providerArt, localArt } = options
+  const { contentId, title, type, providerArt, localArt, year } = options
   const aspectRatio = getExpectedAspectRatio(type)
   const config = loadMetadataConfig()
-  const preference = config.artworkSourcePreference ?? 'local-first'
+  const preference = getArtworkSourcePreference(config.artworkSourcePreference)
 
   // Priority 1: User-selected custom artwork (always wins and survives refreshes)
   const customType = toCustomArtworkType(type)
@@ -301,15 +388,14 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
         }
       : null
 
-  const metadataResult = lookupMetadataEngine(options)
+  const metadataResult = lookupMetadataEngine(options, config)
+  const embeddedResult = type === 'season-artwork' || type === 'episode-still'
+    ? lookupMetadataEngine(options, config, 'bundled')
+    : null
 
   // Normalize Sky metadata URLs when target role requires landscape
-  const effectiveProviderArt =
-    providerArt?.includes('images.metadata.sky.com/pd-image/') && providerArt.endsWith('/cover')
-      ? (type.includes('backdrop') || type === 'episode-still' || type === 'epg-programme-artwork'
-          ? providerArt.replace(/\/cover$/, '/16-9')
-          : providerArt)
-      : providerArt
+  const effectiveProviderArt = type.includes('backdrop') || type === 'episode-still' || type === 'epg-programme-artwork'
+    ? declaredProgrammeArtworkAddress(providerArt) ?? providerArt : providerArt
 
   const providerResult: ArtworkResolution | null =
     effectiveProviderArt &&
@@ -340,10 +426,15 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
 
   // Verified bundled curated artwork (for Kinora original titles)
   const curatedId = (prefix: 'movie' | 'series') => {
-    return contentId?.startsWith(`${prefix}:`) ? contentId.slice(prefix.length + 1) : undefined
+    const id=contentId?.startsWith(`${prefix}:`) ? contentId.slice(prefix.length+1) : undefined
+    const record=prefix==='movie'?curatedMovies.find(m=>m.id===id):curatedSeries.find(s=>s.id===id)
+    if(!record||canonicalizeTitle(record.title).cleanTitle.toLowerCase()!==canonicalizeTitle(title).cleanTitle.toLowerCase())return undefined
+    const recordYear='year' in record?record.year:Number.parseInt(record.years,10)
+    if(year!=null&&Number.isFinite(recordYear)&&year!==recordYear)return undefined
+    return id
   }
 
-  let bundledResult: ArtworkResolution | null = null
+  let bundledResult: ArtworkResolution | null = embeddedResult
   if (type === 'movie-poster' || type === 'movie-backdrop') {
     const id = curatedId('movie')
     const bundled = id && (type === 'movie-poster' ? BUNDLED_MOVIE_POSTERS : BUNDLED_MOVIE_BACKDROPS).get(id)
@@ -396,14 +487,21 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
       ? [metadataResult, localResult, providerResult, bundledResult]
       : [localResult, metadataResult, providerResult, bundledResult]
   const orderedResults = [customResult, ...sourceResults].filter((result): result is ArtworkResolution => Boolean(result?.src))
-  const candidateSrcs = [...new Set(orderedResults.map((result) => result.src).filter((src): src is string => Boolean(src)))]
+  const candidateDetails:NonNullable<ArtworkResolution['candidateDetails']>=[]
+  for(const result of orderedResults){
+    if(result.src&&!candidateDetails.some(candidate=>candidate.src===result.src)){
+      candidateDetails.push({src:result.src,provider:result.provider,attribution:result.attribution})
+    }
+  }
+  const candidateSrcs=candidateDetails.map(candidate=>candidate.src)
   const selected = orderedResults[0]
-  if (selected) return { ...selected, candidateSrcs }
+  if (selected) return { ...selected, candidateSrcs, candidateDetails }
 
   // Fallback: deliberate, branded Kinora missing-artwork design
   return {
     src: null,
     candidateSrcs: [],
+    candidateDetails: [],
     provider: 'fallback',
     isGenuine: false,
     aspectRatio,

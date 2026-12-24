@@ -63,6 +63,14 @@ describe('audio queue occurrence position and coherent profile snapshots', () =>
     expect(restoreAudioQueueOrder(latest.ordinary, [p], null, parseAudioQueueOrder(localStorage.getItem(otherOrder)))).toEqual([a, b, p])
   })
 
+  it('does not confirm a silent no-op layout write', () => {
+    const snapshot=prepareAudioQueueOrder([a,p],revA)
+    localStorage.setItem('ordinary',JSON.stringify(snapshot.ordinary))
+    const noWrite={getItem:(key:string)=>localStorage.getItem(key),setItem:()=>{}}
+    expect(publishAudioQueueOrder(noWrite,'ordinary','layout',snapshot.layout!,revA)).toBe(false)
+    expect(localStorage.getItem('layout')).toBeNull()
+  })
+
   it('keeps plain single-bucket storage compatible and does not generate ordering data without a verified nonce', () => {
     expect(prepareAudioQueueOrder([a, b], revA)).toEqual({ ordinary: [a, b], layout: null })
     expect(prepareAudioQueueOrder([p], revA)).toEqual({ ordinary: [], layout: null })

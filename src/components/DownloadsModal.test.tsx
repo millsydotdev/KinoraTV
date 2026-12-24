@@ -138,9 +138,12 @@ describe('DownloadsModal', () => {
       await act(async () => settlePause(paused))
       expect(task('Pause download')?.textContent).toContain('Not confirmed')
       expect(task('Pause download')?.textContent).not.toContain('Download paused.')
+      const unconfirmed = 'Pause could not be confirmed. Check the download’s current status before trying again.'
+      expect([...host.querySelectorAll('.downloads-modal [role="alert"]')].map((row) => row.textContent)).toContain(unconfirmed)
       downloading.mockResolvedValueOnce([paused])
       await click('[aria-label="Pause Interstellar"]')
       expect(task('Pause download')?.textContent).toContain('Download paused.')
+      expect(host.querySelector('.downloads-modal')?.textContent).not.toContain(unconfirmed)
       await click('#open-guest')
       expect(host.querySelector('.ds-task-btn')).toBeNull()
       expect(task('Pause download')).toBeUndefined()
@@ -167,6 +170,8 @@ describe('DownloadsModal', () => {
     const refresh = panel.querySelector('button')!
     expect(panel.textContent).toContain('0 B available for downloads')
     expect(panel.textContent).toContain('Low storage space')
+    expect(panel.textContent).toContain('Low space never automatically deletes saved downloads.')
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
     await act(async () => refresh.click())
     expect(panel.textContent).toContain('Download space couldn’t be checked.')
     expect(panel.textContent).not.toContain('Low storage space')
@@ -182,6 +187,42 @@ describe('DownloadsModal', () => {
     expect(panel.textContent).toContain('Space reporting isn’t supported')
     expect(panel.querySelector('button')).toBeNull()
     expect(host.textContent).toContain('Dune: Part Two')
+  })
+
+  it('bounds rendered rows while keeping full counts, reveals every page and focuses the first new title safely', async () => {
+    const many = Array.from({length: 70}, (_, index) => ({
+      ...mockItems[1]!, id: `fixture-page-${index}`, title: index === 69 ? 'Café Last' : `Saved item ${index}`,
+      status: 'completed' as const, artworkUrl: null,
+    }))
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue(many)
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    const titleNodes=()=>[...host.querySelectorAll<HTMLElement>('.download-title')]
+    const titleTexts=()=>titleNodes().map(node=>node.textContent?.trim())
+    const more=()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('Show more downloads'))
+    expect(titleTexts()).toEqual(many.slice(0,32).map(item=>item.title))
+    expect(host.textContent).toContain('All (70)')
+    expect(host.textContent).toContain('Completed (70)')
+    expect(host.textContent).toContain('Showing 32 of 70 downloads')
+    await act(async()=>more()!.click())
+    expect(titleTexts()).toEqual(many.slice(0,64).map(item=>item.title))
+    expect(document.activeElement).toBe(titleNodes()[32])
+    expect(host.textContent).toContain('Showing 64 of 70 downloads')
+    await act(async()=>more()!.click())
+    expect(titleTexts()).toEqual(many.map(item=>item.title))
+    expect(document.activeElement).toBe(titleNodes()[64])
+    expect(more()).toBeUndefined()
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+    const completed=[...host.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(tab=>tab.textContent?.includes('Completed'))!
+    await act(async()=>completed.click())
+    expect(titleTexts()).toEqual(many.slice(0,32).map(item=>item.title))
+    const input=host.querySelector<HTMLInputElement>('input[type=search]')!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set?.call(input,'cafe last')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    expect(titleTexts()).toEqual(['Café Last'])
+    expect(host.textContent).toContain('Completed (70)')
+    expect(more()).toBeUndefined()
   })
 
   it('finds the exact downloaded title by accent-folded search in the chosen state tab', async () => {

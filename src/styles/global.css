@@ -1550,6 +1550,12 @@ progress { accent-color: var(--progress-fill, var(--accent)); }
 .programme-art > .art { width: 100%; height: 100%; border-radius: inherit; }
 .programme-art.is-portrait > .art { background: transparent; }
 .programme-art.is-portrait > .art img { object-fit: contain; }
+.programme-art > .programme-art-retry-layer { position: absolute; inset: 0; pointer-events: none; }
+.programme-art > .programme-art-retry-layer.is-pending { opacity: 0; }
+.programme-art > .programme-art-retry-layer.is-revealed { opacity: 1; }
+.programme-art-retry-slot:empty { display: none; }
+.programme-art-retry-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.programme-art-retry-control p { margin: 0; font-size: .8rem; }
 .xtream-art { position: relative; overflow: hidden; background: var(--surface-2); }
 .card-poster .xtream-art.card-media { aspect-ratio: 2 / 3; }
 .card-wide .xtream-art.card-media,
@@ -2174,6 +2180,114 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
   text-overflow: ellipsis;
 }
 
+/* Channel cards: station identity owns a line of its own. Badges must
+   not consume the wordmark's width, especially with an initials-only logo.
+   In-flow labels let enlarged text wrap and the card grow without collision. */
+.channel-card > .channel-card-primary { container-type: inline-size; }
+.channel-card .channel-card-media {
+  display: grid;
+  grid-template-rows: auto minmax(8px, 1fr) auto auto;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  box-sizing: border-box;
+  aspect-ratio: auto;
+  min-block-size: 10.5rem;
+  min-inline-size: 0;
+}
+@supports (min-block-size: 1cqi) {
+  .channel-card .channel-card-media { min-block-size: max(10.5rem, 56.25cqi); }
+}
+.channel-card .channel-card-art { position: absolute; inset: 0; }
+/* The foreground station identity already owns the initials. Keep a real
+   decoded logo as subdued decoration, never repeat a generated initials tile.
+   Opacity (not display:none) retains the mark's intersection-observer box. */
+.channel-card .channel-card-media .channel-card-ambient-logo {
+  opacity: 0.4;
+  transform: translateY(6px) scale(0.65);
+}
+.channel-card .channel-card-media .channel-card-ambient-logo:not(:has(.channel-mark img)) {
+  opacity: 0;
+}
+.channel-card .channel-card-media .card-top {
+  position: relative;
+  inset: auto;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  justify-content: start;
+  gap: 5px 8px;
+}
+.channel-card .channel-card-media .channel-wordmark {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  grid-column: 2;
+  min-width: 0;
+  /* Hanken's intrinsic glyph box is taller than the previous 1.2 line box. */
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 400px) {
+  .channel-card .channel-card-media .channel-wordmark { -webkit-line-clamp: 3; }
+}
+.channel-card:has(.channel-card-retry-btn) .channel-card-media .channel-wordmark { padding-inline-end: 30px; }
+@media (hover: none) and (pointer: coarse), (max-width: 760px) {
+  .channel-card:has(> .channel-card-primary) > .channel-card-retry-btn { width: 44px; height: 44px; }
+  .channel-card:has(.channel-card-retry-btn) .channel-card-media .channel-wordmark { padding-inline-end: 46px; }
+}
+.channel-card .channel-card-media .card-top-badges {
+  grid-column: 1 / -1;
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.channel-card .channel-card-media .card-top-badges:empty { display: none; }
+.channel-card .channel-card-media .card-top-badges .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.channel-card .channel-card-media .channel-card-offline-badge { padding-right: 7px; }
+.channel-card .channel-card-media .card-overlay {
+  position: relative;
+  inset: auto;
+  grid-row: 3;
+  min-width: 0;
+  gap: 3px;
+}
+.channel-card .channel-card-media .card-overlay .channel-card-prog-row {
+  min-width: 0;
+  flex-wrap: wrap;
+  white-space: normal;
+  overflow: visible;
+  gap: 3px 8px;
+}
+.channel-card .channel-card-media .card-overlay .channel-prog-title,
+.channel-card .channel-card-media .card-overlay .channel-next-info {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  /* Keep current/next glyph ascent and descent inside their clipped rows. */
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.channel-card .channel-card-media .card-overlay .channel-prog-title { flex: 1 1 9ch; }
+.channel-card .channel-card-media .card-overlay .channel-card-time-left { max-width: 100%; }
+.channel-card .channel-card-media > .progress {
+  position: relative;
+  inset: auto;
+  grid-row: 4;
+  min-width: 0;
+}
+
+
 .live-dot { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 700; color: var(--live); }
 .live-dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 
@@ -2255,3 +2369,45 @@ html[data-sidebar='collapsed'] { --side-w: 76px; }
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* File-specific open poster attribution remains readable and linked on real title surfaces. */
+.open-title-artwork-credit {
+  max-width: 100%;
+  margin: 0;
+  color: inherit;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.open-title-artwork-credit a { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
+
+/* Explicit sample series fallback provenance remains readable at compact zoom.
+ * The image itself is decorative; the existing foreground title identifies the item. */
+.sample-episode-art-label {
+  font-size: .75rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--text-2);
+}
+.card-overlay .sample-episode-art-label,
+.card-caption .sample-episode-art-label { white-space: normal; text-overflow: clip; }
+.sample-episode-thumb {
+  min-width: 0;
+  width: 100%;
+  display: grid;
+  gap: 3px;
+}
+.sample-episode-thumb .sample-episode-art-label { text-align: start; }
+
+/* Exact provider artwork recovery is a detail action, never a nested card link. */
+.provider-artwork-retry-slot:empty { display: none; }
+.provider-artwork-retry-slot { min-width: 0; max-width: 100%; }
+.provider-artwork-retry-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.provider-artwork-retry-control > p { margin: 0; overflow-wrap: anywhere; color: var(--text-2); }
+.provider-artwork-retry-button { min-height: 44px; max-width: 100%; white-space: normal; }
+.provider-artwork-retry-button[aria-disabled="true"] { opacity: .8; cursor: default; }
+
+.xtream-art > .provider-artwork-retry-layer { position: absolute; inset: 0; pointer-events: none; }
+.xtream-art > .provider-artwork-retry-layer.is-pending { opacity: 0; }
+.xtream-art > .provider-artwork-retry-layer.is-revealed { opacity: 1; }

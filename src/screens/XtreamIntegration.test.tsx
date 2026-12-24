@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { deriveChannelBadges } from '../lib/qualityBadges'
 import type {
   XtreamCatalogue,
   XtreamConnectionReport,
@@ -322,6 +323,12 @@ describe('Xtream Codes IPTV Provider Integration', () => {
     expect(bbc.group).toBe('News')
     expect(bbc.tvgId).toBe('bbc.news.uk')
     expect(bbc.streamUrl).toBe(`xtream://${src.id}/live/301`)
+    // The source's untouched display name is not a structured resolution report.
+    expect(bbc.hd).toBe(false)
+    expect(deriveChannelBadges(bbc)).not.toContain('HD')
+    const unlabelled = liveChannels.find((c) => c.name === 'Sky Sports Premier League')!
+    expect(unlabelled.hd).toBe(false)
+    expect(deriveChannelBadges(unlabelled)).not.toContain('HD')
   })
 
   it('toggles provider enabled state and updates Live TV channel availability', async () => {

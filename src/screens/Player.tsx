@@ -1,50 +1,57 @@
+import { displayClassificationForTitle } from '../lib/titleClassification'
 import { describeMediaServerCatalogueAccess, mediaServerManager } from '../lib/mediaServer'
 import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { channelRef, episodeCode, findNextEpisodeFromRef, resolve, type Resolved } from '../data/refs'
 import { describeSavedVideo } from '../lib/downloadPlayback'
+import { hasSavedRecordingMedia, recordingOwners } from '../lib/recordingPlayback'
 import { useSavedVideo } from '../state/useSavedVideo'
+import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
 import { useToast } from '../components/Toast'
+import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
 import { NotificationContext } from '../components/Notifications'
-import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
+import { Art, ChannelMark, ProgrammeArt, hasProgrammeArtwork, StateBlock } from '../components/ui'
+import { useArtworkRegistryRevision } from '../lib/useArtwork'
 import { XtreamArt } from '../components/Tiles'
 import { startOfDay } from '../data/channels'
 import { clock, timecode, useNow } from '../lib/time'
 import { describePlayerTrackDiagnostics } from '../lib/playerTrackDiagnostics'
 import { playbackText, registerPlayerExternalSubtitle } from '../lib/playback'
-import { usePlaybackTime, useUniversalPlayback } from '../state/playbackContext'
+import { usePlaybackTime, useUniversalPlayback, type PlaybackSpeedTarget } from '../state/playbackContext'
 import { programmeSleepTarget, useVideoSleepTimer } from '../state/useVideoSleepTimer'
 import { categoryLabel, unavailableReason } from '../state/playlists'
+import { activeCalibrationKey, calibrationOwnerKey, calibrationStorageKey, readCalibration, writeCalibration, isCalibration, CALIBRATION_RESTORED_EVENT } from '../lib/playerCalibration'
 import { useStore } from '../state/store'
 import { isTauri } from '../lib/native'
-import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
+import { isResolvedPlaybackRestrictedForKids } from '../lib/resolvedKidsMode'
 import { EDUCATION_LESSON_REF, resolveEducationLesson } from '../lib/educationLessons'
 
-const subtitleColorStorageKey = ['kinora', 'sub_color', 'v1'].join('.')
-const subtitleOpacityStorageKey = ['kinora', 'sub_bg_opacity', 'v1'].join('.')
+import { useSubtitleAppearance } from '../state/useSubtitleAppearance'
 import type { Channel, Programme, StreamVariant } from '../data/types'
 import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
-import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { TitleClassificationBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, TechnicalBadgeGroup } from '../components/TechnicalBadges'
-import { deriveLiveStreamBadges, formatBitrate, resolveRenderedLevel } from '../lib/qualityBadges'
+import { deriveStreamBadgeEvidence, formatBitrate, resolveRenderedLevel } from '../lib/qualityBadges'
 import { PlayerRecoveryStage, type RecoveryPhase } from '../components/PlayerRecoveryStage'
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
-import { StreamTelemetry } from '../components/StreamTelemetry'
+import { StreamTelemetry, describeTelemetryPipeline } from '../components/StreamTelemetry'
 import { NumericZapHUD } from '../components/NumericZapHUD'
 import { BingeCountdownOverlay } from '../components/BingeCountdownOverlay'
 import { loadBingeSettings } from '../lib/bingeMode'
 import { useFocusTrap } from '../lib/useFocusTrap'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { cleanChannelTitle } from '../lib/cleanTitle'
 import { getPreviousChannelId, recordChannelTune } from '../lib/channelRecall'
 import { changeEqBand, EQ_BAND_KEYS, EQ_BANDS, EQ_PRESET_LABELS, EQ_PRESETS, getEqBands, type EqSelection } from '../lib/audioEnhancer'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
   parseSubtitleText,
+  detachOwnedSubtitleElement,
   cuesToVttBlobUrl,
   type SubtitlePlacement,
   placeParsedSubtitleCues,
@@ -100,29 +107,132 @@ import {
   type PlayerDrawerKind,
 } from '../lib/playerOverlayController'
 import { BroadcastHub, type HubStreamStatus } from '../components/BroadcastHub'
-import { PlayerControlHub } from '../components/PlayerControlHub'
+import { PlayerControlHub, PlayerActionFeedbackNotice, type PlayerActionFeedback } from '../components/PlayerControlHub'
 import { LiveMosaicGrid } from '../components/LiveMosaicGrid'
 import { SubtitleSearchModal } from '../components/SubtitleSearchModal'
 import { CastModal } from '../components/CastModal'
 import './Player.css'
 
-function Menu({ icon, label, children }: { icon: IconName; label: string; children: (close: () => void) => ReactNode }) {
+type SpeedOwnerStream = Parameters<typeof activeCalibrationKey>[0]
+/** The view must prove the exact same qualified title/source/variant as the
+ * current decoder. A legacy dock may omit selectedServerId, but a unique
+ * exact URL in its admitted variant list can prove that same variant. */
+export function resolveOwnedPlayerSpeedTarget(requested:SpeedOwnerStream, active:SpeedOwnerStream):PlaybackSpeedTarget|null {
+  if(!requested?.ref||!active?.ref||requested.ref!==active.ref||!requested.streamUrl||
+    requested.streamUrl!==active.streamUrl||Boolean(requested.isLive)!==Boolean(active.isLive))return null
+  const source=(stream:NonNullable<SpeedOwnerStream>)=>stream.sourceId??stream.channel?.sourceId??undefined
+  if(source(requested)!==source(active))return null
+  const exactVariant=(stream:NonNullable<SpeedOwnerStream>)=>{
+    const variants=stream.streamOptions??[]
+    if(!variants.length)return !stream.selectedServerId
+    return variants.filter(v=>v.streamUrl===stream.streamUrl &&
+      (!stream.selectedServerId||v.id===stream.selectedServerId)).length===1
+  }
+  // The canonical key also rejects duplicate selected IDs and carries the
+  // owning variant source, ID and raw provider ID, not merely the URL.
+  const key=activeCalibrationKey(requested)
+  if(!exactVariant(requested)||!exactVariant(active)||!key||activeCalibrationKey(active)!==key)return null
+  return {ref:active.ref,streamUrl:active.streamUrl,sourceId:active.sourceId,selectedServerId:active.selectedServerId}
+}
+
+/** The last external caption can be the only reason the live Subtitles
+ * menu exists. After intentional Off closes it, recover the dock's focus
+ * without stealing a newer focus target or a new modal's input. */
+export function restorePlayerSubtitleMenuFocus(root: HTMLElement): boolean {
+  if (!root.isConnected) return false
+  const doc = root.ownerDocument
+  const active = doc.activeElement
+  if (active && active !== doc.body && active !== doc.documentElement && active.isConnected) return false
+  if (doc.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return false
+  const target = root.querySelector<HTMLButtonElement>('.player-bottom .menu > button[aria-label="Subtitles"]:not(:disabled)')
+    ?? root.querySelector<HTMLButtonElement>('[data-testid="player-control-hub-btn"]:not(:disabled)')
+  if (!target || target.closest('[inert], [aria-hidden="true"]')) return false
+  target.focus({ preventScroll: true })
+  if (doc.activeElement !== target) return false
+  // Both axes of the short dock can scroll. Leave the focused target
+  // actually visible instead of merely focusing a clipped control.
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  return true
+}
+
+function Menu({ icon, label, children, onInteract, onCompactOpenChange, compactFeedback }: {
+  icon: IconName
+  label: string
+  children: (close: () => void) => ReactNode
+  onInteract: () => void
+  onCompactOpenChange: (label: string, open: boolean) => void
+  compactFeedback?: PlayerActionFeedback
+}) {
   const [open, setOpen] = useState(false)
+  const [compactHost, setCompactHost] = useState<HTMLElement | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const restoreFocus = useRef(false)
+  const close = useCallback(() => {
+    if (compactHost) {
+      restoreFocus.current = true
+      onCompactOpenChange(label, false)
+      onInteract()
+    }
+    setOpen(false)
+  }, [compactHost, label, onCompactOpenChange, onInteract])
+  const toggle = () => {
+    if (open) { close(); return }
+    // A short dock has both horizontal and vertical scrolling ancestors.
+    // Its anchored popup cannot escape those clipping boundaries.
+    const short = typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-height: 500px) and (max-width: 960px)').matches
+    const host = short ? box.current?.closest<HTMLElement>('.player') ?? null : null
+    setCompactHost(host)
+    if (host) {
+      box.current?.querySelector('button')?.focus({ preventScroll: true })
+      onCompactOpenChange(label, true)
+      onInteract()
+    }
+    setOpen(true)
+  }
+  useEffect(() => {
+    if (!open || !compactHost) return
+    // Menu availability can disappear when the media or owner changes.
+    return () => onCompactOpenChange(label, false)
+  }, [open, compactHost, label, onCompactOpenChange])
+  useEffect(() => {
+    if (open || !restoreFocus.current) return
+    restoreFocus.current = false
+    box.current?.querySelector('button')?.focus({ preventScroll: true })
+  }, [open])
   useEffect(() => {
     if (!open) return
+    if (compactHost) {
+      // The shared native dialog owns backdrop, focus and ordinary close;
+      // stop Escape before the Player can unwind or leave this title.
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || !compactHost.querySelector('dialog[open] .player-compact-menu')) return
+        e.preventDefault()
+        e.stopPropagation()
+        close()
+      }
+      document.addEventListener('keydown', onKey, true)
+      return () => document.removeEventListener('keydown', onKey, true)
+    }
     const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); box.current?.querySelector('button')?.focus() } }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey, true)
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true) }
-  }, [open])
+  }, [open, compactHost, close])
   return (
     <div className="menu" ref={box}>
-      <button type="button" className="icon-btn" aria-label={label} aria-expanded={open} aria-haspopup="true" data-tip={label} onClick={() => setOpen(!open)}>
+      <button type="button" className="icon-btn" aria-label={label} aria-expanded={open} aria-haspopup={compactHost ? 'dialog' : 'true'} data-tip={label} onClick={toggle}>
         <Icon name={icon} />
       </button>
-      {open && <div className="menu-pop material-surface" data-material-surface="menu" role="group" aria-label={label}>{children(() => setOpen(false))}</div>}
+      {open && !compactHost && <div className="menu-pop material-surface" data-material-surface="menu" role="group" aria-label={label}>{children(close)}</div>}
+      {compactHost && createPortal(
+        <Dialog open={open} onClose={close} title={label}
+          notice={compactFeedback && <PlayerActionFeedbackNotice feedback={compactFeedback}/>}>
+          <div className="player-compact-menu" role="group" aria-label={label}>{children(close)}</div>
+        </Dialog>,
+        compactHost
+      )}
     </div>
   )
 }
@@ -137,45 +247,27 @@ function MenuOption({ selected, onSelect, children }: { selected: boolean; onSel
 }
 
 const INTERACTIVE_PLAYER_SELECTOR =
-  'button, a, input, select, textarea, label, .menu-pop, .player-top, .player-bottom, .player-dock, .player-drawer, .quick-channel-drawer, .broadcast-hub, .pch-root, .recovery-stage, .recovery-card, .player-status, .player-fallback-banner, .stream-telemetry-hud, .player-osd-transient-hud'
-
-function readStoredSubtitleStyles(): SubtitleStyleSettings {
-  if (typeof window === 'undefined') return DEFAULT_SUBTITLE_STYLES
-  try {
-    const rawColor = localStorage.getItem(subtitleColorStorageKey)
-    const rawOpacity = localStorage.getItem('kinora.sub_bg_opacity.v1')
-    const color = rawColor && /^#[0-9a-fA-F]{3,8}$/.test(rawColor.trim())
-      ? rawColor.trim()
-      : DEFAULT_SUBTITLE_STYLES.color
-    const parsedOpacity = rawOpacity !== null ? Number(rawOpacity) : Number.NaN
-    const backgroundOpacity = Number.isFinite(parsedOpacity)
-      ? Math.max(0, Math.min(1, parsedOpacity))
-      : DEFAULT_SUBTITLE_STYLES.backgroundOpacity
-    return {
-      ...DEFAULT_SUBTITLE_STYLES,
-      color,
-      backgroundOpacity,
-    }
-  } catch {
-    return DEFAULT_SUBTITLE_STYLES
-  }
-}
+  'button, a, input, select, textarea, label, dialog, .menu-pop, .player-top, .player-bottom, .player-dock, .player-drawer, .quick-channel-drawer, .broadcast-hub, .pch-root, .recovery-stage, .recovery-card, .player-status, .player-fallback-banner, .stream-telemetry-hud, .player-osd-transient-hud'
 
 function getBufferAhead(video: HTMLVideoElement | null): string {
-  if (!video || !video.buffered.length) return '0.0s (Live edge)'
+  if (!video || video.readyState < 1 || !video.currentSrc || !Number.isFinite(video.currentTime)) return 'Not reported'
   try {
     const cur = video.currentTime
     for (let i = 0; i < video.buffered.length; i++) {
       const start = video.buffered.start(i)
       const end = video.buffered.end(i)
-      if (cur >= start && cur <= end) {
-        return `${(end - cur).toFixed(1)}s ahead`
-      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 'Not reported'
+      if (cur >= start && cur <= end) return `${(end - cur).toFixed(1)}s ahead (Measured)`
     }
+    return '0.0s ahead (Measured)'
   } catch {
-    // Ignore
+    return 'Not reported'
   }
-  return '0.0s (Live edge)'
+}
+
+function playerDrawerCanHandleTab(): boolean {
+  // The portaled child owns Tab without releasing the drawer's saved opener.
+  return !getTopOverlay()?.matches('.subtitle-modal-overlay')
 }
 
 export function Player() {
@@ -255,9 +347,9 @@ function RecordingPlayer({ refId }: { refId: string }) {
   const { recordings, dvrAvailability, refreshDvrState } = useStore()
   const { activeStream, stopPlayback } = useUniversalPlayback()
   const refreshInFlight = useRef(false)
-  const recording = recordings.find((entry) => entry.id === refId.slice('recording:'.length))
-  const hasSavedMedia = Boolean(recording?.filePath && Number.isFinite(recording.durationSecs) && recording.durationSecs > 0 &&
-    (recording.status === 'completed' || recording.status === 'recording' || recording.status === 'failed'))
+  const owners = useMemo(() => recordingOwners(recordings), [recordings])
+  const recording = refId.startsWith('recording:') ? owners.get(refId.slice('recording:'.length)) ?? undefined : undefined
+  const hasSavedMedia = hasSavedRecordingMedia(recording)
   const ready = dvrAvailability === 'available' && hasSavedMedia
   const activeRef = activeStream?.ref
   const keepCurrentWhileChecking = dvrAvailability === 'checking' && hasSavedMedia && activeRef === refId
@@ -272,7 +364,7 @@ function RecordingPlayer({ refId }: { refId: string }) {
       kind: 'recording',
       ref: refId,
       title: recording.title,
-      meta: `${recording.channelName} · Recorded broadcast`,
+      meta: `${recording.channelName} · ${recording.status === 'failed' ? 'Saved portion' : recording.status === 'recording' ? 'Recording in progress' : 'Recorded broadcast'}`,
       art: '',
       focus: 50,
       href: '/recordings',
@@ -326,9 +418,19 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const navigate = useNavigate()
   const store = useStore()
   const toast = useToast()
+  const membership = useSavedMembershipAction()
   const dismissNoticeByKey = useContext(NotificationContext)?.dismissByKey
   const now = useNow()
   const { prefs, library } = store
+  useArtworkRegistryRevision()
+  const location = useLocation()
+  const intentOwner = useRef({ locationKey: location.key, profileId: store.activeProfile.id, generation: 0, invalidated: false })
+  if (intentOwner.current.locationKey !== location.key) {
+    intentOwner.current = { locationKey: location.key, profileId: store.activeProfile.id, generation: intentOwner.current.generation + 1, invalidated: false }
+  } else if (intentOwner.current.profileId !== store.activeProfile.id) {
+    intentOwner.current.invalidated = true
+  }
+  const [resumeChoice, setResumeChoice] = useState<{ key: string; position: number } | null>(null)
   const lessonRoute = ref.startsWith(EDUCATION_LESSON_REF)
   const item = lessonRoute
     ? resolveEducationLesson(ref, store.mediaLibrary.mySources, store.isKidsMode)
@@ -452,31 +554,17 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const eqBands = getEqBands(eqSelection)
 
   // Subtitle synchronization, styling and external loader
-  const [subStyles, setSubStyles] = useState<SubtitleStyleSettings>(readStoredSubtitleStyles)
+  const subtitleAppearance = useSubtitleAppearance(profileId)
+  const [localSubStyles, setSubStyles] = useState<SubtitleStyleSettings>(DEFAULT_SUBTITLE_STYLES)
+  const subStyles = useMemo<SubtitleStyleSettings>(() => ({...localSubStyles,...subtitleAppearance.appearance}),
+    [localSubStyles,subtitleAppearance.appearance.color,subtitleAppearance.appearance.backgroundOpacity])
   const [externalSubTitle, setExternalSubTitle] = useState<string | null>(null)
   const [externalSubFileName, setExternalSubFileName] = useState<string | null>(null)
   const externalSubTrackRef = useRef<HTMLTrackElement | null>(null)
+  const externalSubVideoRef = useRef<HTMLVideoElement | null>(null)
+  const externalSubRetiredRef = useRef(false)
   const externalSubBlobUrlRef = useRef<string | null>(null)
   const subFileInputRef = useRef<HTMLInputElement | null>(null)
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const onStorage = (e: StorageEvent) => {
-      if (
-        e.key === subtitleColorStorageKey ||
-        e.key === subtitleOpacityStorageKey
-      ) {
-        const stored = readStoredSubtitleStyles()
-        setSubStyles((prev) => ({
-          ...prev,
-          color: stored.color,
-          backgroundOpacity: stored.backgroundOpacity,
-        }))
-      }
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [])
 
   useEffect(() => {
     if (activeDrawer !== 'epg') return
@@ -485,19 +573,6 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       el.scrollIntoView({ block: 'center' })
     }
   }, [activeDrawer, ref])
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const root = document.documentElement.style
-    root.setProperty('--cue-font-size', `${subStyles.fontSizePercent}%`)
-    root.setProperty('--cue-font-scale', `${(subStyles.fontSizePercent / 100).toFixed(2)}`)
-    root.setProperty('--cue-color', subStyles.color)
-    root.setProperty('--cue-bg', `rgba(0, 0, 0, ${subStyles.backgroundOpacity.toFixed(2)})`)
-    const edges = subtitleCueEdges(subStyles.outline)
-    root.setProperty('--cue-text-shadow', edges.boxed)
-    root.setProperty('--cue-soft-shadow', edges.shadow)
-    root.setProperty('--cue-outline-shadow', edges.outline)
-  }, [subStyles])
 
   const showControls = useCallback(() => {
     dispatchOverlay({ type: 'SHOW_HUD' })
@@ -578,17 +653,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
   const leave = () => (window.history.length > 1 ? navigate(-1) : navigate(item?.href ?? '/'))
 
-  const isRestricted = Boolean(
-    store.isKidsMode && item && (
-      item.kind === 'channel'
-        ? !isChannelKidSafe(item.item)
-        : item.kind === 'movie' && 'certificate' in item.item
-          ? !isTitleKidSafe(item.item)
-          : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series
-            ? !isTitleKidSafe(item.series)
-            : false
-    )
-  )
+  const isRestricted = Boolean(store.isKidsMode && item && isResolvedPlaybackRestrictedForKids(item))
 
   const isHistoryOwnedVideo = item?.kind === 'movie' || item?.kind === 'episode'
   // Other entry types retain their existing policy. A film/episode needs its own advancing decoder.
@@ -622,7 +687,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   }, [])
 
   const demoMovie = item?.kind === 'movie' && 'runtime' in item.item ? item.item : null
-  const recItem = item?.kind === 'recording' ? store.recordings.find((r) => r.id === item.item.id) : undefined
+  const recItem = item?.kind === 'recording' ? recordingOwners(store.recordings).get(item.item.id) ?? undefined : undefined
   const metadataDurationSec = demoMovie
     ? demoMovie.runtime * 60
     : item?.kind === 'episode'
@@ -643,7 +708,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     activeDrawer === 'servers' ||
     activeDrawer === 'diagnostics' ||
     (activeDrawer === 'epg' && Boolean(channelItem))
-  useFocusTrap(playerDrawerRef, drawerTrapActive)
+  useFocusTrap(playerDrawerRef, drawerTrapActive, playerDrawerCanHandleTab)
 
   // Escape, the close control or a dock toggle can close the drawer from the body. Put focus back on a real trigger.
   const previousDrawerRef = useRef<PlayerDrawerKind>('none')
@@ -653,7 +718,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     if (previous === 'none' || activeDrawer !== 'none') return
     const active = document.activeElement as HTMLElement | null
     if (active && active !== document.body) return
-    shell.current?.querySelector<HTMLElement>('[data-testid="player-control-hub-btn"]')?.focus()
+    const fallback = previous === 'epg'
+      ? 'player-quick-guide-btn'
+      : previous === 'channels'
+        ? 'player-quick-channels-btn'
+        : 'player-control-hub-btn'
+    const trigger=shell.current?.querySelector<HTMLElement>(`[data-testid="${fallback}"]`)
+    const compactReceiptDock=typeof window.matchMedia==='function'&&window.matchMedia('(max-height: 500px) and (max-width: 960px)').matches&&
+      Boolean(shell.current?.querySelector('.player-bottom .player-dock > .player-action-feedback'))
+    trigger?.focus({preventScroll:!compactReceiptDock})
+    if(compactReceiptDock)trigger?.scrollIntoView({block:'nearest',inline:'nearest'})
   }, [activeDrawer])
 
   // Show sleek L1 Compact Broadcast Hub banner when tuning a live channel (retires legacy ZappingOverlay)
@@ -682,8 +756,11 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     ready: playbackReady,
     hasTimeshiftWindow,
     playbackSpeed,
-    audioDelayMs,
-    subDelaySecs,
+    playbackSpeedConfirmed,
+    audioDelayMs: sharedAudioDelayMs,
+    appliedAudioDelayMs,
+    isCalibrationOwnerCurrent,
+    subDelaySecs: sharedSubDelaySecs,
     timeshiftOffsetSecs,
     isTimeshiftDelayed,
     aspectRatio,
@@ -707,8 +784,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     seekTimeshift,
     jumpToLiveEdge,
     setPlaybackSpeed,
-    setAudioDelayMs,
-    setSubDelaySecs,
+    setAudioDelayMs: setSharedAudioDelayMs,
+    setSubDelaySecs: setSharedSubDelaySecs,
     setAspectRatio,
     setPictureSettings,
     setAbLoop,
@@ -719,6 +796,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     dismissFallbackNotice,
   } = playbackCtx
 
+  // Sample controls are explicitly local and cannot touch a retained real
+  // decoder or its live DSP settings, even while browsing over a dock.
+  const [sampleAudioDelayMs,setSampleAudioDelayMs] = useState(0)
+  const [sampleSubDelaySecs,setSampleSubDelaySecs] = useState(0)
   // The full player already owns the identity and actual loading/playing feedback for this channel.
   // Its Guide-entry success pill must not cover the player's interactive Hub; other notices stay.
   useLayoutEffect(() => {
@@ -898,6 +979,136 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const unavailableActiveLesson = lessonRoute && !item && activeStream?.ref === ref
   const saved = library.progress[ref]
   const savedPos = saved?.pos ?? 0
+  const resumeEligible = isHistoryOwnedVideo && Number.isFinite(savedPos) && savedPos > 0 &&
+    (!saved?.dur || !Number.isFinite(saved.dur) || savedPos < saved.dur)
+  const entryProfileMatches = !intentOwner.current.invalidated && intentOwner.current.profileId === store.activeProfile.id
+  const ownsExistingStream = Boolean(activeStream && item && activeStream.ref === item.ref &&
+    activeStream.streamUrl === realStreamUrl && (!isHistoryOwnedVideo || activeStream.historyOwner?.profileId === store.activeProfile.id))
+  const speedTarget = hasRealStream && ownsExistingStream && entryProfileMatches && !isRestricted && item?.ref && realStreamUrl
+    ? resolveOwnedPlayerSpeedTarget({ref:item.ref,streamUrl:realStreamUrl,isLive:Boolean(channelItem),
+        sourceId:channelItem?.sourceId??undefined,channel:channelItem??undefined,streamOptions,selectedServerId:streamOption?.id},activeStream)
+    : null
+  // Font scale and edge are this real player's temporary decoder controls.
+  // Sample routes must never modify the retained dock's cue rendering.
+  useLayoutEffect(() => {
+    const video = videoRef.current
+    if (!video || !speedTarget) return
+    const edges = subtitleCueEdges(subStyles.outline)
+    const styles = {
+      '--cue-font-size': `${subStyles.fontSizePercent}%`,
+      '--cue-font-scale': (subStyles.fontSizePercent/100).toFixed(2),
+      '--cue-text-shadow': edges.boxed,
+      '--cue-soft-shadow': edges.shadow,
+      '--cue-outline-shadow': edges.outline,
+    }
+    for(const [key,value] of Object.entries(styles))video.style.setProperty(key,value)
+    return () => {
+      for(const [key,value] of Object.entries(styles))if(video.style.getPropertyValue(key)===value)video.style.removeProperty(key)
+    }
+  }, [videoRef, speedTarget?.ref, speedTarget?.streamUrl, speedTarget?.sourceId, speedTarget?.selectedServerId, subStyles.fontSizePercent, subStyles.outline])
+  const displayedSpeed = speedTarget && playbackSpeedConfirmed ? playbackSpeed : null
+  const feedbackOwner=useMemo(()=>({profileId,location:location.key,ref:item?.ref,realStreamUrl,server:streamOption?.id,admission:store.canWritePlayerCalibration}),
+    [profileId,location.key,item?.ref,realStreamUrl,streamOption?.id,store.canWritePlayerCalibration])
+  const liveFeedbackOwner=useRef<typeof feedbackOwner|null>(null)
+  useLayoutEffect(()=>{liveFeedbackOwner.current=feedbackOwner;return()=>{if(liveFeedbackOwner.current===feedbackOwner)liveFeedbackOwner.current=null}},[feedbackOwner])
+  const [latestPlayerFeedback,setLatestPlayerFeedback]=useState<{owner:typeof feedbackOwner;feedback:PlayerActionFeedback}|null>(null)
+  const [compactMenuLabel, setCompactMenuLabel] = useState<string | null>(null)
+  const onCompactMenuOpenChange = useCallback((label: string, open: boolean) => {
+    setCompactMenuLabel(current => open ? label : current === label ? null : current)
+  }, [])
+
+  // The requested server changes the ordinary feedback owner. Retain its
+  // pending receipt only across that exact route/profile selection transition.
+  const serverRouteOwner=useMemo(()=>({profileId,location:location.key,ref:item?.ref,admission:store.canWritePlayerCalibration}),
+    [profileId,location.key,item?.ref,store.canWritePlayerCalibration])
+  type ServerRequest={owner:typeof serverRouteOwner;targetId:string;targetSourceId:string;targetUrl:string;label:string;
+    previousStream:typeof activeStream;previousAttempt:object|undefined;observed:boolean;preferenceIntent:number;channelId:string|null}
+  const serverPreferenceIntent=useRef(0)
+  const newerPreferenceSaved=useRef<boolean|null>(null)
+  const serverRequestRef=useRef<ServerRequest|null>(null)
+  const [serverRequest,setServerRequest]=useState<ServerRequest|null>(null)
+  useLayoutEffect(()=>{
+    const previous=serverRequestRef.current
+    if(previous&&previous.owner!==serverRouteOwner){serverRequestRef.current=null;setServerRequest(null)}
+  },[serverRouteOwner])
+  const pendingServer:PlayerActionFeedback|undefined=serverRequest?.owner===serverRouteOwner&&serverRequest.preferenceIntent===serverPreferenceIntent.current
+    ? {scope:'server',message:`Connecting to ${serverRequest.label}. Waiting for decoder confirmation.`,error:false}:undefined
+  const [latestServerFeedback,setLatestServerFeedback]=useState<{owner:typeof feedbackOwner;feedback:PlayerActionFeedback}|null>(null)
+  const ordinaryFeedback=latestPlayerFeedback?.owner===feedbackOwner?latestPlayerFeedback.feedback:undefined
+  const serverFeedback=latestServerFeedback?.owner===feedbackOwner?latestServerFeedback.feedback:undefined
+  const onServerSurface=activeDrawer==='servers'||(activeDrawer==='controls'&&overlay.controlCategory==='sources')
+  const actionFeedback=onServerSurface ? pendingServer??serverFeedback
+    : ordinaryFeedback?.scope!=='server'&&ordinaryFeedback ? ordinaryFeedback
+    : activeDrawer==='none' ? pendingServer??serverFeedback : undefined
+  const publishPlayerFeedback=useCallback((scope:PlayerActionFeedback['scope'],message:string,error=false)=>{
+    if(liveFeedbackOwner.current!==feedbackOwner)return
+    if(scope==='server')setLatestServerFeedback({owner:feedbackOwner,feedback:{scope,message,error}})
+    else setLatestPlayerFeedback({owner:feedbackOwner,feedback:{scope,message,error}})
+    showControls()
+    // Notification history records actual outcomes without stacking banners
+    // over the controls that own the action and the retry.
+    toast(message,{silent:true,level:error?'error':'info'})
+  },[feedbackOwner,showControls,toast])
+  const hasConfirmedServerDecoder=useCallback((key:string|null)=>Boolean(key&&playbackCtx.telemetryStateCurrent===true&&
+    isCalibrationOwnerCurrent(key)&&videoRef.current&&videoRef.current.readyState>=2&&
+    ['playing','paused','ended'].includes(playbackState.status)),
+    [playbackCtx.telemetryStateCurrent,isCalibrationOwnerCurrent,videoRef,playbackState.status])
+  useEffect(()=>{
+    const request=serverRequestRef.current
+    if(!request||request.owner!==serverRouteOwner||!request.owner.admission()||!entryProfileMatches)return
+    const finish=(message:string,error=false)=>{
+      if(serverRequestRef.current!==request)return
+      serverRequestRef.current=null
+      setServerRequest(null)
+      publishPlayerFeedback('server',message,error)
+    }
+    const sameTarget=!!activeStream&&activeStream.ref===request.owner.ref&&activeStream.selectedServerId===request.targetId&&
+      activeStream.streamUrl===request.targetUrl&&activeStream.streamOptions?.filter(v=>v.id===request.targetId&&
+        v.sourceId===request.targetSourceId&&v.streamUrl===request.targetUrl).length===1
+    if(!sameTarget){
+      // Selection updates and the pending receipt share the same committed
+      // action. A no-op or automatic fallback cannot claim our target played.
+      if(request.observed||activeStream!==request.previousStream)finish(`Requested server ${request.label} was not retained. Check the current source.`,true)
+      else finish(`Could not select ${request.label}. Current stream unchanged.`,true)
+      return
+    }
+    request.observed=true
+    const sameDecoderAddress=request.previousStream?.streamUrl===request.targetUrl
+    if(!sameDecoderAddress&&playbackCtx.telemetryOwner===request.previousAttempt)return
+    if(playbackCtx.telemetryStateCurrent!==true)return
+    if(playbackState.status==='error'||playbackState.status==='unsupported'){
+      finish(`Could not connect to ${request.label}. Choose another server or retry.`,true)
+      return
+    }
+    const decoderKey=activeCalibrationKey(activeStream)
+    if(!hasConfirmedServerDecoder(decoderKey))return
+    const connected=sameDecoderAddress?`Selected ${request.label}; retained the current decoder stream.`:
+      `Connected to ${request.label}.${playbackState.status==='paused'?' Playback paused.':playbackState.status==='ended'?' Playback ended.':''}`
+    // Keep the existing preferred-server behaviour only after the exact
+    // decoder is confirmed. A newer explicit preferred choice wins instead.
+    if(request.channelId===null){finish(connected);return}
+    if(request.preferenceIntent!==serverPreferenceIntent.current){
+      if(newerPreferenceSaved.current===true)finish(connected+' Newer preferred-server choice retained.')
+      else finish(connected+' Newer preferred-server change could not be saved. Last confirmed default retained. Retry that action.',true)
+      return
+    }
+    const saved=store.setPreferredServer(request.channelId,request.targetId)
+    finish(connected+(saved?' Saved as preferred server.':' Preferred server could not be saved. Playback continues. Retry selecting this server.'),!saved)
+  },[serverRequest,serverRouteOwner,activeStream,playbackCtx.telemetryOwner,playbackCtx.telemetryStateCurrent,
+    playbackCtx.telemetryReady,playbackState.status,isCalibrationOwnerCurrent,videoRef,entryProfileMatches,publishPlayerFeedback,store.setPreferredServer,hasConfirmedServerDecoder])
+  const choosePlaybackSpeed = (rate:number) => {
+    const receipt = speedTarget ? setPlaybackSpeed(rate,speedTarget) : 'unavailable'
+    publishPlayerFeedback('speed',receipt === 'applied' ? `Playback speed set to ${rate}x` : receipt === 'unavailable'
+      ? 'Playback speed is unavailable until this video is ready.'
+      : 'Could not confirm the requested playback speed.',receipt!=='applied')
+  }
+  const resumeKey = JSON.stringify([intentOwner.current.generation, location.key, store.activeProfile.id, item?.ref, realStreamUrl])
+  const selectedPosition = resumeChoice?.key === resumeKey ? resumeChoice.position : null
+  const awaitingResumeChoice = !isRestricted && entryProfileMatches && resumeEligible &&
+    hasRealStream && Boolean(realStreamUrl) && !ownsExistingStream && prefs.resume === 'ask' && selectedPosition === null
+  const chooseResume = (position: number) => {
+    if (awaitingResumeChoice) setResumeChoice({ key: resumeKey, position })
+  }
   const pos = hasRealStream && !channelItem && contextCurrentTime > 0
     ? Math.floor(contextCurrentTime)
     : savedPos
@@ -912,15 +1123,12 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       return
     }
     if (unavailableActiveLesson) playbackCtx.stopPlayback()
-    if (!item || !hasRealStream) return
+    if (!item || !hasRealStream || (isHistoryOwnedVideo && !entryProfileMatches)) return
+    if (awaitingResumeChoice) return
     setPipMode('fullscreen')
 
     if (hasRealStream && realStreamUrl) {
-      if (
-        activeStream &&
-        activeStream.ref === item.ref &&
-        activeStream.streamUrl === realStreamUrl
-      ) {
+      if (ownsExistingStream) {
         // Reusing the shared decoder still owns the fullscreen presentation.
         // Returning to Guide or Settings releases it back to the same dock.
         return () => { setPipMode('docked') }
@@ -935,7 +1143,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
         channel: channelItem ?? undefined,
         isLive: channelItem !== null,
         duration: metadataDurationSec,
-        position: savedPos,
+        position: isHistoryOwnedVideo
+          ? (resumeEligible ? (selectedPosition ?? (prefs.resume === 'start' ? 0 : savedPos)) : 0)
+          : savedPos,
         sourceId: channelItem?.sourceId ?? undefined,
         streamOptions,
         selectedServerId: streamOption?.id,
@@ -945,47 +1155,112 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     return () => {
       setPipMode('docked')
     }
-  }, [isRestricted, item?.ref, realStreamUrl, hasRealStream, unavailableActiveLesson])
+  }, [isRestricted, item?.ref, realStreamUrl, hasRealStream, unavailableActiveLesson, resumeChoice, location.key])
 
-  // Persistent audio delay and subtitle offset (Audit #47)
-  const offsetTargetId = channelItem?.id ?? streamOption?.id ?? ref
+  // Bind saved calibration to exact stable provider/title/variant identity, never URL.
+  const offsetKey = !item ? null : hasRealStream
+    ? activeCalibrationKey({ref: item.ref, streamUrl: realStreamUrl ?? '', isLive: Boolean(channelItem),
+        sourceId: channelItem?.sourceId ?? undefined, channel: channelItem ?? undefined,
+        streamOptions, selectedServerId: streamOption?.id})
+    : calibrationOwnerKey(['sample', item.ref, null, null, null])
+  const sharedCalibrationMatches = ownsExistingStream && entryProfileMatches && !!offsetKey &&
+    activeCalibrationKey(activeStream) === offsetKey
+  const audioDelayMs = hasRealStream ? (sharedCalibrationMatches ? sharedAudioDelayMs : 0) : sampleAudioDelayMs
+  const subDelaySecs = hasRealStream ? (sharedCalibrationMatches ? sharedSubDelaySecs : 0) : sampleSubDelaySecs
+  const setAudioDelayMs = hasRealStream ? setSharedAudioDelayMs : setSampleAudioDelayMs
+  const setSubDelaySecs = hasRealStream ? setSharedSubDelaySecs : setSampleSubDelaySecs
+  const delayCapability = !hasRealStream ? 'Sample only; no decoder delay applied.' :
+    sharedCalibrationMatches && appliedAudioDelayMs !== null ? `Audio graph reports ${appliedAudioDelayMs} ms applied.` :
+    audioDelayMs === 0 ? 'No extra audio delay configured; current graph not confirmed.' :
+    'Audio delay configured; current decoder application is not confirmed.'
+  const offsetOwner = useMemo(() => ({ profileId, offsetKey, generation: intentOwner.current.generation,
+    admission: store.canWritePlayerCalibration, channelRef: item?.ref, realStreamUrl }),
+    [profileId, offsetKey, location.key, store.canWritePlayerCalibration, item?.ref, realStreamUrl])
+  const currentOffsetOwner = useRef<typeof offsetOwner | null>(null)
+  const offsetActionCurrent = () => currentOffsetOwner.current === offsetOwner &&
+    Boolean(offsetOwner.offsetKey && !isRestricted && entryProfileMatches && offsetOwner.admission() &&
+      (hasRealStream ? ownsExistingStream && activeCalibrationKey(activeStream) === offsetKey && isCalibrationOwnerCurrent(offsetKey!) : true))
+  const [offsetReadIssue, setOffsetReadIssue] = useState(false)
+  const [offsetNotice, setOffsetNotice] = useState('')
+  const restoreOffsets = useCallback(() => {
+    const saved = offsetKey && offsetOwner.admission() ? readCalibration(localStorage, profileId) : null
+    const found = saved && offsetKey ? saved.document.offsets[offsetKey] : undefined
+    // Real calibration is restored only by the shared current decoder owner.
+    // Re-entering fullscreen must preserve a session-only docked calibration.
+    if (!hasRealStream) {
+      setAudioDelayMs(found?.audioDelayMs ?? 0)
+      setSubDelaySecs(found?.subDelaySecs ?? 0)
+    }
+    setRememberOffsets(Boolean(found))
+    setOffsetReadIssue(!saved)
+    let legacy = false
+    try { legacy = Boolean(saved && saved.raw === null && profileId === 'default' && localStorage.getItem('kinora.stream_offsets.v1') !== null) } catch {}
+    setOffsetNotice(!saved ? 'Saved calibration unavailable. Check storage and retry.' :
+      legacy ? 'Older calibration could not be assigned to this exact source. Recalibrate to save it; original records were kept.' : '')
+  }, [offsetOwner, offsetKey, profileId, hasRealStream, setAudioDelayMs, setSubDelaySecs])
+  useLayoutEffect(() => {
+    currentOffsetOwner.current = offsetOwner
+    restoreOffsets()
+    return () => { if (currentOffsetOwner.current === offsetOwner) currentOffsetOwner.current = null }
+  }, [offsetOwner, restoreOffsets])
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem('kinora.stream_offsets.v1')
-      if (raw) {
-        const stored = JSON.parse(raw) as Record<string, { audioDelayMs?: number; subDelaySecs?: number }>
-        const found = stored[offsetTargetId]
-        if (found) {
-          setAudioDelayMs(found.audioDelayMs ?? 0)
-          setSubDelaySecs(found.subDelaySecs ?? 0)
-          setRememberOffsets(true)
-          return
-        }
+    const changed = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === null || event.key === calibrationStorageKey(profileId))) restoreOffsets()
+    }
+    const restored = (event: Event) => {
+      if ((event as CustomEvent<{profileId:string}>).detail?.profileId === profileId) restoreOffsets()
+    }
+    window.addEventListener('storage', changed)
+    window.addEventListener(CALIBRATION_RESTORED_EVENT, restored)
+    return () => {
+      window.removeEventListener('storage', changed)
+      window.removeEventListener(CALIBRATION_RESTORED_EVENT, restored)
+    }
+  }, [profileId, restoreOffsets])
+  const saveOffsets = (audioMs: number, subSecs: number, remember: boolean): boolean => {
+    if (!offsetActionCurrent() || !isCalibration({audioDelayMs: audioMs, subDelaySecs: subSecs})) return false
+    if (offsetReadIssue && remember) {
+      publishPlayerFeedback('calibration','Saved calibration unavailable. Check storage and retry.',true)
+      return false
+    }
+    // Ordinary session-only adjustments never write/read-delete saved settings.
+    // A requested toggle or modification to a remembered setting requires readback.
+    if (remember || rememberOffsets) {
+      const saved = writeCalibration(localStorage, profileId, offsetKey!, remember
+        ? { audioDelayMs: audioMs, subDelaySecs: subSecs } : null, offsetActionCurrent)
+      if (!saved) {
+        const notice = 'Could not confirm saving calibration. Displayed calibration is unchanged. Check storage and retry.'
+        publishPlayerFeedback('calibration',notice,true)
+        return false
       }
-    } catch {}
-    setAudioDelayMs(0)
-    setSubDelaySecs(0)
-    setRememberOffsets(false)
-  }, [offsetTargetId, setAudioDelayMs, setSubDelaySecs])
-
-  const saveOffsets = useCallback((audioMs: number, subSecs: number, remember: boolean) => {
+    }
     setAudioDelayMs(audioMs)
     setSubDelaySecs(subSecs)
     setRememberOffsets(remember)
-    try {
-      const raw = localStorage.getItem('kinora.stream_offsets.v1')
-      const stored = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
-      if (remember) {
-        stored[offsetTargetId] = { audioDelayMs: audioMs, subDelaySecs: subSecs }
-      } else {
-        delete stored[offsetTargetId]
-      }
-      localStorage.setItem('kinora.stream_offsets.v1', JSON.stringify(stored))
-    } catch {}
-  }, [offsetTargetId, setAudioDelayMs, setSubDelaySecs])
+    if (!offsetReadIssue) setOffsetNotice('')
+    const configuration=!hasRealStream?'Sample only; no decoder delay applied. ':audioMs!==audioDelayMs
+      ? `Audio delay configured: ${audioMs} ms. `
+      : subSecs!==subDelaySecs ? `Subtitle timing configured: ${Math.round(subSecs*1000)} ms. ` : 'Calibration unchanged for this session. '
+    const persistence=remember?'Saved calibration for this item.':rememberOffsets?'Saved calibration forgotten; current session configuration retained.'
+      :offsetReadIssue?'Session only; saved calibration unavailable.':'Session only; calibration not saved.'
+    publishPlayerFeedback('calibration',configuration+persistence)
+    return true
+  }
 
-  const [subNudgeNotice, setSubNudgeNotice] = useState<string | null>(null)
-  const subNudgeTimerRef = useRef<number | null>(null)
+  const diagnosticFeedback=actionFeedback?.scope==='calibration'?actionFeedback:offsetNotice
+    ? {scope:'calibration' as const,message:offsetNotice,error:offsetReadIssue}:undefined
+  const hubFeedback=actionFeedback??(offsetNotice?{scope:'calibration' as const,message:offsetNotice,error:offsetReadIssue}:undefined)
+  const feedbackInHub=activeDrawer==='controls'&&((overlay.controlCategory==='audio'&&actionFeedback?.scope==='calibration'&&isAudioEnhancerEnabled)||
+    (overlay.controlCategory==='subtitles'&&(actionFeedback?.scope==='caption'||actionFeedback?.scope==='calibration'))||
+    (overlay.controlCategory==='playback'&&actionFeedback?.scope==='speed')||
+    (overlay.controlCategory==='sources'&&actionFeedback?.scope==='server'))
+  const feedbackInDiagnostics=activeDrawer==='diagnostics'&&actionFeedback?.scope==='calibration'
+  const feedbackInServers=activeDrawer==='servers'&&actionFeedback?.scope==='server'
+  // A server receipt belongs to its Servers surfaces or the unobstructed dock;
+  // never add it to an unrelated caption/calibration drawer.
+  const dockFeedback=actionFeedback&&!feedbackInHub&&!feedbackInDiagnostics&&!feedbackInServers&&
+    (actionFeedback.scope!=='server'||activeDrawer==='none')?actionFeedback:undefined
+
   const parsedCuesRef = useRef<ReturnType<typeof parseSubtitleText>>([])
 
   const showTransientNotice = useCallback((msg: string) => {
@@ -1220,18 +1495,18 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
   // Delegate Web Audio processing to PlaybackProvider (lazily attached and kept alive across PiP)
   useEffect(() => {
+    if (!ownsExistingStream || !hasRealStream || !entryProfileMatches || isRestricted) return
     playbackCtx.setAudioEnhancerSettings({
       dialogueBoost,
       nightMode,
       volumeBoost: volumeBoost * sleepGain,
-      audioDelayMs,
       autoLoudness,
       ...eqBands,
     })
-  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, audioDelayMs, autoLoudness, eqBands, sleepGain])
+  }, [playbackCtx.setAudioEnhancerSettings, dialogueBoost, nightMode, volumeBoost, autoLoudness, eqBands, sleepGain, ownsExistingStream, hasRealStream, entryProfileMatches, isRestricted])
 
   const restoreSleepGainOnLeave = useEffectEvent(() => {
-    if (sleepGain < 1) {
+    if (ownsExistingStream && hasRealStream && entryProfileMatches && !isRestricted && sleepGain < 1) {
       const attenuated = volumeBoost * sleepGain
       playbackCtx.setAudioEnhancerSettings((current) =>
         current.volumeBoost === attenuated ? { ...current, volumeBoost } : current)
@@ -1303,16 +1578,17 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   const localSubtitlePickerScope = useRef<string | null>(null)
   const skipAutomaticSidecarScope = useRef<string | null>(null)
 
-  const hasOwnedExternalSubtitle = externalSubTitle !== null && !!item?.ref && activeStream?.ref === item.ref &&
+  const hasOwnedExternalSubtitle = !externalSubRetiredRef.current && externalSubTitle !== null && !!item?.ref && activeStream?.ref === item.ref &&
     liveExternalSubtitleScope.current === externalSubtitleScope && externalSubTrackRef.current?.isConnected === true &&
     externalSubTrackRef.current.parentElement === videoRef.current
+  const visibleExternalSubtitleTrack = hasOwnedExternalSubtitle ? externalSubTrackRef.current : null
   const canSyncSubtitleTiming = hasOwnedExternalSubtitle && parsedCuesRef.current.length > 0
   // Keep the playback engine IDs unchanged for keyboard/remote toggles. Only the
   // source inventory excludes the exact external track already shown separately.
   const streamCaptionTracks = playback.tracks.subtitles.filter(track => !track.playerOwnedExternal)
   const applyParsedCaptionView = useCallback((offset: number, placement: SubtitlePlacement) => {
     const track = externalSubTrackRef.current
-    if (!track?.isConnected || track.parentElement !== videoRef.current ||
+    if (externalSubRetiredRef.current || !track?.isConnected || track.parentElement !== videoRef.current ||
         liveExternalSubtitleScope.current !== externalSubtitleScope || activeStream?.ref !== item?.ref ||
         parsedCuesRef.current.length === 0) {
       return false
@@ -1328,29 +1604,23 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       }
     }, { once: true })
     track.src = nextBlobUrl
+    localSubtitleDelayRef.current = offset
     return true
   }, [activeStream?.ref, externalSubtitleScope, item?.ref, videoRef])
 
-  const updateSubtitleSync = useCallback((next: number, remember = true) => {
+  const updateSubtitleSync = useCallback((next: number, remember = rememberOffsets) => {
+    if (!offsetActionCurrent()) return
     const clamped = Math.max(-10, Math.min(10, Math.round(next * 1000) / 1000))
     if (!applyParsedCaptionView(clamped, subtitlePlacementRef.current)) {
-      toast('Subtitle timing requires a loaded .srt or .vtt file.')
+      publishPlayerFeedback('calibration','Subtitle timing requires a loaded .srt or .vtt file.',true)
       return
     }
-    saveOffsets(audioDelayMs, clamped, remember)
-
-    const ms = Math.round(clamped * 1000)
-    const sign = ms > 0 ? `+${ms}ms` : ms < 0 ? `${ms}ms` : '0ms (Synced)'
-    setSubNudgeNotice(`Subtitles: ${sign}`)
-
-    if (subNudgeTimerRef.current !== null) {
-      window.clearTimeout(subNudgeTimerRef.current)
+    if (!saveOffsets(audioDelayMs, clamped, remember)) {
+      applyParsedCaptionView(subDelaySecs, subtitlePlacementRef.current)
+      return
     }
-    subNudgeTimerRef.current = window.setTimeout(() => {
-      setSubNudgeNotice(null)
-      subNudgeTimerRef.current = null
-    }, 1800)
-  }, [applyParsedCaptionView, audioDelayMs, saveOffsets, toast])
+
+  }, [applyParsedCaptionView, audioDelayMs, subDelaySecs, rememberOffsets, saveOffsets, publishPlayerFeedback])
   const changeSubtitlePlacement = (value: SubtitlePlacement) => {
     const track = externalSubTrackRef.current
     if (!canSyncSubtitleTiming || !track?.isConnected || track.parentElement !== videoRef.current ||
@@ -1362,13 +1632,27 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     updateSubtitleSync(subDelaySecs + deltaSec)
   }, [subDelaySecs, updateSubtitleSync])
 
-  const clearExternalSubtitleTrack = useCallback(() => {
+  const clearExternalSubtitleTrack = useCallback((retiring = false) => {
+    const clearedOwner = liveFeedbackOwner.current
     localSubtitleRequest.current = null
-    if (externalSubTrackRef.current) {
-      externalSubTrackRef.current.track.mode = 'disabled'
-      externalSubTrackRef.current.remove()
+    if (retiring) externalSubRetiredRef.current = true
+    const previous = externalSubTrackRef.current
+    if (previous) {
+      const ownerVideo = externalSubVideoRef.current
+      // Keep the exact object and its URL on refusal: no replacement may
+      // orphan the element or revoke cues that are still attached.
+      let alreadyDetached = false
+      try {
+        alreadyDetached = !previous.isConnected && previous.parentNode === null && previous.track.mode === 'disabled'
+      } catch {
+        // Keep exact ownership; the helper can still retire the attached
+        // element independently of a failed mode read.
+      }
+      if (!alreadyDetached && (!ownerVideo || !detachOwnedSubtitleElement(previous, ownerVideo, retiring || externalSubRetiredRef.current))) return false
       externalSubTrackRef.current = null
+      externalSubVideoRef.current = null
     }
+    externalSubRetiredRef.current = false
     if (externalSubBlobUrlRef.current) {
       URL.revokeObjectURL(externalSubBlobUrlRef.current)
       externalSubBlobUrlRef.current = null
@@ -1376,14 +1660,47 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     parsedCuesRef.current = []
     setExternalSubTitle(null)
     setExternalSubFileName(null)
+    // Retire the previous caption outcome, including silent replacement or
+    // explicit track selection. Preserve feedback from other action scopes.
+    setLatestPlayerFeedback(current => clearedOwner && current?.owner === clearedOwner && current.feedback.scope === 'caption' ? null : current)
+    return true
   }, [])
 
   const removeOwnedExternalSubtitle = () => {
-    if (!hasOwnedExternalSubtitle) return false
+    const track = visibleExternalSubtitleTrack
+    const video = videoRef.current
+    // Bind the button to the exact element represented by that render.
+    // A retired callback, even from the same media after a replacement or
+    // profile A -> B -> A, cannot clear the newer caption.
+    if (!track || !video || externalSubTrackRef.current !== track ||
+        liveFeedbackOwner.current !== feedbackOwner || intentOwner.current.invalidated ||
+        !entryProfileMatches || isRestricted ||
+        liveExternalSubtitleScope.current !== externalSubtitleScope ||
+        activeCaptionMediaRef.current !== item?.ref || !item?.ref || !track.isConnected ||
+        track.parentElement !== video) return false
+    if (!detachOwnedSubtitleElement(track, video)) {
+      publishPlayerFeedback('caption', 'Could not confirm removing the external caption. Check the current captions and retry.', true)
+      return false
+    }
     // Removing the current file must not make a default sidecar replace it.
     // Do not clear an existing stream track or change captions for other items.
     skipAutomaticSidecarScope.current = externalSubtitleScope
+    externalSubTrackRef.current = null // Already verified detached.
+    externalSubVideoRef.current = null
     clearExternalSubtitleTrack()
+    publishPlayerFeedback('caption', 'External caption removed from this video.')
+    return true
+  }
+  const clearCaptionForStreamSelection = () => {
+    if (liveFeedbackOwner.current !== feedbackOwner || intentOwner.current.invalidated || !entryProfileMatches || isRestricted) return false
+    if (visibleExternalSubtitleTrack) return removeOwnedExternalSubtitle()
+    // There may still be a pending file/sidecar read. Cancel it without
+    // claiming that a caption was removed or the stream track is applied.
+    if (externalSubTrackRef.current && !externalSubRetiredRef.current) return false
+    if (!clearExternalSubtitleTrack()) {
+      publishPlayerFeedback('caption','Could not confirm clearing previous captions. Check the current captions and retry.',true)
+      return false
+    }
     return true
   }
 
@@ -1396,13 +1713,21 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       liveExternalSubtitleScope.current = null
       skipAutomaticSidecarScope.current = null
       localSubtitlePickerScope.current = null
-      clearExternalSubtitleTrack()
+      clearExternalSubtitleTrack(true)
     }
   }, [externalSubtitleScope, clearExternalSubtitleTrack])
   useLayoutEffect(() => {
-    localSubtitleDelayRef.current = subDelaySecs
+    // The same title can keep its explicitly loaded caption across server
+    // changes, but the timing must follow the newly restored calibration.
+    if (localSubtitleDelayRef.current !== subDelaySecs) {
+      const ownedTrack = !externalSubRetiredRef.current && externalSubTrackRef.current?.isConnected && liveExternalSubtitleScope.current === externalSubtitleScope
+      if (!ownedTrack || (offsetKey && isCalibrationOwnerCurrent(offsetKey))) {
+        if (ownedTrack) applyParsedCaptionView(subDelaySecs, subtitlePlacementRef.current)
+        localSubtitleDelayRef.current = subDelaySecs
+      }
+    }
     activeCaptionMediaRef.current = activeStream?.ref
-  }, [subDelaySecs, activeStream?.ref])
+  }, [subDelaySecs, activeStream?.ref, applyParsedCaptionView, externalSubtitleScope, offsetKey, isCalibrationOwnerCurrent])
 
   const startLocalSubtitleRead = useCallback((automaticKey?: string) => {
     const video = videoRef.current
@@ -1433,7 +1758,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     reader.onerror = () => {
       if (!ownsLocalSubtitleRead(request)) return
       localSubtitleRequest.current = null
-      toast('Could not read the selected subtitle file')
+      publishPlayerFeedback('caption','Could not read the selected subtitle file',true)
     }
     reader.onload = (event) => {
       if (!ownsLocalSubtitleRead(request)) return
@@ -1441,10 +1766,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       const cues = typeof text === 'string' ? parseSubtitleText(text) : []
       if (cues.length === 0) {
         localSubtitleRequest.current = null
-        toast('No subtitle cues found in file')
+        publishPlayerFeedback('caption','No subtitle cues found in file',true)
         return
       }
-      clearExternalSubtitleTrack()
+      if (!clearExternalSubtitleTrack()) {
+        publishPlayerFeedback('caption','Could not replace the external caption. Check the current captions and retry.',true)
+        return
+      }
       parsedCuesRef.current = cues
       const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current, subtitlePlacementRef.current)
       externalSubBlobUrlRef.current = blobUrl
@@ -1457,16 +1785,21 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       registerPlayerExternalSubtitle(track.track)
       request.video.appendChild(track)
       externalSubTrackRef.current = track
+      externalSubVideoRef.current = request.video
       setExternalSubTitle(track.label)
       setExternalSubFileName(file.name)
       store.setPref('subtitles', true)
-      toast(`Loaded subtitles: ${track.label}`)
+      publishPlayerFeedback('caption',`Loaded subtitles: ${track.label}`)
     }
     reader.readAsText(file)
   }
 
   const handleApplyExternalSubtitle = useCallback((blobUrl: string, trackLabel: string, silent = false) => {
-    clearExternalSubtitleTrack()
+    const video = videoRef.current
+    if (!video || liveFeedbackOwner.current !== feedbackOwner || !entryProfileMatches || isRestricted || !clearExternalSubtitleTrack()) {
+      if (!silent) publishPlayerFeedback('caption','Could not replace the external caption. Check the current captions and retry.',true)
+      return false
+    }
     if (blobUrl.startsWith('blob:')) {
       externalSubBlobUrlRef.current = blobUrl
     }
@@ -1477,14 +1810,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     track.src = blobUrl
     track.default = true
     registerPlayerExternalSubtitle(track.track)
-    videoRef.current?.appendChild(track)
+    video.appendChild(track)
     externalSubTrackRef.current = track
+    externalSubVideoRef.current = video
     setExternalSubTitle(trackLabel)
     store.setPref('subtitles', true)
     if (!silent) {
-      toast(`Applied subtitles: ${trackLabel}`)
+      publishPlayerFeedback('caption',`Applied subtitles: ${trackLabel}`)
     }
-  }, [clearExternalSubtitleTrack, store, toast, videoRef])
+    return true
+  }, [clearExternalSubtitleTrack, store, publishPlayerFeedback, videoRef, feedbackOwner, entryProfileMatches, isRestricted])
 
   const localSubtitles = useMemo(() => {
     if (!item || !('localSubtitles' in item) || !Array.isArray(item.localSubtitles)) return []
@@ -1500,24 +1835,27 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     if (!request) return
     try {
       const res = await fetch(sub.url)
-      if (!ownsLocalSubtitleRead(request) || !res.ok) return
+      if (!ownsLocalSubtitleRead(request)) return
+      if (!res.ok) {
+        if (!silent) publishPlayerFeedback('caption','Could not open the selected subtitle track. Try again.',true)
+        return
+      }
       const text = await res.text()
       if (!ownsLocalSubtitleRead(request)) return
       const cues = parseSubtitleText(text)
       if (cues.length > 0) {
         const blobUrl = cuesToVttBlobUrl(cues, localSubtitleDelayRef.current, subtitlePlacementRef.current)
-        handleApplyExternalSubtitle(blobUrl, sub.label, silent)
-        parsedCuesRef.current = cues
+        if (handleApplyExternalSubtitle(blobUrl, sub.label, silent)) parsedCuesRef.current = cues
+        else URL.revokeObjectURL(blobUrl)
       } else {
-        handleApplyExternalSubtitle(sub.url, sub.label, silent)
+        if (!silent) publishPlayerFeedback('caption','No subtitle cues found in the selected track.',true)
       }
     } catch {
-      // Keep the current runtime's direct-track fallback, but only for this request.
-      if (ownsLocalSubtitleRead(request)) handleApplyExternalSubtitle(sub.url, sub.label, silent)
+      if (!silent && ownsLocalSubtitleRead(request)) publishPlayerFeedback('caption','Could not open the selected subtitle track. Try again.',true)
     } finally {
       if (localSubtitleRequest.current === request) localSubtitleRequest.current = null
     }
-  }, [activeStream?.ref, item?.ref, handleApplyExternalSubtitle, ownsLocalSubtitleRead, startLocalSubtitleRead])
+  }, [activeStream?.ref, item?.ref, handleApplyExternalSubtitle, ownsLocalSubtitleRead, startLocalSubtitleRead, publishPlayerFeedback])
 
   useEffect(() => {
     if (!hasRealStream || !prefs.subtitles || localSubtitles.length === 0 || externalSubTitle !== null ||
@@ -1575,10 +1913,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   }, [hasRealStream, playback.state.status, contextMuted])
 
   useEffect(() => {
-    if (canSeek) {
-      updateMediaSessionPositionState(pos, durationSec, playbackSpeed)
+    if (canSeek && displayedSpeed !== null) {
+      updateMediaSessionPositionState(pos, durationSec, displayedSpeed)
     }
-  }, [pos, durationSec, playbackSpeed, canSeek])
+  }, [pos, durationSec, displayedSpeed, canSeek])
 
   useEffect(() => {
     const unbind = registerMediaSessionHandlers({
@@ -1626,8 +1964,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       if (e.defaultPrevented) return
       // Never intercept browser/system modifier shortcuts (Ctrl/Cmd + key)
       if (e.ctrlKey || e.metaKey) return
+      // A short Player menu is a native dialog; it owns keyboard input.
+      if (shell.current?.querySelector('dialog[open] .player-compact-menu')) return
       // Yield keyboard control while full modal overlays are active
-      if (mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
+      if (awaitingResumeChoice || mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
       if (channelItem && !e.altKey && controlHubOwnsChannelInput(e.target) &&
           (e.key === 'PageUp' || e.key === 'PageDown' ||
            (!e.shiftKey && (e.key === '[' || e.key === ']' || e.key.toLowerCase() === 'q')))) {
@@ -1645,6 +1985,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
         e.preventDefault()
         if (hasOverlayToUnwind(overlayRef.current)) {
           dispatchOverlay({ type: 'UNWIND' })
+          return
+        }
+        if (statsHudOpen) {
+          setStatsHudOpen(false)
           return
         }
         if (fullscreen) {
@@ -1843,6 +2187,20 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       const action = custom.detail?.action
       const source = custom.detail?.source
       if (!action) return
+      if (shell.current?.querySelector('dialog[open] .player-compact-menu')) {
+        // Let the shared spatial dispatcher own navigation, select and Back;
+        // unrelated transport commands must not tune or leave under a menu.
+        if (!['up', 'down', 'left', 'right', 'select', 'back'].includes(action)) ev.preventDefault()
+        return
+      }
+      if (awaitingResumeChoice) {
+        // The modal owns navigation and activation through the shared dispatcher.
+        if (['up', 'down', 'left', 'right', 'select'].includes(action)) return
+        if (source === 'keyboard' && custom.detail?.rawInput === 'Escape') return
+        ev.preventDefault()
+        if (action === 'back') leave()
+        return
+      }
       if (mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen) return
       if (channelItem && controlHubOwnsChannelInput() &&
           (action === 'channelUp' || action === 'channelDown' || action === 'recall')) {
@@ -1860,6 +2218,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           ev.preventDefault()
           if (hasOverlayToUnwind(overlayRef.current)) {
             dispatchOverlay({ type: 'UNWIND' })
+            return
+          }
+          if (statsHudOpen) {
+            setStatsHudOpen(false)
             return
           }
           if (fullscreen) {
@@ -2022,6 +2384,28 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     return store.schedule(channelItem, startOfDay(now))
   }, [channelItem, store, now])
 
+  const bufferedPct = useMemo(() => {
+    const video = videoRef.current
+    if (!video || !durationSec || !video.buffered || video.buffered.length === 0) return 0
+    try {
+      const end = video.buffered.end(video.buffered.length - 1)
+      return Math.max(0, Math.min(100, (end / durationSec) * 100))
+    } catch {
+      return 0
+    }
+  }, [durationSec, pos, videoRef])
+
+  const liveProgPct = useMemo(() => {
+    if (!channelItem || !programme || programme.stop <= programme.start) return 0
+    return Math.max(0, Math.min(100, ((now - programme.start) / (programme.stop - programme.start)) * 100))
+  }, [channelItem, programme, now])
+
+  const liveViewerPct = useMemo(() => {
+    if (!channelItem || !programme || programme.stop <= programme.start) return 0
+    const viewerTs = isTimeshiftDelayed ? now - timeshiftOffsetSecs * 1000 : now
+    return Math.max(0, Math.min(liveProgPct, ((viewerTs - programme.start) / (programme.stop - programme.start)) * 100))
+  }, [channelItem, programme, now, isTimeshiftDelayed, timeshiftOffsetSecs, liveProgPct])
+
   if (isRestricted) {
     return (
       <div className="player-restricted-barrier force-dark" style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg)', color: 'var(--text)', padding: '24px' }}>
@@ -2071,15 +2455,50 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       : item.title
   const sub = item.kind === 'episode' ? `${episodeCode(item.item)} · ${item.item.title}`
     : item.kind === 'channel' ? (programme ? `${programme.title} · until ${clock(programme.stop, prefs.timeFormat)}` : categoryLabel(item.item))
-      : item.kind === 'recording' && recItem ? `${recItem.channelName} · DVR Recording`
+      : item.kind === 'recording' && recItem ? `${recItem.channelName} · ${recItem.status === 'failed' ? 'Saved portion' : recItem.status === 'recording' ? 'Recording in progress' : 'DVR Recording'}`
         : item.kind === 'catchup' ? `Catch-up TV · ${item.item.durationMins}m`
           : item.kind === 'movie' && !savedVideoItem && !lessonRoute ? `(${item.item.year})` : item.meta
 
   const handleSelectServer = (variant: StreamVariant) => {
+    if(liveFeedbackOwner.current!==feedbackOwner||!serverRouteOwner.admission()||!entryProfileMatches||isRestricted)return
+    const label=variant.name||variant.sourceName||'Server'
+    const matching=activeStream?.streamOptions?.filter(option=>option.id===variant.id&&option.sourceId===variant.sourceId&&option.streamUrl===variant.streamUrl)??[]
+    if(!variant.streamUrl||!activeStream||activeStream.ref!==item.ref||matching.length!==1||activeStream.streamOptions?.filter(option=>option.id===variant.id).length!==1){
+      const previous=serverRequestRef.current
+      if(previous){
+        serverRequestRef.current=null
+        setServerRequest(null)
+        toast(`Previous server switch request to ${previous.label} was superseded in the interface.`,{silent:true,level:'info'})
+      }
+      publishPlayerFeedback('server',!variant.streamUrl?`${label} has no playable stream address. Current server unchanged.`:
+        `Could not select ${label} for the current playback. Current server unchanged.`,true)
+      return
+    }
+    const actualOptions=activeStream.streamOptions?.filter(option=>activeStream.selectedServerId
+      ? option.id===activeStream.selectedServerId : option.streamUrl===activeStream.streamUrl)??[]
+    if(actualOptions.length===1&&actualOptions[0]?.id===variant.id&&activeStream.streamUrl===variant.streamUrl){
+      // Clicking the currently selected row is not a source transition.
+      if(serverRequestRef.current?.targetId===variant.id&&serverRequestRef.current.targetUrl===variant.streamUrl)return
+      const current=activeCalibrationKey(activeStream)
+      if(hasConfirmedServerDecoder(current)){
+        const saved=channelItem?store.setPreferredServer(channelItem.id,variant.id):true
+        publishPlayerFeedback('server',`${label} is already the selected server.`+(channelItem?
+          saved?' Saved as preferred server.':' Preferred server could not be saved. Playback continues. Retry selecting this server.':''),!saved)
+      }else publishPlayerFeedback('server',`${label} is already selected. Decoder connection is not confirmed.`)
+      return
+    }
+    const prior=serverRequestRef.current
+    if(prior)toast(`Server switch request to ${prior.label} was replaced.`,{silent:true,level:'info'})
+    const request:ServerRequest={owner:serverRouteOwner,targetId:variant.id,targetSourceId:variant.sourceId,
+      targetUrl:variant.streamUrl,label,previousStream:activeStream,previousAttempt:playbackCtx.telemetryOwner,observed:false,
+      preferenceIntent:serverPreferenceIntent.current,channelId:channelItem?.id??null}
+    serverRequestRef.current=request
+    setLatestServerFeedback(null)
+    setServerRequest(request)
     setStreamSelection({ ref: item.ref, id: variant.id })
-    store.setPreferredServer(channelItem?.id ?? '', variant.id)
     selectServer(variant.id)
-    toast(`Switched to ${variant.name || variant.sourceName}`, { dedupeKey: 'player-variant-switch' })
+    showControls()
+    toast(`Server switch requested: ${label}.`,{silent:true,level:'info'})
   }
 
   const handleTestVariant = async (variant: StreamVariant) => {
@@ -2235,28 +2654,6 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     }, 1500)
   }
 
-  const bufferedPct = useMemo(() => {
-    const video = videoRef.current
-    if (!video || !durationSec || !video.buffered || video.buffered.length === 0) return 0
-    try {
-      const end = video.buffered.end(video.buffered.length - 1)
-      return Math.max(0, Math.min(100, (end / durationSec) * 100))
-    } catch {
-      return 0
-    }
-  }, [durationSec, pos, videoRef])
-
-  const liveProgPct = useMemo(() => {
-    if (!channelItem || !programme || programme.stop <= programme.start) return 0
-    return Math.max(0, Math.min(100, ((now - programme.start) / (programme.stop - programme.start)) * 100))
-  }, [channelItem, programme, now])
-
-  const liveViewerPct = useMemo(() => {
-    if (!channelItem || !programme || programme.stop <= programme.start) return 0
-    const viewerTs = isTimeshiftDelayed ? now - timeshiftOffsetSecs * 1000 : now
-    return Math.max(0, Math.min(liveProgPct, ((viewerTs - programme.start) / (programme.stop - programme.start)) * 100))
-  }, [channelItem, programme, now, isTimeshiftDelayed, timeshiftOffsetSecs, liveProgPct])
-
   const drawerTabs = (
     <div className="player-drawer-tabs" role="tablist" aria-label="Player context panels">
       <button
@@ -2371,6 +2768,25 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       playback.state.status === 'buffering' || playback.state.status === 'ended'),
   )
 
+  if (awaitingResumeChoice && item) {
+    return (
+      <div className="page">
+        <Dialog open onClose={leave} title="Resume playback?" describedBy="player-resume-description"
+          footer={<div className="player-resume-actions">
+            <button type="button" className="btn btn-ghost" onClick={leave}>Cancel</button>
+            <button type="button" className="btn btn-secondary" onClick={() => chooseResume(0)}>Start over</button>
+            <button type="button" className="btn btn-primary" data-dialog-initial-focus onClick={() => chooseResume(savedPos)}>Resume</button>
+          </div>}>
+          <p id="player-resume-description">Continue {item.title} from {timecode(savedPos)}, or start from the beginning.</p>
+        </Dialog>
+      </div>
+    )
+  }
+  if (isHistoryOwnedVideo && !entryProfileMatches && item) {
+    return <div className="page"><StateBlock title="Choose this title again" icon="play" action={<Link className="btn btn-primary" to={item.href}>Return to title</Link>}>Your profile has changed. Playback was not started.</StateBlock></div>
+  }
+
+
   return (
     <div
       className={`player force-dark${fullscreen ? ' is-fullscreen' : ''}${inAppPip ? ' is-in-app-pip' : ''}${activeDrawer !== 'none' ? ' has-drawer' : ''}${cinemaMode ? ' is-cinema-mode' : ''}${showCentralRecovery ? ' is-recovering' : ''}${(!controlsVisible && activeDrawer === 'none' && !showCentralRecovery && !overlay.hubPinned) || cinemaMode ? ' controls-hidden' : ''}`}
@@ -2388,13 +2804,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           paused/retained frame or its native subtitle cues with the poster. */}
       {!hasVisibleFrame && (
         item.kind === 'channel' ? (
-          (prefs.guideArt && (programme?.art || programme?.icon)) ? (
-            <ProgrammeArt programme={programme} channel={channelItem} focus={item.focus} eager className="player-art" />
+          (prefs.guideArt && hasProgrammeArtwork(programme, channelItem, true)) ? (
+            <ProgrammeArt programme={programme} channel={channelItem} focus={item.focus} eager backdropOnly className="player-art" />
           ) : (
             <div className="player-art player-channel-ambient" style={{ background: `radial-gradient(ellipse at 50% 35%, ${item.item.mark.tone}33 0%, rgba(10,12,18,0.95) 75%)` }} />
           )
         ) : 'artworkKey' in item && item.artworkKey ? (
-          <XtreamArt artworkKey={item.artworkKey} alt={item.title} eager className="player-art" />
+          <XtreamArt artworkKey={item.artworkKey} contentId={item.ref} alt={item.title} eager className="player-art" />
         ) : (
           <Art src={item.art} focus={item.focus} eager className="player-art" />
         )
@@ -2489,19 +2905,21 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 {item.kind === 'movie' && 'year' in item.item && item.item.year ? (
                   <span className="player-heading-year tnum">{item.item.year}</span>
                 ) : null}
-                {item.kind === 'movie' && 'certificate' in item.item && item.item.certificate ? (
-                  <AgeRatingBadge rating={item.item.certificate} />
-                ) : item.kind === 'episode' && 'series' in item && item.series && 'certificate' in item.series && item.series.certificate ? (
-                  <AgeRatingBadge rating={item.series.certificate} />
-                ) : null}
+                {store.prefs.showMediaRatings && (item.kind === 'movie' && 'titleClassification' in item.item ? (
+                  <TitleClassificationBadge display={displayClassificationForTitle(item.item)} />
+                ) : item.kind === 'episode' && item.series && 'titleClassification' in item.series ? (
+                  <TitleClassificationBadge display={displayClassificationForTitle(item.series)} scope="series" />
+                ) : null)}
                 {activeChannelRecording && <span className="badge-rec">REC</span>}
               </div>
               {(() => {
-                const liveQualityBadges = deriveLiveStreamBadges({
-                  videoWidth: videoRef.current?.videoWidth,
-                  videoHeight: videoRef.current?.videoHeight,
-                  tracks: playback.tracks,
-                  hasRealStream: hasRealStream && playback.ready,
+                const currentQuality = Boolean(hasRealStream && playback.ready && ownsExistingStream && playbackCtx.hasCurrentTrackReport)
+                const decodedVideo = currentQuality && (videoRef.current?.readyState ?? 0) >= 2 ? videoRef.current : null
+                const liveQualityBadges = deriveStreamBadgeEvidence({
+                  videoWidth: decodedVideo?.videoWidth,
+                  videoHeight: decodedVideo?.videoHeight,
+                  tracks: currentQuality ? playback.tracks : null,
+                  hasRealStream: currentQuality,
                 })
                 const showSubLine = item.kind !== 'movie' && Boolean(sub) && !isHubExpanded
                 if (!showSubLine && item.kind !== 'channel' && liveQualityBadges.length === 0) return null
@@ -2544,7 +2962,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                     {liveQualityBadges.length > 0 && !isHubExpanded && (
                       <TechnicalBadgeGroup>
                         {liveQualityBadges.slice(0, 4).map((b) => (
-                          <TechnicalBadge key={b} format={b} compact context="stream" />
+                          <TechnicalBadge key={b.format} format={b.format} compact context={b.evidence} />
                         ))}
                       </TechnicalBadgeGroup>
                     )}
@@ -2701,10 +3119,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       {/* Real-Time Stream Telemetry HUD */}
       {statsHudOpen && (
         <StreamTelemetry
-          videoElement={videoRef.current}
+          videoElement={ownsExistingStream ? videoRef.current : null}
+          attemptOwner={ownsExistingStream ? playbackCtx.telemetryOwner : undefined}
+          sampleReady={ownsExistingStream && playbackCtx.telemetryReady === true}
+          pipeline={ownsExistingStream ? playbackCtx.telemetryFormat : undefined}
           hasRealStream={hasRealStream}
-          playbackStatus={hasRealStream ? playback.state.status : 'simulated'}
-          playbackSpeed={playbackSpeed}
+          playbackStatus={hasRealStream ? ownsExistingStream && playbackCtx.telemetryFormat ? playback.state.status : 'loading' : 'simulated'}
+          playbackSpeed={displayedSpeed}
           audioDelayMs={audioDelayMs}
           subDelaySecs={subDelaySecs}
           watchdogState={hasRealStream ? watchdogState : 'healthy'}
@@ -2749,16 +3170,19 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
         ))}
 
       {/* Unified Single OSD Notice Slot (Layer 5: suppressed while Layer 6 blocking modals are active) */}
-      {allowsTransientFeedback(overlay) && (subNudgeNotice || transientNotice) && (
+      {allowsTransientFeedback(overlay) && transientNotice && (
         <div className="player-osd-transient-hud material-surface" data-material-surface="playbackControls" role="status" aria-live="polite">
-          {subNudgeNotice && <Icon name="subtitles" size={16} />}
-          <span>{subNudgeNotice ?? transientNotice}</span>
+          <span>{transientNotice}</span>
         </div>
       )}
 
       {/* Unified Adaptive Floating Playback Control Console */}
-      <div className="player-bottom" ref={playerBottomRef}>
+      <div className="player-bottom" ref={playerBottomRef} onScroll={dockFeedback?showControls:undefined}>
         <div className="player-dock material-surface" data-material-surface="videoDock" data-testid="player-control-dock">
+          {dockFeedback && compactMenuLabel === null && <PlayerActionFeedbackNotice feedback={dockFeedback}/>}
+          {/* Short receipt-owning docks pin the one status above this independently
+              scrollable body; ordinary layouts keep the same flex children. */}
+          <div className="player-dock-body" data-testid="player-dock-body" onScroll={dockFeedback ? showControls : undefined}>
           {/* Contextual Timeline Zone: Live Dual-Track (with EPG) / Live Status Strip (without EPG) / VOD Dual-Layer */}
           {channelItem && programme && (
             <div className="live-dual-timeline" data-testid="live-dual-timeline" role="group" aria-label="Programme schedule and channel playback">
@@ -3072,6 +3496,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   className={`dock-pill-btn ${overlay.hubLevel === 'mini-grid' || activeDrawer === 'epg' ? 'is-active' : ''}`}
                   onClick={() => setActiveDrawer((d) => (d === 'epg' ? 'none' : 'epg'))}
                   aria-label="Quick TV Guide"
+                  data-testid="player-quick-guide-btn"
                   data-tip="Channel Guide (G)"
                 >
                   <Icon name="guide" size={15} />
@@ -3085,6 +3510,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   className={`dock-pill-btn ${activeDrawer === 'channels' ? 'is-active' : ''}`}
                   onClick={() => setActiveDrawer((d) => (d === 'channels' ? 'none' : 'channels'))}
                   aria-label="Quick Channels (Z)"
+                  data-testid="player-quick-channels-btn"
                   data-tip="Channels (Z)"
                 >
                   <Icon name="tv" size={15} />
@@ -3109,10 +3535,11 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 <button
                   type="button"
                   className={`dock-pill-btn ${watched ? 'is-active' : ''}`}
-                  aria-pressed={watched}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : watched}
                   aria-label={watched ? 'Mark as not watched' : 'Mark as watched'}
                   data-tip={watched ? 'Watched' : 'Mark watched'}
-                  onClick={() => { store.setWatched([item.ref], !watched); toast(watched ? 'Marked as not watched' : 'Marked as watched') }}
+                  disabled={store.libraryAccess === 'unavailable'}
+                  onClick={() => { if (store.setWatched([item.ref], !watched) === false) { toast('Could not save viewing status.'); return } toast(watched ? 'Marked as not watched' : 'Marked as watched') }}
                 >
                   <Icon name="check" size={15} />
                   <span className="dock-pill-text">{watched ? 'Watched' : 'Mark'}</span>
@@ -3133,13 +3560,28 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             <div className="control-family control-family-advanced" role="group" aria-label="Tracks and presentation">
 
           {hasRealStream && (streamCaptionTracks.length > 0 || localSubtitles.length > 0 || externalSubTitle !== null || (!channelItem && (playback.state.status === 'playing' || playback.state.status === 'paused'))) && (
-              <Menu icon="subtitles" label="Subtitles">
+              <Menu icon="subtitles" label="Subtitles" onInteract={showControls} onCompactOpenChange={onCompactMenuOpenChange} compactFeedback={compactMenuLabel === "Subtitles" ? dockFeedback : undefined}>
                 {(close) => (
                   <>
                     <p className="menu-label">Subtitles</p>
-                    <MenuOption selected={playback.tracks.subtitleId < 0 && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(-1); clearExternalSubtitleTrack(); store.setPref('subtitles', false); close() }}>Off</MenuOption>
+                    <MenuOption selected={playback.tracks.subtitleId < 0 && !externalSubTitle} onSelect={() => {
+                      if (!clearCaptionForStreamSelection()) return
+                      skipAutomaticSidecarScope.current = externalSubtitleScope
+                      playback.setSubtitleTrack(-1)
+                      store.setPref('subtitles', false)
+                      close()
+                      showControls()
+                      // Off may remove the last reason this menu is mounted.
+                      // Wait for that intentional render, then recover focus
+                      // only while this exact player owner is still current.
+                      window.requestAnimationFrame(() => {
+                        if (liveFeedbackOwner.current === feedbackOwner && !intentOwner.current.invalidated && shell.current) {
+                          restorePlayerSubtitleMenuFocus(shell.current)
+                        }
+                      })
+                    }}>Off</MenuOption>
                     {streamCaptionTracks.map((t) => (
-                      <MenuOption key={t.id} selected={playback.tracks.subtitleId === t.id && !externalSubTitle} onSelect={() => { playback.setSubtitleTrack(t.id); clearExternalSubtitleTrack(); store.setPref('subtitles', true); close() }}>{t.label}</MenuOption>
+                      <MenuOption key={t.id} selected={playback.tracks.subtitleId === t.id && !externalSubTitle} onSelect={() => { if (!clearCaptionForStreamSelection()) return; skipAutomaticSidecarScope.current = externalSubtitleScope; playback.setSubtitleTrack(t.id); store.setPref('subtitles', true); close() }}>{t.label}</MenuOption>
                     ))}
                     {localSubtitles.map((sub) => (
                       <MenuOption
@@ -3239,7 +3681,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             )}
 
             {hasRealStream && playback.tracks.levels.length > 1 && (
-              <Menu icon="layers" label="Quality">
+              <Menu icon="layers" label="Quality" onInteract={showControls} onCompactOpenChange={onCompactMenuOpenChange} compactFeedback={compactMenuLabel === "Quality" ? dockFeedback : undefined}>
                 {(close) => {
                   const currentLevel = playback.tracks.levels.find((l) => l.id === playback.tracks.levelId)
                   return (
@@ -3279,7 +3721,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             )}
 
             {hasRealStream && playback.tracks.audio.length > 1 && (
-              <Menu icon="audio" label="Audio">
+              <Menu icon="audio" label="Audio" onInteract={showControls} onCompactOpenChange={onCompactMenuOpenChange} compactFeedback={compactMenuLabel === "Audio" ? dockFeedback : undefined}>
                 {(close) => (
                   <>
                     <p className="menu-label">Audio track</p>
@@ -3293,7 +3735,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
             {!hasRealStream && (
               <>
-                <Menu icon="subtitles" label="Subtitles">
+                <Menu icon="subtitles" label="Subtitles" onInteract={showControls} onCompactOpenChange={onCompactMenuOpenChange} compactFeedback={compactMenuLabel === "Subtitles" ? dockFeedback : undefined}>
                   {(close) => (
                     <>
                       <p className="menu-label">Subtitles</p>
@@ -3304,7 +3746,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                     </>
                   )}
                 </Menu>
-                <Menu icon="audio" label="Audio">
+                <Menu icon="audio" label="Audio" onInteract={showControls} onCompactOpenChange={onCompactMenuOpenChange} compactFeedback={compactMenuLabel === "Audio" ? dockFeedback : undefined}>
                   {(close) => (
                     <>
                       <p className="menu-label">Audio track</p>
@@ -3335,20 +3777,17 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             )}
 
             {/* Playback & Tools Menu: Speed, Sound, Aspect, Picture, A-B Loop, Sleep, Tools & Diagnostics */}
-            <Menu icon="settings" label="Playback options">
+            <Menu icon="settings" label="Playback options" onInteract={showControls} onCompactOpenChange={onCompactMenuOpenChange} compactFeedback={compactMenuLabel === "Playback options" ? dockFeedback : undefined}>
               {(close) => (
                 <>
                   <p className="menu-label">Playback Speed</p>
+                  {displayedSpeed===null && <p className="menu-label" role="status">Speed not confirmed for this video.</p>}
                   {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((s) => (
                     <MenuOption
                       key={s}
-                      selected={playbackSpeed === s}
+                      selected={displayedSpeed === s}
                       onSelect={() => {
-                        setPlaybackSpeed(s)
-                        if (videoRef.current) {
-                          try { videoRef.current.playbackRate = s } catch {}
-                        }
-                        toast(`Playback speed set to ${s}x`)
+                        choosePlaybackSpeed(s)
                         close()
                       }}
                     >
@@ -3418,10 +3857,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       <MenuOption
                         selected={audioDelayMs !== 0}
                         onSelect={() => {
-                          const delays = [0, 50, 100, 150, 250, 400]
+                          const delays = [0, 50, 100, 150, 250, 400, 500, 750, 1000]
                           const nextDelay = delays[(delays.indexOf(audioDelayMs) + 1) % delays.length]!
-                          setAudioDelayMs(nextDelay)
-                          toast(nextDelay === 0 ? 'Audio delay off' : `Audio delay set to ${nextDelay} ms`)
+                          saveOffsets(nextDelay, subDelaySecs, rememberOffsets)
                           close()
                         }}
                       >
@@ -3656,9 +4094,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               <Icon name="eye" size={16} />
             </button>
 
-            <button type="button" className="dock-icon-btn" onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label={fullscreen ? 'Exit full screen' : 'Full screen'} data-tip="Full screen (F)">
+            <button type="button" className="dock-icon-btn" onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label={fullscreen ? 'Exit full screen' : 'Full screen'} data-tip={fullscreen ? 'Exit full screen (F)' : 'Full screen (F)'}>
               <Icon name="fullscreen" size={17} />
             </button>
+          </div>
           </div>
           </div>
         </div>
@@ -3669,6 +4108,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
         <aside
           ref={playerDrawerRef}
           className="player-drawer material-surface"
+          data-player-drawer={activeDrawer}
           data-material-surface={activeDrawer === 'epg' ? 'guideInfo' : 'playerHub'}
           role="region"
           aria-label={
@@ -3767,6 +4207,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               volumeBoost={volumeBoost}
               onChangeVolumeBoost={(val) => setVolumeBoost(val)}
               audioDelayMs={audioDelayMs}
+              audioDelayCapability={delayCapability}
+              actionFeedback={hubFeedback}
               onChangeAudioDelayMs={(ms) => saveOffsets(ms, subDelaySecs, rememberOffsets)}
               subtitleTracks={
                 hasRealStream
@@ -3781,8 +4223,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               onSelectSubtitleTrack={(id) => {
                 if (hasRealStream) {
                   // Select a single caption source, as in the main Player menu.
+                  if (!clearCaptionForStreamSelection()) return
                   skipAutomaticSidecarScope.current = externalSubtitleScope
-                  clearExternalSubtitleTrack()
                   playback.setSubtitleTrack(id)
                   store.setPref('subtitles', id >= 0)
                 } else {
@@ -3806,12 +4248,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               subStyles={subStyles}
               subtitleAppearanceMode={prefs.subtitleStyle}
               subtitleAppearanceSize={prefs.subtitleSize}
+              subtitleAppearanceAvailable={subtitleAppearance.available}
+              subtitleAppearanceError={subtitleAppearance.error ?? undefined}
+              subtitleAppearanceLegacyNotice={subtitleAppearance.legacyNotice ?? undefined}
+              onChangeSubtitleAppearance={(change)=>{subtitleAppearance.commit(change)}}
+              onRetrySubtitleAppearance={subtitleAppearance.retry}
               onChangeSubStyles={(next) => {
-                setSubStyles(next)
-                try {
-                  localStorage.setItem(subtitleColorStorageKey, next.color)
-                  localStorage.setItem(subtitleOpacityStorageKey, String(next.backgroundOpacity))
-                } catch {}
+                setSubStyles(previous=>({...previous,fontSizePercent:next.fontSizePercent,outline:next.outline}))
               }}
               subtitleSyncOffset={subDelaySecs}
               canSyncSubtitleTiming={canSyncSubtitleTiming}
@@ -3823,14 +4266,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                 localSubtitlePickerScope.current = externalSubtitleScope
                 subFileInputRef.current?.click()
               }}
-              playbackRate={playbackSpeed}
-              onSelectPlaybackRate={(rate) => {
-                setPlaybackSpeed(rate)
-                if (videoRef.current) {
-                  try { videoRef.current.playbackRate = rate } catch {}
-                }
-                toast(`Playback speed set to ${rate}x`)
-              }}
+              playbackRate={displayedSpeed}
+              onSelectPlaybackRate={choosePlaybackSpeed}
               abLoop={abLoop}
               onSetLoopA={() => {
                 const t = hasRealStream ? contextCurrentTime : pos
@@ -3907,6 +4344,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               }}
             />
           )}
+          {feedbackInServers && actionFeedback && <PlayerActionFeedbackNotice feedback={actionFeedback}/>}
           {activeDrawer === 'servers' && (
           <div className="player-drawer-body">
             <p style={{ fontSize: '0.8125rem', color: 'var(--text-2)', margin: '0 0 6px 0' }}>
@@ -3918,7 +4356,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               const isPreferred = preferredServer?.id === variant.id
               const cachedTest = variantTestResults[variant.id]
               const isTesting = testingVariantId === variant.id
-              const isPlaying = isSelected && playback.state.status === 'playing'
+              const selectedDecoderKey=activeCalibrationKey(activeStream)
+              const cardDecoderKey=calibrationOwnerKey(['real',item.ref,variant.sourceId,variant.id,variant.providerChannelId??null])
+              const isPlaying = isSelected && playback.state.status === 'playing' && selectedDecoderKey===cardDecoderKey &&
+                activeStream?.streamUrl === variant.streamUrl && isCalibrationOwnerCurrent(cardDecoderKey)
               const wasAttempted = attemptedServers.has(variant.id)
 
               return (
@@ -3935,6 +4376,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       handleSelectServer(variant)
                     }}
                     aria-label={`Select ${variant.name || `Server ${index + 1}`}${isPlaying ? ', playing' : ''}`}
+                    aria-pressed={isSelected}
                   >
                     <div className="server-card-head">
                       <span className="server-title">{variant.name || `Server ${index + 1}`}</span>
@@ -3962,13 +4404,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                       type="button"
                       className={`server-preferred-btn ${isPreferred ? 'is-preferred' : ''}`}
                       onClick={() => {
-                        if (isPreferred) {
-                          store.resetPreferredServer(channelItem?.id ?? '')
-                          toast('Reset to default server order.')
-                        } else {
-                          store.setPreferredServer(channelItem?.id ?? '', variant.id)
-                          toast(`Saved ${variant.name || 'Server'} as preferred default.`)
-                        }
+                        if(liveFeedbackOwner.current!==feedbackOwner||!serverRouteOwner.admission()||!entryProfileMatches||isRestricted||!channelItem)return
+                        serverPreferenceIntent.current++
+                        const saved=isPreferred?store.resetPreferredServer(channelItem.id):store.setPreferredServer(channelItem.id,variant.id)
+                        newerPreferenceSaved.current=saved
+                        publishPlayerFeedback('server',saved?
+                          isPreferred?'Reset to default server order.':`Saved ${variant.name || 'Server'} as preferred default.`
+                          :'Preferred server could not be saved. Last confirmed default retained. Retry this action.',!saved)
                       }}
                       title={isPreferred ? 'Reset default' : 'Set as preferred server for this channel'}
                     >
@@ -3991,6 +4433,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           </div>
           )}
 
+          {activeDrawer === 'diagnostics' && diagnosticFeedback && <PlayerActionFeedbackNotice feedback={diagnosticFeedback}/>}
           {activeDrawer === 'diagnostics' && (
           <div className="player-drawer-body">
             {(() => {
@@ -3998,8 +4441,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
               const fileTrack = externalSubTrackRef.current
               const trackDiagnostics = describePlayerTrackDiagnostics({
                 readyForItem: Boolean(
-                  hasRealStream && playback.ready && playbackCtx.hasCurrentTrackReport &&
-                  item?.ref && activeStream?.ref === item.ref,
+                  hasRealStream && playback.ready && playbackCtx.hasCurrentTrackReport && ownsExistingStream,
                 ),
                 audioCount: playback.tracks.audio.length,
                 subtitleCount: streamCaptionTracks.length,
@@ -4008,24 +4450,26 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   liveExternalSubtitleScope.current === externalSubtitleScope,
                 ),
               })
-              const activeLevel = hasRealStream && playback.ready ? resolveRenderedLevel(playback.tracks) : null
-              const diagBadges = deriveLiveStreamBadges({
-                videoWidth: videoRef.current?.videoWidth,
-                videoHeight: videoRef.current?.videoHeight,
-                tracks: playback.tracks,
-                hasRealStream: hasRealStream && playback.ready,
+              const currentQuality = Boolean(hasRealStream && playback.ready && ownsExistingStream && playbackCtx.hasCurrentTrackReport)
+              const decodedVideo = currentQuality && (videoRef.current?.readyState ?? 0) >= 2 ? videoRef.current : null
+              const activeLevel = currentQuality ? resolveRenderedLevel(playback.tracks) : null
+              const diagBadges = deriveStreamBadgeEvidence({
+                videoWidth: decodedVideo?.videoWidth,
+                videoHeight: decodedVideo?.videoHeight,
+                tracks: currentQuality ? playback.tracks : null,
+                hasRealStream: currentQuality,
               })
               const bitrateText = formatBitrate(activeLevel?.bitrate)
               const fpsText = activeLevel?.frameRate ? `${Math.round(activeLevel.frameRate)} fps` : null
-              const currentAudio = playback.tracks.audio.find((track) => track.id === playback.tracks.audioId)
-              const manifestAudio = playback.tracks.audio.length ? currentAudio?.audioCodec : activeLevel?.audioCodec
+              const selectedAudio = currentQuality ? playback.tracks.audio.find((track) => track.id === playback.tracks.activeAudioId) : undefined
+              const manifestAudio = currentQuality && playback.tracks.audio.length ? selectedAudio?.audioCodec : activeLevel?.audioCodec
               const codecText = [activeLevel?.videoCodec, manifestAudio?.includes(',') ? undefined : manifestAudio].filter(Boolean).join(' / ')
               return (
                 <>
                   {diagBadges.length > 0 ? (
                     <TechnicalBadgeGroup className="diag-badge-strip">
                       {diagBadges.map((b) => (
-                        <TechnicalBadge key={b} format={b} context="stream" />
+                        <TechnicalBadge key={b.format} format={b.format} context={b.evidence} />
                       ))}
                     </TechnicalBadgeGroup>
                   ) : (
@@ -4042,19 +4486,23 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   >
                     <dl className="diag-grid">
                       <dt>Status</dt>
-                      <dd>{hasRealStream ? `${playback.state.status} (Measured)` : 'Simulated / Demo'}</dd>
+                      <dd>{hasRealStream
+                          ? currentQuality ? `${playback.state.status} (Player reported)` : 'Not reported for this stream yet'
+                          : 'Simulated / Demo'}</dd>
                       <dt>Resolution</dt>
                       <dd>
-                        {videoRef.current?.videoWidth
-                          ? `${videoRef.current.videoWidth} x ${videoRef.current.videoHeight} (Measured)`
+                        {decodedVideo?.videoWidth && decodedVideo.videoHeight
+                          ? `${decodedVideo.videoWidth} x ${decodedVideo.videoHeight} (Decoded pixels)`
                           : activeLevel?.width && activeLevel?.height
                             ? `${activeLevel.width} x ${activeLevel.height} (Manifest)`
                             : 'Not reported yet'}
                       </dd>
+                      <dt>Device output</dt>
+                      <dd>Not reported. Decoded pixels and manifest metadata do not establish display output or hardware certification.</dd>
                       {bitrateText && (
                         <>
-                          <dt>Bitrate</dt>
-                          <dd>{bitrateText} (Manifest)</dd>
+                          <dt>Advertised bitrate</dt>
+                          <dd>{bitrateText} (Manifest; not measured network throughput)</dd>
                         </>
                       )}
                       {fpsText && (
@@ -4070,9 +4518,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                         </>
                       )}
                       <dt>Buffer Health</dt>
-                      <dd>{getBufferAhead(videoRef.current)} (Measured)</dd>
-                      <dt>Protocol</dt>
-                      <dd>{hasRealStream ? 'Guarded HLS (kstream://)' : 'Internal Reference'}</dd>
+                      <dd>{getBufferAhead(ownsExistingStream && playbackCtx.telemetryReady ? videoRef.current : null)}</dd>
+                      <dt>Playback pipeline</dt>
+                      <dd>{describeTelemetryPipeline(hasRealStream, ownsExistingStream ? playbackCtx.telemetryFormat : undefined)}</dd>
                       <dt>Audio Tracks</dt>
                       <dd>{trackDiagnostics.audio}</dd>
                       <dt>Subtitles</dt>
@@ -4106,7 +4554,6 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                         onClick={() => {
                           const next = Math.max(0, audioDelayMs - 50)
                           saveOffsets(next, subDelaySecs, rememberOffsets)
-                          toast(`Audio delay: ${next} ms`)
                         }}
                       >
                         -50ms
@@ -4117,9 +4564,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                         className="btn btn-secondary btn-small"
                         style={{ padding: '2px 8px', fontSize: '0.75rem' }}
                         onClick={() => {
-                          const next = Math.min(500, audioDelayMs + 50)
+                          const next = Math.min(1000, audioDelayMs + 50)
                           saveOffsets(next, subDelaySecs, rememberOffsets)
-                          toast(`Audio delay: ${next} ms`)
                         }}
                       >
                         +50ms
@@ -4129,7 +4575,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                           type="button"
                           className="btn btn-ghost btn-small"
                           style={{ padding: '2px 6px', fontSize: '0.75rem' }}
-                          onClick={() => { saveOffsets(0, subDelaySecs, rememberOffsets); toast('Audio delay reset') }}
+                          onClick={() => { saveOffsets(0, subDelaySecs, rememberOffsets) }}
                         >
                           Reset
                         </button>
@@ -4218,17 +4664,31 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                     )}
                   </div>
 
+                  <p className="faint" role="status" data-testid="calibration-effective-delay">{delayCapability}</p>
                   <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 8 }}>
                     <input
                       type="checkbox"
                       id="remember-stream-offsets"
                       checked={rememberOffsets}
+                      disabled={offsetReadIssue || !offsetKey || !entryProfileMatches || isRestricted || (hasRealStream && (!ownsExistingStream || !playbackCtx.telemetryReady))}
                       onChange={(e) => saveOffsets(audioDelayMs, subDelaySecs, e.target.checked)}
                     />
                     <label htmlFor="remember-stream-offsets" style={{ fontSize: '0.8125rem', cursor: 'pointer' }}>
-                      Remember calibration for this {channelItem ? 'channel' : 'source'}
+                      Remember calibration for this {channelItem ? 'channel and server' : 'title'}
                     </label>
                   </div>
+                  {offsetReadIssue && <button type="button" className="btn btn-secondary" onClick={() => {
+                    if (offsetActionCurrent()) {
+                      restoreOffsets()
+                      const receipt = readCalibration(localStorage, profileId)
+                      if (receipt && offsetKey) {
+                        const found = receipt.document.offsets[offsetKey]
+                        setAudioDelayMs(found?.audioDelayMs ?? 0)
+                        setSubDelaySecs(found?.subDelaySecs ?? 0)
+                        publishPlayerFeedback('calibration','Saved calibration read successfully. Current decoder application is reported separately.')
+                      }else publishPlayerFeedback('calibration','Saved calibration unavailable. Check storage and retry.',true)
+                    }
+                  }}>Retry saved calibration</button>}
                 </div>
               </CollapsibleSection>
             </div>
@@ -4248,9 +4708,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                   <dt>Location</dt>
                   <dd>{streamOption?.country ? `${streamOption.country}${streamOption.region ? ` (${streamOption.region})` : ''}` : 'International / Unspecified'}</dd>
                   <dt>Advertised</dt>
-                  <dd>{streamOption?.quality ?? (channelItem?.hd ? 'HD' : 'Standard')}</dd>
-                  <dt>Format</dt>
-                  <dd>HLS Master Stream</dd>
+                  <dd>{streamOption?.quality ?? (channelItem?.hd ? 'HD' : 'Not reported by source')}</dd>
+                  <dt>Playback pipeline</dt>
+                  <dd>{describeTelemetryPipeline(hasRealStream, ownsExistingStream ? playbackCtx.telemetryFormat : undefined)}</dd>
                   <dt>Alternative</dt>
                   <dd>{streamOptions.length} available servers</dd>
                 </dl>
@@ -4293,6 +4753,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           channels={store.channels}
           currentChannelId={channelItem?.id}
           headerTabs={drawerTabs}
+          libraryUnavailable={membership.unavailable}
           favouriteIds={store.library.favourites.flatMap((fRef) => {
             const resolved = resolve(fRef, now, store.findChannel, store.programmeAt, store.demoTitles)
             return resolved && resolved.kind === 'channel' && 'id' in resolved.item ? [(resolved.item as { id: string }).id] : []
@@ -4302,7 +4763,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
             navigate(`/watch/${encodeURIComponent(channelRef(c.id))}`)
           }}
-          onToggleFavourite={(id) => store.toggleFavourite(channelRef(id))}
+          onToggleFavourite={(id) => {
+            const ref = channelRef(id)
+            membership.change('favourites', ref, !store.library.favourites.includes(ref))
+          }}
           onClose={() => setActiveDrawer('none')}
           getProgramme={(id) => {
             const ch = store.findChannel(id)
@@ -4367,6 +4831,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             panelSize={prefs.broadcastHubSize}
             panelPosition={prefs.broadcastHubPosition}
             showExtras={prefs.broadcastHubShowExtras}
+            showProgrammeArt={prefs.guideArt}
+            showMediaRatings={prefs.showMediaRatings}
             panelDensity={prefs.broadcastHubDensity}
             compactDismissMs={prefs.broadcastHubDismissMs}
             onCompactTimeout={expireCompactBroadcastHub}
@@ -4376,16 +4842,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
             nextProgramme={(ch, at) => store.nextProgramme(ch, at)}
             scheduleFor={(ch, dayStart) => store.schedule(ch, dayStart)}
             hasReminder={(progId) => store.library.reminders.includes(progId)}
-            onToggleReminder={(_ch, prog) => {
+            onToggleReminder={membership.unavailable ? undefined : (_ch, prog) => {
               const active = store.library.reminders.includes(prog.id)
-              store.toggleReminder(prog.id)
+              if (store.toggleReminder(prog.id) === false) { toast('Could not save the reminder.'); return }
               toast(active ? `Removed reminder for "${prog.title}"` : `Reminder set for "${prog.title}"`)
             }}
-            onToggleFavourite={(ch) => {
+            onToggleFavourite={membership.unavailable ? undefined : (ch) => {
               const chRef = channelRef(ch.id)
               const wasFav = store.library.favourites.includes(chRef)
-              store.toggleFavourite(chRef)
-              toast(wasFav ? `Removed ${ch.cleanName || cleanChannelTitle(ch.name)} from favourites` : `Added ${ch.cleanName || cleanChannelTitle(ch.name)} to favourites`)
+              membership.change('favourites', chRef, !wasFav,
+                wasFav ? `Removed ${ch.cleanName || cleanChannelTitle(ch.name)} from favourites` : `Added ${ch.cleanName || cleanChannelTitle(ch.name)} to favourites`)
             }}
             recordingActionFor={(channel) => !canTogglePlayerRecording(channel)
               ? 'unavailable'

@@ -19,6 +19,7 @@ const mockNative = vi.hoisted(() => ({
   closeStream: vi.fn(),
   loadXtreamVodDetails: vi.fn(),
   loadXtreamSeries: vi.fn(),
+  refreshXtream: vi.fn(),
   loadXtreamArtwork: vi.fn(),
   loadSources: vi.fn(),
   saveSources: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('../lib/native', async (importOriginal) => ({
   closeStream: mockNative.closeStream,
   loadXtreamVodDetails: mockNative.loadXtreamVodDetails,
   loadXtreamSeries: mockNative.loadXtreamSeries,
+  refreshXtream: mockNative.refreshXtream,
   loadXtreamArtwork: mockNative.loadXtreamArtwork,
   loadSources: mockNative.loadSources,
   saveSources: mockNative.saveSources,
@@ -200,6 +202,26 @@ describe('Phase 3: Movies and Series Experience', () => {
       root.unmount()
     })
     host.remove()
+  })
+
+  it('does not render or request a disabled series provider recommendation', async () => {
+    const sibling = { ...sampleCatalogue.series[1], id: '203', name: 'Disabled sibling', categoryId: '10', artworkKey: 'xtream:series:203' }
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/xt:src-1:201']}>
+        <ToastProvider><StoreProvider initialDemo={false}
+          initialXtreamSources={[{id:'src-1',name:'Paused Provider',enabled:false,connected:true,server:null,addedAt:1,lastSuccess:1,movies:0,series:2}]}
+          initialXtreamCatalogue={{...sampleCatalogue,series:[sampleCatalogue.series[0],sibling]}}>
+          <Routes><Route path="/series/:id" element={<SeriesDetail/>}/></Routes>
+        </StoreProvider></ToastProvider>
+      </MemoryRouter>
+    ))
+    expect(host.textContent).toContain('Solar Odyssey')
+    expect(host.textContent).toContain('disabled or disconnected')
+    expect(host.textContent).not.toContain('Disabled sibling')
+    expect(host.textContent).not.toContain('More In This Category')
+    expect(mockNative.loadXtreamArtwork).not.toHaveBeenCalledWith('xtream:series:203')
+    expect(mockNative.loadXtreamSeries).not.toHaveBeenCalled()
+    expect(host.querySelector('a[href^="/watch/"]')).toBeNull()
   })
 
   it('labels demo catalogues and does not offer Watch Now without a stream', async () => {
@@ -443,7 +465,7 @@ describe('Phase 3: Movies and Series Experience', () => {
       </MemoryRouter>,
     ))
 
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('Loading additional movie details')
+    expect(host.querySelector('p.faint[role="status"]')?.textContent).toContain('Loading additional movie details')
     expect(host.textContent).toContain('Astronauts venture past the known galaxy.')
 
     await act(async () => rejectDetails(new Error('Synthetic provider failure')))
@@ -697,12 +719,12 @@ describe('Phase 3: Movies and Series Experience', () => {
       </MemoryRouter>,
     ))
 
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('Loading seasons and episodes')
+    expect(host.querySelector('.episodes [role="status"]')?.textContent).toContain('Loading seasons and episodes')
     expect(host.textContent).not.toContain('Could not load episodes')
 
     await act(async () => rejectDetails(new Error('Synthetic series request failed')))
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('Could not load episodes')
-    expect(host.querySelector('[role="status"]')?.textContent).not.toContain('Loading seasons and episodes')
+    expect(host.querySelector('.episodes [role="status"]')?.textContent).toContain('Could not load episodes')
+    expect(host.querySelector('.episodes [role="status"]')?.textContent).not.toContain('Loading seasons and episodes')
     expect(host.textContent).toContain('Synthetic series request failed')
 
     mockNative.loadXtreamSeries.mockResolvedValueOnce(sampleSeriesDetails)
@@ -848,12 +870,12 @@ describe('Phase 3: Movies and Series Experience', () => {
     function CachedSearch() {
       const store = useStore()
       return <><button type="button" data-load="fixtures" onClick={() => { void Promise.all([store.loadXtreamSeries('src-1', '201'),
-        store.loadXtreamSeries('src-disabled', '301')]) }}>Load episodes</button><Search /></>
+        store.loadXtreamSeries('src-disabled', '301')]).then(() => store.toggleXtreamSource('src-disabled', false)) }}>Load episodes</button><Search /></>
     }
     await act(async () => root.render(
       <MemoryRouter initialEntries={['/search?q=Resurfacing']}>
         <ToastProvider><StoreProvider initialDemo={false}
-          initialXtreamSources={[{ ...base, id: 'src-1', name: 'Original' }, { ...base, id: 'src-disabled', name: 'Disabled', enabled: false }]}
+          initialXtreamSources={[{ ...base, id: 'src-1', name: 'Original' }, { ...base, id: 'src-disabled', name: 'Disabled', enabled: true }]}
           initialXtreamCatalogue={{ ...sampleCatalogue, series: [...sampleCatalogue.series, { ...sampleCatalogue.series[0], id: '301', sourceId: 'src-disabled' }] }}>
           <Routes>
             <Route path="/search" element={<CachedSearch />} />
@@ -870,6 +892,77 @@ describe('Phase 3: Movies and Series Experience', () => {
     expect(result?.search).toBe('?season=2&episode=3')
     await act(async () => result!.click())
     expect(host.querySelector('.episode-detail-title')?.textContent).toBe('Resurfacing')
+  })
+
+  it('retires provider episode modal on source disable and restores a surviving focus target',async()=>{
+    const source={id:'src-1',name:'Original',addedAt:1,lastSuccess:1,movies:1,series:1,liveChannels:0,connected:true,server:null,enabled:true}
+    let store!:ReturnType<typeof useStore>
+    function Probe(){store=useStore();return null}
+    await act(async()=>root.render(<MemoryRouter initialEntries={['/series/xt:src-1:201']}><ToastProvider>
+      <StoreProvider initialDemo={false} initialXtreamSources={[source]} initialXtreamCatalogue={sampleCatalogue}>
+        <Probe/><Routes><Route path="/series/:id" element={<SeriesDetail/>}/></Routes>
+      </StoreProvider></ToastProvider></MemoryRouter>))
+    const detail=()=>host.querySelector<HTMLButtonElement>('button[aria-label="View details for Departure"]')
+    await vi.waitFor(()=>expect(detail()).not.toBeNull())
+    const oldHeading=host.querySelector<HTMLHeadingElement>('h1.title-xl')!
+    expect(oldHeading.isConnected).toBe(true)
+    const previousRevision=store.xtreamSourceRevisions['src-1'] ?? 0
+    await act(async()=>{detail()!.focus();detail()!.click()})
+    const oldDialog=host.querySelector('[role="dialog"]')!
+    expect(oldDialog.isConnected).toBe(true)
+    expect(oldDialog.contains(document.activeElement)).toBe(true)
+    await act(async()=>store.toggleXtreamSource('src-1',false))
+    expect(store.xtreamSourceRevisions['src-1']).not.toBe(previousRevision)
+    expect(oldHeading.isConnected).toBe(false)
+    expect(host.querySelector('h1.title-xl')?.isConnected).toBe(true)
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(host.querySelector('a[href^="/watch/"]')).toBeNull()
+    expect(document.activeElement).toBe(host.querySelector('h1.title-xl'))
+    await act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'})))
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('drops late series details on successful refresh, reloads the mounted route and retains details on failed refresh', async () => {
+    const source = { id:'src-1', name:'Original', addedAt:1, lastSuccess:1, movies:1, series:1,
+      liveChannels:0, connected:true, server:null, enabled:true }
+    let oldResolve!: (details: XtreamSeriesDetails) => void
+    let newResolve!: (details: XtreamSeriesDetails) => void
+    mockNative.loadXtreamSeries.mockReset()
+      .mockImplementationOnce(() => new Promise<XtreamSeriesDetails>(resolve => { oldResolve=resolve }))
+      .mockImplementationOnce(() => new Promise<XtreamSeriesDetails>(resolve => { newResolve=resolve }))
+    mockNative.refreshXtream.mockReset().mockResolvedValueOnce(sampleCatalogue).mockRejectedValueOnce(new Error('Refresh refused'))
+    let currentStore!: ReturnType<typeof useStore>
+    function Probe() { currentStore=useStore(); return null }
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/series/'+encodeURIComponent('xt:src-1:201')]}>
+        <ToastProvider><StoreProvider initialDemo={false} initialXtreamSources={[source]} initialXtreamCatalogue={sampleCatalogue}>
+          <Probe/><Routes><Route path="/series/:id" element={<SeriesDetail/>}/></Routes>
+        </StoreProvider></ToastProvider>
+      </MemoryRouter>,
+    ))
+    expect(mockNative.loadXtreamSeries).toHaveBeenCalledTimes(1)
+    const previousRevision = currentStore.xtreamSourceRevisions['src-1'] ?? 0
+    await act(async () => { await currentStore.refreshXtreamSource('src-1') })
+    expect(currentStore.xtreamSourceRevisions['src-1']).not.toBe(previousRevision)
+    expect(mockNative.loadXtreamSeries).toHaveBeenCalledTimes(2)
+    const receipt = (title:string): XtreamSeriesDetails => ({
+      ...sampleSeriesDetails,
+      seasons:[{ ...sampleSeriesDetails.seasons[0]!, episodes:[
+        { ...sampleSeriesDetails.seasons[0]!.episodes[0]!, title },
+      ] }],
+    })
+    await act(async () => oldResolve(receipt('Retired Episode Fixture')))
+    expect(currentStore.xtreamSeriesDetails['src-1:201']).toBeUndefined()
+    expect(host.textContent).not.toContain('Retired Episode Fixture')
+    await act(async () => newResolve(receipt('Current Episode Fixture')))
+    expect(host.textContent).toContain('Current Episode Fixture')
+    const current = currentStore.xtreamSeriesDetails['src-1:201']
+    const revision = currentStore.xtreamSourceRevisions['src-1']
+    await act(async () => { await expect(currentStore.refreshXtreamSource('src-1')).rejects.toThrow('Refresh refused') })
+    expect(currentStore.xtreamSeriesDetails['src-1:201']).toBe(current)
+    expect(currentStore.xtreamSourceRevisions['src-1']).toBe(revision)
+    expect(host.textContent).toContain('Current Episode Fixture')
+    expect(mockNative.loadXtreamSeries).toHaveBeenCalledTimes(2)
   })
 
   it('switches to the other provider’s exact episode without falling back to the same episode number from a different season', async () => {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdaterProvider, useUpdater } from './updater'
 import { NotificationProvider } from '../components/Notifications'
 import { UpdateNotificationBanner } from '../components/UpdateNotificationBanner'
-import { WhatsNewModal, hasPendingWhatsNew, hasSeenWhatsNew, prepareWhatsNewForStartup } from '../components/WhatsNewModal'
+import { WhatsNewModal, hasPendingWhatsNew, hasSeenFeature, hasSeenWhatsNew, isWhatsNewAnnouncementResolved, prepareWhatsNewForStartup } from '../components/WhatsNewModal'
 import {
   UPDATE_AUTO_CHECK_KEY,
   UPDATE_CHANNEL_KEY,
@@ -376,12 +376,15 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'default')).toMatchObject({ open: true, canRecordInstalledVersion: true })
     expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(true)
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
+    const nextVersion = APP_VERSION.split(/[+-]/)[0]!.split('.').map(Number)
+    nextVersion[2] = nextVersion[2]! + 1
+    const onlineVersion = nextVersion.join('.')
     await mount(
       <WhatsNewModal
         open={true}
         onClose={() => {}}
         onlineReleaseNotice={{
-          version: '0.6.5',
+          version: onlineVersion,
           releaseDate: '2026-12-01T10:00:00Z',
           notes: 'Signed desktop release ready to install.',
         }}
@@ -390,10 +393,26 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
 
     const bodyText = document.body.textContent ?? ''
     const latestEntryTitle = changelogData.releases[0]?.entries[0]?.title ?? ''
-    expect(bodyText).toContain('Newer release available online: v0.6.5')
+    expect(bodyText).toContain(`Newer release available online: v${onlineVersion}`)
     expect(bodyText).toContain('Signed desktop release ready to install.')
     expect(latestEntryTitle.length).toBeGreaterThan(0)
-    expect(bodyText).toContain(latestEntryTitle)
+    const latestRelease = changelogData.releases.find((entry) => entry.version === APP_VERSION)!
+    expect(bodyText).toContain(latestRelease.summary)
+    if (latestRelease.channel === 'development') {
+      expect(bodyText).toContain(`Unreleased development snapshot: ${latestRelease.releaseDate}`)
+      expect(bodyText).not.toContain(`Released ${latestRelease.releaseDate} (development)`)
+    }
+    if (latestRelease.entries[0]?.audience === 'developer') {
+      expect(bodyText).not.toContain(latestEntryTitle)
+      const engineering = Array.from(document.querySelectorAll<HTMLInputElement>('input[type=checkbox]'))
+        .find((input) => input.parentElement?.textContent?.includes('Engineering notes'))
+      expect(engineering).toBeDefined()
+      await act(async () => engineering!.click())
+      expect(document.body.textContent).toContain(latestEntryTitle)
+    } else {
+      expect(bodyText).toContain(latestEntryTitle)
+    }
+    expect(bodyText).toContain('Release notes between those versions: v0.6.2.')
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
     await clickButton('Got It')
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(true)
@@ -419,6 +438,105 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(hasSeenWhatsNew(APP_VERSION, 'default')).toBe(false)
     expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(false)
     expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'default').open).toBe(false)
+  })
+
+  it.each([
+    ['Continue', 'versions'],
+    ['Remind me later', 'deferredVersions'],
+    ['Dismiss', 'dismissedVersions'],
+  ])('keeps release notes open and retries a refused %s for only the active profile', async (label, receiptField) => {
+    const profile = 'profile_receipt'
+    prepareWhatsNewForStartup('0.6.1', APP_VERSION, profile)
+    prepareWhatsNewForStartup('0.6.1', APP_VERSION, 'profile_peer')
+    const key = 'kinora.whats_new_seen.v2.' + profile
+    const peerBefore = localStorage.getItem('kinora.whats_new_seen.v2.profile_peer')
+    const onClose = vi.fn()
+    await mount(<WhatsNewModal open returningPresentation profileId={profile} onClose={onClose} />)
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    let refused = true
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (refused && name === key && (JSON.parse(value)[receiptField] ?? []).includes(APP_VERSION)) throw new Error('Fixture storage refusal')
+      originalSetItem(name, value)
+    })
+    try {
+      const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)!
+      await act(async () => button.focus())
+      await clickButton(label)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(document.querySelector<HTMLDialogElement>('dialog.whats-new-backdrop')?.open).toBe(true)
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm saving your release notes choice')
+      expect(document.activeElement).toBe(button)
+      expect(button.getAttribute('aria-describedby')).toBe('whats-new-choice-error')
+      expect(hasPendingWhatsNew(APP_VERSION, profile)).toBe(true)
+      expect(hasSeenWhatsNew(APP_VERSION, profile)).toBe(false)
+      refused = false
+      await clickButton(label)
+      expect(onClose).toHaveBeenCalledOnce()
+      expect(document.querySelector('#whats-new-choice-error')).toBeNull()
+      expect(hasPendingWhatsNew(APP_VERSION, profile)).toBe(false)
+      expect(isWhatsNewAnnouncementResolved(APP_VERSION, profile)).toBe(true)
+      expect(hasSeenWhatsNew(APP_VERSION, profile)).toBe(label === 'Continue')
+      expect(JSON.parse(localStorage.getItem(key)!)[receiptField]).toContain(APP_VERSION)
+      expect(localStorage.getItem('kinora.whats_new_seen.v2.profile_peer')).toBe(peerBefore)
+    } finally { write.mockRestore() }
+  })
+
+  it.each([
+    ['Continue', 'versions'],
+    ['Remind me later', 'deferredVersions'],
+    ['Dismiss', 'dismissedVersions'],
+  ])('accepts an existing canonical %s receipt without a redundant write', async (label, receiptField) => {
+    const profile = 'profile_existing'
+    const key = 'kinora.whats_new_seen.v2.' + profile
+    const bytes = JSON.stringify({ [receiptField]: [APP_VERSION], futureField: { keep: true } })
+    localStorage.setItem(key, bytes)
+    const onClose = vi.fn()
+    await mount(<WhatsNewModal open returningPresentation profileId={profile} onClose={onClose} />)
+    const denied = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage quota') })
+    try {
+      await clickButton(label)
+      expect(onClose).toHaveBeenCalledOnce()
+      expect(document.querySelector('#whats-new-choice-error')).toBeNull()
+      expect(denied).not.toHaveBeenCalled()
+      expect(localStorage.getItem(key)).toBe(bytes)
+    } finally { denied.mockRestore() }
+  })
+
+  it('keeps a refused feature read visible and retries its exact receipt without closing or losing focus', async () => {
+    const currentFeature = changelogData.releases.find(release => release.version === APP_VERSION)?.entries.find(entry => entry.audience === 'user' && Boolean(entry.details))
+    if (!currentFeature) throw new Error('Current release must contain a user-facing detailed entry')
+    const feature = currentFeature.id
+    const profile = 'profile_feature'
+    prepareWhatsNewForStartup('0.6.1', APP_VERSION, profile)
+    const originalSetItem = localStorage.setItem.bind(localStorage)
+    const key = 'kinora.whats_new_seen.v2.' + profile
+    let refused = true
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (refused && name === key && JSON.parse(value).features?.includes(APP_VERSION + ':' + feature)) throw new Error('Fixture storage refusal')
+      originalSetItem(name, value)
+    })
+    const onClose = vi.fn()
+    try {
+      await mount(<WhatsNewModal open profileId={profile} onClose={onClose} />)
+      const card = document.querySelector<HTMLElement>('[data-feature-id="' + feature + '"]')!
+      const details = [...card.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'More details')!
+      await act(async () => details.focus())
+      expect(card.querySelector('[role="status"]')?.textContent).toContain('Could not confirm saving this feature as read')
+      const statusBadge = card.querySelector('.whats-new-new-label')!
+      expect(statusBadge.textContent).toBe('New for this profile')
+      expect(hasSeenFeature(feature, APP_VERSION, profile)).toBe(false)
+      const retry = card.querySelector<HTMLButtonElement>('[data-feature-retry="true"]')!
+      refused = false
+      await act(async () => retry.click())
+      expect(card.querySelector('[data-feature-retry="true"]')).toBeNull()
+      expect(card.querySelector('.whats-new-new-label')).toBe(statusBadge)
+      expect(statusBadge.textContent).toBe('Read for this profile')
+      expect(card.textContent).not.toContain('New for this profile')
+      expect(hasSeenFeature(feature, APP_VERSION, profile)).toBe(true)
+      expect(hasPendingWhatsNew(APP_VERSION, profile)).toBe(true)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(card.querySelector('h4'))
+    } finally { write.mockRestore() }
   })
 
   it('acknowledges the installed release even when browsing older release notes', async () => {

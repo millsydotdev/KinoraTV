@@ -445,3 +445,27 @@
 @media (forced-colors: active) {
   .recordings-search:has(input:is(:focus-visible, [data-tv-focused='true'])) { outline-color: Highlight; }
 }
+
+.recording-timing {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recording-timing time { font-variant-numeric: tabular-nums; }
+.recording-duration { flex-shrink: 0; max-width: 100%; overflow-wrap: anywhere; }
+.recording-card-header { flex-wrap: wrap; }
+.recording-actions .btn, .recording-diagnostics-actions .btn, .rec-badge-action {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 44px;
+}
+.recording-diagnostics-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+:root[data-mode='tv'] .recording-actions .btn,
+:root[data-mode='tv'] .recording-diagnostics-actions .btn,
+:root[data-mode='tv'] .rec-badge-action { min-height: 52px; }

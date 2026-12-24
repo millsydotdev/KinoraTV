@@ -6,8 +6,8 @@ vi.mock('./Dialog', () => ({ Dialog: ({ children }: { children: React.ReactNode 
 vi.mock('./Icon', () => ({ Icon: () => null }))
 vi.mock('./Toast', () => ({ useToast: () => vi.fn() }))
 vi.mock('../state/customArtwork', () => ({ getCustomArtwork: () => null, saveCustomArtwork: vi.fn(), deleteCustomArtwork: vi.fn() }))
-vi.mock('../data/artworkEngine', () => ({ artworkEngine: { getArtwork: () => null, findArtwork: () => null } }))
-vi.mock('../lib/artworkResolver', () => ({ resolveArtwork: () => ({ src: null, provider: 'none', aspectRatio: '2:3', attribution: null, diagnostics: null }) }))
+vi.mock('../data/artworkEngine', async (importOriginal) => ({ ...(await importOriginal<typeof import('../data/artworkEngine')>()), artworkEngine: { getArtwork: () => null, findArtwork: () => null, subscribeArtwork: () => () => {} } }))
+vi.mock('../lib/artworkResolver', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/artworkResolver')>()), resolveArtwork: () => ({ src: null, provider: 'none', aspectRatio: '2:3', attribution: null, diagnostics: null }) }))
 vi.mock('../data/mediaAssetModel', () => ({ classifyMediaKind: () => 'movie' }))
 vi.mock('../lib/native', () => ({
   getArtworkFailure: () => ({ reason: 'authentication-required', retryAfterMs: 8_000 }),

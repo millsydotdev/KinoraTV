@@ -3,6 +3,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 export { isTauri }
 import packageInfo from '../../package.json'
+import type { ProgrammeArtworkOrigin } from '../data/types'
 
 /** Single authoritative application version read directly from root package.json. */
 export const AUTHORITATIVE_VERSION: string = packageInfo.version
@@ -202,7 +203,9 @@ export interface XtreamMovieDetails {
   releaseDate: string | null
   durationSecs: number | null
   rating: number | null
+  /** Legacy field, no raw backdrop URL crosses into display callers. */
   backdrop: string | null
+  backdropArtworkKey?: string
   streamIcon: string | null
   containerExtension: string
   artworkKey: string
@@ -239,6 +242,7 @@ export interface XtreamEntry {
   plot: string | null
   extension: string
   artworkKey: string
+  backdropArtworkKey?: string
 }
 
 export interface XtreamCatalogue {
@@ -256,7 +260,7 @@ export interface XtreamEpisode {
   id: string; number: number; title: string; plot: string | null; runtimeSeconds: number | null; releaseDate: string | null; extension: string; artworkKey: string
 }
 export interface XtreamSeason { number: number; episodes: XtreamEpisode[] }
-export interface XtreamSeriesDetails { plot: string | null; genre: string | null; cast: string | null; seasons: XtreamSeason[] }
+export interface XtreamSeriesDetails { plot: string | null; genre: string | null; cast: string | null; seasons: XtreamSeason[]; backdropArtworkKey?: string }
 
 export interface StalkerProfile {
   mac: string
@@ -396,11 +400,70 @@ export const parseStalkerCatalogue = (raw: unknown): StalkerCatalogue => {
   }
 }
 
-const parseXtreamEntry = (raw: unknown): XtreamEntry => {
+function ownedXtreamBackdropKey(raw: unknown, sourceId: string, kind: 'movie'|'series', id: string): string | undefined {
+  if (!isText(raw, 256)) return undefined
+  const prefix = `${sourceId}:${kind}:${id}:backdrop:`
+  return raw.startsWith(prefix) && /^[0-9a-f]{24}$/.test(raw.slice(prefix.length)) ? raw : undefined
+}
+
+// Accept older untyped keys for compatibility; never accept an explicitly
+// typed key from a different source, item or artwork role.
+function ownedXtreamPosterKey(raw: string, sourceId: string, kind: 'movie'|'series'|'episode'|'live', id: string): string {
+  const base = `${sourceId}:${kind}:${id}`
+  if (raw === base) return raw
+  const prefix = `${sourceId}:${kind}:${id}:poster:`
+  return raw.startsWith(prefix) && /^[0-9a-f]{24}$/.test(raw.slice(prefix.length)) ? raw : ''
+}
+
+/** Native fetch revisions are not part of the user's logical artwork identity. */
+export function xtreamArtworkContentId(key?: string | null): string | undefined {
+  if (!key) return undefined
+  const match = key.match(/^(xt-[a-z0-9-]+:(?:movie|series|episode|live):[A-Za-z0-9_-]{1,128}):(?:poster|backdrop):[0-9a-f]{24}$/)
+  return `xt:${match?.[1] ?? key}`
+}
+
+/** Expected native artwork owner from the selected title's reference, never from an image key. */
+export function xtreamArtworkRefContentId(ref?: string): string | undefined {
+  const title = ref?.match(/^(movie|series):xt:(?:kinora-server:)?(xt-[a-z0-9-]+):([A-Za-z0-9_-]{1,128})$/)
+  if (title && title[0] === ref) return `xt:${title[2]}:${title[1]}:${title[3]}`
+  const episode = ref?.match(/^episode:xt:(xt-[a-z0-9-]+):[A-Za-z0-9_-]{1,128}\/([A-Za-z0-9_-]{1,128})$/)
+  return episode && episode[0] === ref ? `xt:${episode[1]}:episode:${episode[2]}` : undefined
+}
+
+/**
+ * Accept a revision-qualified key only for the exact source/item/kind AND requested role.
+ * The old bare poster key remains compatible only on an exact local owner.
+ * Paired media requires explicitly role-qualified keys.
+ */
+export function ownedXtreamArtworkKeyForRef(
+  ref: string | undefined, key: string | null | undefined, role: 'poster' | 'backdrop',
+): string | undefined {
+  const owner = xtreamArtworkRefContentId(ref)
+  if (!owner || !key) return undefined
+  const base = owner.slice(3)
+  if (role === 'poster' && !/^(movie|series):xt:kinora-server:/.test(ref ?? '') && key === base) return key
+  const prefix = `${base}:${role}:`
+  return key.length === prefix.length + 24 && key.startsWith(prefix) && /^[0-9a-f]{24}$/.test(key.slice(prefix.length)) ? key : undefined
+}
+
+/** Logical provider identity when native has no currently admitted image. */
+export function xtreamArtworkRouteContentId(to: string): string | undefined {
+  try {
+    const [path] = to.split(/[?#]/)
+    const parts = path?.split('/')
+    if (!parts || parts.length !== 3 || !['movies','series'].includes(parts[1]!)) return undefined
+    const route = decodeURIComponent(parts[2]!)
+    const owner = route.match(/^xt:(xt-[a-z0-9-]+):([A-Za-z0-9_-]{1,128})$/)
+    if (!owner) return undefined
+    return `xt:${owner[1]}:${parts[1] === 'series' ? 'series' : 'movie'}:${owner[2]}`
+  } catch { return undefined }
+}
+
+const parseXtreamEntry = (raw: unknown, sourceId:string, kind:'movie'|'series'): XtreamEntry => {
   const v = raw as Record<string, unknown> | null
   if (typeof v !== 'object' || v === null || !isText(v.id, 128) || !isText(v.name, 2048) ||
       !isOptText(v.categoryId, 128) || !(v.year === null || (typeof v.year === 'number' && Number.isInteger(v.year))) ||
-      !isOptText(v.plot, 8192) || !isText(v.extension, 12) || !isText(v.artworkKey, 256)) {
+      !isOptText(v.plot, 8192) || !isText(v.extension, 12) || !(typeof v.artworkKey === 'string' && v.artworkKey.length <= 256)) {
     throw new Error('The native shell returned provider catalogue data in an unexpected shape.')
   }
   return {
@@ -412,7 +475,8 @@ const parseXtreamEntry = (raw: unknown): XtreamEntry => {
     rating: typeof v.rating === 'number' ? v.rating : null,
     plot: v.plot,
     extension: v.extension,
-    artworkKey: v.artworkKey,
+    artworkKey: ownedXtreamPosterKey(v.artworkKey, sourceId, kind, v.id),
+    backdropArtworkKey: ownedXtreamBackdropKey(v.backdropArtworkKey,sourceId,kind,v.id),
   }
 }
 
@@ -428,9 +492,9 @@ const parseXtreamCategory = (raw: unknown): XtreamCategory => {
   }
 }
 
-const parseXtreamLiveStream = (raw: unknown): XtreamLiveStream => {
+const parseXtreamLiveStream = (raw: unknown, sourceId: string): XtreamLiveStream => {
   const v = raw as Record<string, unknown> | null
-  if (typeof v !== 'object' || v === null || !isText(v.id, 128) || !isText(v.name, 2048) || !isText(v.artworkKey, 256)) {
+  if (typeof v !== 'object' || v === null || !isText(v.id, 128) || !isText(v.name, 2048) || !(typeof v.artworkKey === 'string' && v.artworkKey.length <= 256)) {
     throw new Error('The native shell returned provider live stream data in an unexpected shape.')
   }
   return {
@@ -444,7 +508,7 @@ const parseXtreamLiveStream = (raw: unknown): XtreamLiveStream => {
     categoryIds: Array.isArray(v.categoryIds) ? v.categoryIds.filter((x): x is string => typeof x === 'string') : [],
     tvArchive: typeof v.tvArchive === 'number' ? v.tvArchive : 0,
     tvArchiveDuration: typeof v.tvArchiveDuration === 'number' ? v.tvArchiveDuration : 0,
-    artworkKey: v.artworkKey,
+    artworkKey: ownedXtreamPosterKey(v.artworkKey, sourceId, "live", v.id),
   }
 }
 
@@ -492,7 +556,7 @@ const parseXtreamCapabilities = (raw: unknown): XtreamCapabilities => {
   }
 }
 
-const parseXtreamMovieDetails = (raw: unknown): XtreamMovieDetails => {
+const parseXtreamMovieDetails = (raw: unknown, sourceId:string, vodId:string): XtreamMovieDetails => {
   const v = raw as Record<string, unknown>
   return {
     id: typeof v.id === 'string' ? v.id : '',
@@ -504,10 +568,11 @@ const parseXtreamMovieDetails = (raw: unknown): XtreamMovieDetails => {
     releaseDate: typeof v.releaseDate === 'string' ? v.releaseDate : null,
     durationSecs: typeof v.durationSecs === 'number' ? v.durationSecs : null,
     rating: typeof v.rating === 'number' ? v.rating : null,
-    backdrop: typeof v.backdrop === 'string' ? v.backdrop : null,
+    backdrop: null,
+    backdropArtworkKey: ownedXtreamBackdropKey(v.backdropArtworkKey,sourceId,'movie',vodId),
     streamIcon: typeof v.streamIcon === 'string' ? v.streamIcon : null,
     containerExtension: typeof v.containerExtension === 'string' ? v.containerExtension : 'mp4',
-    artworkKey: typeof v.artworkKey === 'string' ? v.artworkKey : '',
+    artworkKey: typeof v.artworkKey === 'string' ? ownedXtreamPosterKey(v.artworkKey, sourceId, 'movie', vodId) : '',
   }
 }
 
@@ -538,15 +603,15 @@ export const parseXtreamConnectionReport = (raw: unknown): XtreamConnectionRepor
   }
 }
 
-const parseXtreamCatalogue = (raw: unknown): XtreamCatalogue => {
+const parseXtreamCatalogue = (raw: unknown, sourceId:string): XtreamCatalogue => {
   const v = raw as Record<string, unknown> | null
   if (typeof v !== 'object' || v === null || !Array.isArray(v.movies) || !Array.isArray(v.series) || v.movies.length > 25_000 || v.series.length > 25_000) {
     throw new Error('The native shell returned provider catalogue data in an unexpected shape.')
   }
   return {
-    movies: v.movies.map(parseXtreamEntry),
-    series: v.series.map(parseXtreamEntry),
-    liveStreams: Array.isArray(v.liveStreams) ? v.liveStreams.map(parseXtreamLiveStream) : [],
+    movies: v.movies.map(entry=>parseXtreamEntry(entry,sourceId,'movie')),
+    series: v.series.map(entry=>parseXtreamEntry(entry,sourceId,'series')),
+    liveStreams: Array.isArray(v.liveStreams) ? v.liveStreams.map(stream=>parseXtreamLiveStream(stream,sourceId)) : [],
     liveCategories: Array.isArray(v.liveCategories) ? v.liveCategories.map(parseXtreamCategory) : [],
     vodCategories: Array.isArray(v.vodCategories) ? v.vodCategories.map(parseXtreamCategory) : [],
     seriesCategories: Array.isArray(v.seriesCategories) ? v.seriesCategories.map(parseXtreamCategory) : [],
@@ -558,13 +623,13 @@ const parseXtreamCatalogue = (raw: unknown): XtreamCatalogue => {
 
 export async function connectXtream(sourceId: string, server: string, username: string, password: string): Promise<XtreamCatalogue | null> {
   if (!isTauri()) return null
-  try { return parseXtreamCatalogue(await invoke('connect_xtream', { sourceId, server, username, password })) }
+  try { return parseXtreamCatalogue(await invoke('connect_xtream', { sourceId, server, username, password }),sourceId) }
   catch (e) { throw toIngestError(e, 'Kinora could not read this provider catalogue.') }
 }
 
 export async function refreshXtream(sourceId: string): Promise<XtreamCatalogue | null> {
   if (!isTauri()) return null
-  try { return parseXtreamCatalogue(await invoke('refresh_xtream', { sourceId })) }
+  try { return parseXtreamCatalogue(await invoke('refresh_xtream', { sourceId }),sourceId) }
   catch (e) { throw toIngestError(e, 'Kinora could not refresh this provider catalogue.') }
 }
 
@@ -572,7 +637,7 @@ export async function loadXtreamCatalogue(sourceId: string): Promise<XtreamCatal
   if (!isTauri()) return null
   try {
     const raw = await invoke('load_xtream_catalogue', { sourceId })
-    return raw ? parseXtreamCatalogue(raw) : null
+    return raw ? parseXtreamCatalogue(raw,sourceId) : null
   } catch {
     return null
   }
@@ -593,14 +658,14 @@ export async function loadXtreamSeries(sourceId: string, seriesId: string): Prom
         const ep = e as Record<string, unknown>
         if (!isText(ep.id, 128) || !isCount(ep.number, 100_000) || !isText(ep.title, 2048) || !isOptText(ep.plot, 8192) ||
             !(ep.runtimeSeconds === null || isCount(ep.runtimeSeconds, 86_400)) ||
-            !(ep.releaseDate === undefined || isOptText(ep.releaseDate, 64)) || !isText(ep.extension, 12) || !isText(ep.artworkKey, 256)) {
+            !(ep.releaseDate === undefined || isOptText(ep.releaseDate, 64)) || !isText(ep.extension, 12) || !(typeof ep.artworkKey === 'string' && ep.artworkKey.length <= 256)) {
           throw new Error('The native shell returned episode data in an unexpected shape.')
         }
-        return { id: ep.id, number: ep.number, title: ep.title, plot: ep.plot, runtimeSeconds: ep.runtimeSeconds, releaseDate: typeof ep.releaseDate === 'string' ? ep.releaseDate : null, extension: ep.extension, artworkKey: ep.artworkKey }
+        return { id: ep.id, number: ep.number, title: ep.title, plot: ep.plot, runtimeSeconds: ep.runtimeSeconds, releaseDate: typeof ep.releaseDate === 'string' ? ep.releaseDate : null, extension: ep.extension, artworkKey: ownedXtreamPosterKey(ep.artworkKey,sourceId,"episode",ep.id) }
       })
       return { number: v.number, episodes }
     })
-    return { plot: raw.plot, genre: typeof raw.genre === 'string' ? raw.genre : null, cast: typeof raw.cast === 'string' ? raw.cast : null, seasons }
+    return { plot: raw.plot, genre: typeof raw.genre === 'string' ? raw.genre : null, cast: typeof raw.cast === 'string' ? raw.cast : null, seasons, backdropArtworkKey:ownedXtreamBackdropKey(raw.backdropArtworkKey,sourceId,'series',seriesId) }
   } catch (e) { throw toIngestError(e, 'Kinora could not read this provider series.') }
 }
 
@@ -615,6 +680,58 @@ export async function loadXtreamArtwork(artworkKey: string): Promise<string | nu
     for (let i = 0; i < parsed.bytes.length; i += 0x8000) binary += String.fromCharCode(...parsed.bytes.subarray(i, i + 0x8000))
     return `data:${parsed.mimeType};base64,${btoa(binary)}`
   } catch { return null }
+}
+
+export type OwnedXtreamArtworkReceipt = { artworkKey: string; dataUrl: string; sha256: string }
+export type OwnedXtreamArtworkRetry =
+  | { status: 'replaced' | 'changed'; artwork: OwnedXtreamArtworkReceipt }
+  | { status: 'same-bytes' | 'missing' | 'refused' | 'recovery-required' | 'owner-retired' | 'unavailable' }
+
+export function isTypedXtreamArtworkHandle(key?: string | null): key is string {
+  if (!key || key.length > 256) return false
+  const match = key.match(/^xt-[a-z0-9-]{1,45}:(movie|series|episode|live):[A-Za-z0-9_-]{1,128}:(poster|backdrop):[0-9a-f]{24}$/)
+  return Boolean(match && match[0] === key && (match[2] === 'poster' || match[1] === 'movie' || match[1] === 'series'))
+}
+const isArtworkDigest = (value: unknown): value is string => typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value)
+
+async function parseOwnedXtreamArtwork(raw: unknown, artworkKey: string): Promise<OwnedXtreamArtworkReceipt | null> {
+  if (raw === null) return null
+  const value = raw as Record<string, unknown>
+  if (!value || value.artworkKey !== artworkKey || !isArtworkDigest(value.sha256)) return null
+  const parsed = parseArtwork(raw)
+  if (!parsed) return null
+  // Verify the receipt belongs to the exact returned byte array, not a
+  // different candidate or a native field with a malformed digest.
+  const bytes = Uint8Array.from(parsed.bytes)
+  const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.buffer))]
+    .map(byte => byte.toString(16).padStart(2, '0')).join('')
+  if (digest !== value.sha256) return null
+  return { artworkKey, sha256: digest, dataUrl: bytesToDataUri(parsed.mimeType, bytes) }
+}
+
+/** Exact typed local provider receipt. Never use this for paired art. */
+export async function loadXtreamArtworkReceipt(artworkKey: string): Promise<OwnedXtreamArtworkReceipt | null> {
+  if (!isTauri() || !isTypedXtreamArtworkHandle(artworkKey)) return null
+  try { return await parseOwnedXtreamArtwork(await invoke('xtream_artwork_receipt', { artworkKey }), artworkKey) }
+  catch { return null }
+}
+
+/** Explicit retry only; native owns compare-and-replace and the admitted URL. */
+export async function retryXtreamArtwork(artworkKey: string, failedSha256: string): Promise<OwnedXtreamArtworkRetry> {
+  if (!isTauri() || !isTypedXtreamArtworkHandle(artworkKey) || !isArtworkDigest(failedSha256)) return { status: 'refused' }
+  try {
+    const raw = await invoke('xtream_artwork_retry', { artworkKey, failedSha256 }) as Record<string, unknown> | null
+    const status = raw?.status
+    if (status === 'replaced' || status === 'changed') {
+      const artwork = await parseOwnedXtreamArtwork(raw?.artwork, artworkKey)
+      if (!artwork) return { status: 'refused' }
+      if (artwork.sha256 === failedSha256) return { status: 'same-bytes' }
+      return { status, artwork }
+    }
+    if (status === 'same-bytes' || status === 'missing' || status === 'refused' ||
+        status === 'recovery-required' || status === 'owner-retired' || status === 'unavailable') return { status }
+    return { status: 'refused' }
+  } catch { return { status: 'refused' } }
 }
 
 export async function disconnectXtream(sourceId: string): Promise<void> {
@@ -865,7 +982,7 @@ export async function loadXtreamVodDetails(sourceId: string, vodId: string): Pro
   if (!isTauri()) return null
   try {
     const raw = await invoke('xtream_vod_details', { sourceId, vodId })
-    return parseXtreamMovieDetails(raw)
+    return parseXtreamMovieDetails(raw,sourceId,vodId)
   } catch (e) {
     throw toIngestError(e, 'Kinora could not read movie details from provider.')
   }
@@ -957,6 +1074,8 @@ export async function openM3uCatchup(
 
 export type RecordingStatus = 'scheduled' | 'recording' | 'completed' | 'failed' | 'cancelled'
 
+export type RecordingPartialReason = 'source_ended_early' | 'stopped_early' | 'started_late' | 'capture_limit' | 'interrupted' | 'insufficient_media'
+
 export interface Recording {
   id: string
   channelId: string
@@ -968,6 +1087,11 @@ export interface Recording {
   startTime: number
   endTime: number
   durationSecs: number
+  // Explicit native capture provenance; absent on older recordings.
+  scheduledCapture?: boolean | null
+  captureStartedAt?: number | null
+  captureEndedAt?: number | null
+  partialReason?: RecordingPartialReason | null
   paddingStartMins: number
   paddingEndMins: number
   status: RecordingStatus
@@ -1231,10 +1355,42 @@ export async function dvrOpenRecording(recordingId: string): Promise<OpenedStrea
   })
 }
 
-export async function dvrGetRules(): Promise<SeriesRule[]> {
-  if (!isTauri()) return [...mockRules]
+/** One durable backup receipt; never substitute ordinary in-memory DVR defaults. */
+export async function dvrGetBackupConfiguration(): Promise<{ config: DvrConfig; rules: SeriesRule[] }> {
+  if (!isTauri()) throw new Error('DVR storage is only available in the native app.')
+  try {
+    const raw = await invoke<{ config?: DvrConfig; rules?: SeriesRule[] }>('dvr_get_backup_configuration')
+    const cfg = raw?.config, rules = raw?.rules
+    const nonnegativeInteger = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+    if (!cfg || typeof cfg.storagePath !== 'string' || !cfg.storagePath.trim() || typeof cfg.autoDeleteUnprotected !== 'boolean' ||
+        !([cfg.maxStorageBytes, cfg.minFreeDiskSpaceBytes, cfg.defaultPaddingStartMins, cfg.defaultPaddingEndMins, cfg.retentionDays, cfg.timeshiftBufferMins].every(nonnegativeInteger)) ||
+        !Array.isArray(rules) || !rules.every(rule => rule && typeof rule.id === 'string' && rule.id.trim() &&
+          typeof rule.title === 'string' && rule.title.trim() && (rule.channelId === null || typeof rule.channelId === 'string') &&
+          ['all_episodes', 'new_only'].includes(rule.recordType) &&
+          [rule.paddingStartMins, rule.paddingEndMins, rule.createdAt].every(nonnegativeInteger) &&
+          [rule.retentionDays, rule.keepMaxEpisodes].every(v => v === null || nonnegativeInteger(v)) &&
+          typeof rule.isActive === 'boolean') || new Set(rules.map(r => r.id)).size !== rules.length) {
+      throw new Error('Unconfirmed durable DVR configuration.')
+    }
+    return { config: cfg, rules }
+  } catch {
+    throw new Error('DVR configuration could not be read safely.')
+  }
+}
+
+export async function dvrGetRules(options?: { requireReceipt?: boolean }): Promise<SeriesRule[]> {
+  if (!isTauri()) {
+    if (options?.requireReceipt) throw new Error('DVR rule storage is only available in the native app.')
+    return [...mockRules]
+  }
   try {
     const raw = await invoke('dvr_get_rules')
+    if (options?.requireReceipt && (!Array.isArray(raw) || !raw.every(rule => rule && typeof rule.id === 'string' &&
+      typeof rule.title === 'string' && (rule.channelId === null || typeof rule.channelId === 'string') &&
+      ['all_episodes', 'new_only'].includes(rule.recordType) &&
+      ['paddingStartMins', 'paddingEndMins', 'createdAt'].every(key => Number.isFinite(rule[key])) &&
+      ['retentionDays', 'keepMaxEpisodes'].every(key => rule[key] === null || Number.isFinite(rule[key])) &&
+      typeof rule.isActive === 'boolean'))) throw new Error('Unconfirmed DVR rules.')
     return Array.isArray(raw) ? (raw as SeriesRule[]) : []
   } catch (e) {
     throw toIngestError(e, 'Kinora could not read series recording rules.')
@@ -1271,10 +1427,22 @@ export async function dvrDeleteRule(ruleId: string): Promise<void> {
   }
 }
 
-export async function dvrGetConfig(): Promise<DvrConfig> {
-  if (!isTauri()) return { ...mockDvrConfig }
+export async function dvrGetConfig(options?: { requireReceipt?: boolean }): Promise<DvrConfig> {
+  if (!isTauri()) {
+    if (options?.requireReceipt) throw new Error('DVR configuration is only available in the native app.')
+    return { ...mockDvrConfig }
+  }
   try {
     const raw = await invoke('dvr_get_config')
+    if (options?.requireReceipt) {
+      const cfg = raw as Record<string, unknown> | null
+      if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || typeof cfg.storagePath !== 'string' ||
+          typeof cfg.autoDeleteUnprotected !== 'boolean' ||
+          !['maxStorageBytes', 'minFreeDiskSpaceBytes', 'defaultPaddingStartMins', 'defaultPaddingEndMins', 'retentionDays', 'timeshiftBufferMins']
+            .every(key => typeof cfg[key] === 'number' && Number.isFinite(cfg[key]))) {
+        throw new Error('Unconfirmed DVR configuration.')
+      }
+    }
     return raw as DvrConfig
   } catch (e) {
     throw toIngestError(e, 'Kinora could not read DVR settings.')
@@ -1459,10 +1627,14 @@ export function parseChannelLogo(raw: unknown): ChannelLogo | null {
 }
 
 export function parseArtwork(raw: unknown): ChannelLogo | null {
+  return parseArtworkWithinLimit(raw,MAX_ARTWORK_BYTES)
+}
+
+function parseArtworkWithinLimit(raw:unknown,maxBytes:number):ChannelLogo|null {
   if (raw === null) return null
   const value = raw as Record<string, unknown> | null
   if (typeof value !== 'object' || value === null || !LOGO_MIMES.includes(value.mimeType as ChannelLogo['mimeType']) ||
-    !Array.isArray(value.bytes) || value.bytes.length === 0 || value.bytes.length > MAX_ARTWORK_BYTES ||
+    !Array.isArray(value.bytes) || value.bytes.length === 0 || value.bytes.length > maxBytes ||
     !value.bytes.every((byte) => isCount(byte, 255))) {
     throw new Error('The native shell returned an image in an unexpected shape.')
   }
@@ -1503,10 +1675,10 @@ export async function loadChannelLogo(
   }
   try {
     const resolved = await pending
-    if (!resolved) logoCache.delete(cacheKey)
+    if (!resolved && logoCache.get(cacheKey) === pending) logoCache.delete(cacheKey)
     return resolved
   } catch {
-    logoCache.delete(cacheKey)
+    if (logoCache.get(cacheKey) === pending) logoCache.delete(cacheKey)
     return null
   }
 }
@@ -1652,11 +1824,69 @@ export async function loadMediaServerTokensVault(): Promise<Record<string, strin
 export async function saveMediaServerTokensVault(tokens: Record<string, string>): Promise<boolean> {
   if (!isTauri()) return false
   try {
-    await invoke('save_media_server_tokens', { tokens })
-    return true
+    return await invoke<boolean>('save_media_server_tokens', { tokens }) === true
   } catch {
     return false
   }
+}
+
+export type OwnedProgrammeArtworkReceipt = { origin: ProgrammeArtworkOrigin; dataUrl: string; sha256: string }
+export type OwnedProgrammeArtworkRetry =
+  | { status: 'replaced' | 'changed'; artwork: OwnedProgrammeArtworkReceipt }
+  | { status: 'same-bytes' | 'missing' | 'refused' | 'recovery-required' | 'owner-retired' | 'unavailable' }
+
+export function programmeArtworkOriginKey(origin: ProgrammeArtworkOrigin): string {
+  return JSON.stringify([origin.guide,origin.channel,origin.start,origin.stop,origin.publication,origin.role,origin.urlDigest])
+}
+function validProgrammeOrigin(origin: ProgrammeArtworkOrigin): boolean {
+  try { return Boolean(parseProgrammeArtworkOrigin(origin,origin.guide,origin.channel,origin.start,origin.stop) &&
+    isText(origin.guide,48) && /^gd-[a-z0-9-]+$/.test(origin.guide) && isText(origin.channel,1024) &&
+    isTime(origin.start) && isTime(origin.stop) && origin.stop>origin.start) }
+  catch { return false }
+}
+async function parseOwnedProgrammeArtwork(raw:unknown,origin:ProgrammeArtworkOrigin):Promise<OwnedProgrammeArtworkReceipt|null>{
+  if (!raw || typeof raw!=='object' || Array.isArray(raw)) return null
+  const value=raw as Record<string,unknown>
+  if (!isArtworkDigest(value.sha256)) return null
+  const exact=parseProgrammeArtworkOrigin(value.origin,origin.guide,origin.channel,origin.start,origin.stop)
+  if (!exact || programmeArtworkOriginKey(exact)!==programmeArtworkOriginKey(origin)) return null
+  const parsed=parseArtwork(raw)
+  if (!parsed) return null
+  const bytes=Uint8Array.from(parsed.bytes)
+  const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.buffer))].map(b=>b.toString(16).padStart(2,'0')).join('')
+  if (digest!==value.sha256) return null
+  return {origin:exact,sha256:digest,dataUrl:bytesToDataUri(parsed.mimeType,bytes)}
+}
+
+/** No persistent renderer URL memo: exact native owner cache handles coalescing
+ * and retry. Only simultaneous identical requests may share a promise. */
+const ownedProgrammeArtPending=new Map<string,Promise<OwnedProgrammeArtworkReceipt|null>>()
+export async function loadProgrammeArtworkReceipt(origin:ProgrammeArtworkOrigin):Promise<OwnedProgrammeArtworkReceipt|null>{
+  if (!isTauri()||!validProgrammeOrigin(origin)) return null
+  const key=programmeArtworkOriginKey(origin)
+  let pending=ownedProgrammeArtPending.get(key)
+  if (!pending) {
+    if (ownedProgrammeArtPending.size>=4096) return null
+    pending=invoke('programme_artwork_receipt',{origin}).then(raw=>parseOwnedProgrammeArtwork(raw,origin)).catch(()=>null)
+    ownedProgrammeArtPending.set(key,pending)
+  }
+  try { return await pending }
+  finally { if (ownedProgrammeArtPending.get(key)===pending) ownedProgrammeArtPending.delete(key) }
+}
+export async function retryProgrammeArtwork(origin:ProgrammeArtworkOrigin,failedSha256:string):Promise<OwnedProgrammeArtworkRetry>{
+  if (!isTauri()||!validProgrammeOrigin(origin)||!isArtworkDigest(failedSha256)) return {status:'refused'}
+  try {
+    const raw=await invoke('programme_artwork_retry',{origin,failedSha256}) as Record<string,unknown>|null
+    const status=raw?.status
+    if (status==='replaced'||status==='changed') {
+      const artwork=await parseOwnedProgrammeArtwork(raw?.artwork,origin)
+      if (!artwork) return {status:'refused'}
+      if (artwork.sha256===failedSha256) return {status:'same-bytes'}
+      return {status,artwork}
+    }
+    if (status==='same-bytes'||status==='missing'||status==='refused'||status==='recovery-required'||status==='owner-retired'||status==='unavailable') return {status}
+    return {status:'refused'}
+  } catch { return {status:'refused'} }
 }
 
 /** Fetches, caches and validates programme artwork in Rust; returns base64 data URI or null. */
@@ -1741,13 +1971,43 @@ export async function loadCachedArtwork(
   }
 }
 
+// Dedicated FLAC front-cover bound, matching native PICTURE admission.
+// Generic artwork retains its separate 4 MiB limit.
+export const MAX_EMBEDDED_COVER_BYTES=5*1024*1024
+export function isNativeEmbeddedCoverOwnerId(value:string):boolean {
+  if(!/^la_(?:0|[1-9][0-9]{0,19})$/.test(value))return false
+  const decimal=value.slice(3)
+  return decimal.length<20||decimal<='18446744073709551615'
+}
+// Embedded covers are admitted only for an indexed track and exact digest
+// from the current native catalogue, never a caller-supplied file path.
+export async function loadLocalEmbeddedCover(mediaId: string, expectedSha256: string): Promise<string | null> {
+  if (!isTauri() || !isNativeEmbeddedCoverOwnerId(mediaId) || !/^[a-f0-9]{64}$/.test(expectedSha256)) return null
+  try {
+    const art = parseArtworkWithinLimit(await invoke('load_local_media_artwork', {mediaId,variant:'cover'}),MAX_EMBEDDED_COVER_BYTES)
+    if (!art || (art.mimeType !== 'image/png' && art.mimeType !== 'image/jpeg')) return null
+    const hash = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(art.bytes).buffer)
+    const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2,'0')).join('')
+    return digest === expectedSha256 ? bytesToDataUri(art.mimeType,art.bytes) : null
+  } catch { return null }
+}
+
 /** Reads validated local sidecar/folder artwork for a scanned local media item via Rust IPC. */
 export async function loadLocalMediaArtwork(
   mediaId: string,
   variant: 'poster' | 'backdrop' | 'still' = 'poster',
+  fresh = false,
 ): Promise<string | null> {
   if (!mediaId) return null
   if (!isTauri()) return null
+  // Exact episode inspection may require a new authority receipt after a library rescan.
+  // Neither the caller's path nor a guessed alternate role crosses the IPC boundary.
+  if (fresh) {
+    try {
+      const art = parseArtwork(await invoke('load_local_media_artwork', { mediaId, variant }))
+      return art ? bytesToDataUri(art.mimeType, art.bytes) : null
+    } catch { return null }
+  }
   const key = `${mediaId}:${variant}`
   let pending = localArtworkCache.get(key)
   if (!pending) {
@@ -1790,6 +2050,7 @@ export async function getArtworkCacheStats(): Promise<ArtworkCacheStats | null> 
 }
 
 export async function clearArtworkCache(): Promise<number | null> {
+  logoCache.clear()
   programmeArtCache.clear()
   typedArtworkCache.clear()
   localArtworkCache.clear()
@@ -2054,7 +2315,7 @@ export interface SavedXtreamSource {
   enabled?: boolean
 }
 
-function parseSavedXtreamSource(raw: unknown): SavedXtreamSource {
+export function parseSavedXtreamSource(raw: unknown): SavedXtreamSource {
   const v = raw as Record<string, unknown> | null
   if (typeof v !== 'object' || v === null || !isText(v.id, 48) || !/^xt-[a-z0-9-]+$/.test(v.id) || !isText(v.name, 48) ||
       !isTime(v.addedAt) || !(v.lastSuccess === null || isTime(v.lastSuccess)) ||
@@ -2115,9 +2376,9 @@ export function parseSavedMapping(raw: unknown): SavedMapping {
 }
 
 /** Loads saved sources from Rust. `null` outside the native shell (browser dev and tests keep memory-only sources). */
-export async function loadSources(): Promise<(SavedState & { notice: StorageNotice | null }) | null> {
+export async function loadSources(options?: { receiptOnly?: boolean }): Promise<(SavedState & { notice: StorageNotice | null }) | null> {
   if (!isTauri()) return null
-  const raw = await invoke('load_sources') as Record<string, unknown> | null
+  const raw = await invoke(options?.receiptOnly ? 'read_saved_sources_receipt' : 'load_sources') as Record<string, unknown> | null
   const notice = raw?.notice ?? null
   if (typeof raw !== 'object' || raw === null || !Array.isArray(raw.sources) || !Array.isArray(raw.guides) || raw.guides.length > MAX_GUIDES ||
       !Array.isArray(raw.mappings) || raw.mappings.length > 50_000 || !(raw.xtreamSources === undefined || (Array.isArray(raw.xtreamSources) && raw.xtreamSources.length <= 100)) || !(notice === null || isNotice(notice))) {
@@ -2130,9 +2391,23 @@ export async function loadSources(): Promise<(SavedState & { notice: StorageNoti
 }
 
 const saves = serial()
+export type SavedSourceWriteLease = { ready: Promise<void>; release: () => void }
+let sourceWriteLease: SavedSourceWriteLease | null = null
+export function acquireSavedSourceWriteLease(): SavedSourceWriteLease | null {
+  if (sourceWriteLease) return null
+  const lease: SavedSourceWriteLease = {
+    ready: saves(async () => {}),
+    release: () => { if (sourceWriteLease === lease) sourceWriteLease = null },
+  }
+  sourceWriteLease = lease
+  return lease
+}
 
-/** Replaces the saved sources, guides and matches. Saves run in order, so the last one asked for is the one kept. */
-export async function saveSources(saved: SavedState): Promise<void> {
+/** Replaces the saved sources, guides and matches. Saves run in order. */
+export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLease): Promise<void> {
+  if (sourceWriteLease ? sourceWriteLease !== lease : lease !== undefined) {
+    throw new Error('Saved source restoration owns the writer. Wait and reload sources before making changes.')
+  }
   if (!isTauri()) return
   await saves(async () => {
     try {
@@ -2234,7 +2509,9 @@ export interface GuideProgramme {
   category: string | null
   episode: string | null
   icon?: string | null
+  artworkOrigin?: ProgrammeArtworkOrigin
   rating?: string | null
+  ratingSystem?: string | null
   isNew?: boolean
   isRepeat?: boolean
   credits?: string[] | null
@@ -2251,21 +2528,39 @@ export interface GuideAnswer {
 
 export interface GuideQuery { guide: string; ids: string[] }
 
-function parseGuideProgramme(raw: unknown): GuideProgramme {
+function parseProgrammeArtworkOrigin(raw: unknown, guide: string, channel: string, start: number, stop: number): ProgrammeArtworkOrigin | undefined {
+  if (raw === undefined) return undefined
+  const v=raw as Record<string,unknown>|null
+  if (!v || typeof v!=='object' || Array.isArray(v) ||
+    Object.keys(v).length!==7 || v.guide!==guide || v.channel!==channel || v.start!==start || v.stop!==stop ||
+    v.role!=='programme-icon' || typeof v.publication!=='string' || !/^[0-9a-f]{32}$/.test(v.publication) ||
+    typeof v.urlDigest!=='string' || !/^[0-9a-f]{64}$/.test(v.urlDigest)) {
+    throw new Error('The native shell returned programme artwork origin in an unexpected shape.')
+  }
+  return {guide,channel,start,stop,role:'programme-icon',publication:v.publication,urlDigest:v.urlDigest}
+}
+
+function parseGuideProgramme(raw: unknown, guide: string): GuideProgramme {
   const v = raw as Record<string, unknown> | null
   if (typeof v !== 'object' || v === null || !isText(v.channel, 1024) || !isTime(v.start) || !isTime(v.stop) || v.stop <= v.start ||
       typeof v.stopEstimated !== 'boolean' || !isText(v.title, 1000) || !isOptText(v.subtitle, 1000) || !isOptText(v.desc, 3000) ||
       !isOptText(v.category, 300) || !isOptText(v.episode, 200) || (v.icon !== undefined && !isOptText(v.icon, 2048)) ||
       (v.rating !== undefined && !isOptText(v.rating, 64)) ||
+      (v.ratingSystem !== undefined && !isOptText(v.ratingSystem, 64)) ||
       (v.isNew !== undefined && typeof v.isNew !== 'boolean') ||
       (v.isRepeat !== undefined && typeof v.isRepeat !== 'boolean') ||
       (v.credits !== undefined && v.credits !== null && (!Array.isArray(v.credits) || v.credits.length > 20 || !v.credits.every((c) => isText(c, 160))))) {
     throw new Error('The native shell returned a programme in an unexpected shape.')
   }
+  const artworkOrigin=parseProgrammeArtworkOrigin(v.artworkOrigin,guide,v.channel,v.start,v.stop)
+  if (artworkOrigin && !v.icon) throw new Error("The native shell returned programme artwork origin without an icon.")
   return {
+    ...(artworkOrigin ? {artworkOrigin} : {}),
     channel: v.channel, start: v.start, stop: v.stop, stopEstimated: v.stopEstimated, title: v.title, subtitle: v.subtitle,
     desc: v.desc, category: v.category, episode: v.episode, icon: (v.icon as string | undefined) ?? null,
     rating: (v.rating as string | undefined) ?? null,
+    // Old guide caches omitted the original authority; absence is not a licence or regional rating.
+    ratingSystem: v.rating ? (v.ratingSystem as string | undefined) || 'unknown' : null,
     isNew: v.isNew as boolean | undefined,
     isRepeat: v.isRepeat as boolean | undefined,
     credits: (v.credits as string[] | undefined) ?? null,
@@ -2284,7 +2579,7 @@ export function parseGuideAnswers(raw: unknown): GuideAnswer[] {
       if (typeof x !== 'object' || x === null || !isText(x.id, 1024) || !isOptText(x.channel, 1024)) throw new Error('The native shell returned a guide match in an unexpected shape.')
       return { id: x.id, channel: x.channel }
     })
-    return { guide: v.guide, loaded: v.loaded, matches, programmes: v.programmes.map(parseGuideProgramme) }
+    return { guide: v.guide, loaded: v.loaded, matches, programmes: v.programmes.map(p=>parseGuideProgramme(p,v.guide as string)) }
   })
 }
 
@@ -2546,10 +2841,10 @@ export function parseStoredPin(raw: unknown): StoredPinV2 {
   const v = raw as Record<string, unknown> | null
   if (
     typeof v !== 'object' || v === null ||
-    typeof v.algorithm !== 'string' ||
-    typeof v.salt !== 'string' ||
-    typeof v.hash !== 'string' ||
-    typeof v.iterations !== 'number' ||
+    v.algorithm !== 'pbkdf2-sha256' ||
+    typeof v.salt !== 'string' || v.salt.length !== 32 || /[^0-9a-f]/i.test(v.salt) ||
+    typeof v.hash !== 'string' || v.hash.length !== 64 || /[^0-9a-f]/i.test(v.hash) ||
+    typeof v.iterations !== 'number' || !Number.isInteger(v.iterations) || v.iterations < 100_000 || v.iterations > 1_000_000 ||
     v.version !== 2
   ) {
     throw new Error('The native shell returned a stored PIN in an unexpected shape.')
@@ -2568,7 +2863,8 @@ export function parseVerifyPinResult(raw: unknown): VerifyPinResult {
   if (typeof v !== 'object' || v === null || typeof v.valid !== 'boolean') {
     throw new Error('The native shell returned a PIN verification result in an unexpected shape.')
   }
-  const upgradedPin = v.upgradedPin ? parseStoredPin(v.upgradedPin) : null
+  const upgradedPin = v.upgradedPin === null ? null : parseStoredPin(v.upgradedPin)
+  if (!v.valid && upgradedPin) throw new Error('The native shell returned an inconsistent PIN verification result.')
   return { valid: v.valid, upgradedPin }
 }
 
@@ -2614,6 +2910,37 @@ export async function fetchMetadata(url: string, authHeader?: string | null): Pr
   } catch {
     return null
   }
+}
+
+/** Native-generated, immutable person/title/role binding, never a renderer URL request. */
+export type NativePersonPortraitOwner = {
+  artworkKey:string;provider:'tmdb'|'tvmaze';titleKind:'movie'|'series';titleId:number;
+  personId:number;role:'Cast'|'Director';portraitUrl:string
+}
+export function isNativePersonPortraitHandle(value:unknown):value is string {
+  return typeof value==='string' && /^person-art-v1:[0-9a-f]{32}$/.test(value) && value.length===46
+}
+export async function setNativeMetadataPortraitConsent(tmdbEnabled:boolean,tvmazeEnabled:boolean):Promise<{tmdbEnabled:boolean;tvmazeEnabled:boolean}|null> {
+  if(!isTauri())return null
+  try{
+    const raw=await invoke('set_metadata_portrait_consent',{tmdbEnabled,tvmazeEnabled}) as Record<string,unknown>
+    if(!raw||typeof raw.tmdbEnabled!=='boolean'||typeof raw.tvmazeEnabled!=='boolean'||
+       (!tmdbEnabled&&raw.tmdbEnabled)||raw.tvmazeEnabled!==tvmazeEnabled)return null
+    return {tmdbEnabled:raw.tmdbEnabled,tvmazeEnabled:raw.tvmazeEnabled}
+  }catch{return null}
+}
+export async function loadNativePersonPortrait(owner:NativePersonPortraitOwner):Promise<{dataUrl:string;sha256:string}|null>{
+  if(!isTauri()||!isNativePersonPortraitHandle(owner.artworkKey))return null
+  try{
+    const raw=await invoke('metadata_person_portrait',{artworkKey:owner.artworkKey}) as Record<string,unknown>|null
+    if(!raw||!isArtworkDigest(raw.sha256)||(['artworkKey','provider','titleKind','titleId','personId','role','portraitUrl'] as const).some(k=>raw[k]!==owner[k]))return null
+    const art=parseArtwork(raw)
+    if(!art||!['image/png','image/jpeg','image/webp'].includes(art.mimeType))return null
+    const bytes=Uint8Array.from(art.bytes)
+    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.buffer))].map(b=>b.toString(16).padStart(2,'0')).join('')
+    if(digest!==raw.sha256)return null
+    return {dataUrl:bytesToDataUri(art.mimeType,bytes),sha256:digest}
+  }catch{return null}
 }
 
 /**
@@ -3050,6 +3377,7 @@ export interface LocalMusicTrack {
   discNumber?: number | null
   durationSecs: number
   format?: 'wav' | 'flac'
+  embeddedCoverSha256?: string
   streamUrl: string
 }
 
@@ -3088,19 +3416,20 @@ export interface StorageVolumesSummary {
   mediaItemCount: number
 }
 
-export async function getLocalLibraries(options?: { requireReceipt?: boolean }): Promise<LocalLibrary[]> {
+export async function getLocalLibraries(options?: { requireReceipt?: boolean; requireDurableReceipt?: boolean }): Promise<LocalLibrary[]> {
   try {
+    if (options?.requireDurableReceipt && !isTauri()) throw new Error('Native folder storage is unavailable.')
     const raw = isTauri()
-      ? await invoke<unknown>('get_local_libraries')
+      ? await invoke<unknown>(options?.requireDurableReceipt ? 'get_backup_local_libraries' : 'get_local_libraries')
       : JSON.parse(localStorage.getItem('kinora.local_libraries.v1') ?? '[]')
-    if (options?.requireReceipt && (!Array.isArray(raw) || !raw.every(entry => (
+    if ((options?.requireReceipt || options?.requireDurableReceipt) && (!Array.isArray(raw) || !raw.every(entry => (
       entry && typeof entry.id === 'string' && typeof entry.name === 'string' &&
       ['movies', 'tv', 'music'].includes(entry.mediaType) && Array.isArray(entry.folders) &&
       entry.folders.every((folder: unknown) => typeof folder === 'string')
     )))) throw new Error('Unconfirmed local folder list.')
     return (raw as LocalLibrary[] | null) ?? []
   } catch {
-    if (options?.requireReceipt) throw new Error('Could not read local media folders.')
+    if (options?.requireReceipt || options?.requireDurableReceipt) throw new Error('Could not read local media folders.')
     return []
   }
 }
@@ -3221,7 +3550,8 @@ export async function getLocalMediaCatalogue(options?: { requireReceipt?: boolea
           album: isText(track.album, 200) ? track.album : null,
           trackNumber: isCount(track.trackNumber, 999) && track.trackNumber > 0 ? track.trackNumber : null,
           discNumber: isCount(track.discNumber, 999) && track.discNumber > 0 ? track.discNumber : null,
-          durationSecs: track.durationSecs, format: track.format === 'flac' ? 'flac' : 'wav', streamUrl: `${origin}/local/${track.id}/stream`,
+          durationSecs: track.durationSecs, format: track.format === 'flac' ? 'flac' : 'wav',
+          ...(track.format === 'flac' && isNativeEmbeddedCoverOwnerId(track.id) && typeof track.embeddedCoverSha256 === 'string' && /^[a-f0-9]{64}$/.test(track.embeddedCoverSha256) ? {embeddedCoverSha256:track.embeddedCoverSha256} : {}), streamUrl: `${origin}/local/${track.id}/stream`,
         }]
       })
     return {
@@ -3460,7 +3790,14 @@ export async function updateRemotePlaybackState(state: RemotePlaybackState): Pro
 export async function getTrustedDevices(strict = false): Promise<TrustedDevice[]> {
   if (!isTauri()) return []
   try {
-    return await invoke<TrustedDevice[]>('get_trusted_devices')
+    const result = await invoke<TrustedDevice[]>('get_trusted_devices')
+    if (strict && (!Array.isArray(result) || result.some((row) =>
+      !row || typeof row.id !== 'string' || typeof row.name !== 'string' ||
+      typeof row.deviceType !== 'string' || typeof row.revoked !== 'boolean' ||
+      !Array.isArray(row.capabilities) || row.capabilities.some((capability) => typeof capability !== 'string') ||
+      (row.ipAddress != null && typeof row.ipAddress !== 'string')
+    ))) throw new Error('Invalid trusted device receipt.')
+    return result
   } catch {
     if (strict) throw new Error('Could not read trusted devices.')
     return []
@@ -3512,11 +3849,18 @@ export async function setPlatformMode(mode: PlatformMode, serverUrl?: string | n
   }
 }
 
-export async function getAuditLog(): Promise<AuditedAction[]> {
+export async function getAuditLog(strict = false): Promise<AuditedAction[]> {
   if (!isTauri()) return []
   try {
-    return await invoke<AuditedAction[]>('get_audit_log')
+    const result = await invoke<AuditedAction[]>('get_audit_log')
+    if (strict && (!Array.isArray(result) || result.some((row) =>
+      !row || typeof row.id !== 'string' || !Number.isFinite(row.timestamp) ||
+      typeof row.deviceName !== 'string' || typeof row.action !== 'string' ||
+      typeof row.status !== 'string'
+    ))) throw new Error('Invalid audit log receipt.')
+    return result
   } catch {
+    if (strict) throw new Error('Could not read audit log.')
     return []
   }
 }
@@ -3625,11 +3969,23 @@ export async function discoverKinoraServers(timeoutSecs?: number): Promise<Disco
 
 /** Checks whether local media folder paths exist on this machine (for backup migration pre-flight). */
 export async function checkLocalPathsExist(paths: string[]): Promise<boolean[]> {
-  if (!isTauri() || paths.length === 0) return paths.map(() => true)
+  if (paths.length === 0) return []
+  if (!isTauri()) throw new Error('Local folder availability requires the native app.')
   try {
-    return await invoke<boolean[]>('check_local_paths_exist', { paths })
+    const verified: boolean[] = []
+    // Rust command returns at most 64 receipts per request; preserve input order.
+    for (let offset = 0; offset < paths.length; offset += 64) {
+      const chunk = paths.slice(offset, offset + 64)
+      const result = await invoke<unknown>('check_local_paths_exist', { paths: chunk })
+      if (!Array.isArray(result) || result.length !== chunk.length || !result.every(flag => typeof flag === 'boolean')) {
+        throw new Error('Unconfirmed local folder availability.')
+      }
+      verified.push(...result)
+    }
+    return verified
+
   } catch {
-    return paths.map(() => true)
+    throw new Error('Local folder availability could not be verified.')
   }
 }
 
@@ -3641,7 +3997,7 @@ export async function fetchTrakt(
   body?: string | null
 ): Promise<string> {
   if (!isTauri()) {
-    return JSON.stringify({ ok: true, mock: true })
+    throw new Error('Trakt requires the desktop application.')
   }
   return await invoke<string>('fetch_trakt', {
     url,
@@ -3700,13 +4056,14 @@ export async function fetchClientServerArtwork(
       'fetch_client_server_artwork',
       { serverUrl, fingerprint, authToken, artworkKey }
     )
-    if (!raw || !raw.mimeType || !Array.isArray(raw.bytes) || raw.bytes.length === 0) return null
+    const parsed = parseArtwork(raw)
+    if (!parsed) return null
     let binary = ''
     const chunk = 0x8000
-    for (let i = 0; i < raw.bytes.length; i += chunk) {
-      binary += String.fromCharCode(...raw.bytes.slice(i, i + chunk))
+    for (let i = 0; i < parsed.bytes.length; i += chunk) {
+      binary += String.fromCharCode(...parsed.bytes.subarray(i,i+chunk))
     }
-    return `data:${raw.mimeType};base64,${btoa(binary)}`
+    return `data:${parsed.mimeType};base64,${btoa(binary)}`
   } catch {
     return null
   }
@@ -3781,11 +4138,12 @@ export async function mediaServerRequest(
 export async function connectClientServerSse(
   serverUrl: string,
   fingerprint: string,
-  authToken: string
+  authToken: string,
+  streamId: string
 ): Promise<boolean> {
   if (!isTauri()) return false
   try {
-    return await invoke<boolean>('client_server_sse_connect', { serverUrl, fingerprint, authToken })
+    return await invoke<boolean>('client_server_sse_connect', { serverUrl, fingerprint, authToken, streamId })
   } catch {
     return false
   }

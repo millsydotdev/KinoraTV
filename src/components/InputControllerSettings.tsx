@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from './Icon'
+import { Switch } from './ui'
 import {
   BINDABLE_ACTIONS,
   formatGamepadButtonName,
@@ -219,16 +220,12 @@ export function InputControllerSettings() {
               <span className="faint">Allow Xbox, PlayStation (PS4 / PS5), Switch, and USB/Bluetooth controllers to navigate Kinora and control playback.</span>
             </div>
             <div className="set-control">
-              <button
+              <Switch
                 id="input-gamepad-toggle"
-                type="button"
-                role="switch"
-                aria-checked={config.gamepadEnabled}
-                className={`toggle ${config.gamepadEnabled ? 'is-on' : ''}`}
-                onClick={() => patchConfig({ gamepadEnabled: !config.gamepadEnabled })}
-              >
-                <span className="toggle-thumb" />
-              </button>
+                label="Enable Gamepad & Controller Input"
+                checked={config.gamepadEnabled}
+                onChange={(gamepadEnabled) => patchConfig({ gamepadEnabled })}
+              />
             </div>
           </div>
 
@@ -238,16 +235,12 @@ export function InputControllerSettings() {
               <span className="faint">Use East button (Nintendo A / PlayStation Circle) to Select and South button (B / Cross) to go Back.</span>
             </div>
             <div className="set-control">
-              <button
+              <Switch
                 id="input-swap-toggle"
-                type="button"
-                role="switch"
-                aria-checked={config.swapConfirmBack}
-                className={`toggle ${config.swapConfirmBack ? 'is-on' : ''}`}
-                onClick={() => patchConfig({ swapConfirmBack: !config.swapConfirmBack })}
-              >
-                <span className="toggle-thumb" />
-              </button>
+                label="Swap Confirm & Back Buttons"
+                checked={config.swapConfirmBack}
+                onChange={(swapConfirmBack) => patchConfig({ swapConfirmBack })}
+              />
             </div>
           </div>
 
@@ -257,16 +250,12 @@ export function InputControllerSettings() {
               <span className="faint">Helpful for Amazon Firestick remotes paired to a PC, AirMouse remotes, and MCE receivers (ignored while typing in text boxes).</span>
             </div>
             <div className="set-control">
-              <button
+              <Switch
                 id="input-backspace-toggle"
-                type="button"
-                role="switch"
-                aria-checked={config.backspaceAsBack}
-                className={`toggle ${config.backspaceAsBack ? 'is-on' : ''}`}
-                onClick={() => patchConfig({ backspaceAsBack: !config.backspaceAsBack })}
-              >
-                <span className="toggle-thumb" />
-              </button>
+                label="Backspace Acts as Remote Back"
+                checked={config.backspaceAsBack}
+                onChange={(backspaceAsBack) => patchConfig({ backspaceAsBack })}
+              />
             </div>
           </div>
 
@@ -276,16 +265,12 @@ export function InputControllerSettings() {
               <span className="faint">Automatically display matching Xbox, PlayStation, or Switch prompts when a controller is active.</span>
             </div>
             <div className="set-control">
-              <button
+              <Switch
                 id="input-hints-toggle"
-                type="button"
-                role="switch"
-                aria-checked={config.showHintsOnGamepad}
-                className={`toggle ${config.showHintsOnGamepad ? 'is-on' : ''}`}
-                onClick={() => patchConfig({ showHintsOnGamepad: !config.showHintsOnGamepad })}
-              >
-                <span className="toggle-thumb" />
-              </button>
+                label="Show On-Screen Button Hints for Controllers"
+                checked={config.showHintsOnGamepad}
+                onChange={(showHintsOnGamepad) => patchConfig({ showHintsOnGamepad })}
+              />
             </div>
           </div>
 

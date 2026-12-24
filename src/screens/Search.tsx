@@ -1,3 +1,5 @@
+import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
+import type { AudioTrackState } from '../state/mediaLibrary'
 import { audioCatalogue } from '../lib/audioCatalogue'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -23,16 +25,17 @@ import { DropdownSelect } from '../components/design-system'
 import { LocalMediaArt, XtreamArt } from '../components/Tiles'
 import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
-import { Art, ChannelMark, ProgrammeArt, StateBlock } from '../components/ui'
+import { Art, ChannelMark, ProgrammeArtworkThumbnail, StateBlock } from '../components/ui'
 import { clock, useNow } from '../lib/time'
 import { categoryLabel, cleanChannelTitle } from '../state/playlists'
 import { isLogoArtwork, getRoleLabel } from '../components/ResourceCard'
-import { classifyMediaResource } from '../data/provenance'
+import { classifyMediaResource, isExternalPodcastReference } from '../data/provenance'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { CANONICAL_GENRES, getGenreById } from '../data/genreTaxonomy'
 import '../components/ResourceCard.css'
 import { useStore } from '../state/store'
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
+import { isTauri, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef } from '../lib/native'
 import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
 import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
@@ -47,6 +50,7 @@ import {
   filterKidSafeTitles,
   filterKidSafeXtreamTitles,
   isExternalItemKidSafe,
+  isMediaServerItemKidSafe,
   isSearchQueryKidSafe,
 } from '../lib/kidsMode'
 import { SmartCollectionModal } from '../components/SmartCollectionModal'
@@ -56,7 +60,10 @@ import {
   getSmartItemRoute,
   type SmartCollection,
 } from '../lib/smartCollections'
-import { artworkEngine } from '../data/artworkEngine'
+import { type ArtworkType } from '../data/artworkEngine'
+import { useArtwork } from '../lib/useArtwork'
+import { toCustomArtworkType } from '../lib/artworkResolver'
+import { useSampleEpisodeArtwork } from '../lib/sampleEpisodeArtwork'
 import { VoiceSearchButton } from '../components/VoiceSearchButton'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
@@ -66,6 +73,22 @@ import {
   type MatrixItem,
 } from '../lib/globalSearchMatrix'
 import './Search.css'
+
+function SearchCatalogueArtwork({contentId,title,type,providerArt,year,focus,seasonNumber,episodeNumber}: {
+  contentId:string; title:string; type:ArtworkType; providerArt?:string; year?:number|null; focus?:number; seasonNumber?:number; episodeNumber?:number
+}) {
+  const resolved = useArtwork({contentId,title,type,providerArt,year,seasonNumber,episodeNumber,autoEnrich:false})
+  const { demoTitles } = useStore()
+  const sampleArtwork = useSampleEpisodeArtwork(demoTitles && type === 'episode-still' ? contentId : undefined, resolved.src, resolved.candidateSrcs)
+  if (sampleArtwork.fallback) return <div className="sample-episode-thumb" data-sample-episode-art-owner={contentId} data-sample-episode-art-role={sampleArtwork.role}>
+    <Art key={sampleArtwork.key} src={sampleArtwork.src} candidateSrcs={sampleArtwork.candidates} alt="" contentId={contentId}
+      artworkType="episode-still" requireLandscapeStill stillFallbackSources={[sampleArtwork.fallback]} fitMode="backdrop" eager focus={focus} fallbackIcon="series" onArtworkState={sampleArtwork.onArtworkState} />
+    {sampleArtwork.label && <span className="sample-episode-art-label">{sampleArtwork.label}</span>}
+  </div>
+  return <Art src={resolved.src ?? ''} candidateSrcs={resolved.candidateSrcs} alt={title} contentId={contentId}
+    artworkType={toCustomArtworkType(type)} requireLandscapeStill={type === 'episode-still'} fitMode={type === 'episode-still' ? 'backdrop' : 'poster'} eager focus={focus}
+    fallbackIcon={type === 'movie-poster' ? 'film' : 'series'} fallbackYear={year} />
+}
 
 type SearchScope = 'all' | 'library' | 'guide'
 type SearchSort = 'relevance' | 'newest' | 'title'
@@ -144,7 +167,7 @@ export function Search() {
   const navigate = useNavigate()
   const store = useStore()
   const { activeStream } = useUniversalPlayback()
-  const { catalogue: localCatalogue } = useLocalMedia()
+  const { catalogue: localCatalogue, catalogueStatus, catalogueHasReceipt, refreshCatalogue } = useLocalMedia()
   const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
   const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
 
@@ -177,6 +200,7 @@ export function Search() {
   const [activeSmartCollection, setActiveSmartCollection] = useState<SmartCollection | null>(null)
   const [vkOpen, setVkOpen] = useState(false)
 
+  const isSourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
   const isVoiceSearchEnabled = useFeatureFlag('voiceSearch')
   const isSmartCollectionsEnabled = useFeatureFlag('smartCollections')
   const input = useRef<HTMLInputElement>(null)
@@ -317,6 +341,23 @@ export function Search() {
 
   const has = (...fields: (string | undefined | null)[]) => fields.some((f) => Boolean(f && f.toLowerCase().includes(needle)))
   const isSafeSearchBlocked = store.isKidsMode && needle ? !isSearchQueryKidSafe(needle) : false
+  const [, setFeedIndexRetry] = useState(0)
+  // The audiobook shelf is profile-local. A rejected/corrupt read is unknown
+  // catalogue coverage, not a verified empty list. Keep other source results
+  // and allow a deliberate retry without modifying the stored shelf.
+  // Preserve the prior bounded per-render shelf read (at most 24 editions)
+  // so a same-profile shelf update is not hidden behind a stale memo.
+  const feedIndex = (() : { books: FeedAudiobook[]; unavailable: boolean } => {
+    if (!needle || isSafeSearchBlocked || store.isKidsMode || scope === 'guide') {
+      return { books: [], unavailable: false }
+    }
+    try {
+      return { books: loadFeedAudiobooks(localStorage, profileId), unavailable: false }
+    } catch {
+      return { books: [], unavailable: true }
+    }
+  })()
+  const feedIndexAffectsSelection = feedIndex.unavailable && (filter === 'all' || filter === 'audiobooks')
   const groups: Record<Group, Hit[]> = { channels: [], tv: [], films: [], series: [], episodes: [], audio: [], audiobooks: [], books: [], resources: [] }
   if (needle && !isSafeSearchBlocked) {
     const matchedSavedAudioIds = new Set<string>()
@@ -330,24 +371,20 @@ export function Search() {
         return {
           key: `${kind}:${routeId}`,
           to: `${page}?play=${encodeURIComponent(routeId)}`,
-          thumb: <Art src={track.artworkUrl || ''} alt={track.name} contentId={`audio:${track.id}`}
-            artworkType={kind === 'music' ? 'album-artwork' : 'audiobook-cover'} fitMode="cover"
-            fallbackIcon={kind === 'music' ? 'music' : 'book'} />,
+          thumb: <AudioSearchArtwork track={track} kind={kind} />,
           title: track.name,
           sub: track.provider,
           badge: <span className="res-provenance-pill">{localFile ? (localFile.format === 'flac' ? 'Local FLAC' : 'Local WAV') : savedResource ? 'Saved Audio' : kind === 'music' ? 'Queued Music' : 'Queued Audiobook'}</span>,
         }
       })
     groups.audio = findAudio('music')
-    let feedBooks: FeedAudiobook[] = []
-    if (!store.isKidsMode) {
-      try { feedBooks = loadFeedAudiobooks(localStorage, profileId) } catch { /* Unreadable shelf is not indexed. */ }
-    }
     groups.audiobooks = [
-      ...feedBooks.filter((book) => has(book.title, book.author, book.narrator)).map((book) => ({
+      ...feedIndex.books.filter((book) => has(book.title, book.author, book.narrator)).map((book) => ({
         key: `audiobook-feed:${book.id}`,
         to: `/audiobooks?${new URLSearchParams({ book: book.id })}`,
-        thumb: <Art src="" alt={book.title} contentId={`audiobook-feed:${book.id}`} fitMode="cover" fallbackIcon="book" />,
+        thumb: <Art key={`${profileId}:${book.id}`} src={book.artworkUrl ?? ''}
+          alt={book.artworkUrl ? `Cover for ${book.title}` : ''} fitMode="poster"
+          className="search-feed-audiobook-cover" fallbackIcon="book" eager />,
         title: book.title,
         sub: [book.author && `Credited: ${book.author}`, book.narrator && `Narrated by ${book.narrator}`].filter(Boolean).join(' · ') || 'Saved audiobook feed',
         badge: <span className="res-provenance-pill">Audiobook shelf</span>,
@@ -376,7 +413,11 @@ export function Search() {
       .map((r) => {
         let to = `/sources?tab=my-sources&select=${encodeURIComponent(r.id)}`
         if (r.category === 'radio') to = '/radio'
-        else if (r.category === 'podcasts') to = '/podcasts'
+        else if (r.category === 'podcasts') {
+          to = isSourceDiscoveryEnabled && !store.isKidsMode && isExternalPodcastReference(r) && Boolean(r.discoveryUrl || r.url)
+            ? `/sources?${new URLSearchParams({ tab: 'discovery', media: 'podcasts', podcastSource: r.id })}`
+            : '/podcasts'
+        }
         else if (r.category === 'music') to = '/music'
         else if (r.category === 'audiobooks') to = '/audiobooks'
         else if (r.category === 'books') to = '/books'
@@ -467,7 +508,7 @@ export function Search() {
         key: p.id,
         ref: channelRef(c.id),
         to: `/live?channel=${c.id}`,
-        thumb: (p.art || p.icon) ? <ProgrammeArt programme={p} channel={c} /> : <ChannelMark channel={c} size={44} />,
+        thumb: <ProgrammeArtworkThumbnail programme={p} channel={c} allowed={prefs.guideArt !== false} />,
         title: p.title,
         sub: `${p.start <= now ? 'On now' : clock(p.start, prefs.timeFormat)} · ${c.name} · ${p.category}`,
         sortYear: p.start,
@@ -488,7 +529,7 @@ export function Search() {
         key: `xt:movie:${m.sourceId}:${m.id}`,
         ref: movieRef(routeId),
         to: `/movies/${encodeURIComponent(routeId)}`,
-        thumb: <XtreamArt artworkKey={m.artworkKey} fallbackTitle={m.name} fallbackYear={m.year} className="result-poster" />,
+        thumb: <XtreamArt artworkKey={ownedXtreamArtworkKeyForRef(movieRef(routeId),m.artworkKey,'poster')} contentId={m.sourceId==='kinora-server'?movieRef(routeId):xtreamArtworkRefContentId(movieRef(routeId))} allowMetadataFallback={Boolean(xtreamArtworkRefContentId(movieRef(routeId)))} alt={m.name} artType="movie-poster" fallbackIcon="film" fallbackTitle={m.name} fallbackYear={m.year} className="result-poster" />,
         title: m.name,
         sub: `Movie · ${m.year ?? 'Provider catalogue'}`,
         sortYear: m.year ?? 0,
@@ -509,7 +550,7 @@ export function Search() {
         key: `xt:series:${s.sourceId}:${s.id}`,
         ref: seriesRef(routeId),
         to: `/series/${encodeURIComponent(routeId)}`,
-        thumb: <XtreamArt artworkKey={s.artworkKey} fallbackTitle={s.name} fallbackYear={s.year} className="result-poster" />,
+        thumb: <XtreamArt artworkKey={ownedXtreamArtworkKeyForRef(seriesRef(routeId),s.artworkKey,'poster')} contentId={s.sourceId==='kinora-server'?seriesRef(routeId):xtreamArtworkRefContentId(seriesRef(routeId))} allowMetadataFallback={Boolean(xtreamArtworkRefContentId(seriesRef(routeId)))} alt={s.name} artType="series-poster" fallbackIcon="series" fallbackTitle={s.name} fallbackYear={s.year} className="result-poster" />,
         title: s.name,
         sub: `Series · ${s.year ?? 'Provider catalogue'}`,
         sortYear: s.year ?? 0,
@@ -544,7 +585,7 @@ export function Search() {
             xtEpisodeHits.push({
               key: ref, ref,
               to: `/series/${encodeURIComponent(showRef)}?${query}`,
-              thumb: <XtreamArt artworkKey={episode.artworkKey} fallbackTitle={episode.title} className="result-poster" />,
+              thumb: <XtreamArt artworkKey={ownedXtreamArtworkKeyForRef(ref,episode.artworkKey,'poster')} contentId={xtreamArtworkRefContentId(ref)} allowMetadataFallback={Boolean(xtreamArtworkRefContentId(ref))} alt={episode.title} artType="episode-still" fallbackIcon="series" fallbackTitle={episode.title} className="result-poster" />,
               title: episode.title,
               sub: code ? `${show.name} · ${code}` : show.name,
               sortYear: show.year ?? 0,
@@ -620,7 +661,7 @@ export function Search() {
       mediaServers.find((srv) => srv.id === serverId)?.name ?? 'Media Server'
 
     const msMovieHits: Hit[] = mediaServerItems
-      .filter((it) => it.kind === 'movie' && (!store.isKidsMode || isExternalItemKidSafe(it.title, it.rating, it.overview)))
+      .filter((it) => it.kind === 'movie' && (!store.isKidsMode || isMediaServerItemKidSafe(it)))
       .filter((it) => has(it.title, it.overview ?? '', String(it.year ?? ''), msServerName(it.serverId)))
       .map((it) => ({
         key: mediaServerMovieRef(it.serverId, it.id),
@@ -651,7 +692,7 @@ export function Search() {
       }))
 
     const msSeriesHits: Hit[] = mediaServerItems
-      .filter((it) => it.kind === 'series' && (!store.isKidsMode || isExternalItemKidSafe(it.title, it.rating, it.overview)))
+      .filter((it) => it.kind === 'series' && (!store.isKidsMode || isMediaServerItemKidSafe(it)))
       .filter((it) => has(it.title, it.overview ?? '', String(it.year ?? ''), msServerName(it.serverId)))
       .map((it) => ({
         key: mediaServerSeriesRef(it.serverId, it.id),
@@ -783,7 +824,7 @@ export function Search() {
             key: ref,
             ref,
             to: `/watch/${encodeURIComponent(ref)}`,
-            thumb: <Art src={ep.artPath || ''} alt={title} contentId={ref} fitMode="backdrop" fallbackIcon="series" />,
+            thumb: <LocalMediaArt mediaId={ep.id} title={title} kind="episode" variant="still" localArtPath={ep.artPath} className="result-poster" />,
             title,
             sub: `${s.title} · S${ep.seasonNumber} E${ep.episodeNumber}${ep.durationSecs ? ` · ${Math.round(ep.durationSecs / 60)} min` : ''}`,
             sortYear: s.year ?? 0,
@@ -795,13 +836,11 @@ export function Search() {
     const openMovieHits: Hit[] = filterKidSafeTitles(OPEN_MOVIES, store.isKidsMode)
       .filter((m) => has(m.title, m.synopsis, m.director, ...(m.cast ?? []), ...m.genres))
       .map((m) => {
-        const enriched = artworkEngine.findArtwork(m.title, 'movie-poster', m.year)?.sourceUrl
-        const poster = enriched || m.posterUrl || m.art
         return {
           key: m.id,
           ref: movieRef(m.id),
           to: `/movies/${m.id}`,
-          thumb: <Art src={poster} alt={m.title} contentId={`movie:${m.id}`} fitMode="poster" eager focus={m.focus} fallbackIcon="film" fallbackYear={m.year} />,
+          thumb: <SearchCatalogueArtwork contentId={movieRef(m.id)} title={m.title} type="movie-poster" providerArt={m.posterUrl || m.art} year={m.year} focus={m.focus} />,
           title: m.title,
           sub: `Movie · ${m.year} · ${m.genres.join(' / ')}`,
           sortYear: m.year,
@@ -820,13 +859,11 @@ export function Search() {
       .filter((s) => has(s.title, s.synopsis, s.creator, ...(s.cast ?? []), ...s.genres))
       .map((s) => {
         const year = parseInt(s.years, 10) || null
-        const enriched = artworkEngine.findArtwork(s.title, 'series-poster', year)?.sourceUrl
-        const poster = enriched || s.posterUrl || s.art
         return {
           key: s.id,
           ref: seriesRef(s.id),
           to: `/series/${s.id}`,
-          thumb: <Art src={poster} alt={s.title} contentId={`series:${s.id}`} fitMode="poster" eager focus={s.focus} fallbackIcon="series" />,
+          thumb: <SearchCatalogueArtwork contentId={seriesRef(s.id)} title={s.title} type="series-poster" providerArt={s.posterUrl || s.art} year={year} focus={s.focus} />,
           title: s.title,
           sub: `Series · ${s.seasons.length} season${s.seasons.length > 1 ? 's' : ''} · ${s.genres.join(' / ')}`,
           sortYear: year ?? 0,
@@ -843,14 +880,11 @@ export function Search() {
 
     const openEpisodeHits: Hit[] = filterKidSafeTitles(OPEN_SERIES, store.isKidsMode).flatMap((s) =>
       s.seasons.flat().filter((e) => has(e.title, e.synopsis)).map((e) => {
-        const epKey = `episode:still:${s.id}:${e.season || 1}:${e.number || 1}`
-        const enrichedStill = artworkEngine.getArtwork(epKey, 'episode-still')?.sourceUrl
-        const still = enrichedStill || e.still || ''
         return {
           key: `${s.id}/${e.id}`,
           ref: episodeRef(s.id, e.id),
           to: `/watch/${encodeURIComponent(episodeRef(s.id, e.id))}`,
-          thumb: <Art src={still} focus={e.stillFocus} eager fallbackIcon="series" />,
+          thumb: <SearchCatalogueArtwork contentId={episodeRef(s.id,e.id)} title={e.title} type="episode-still" providerArt={e.still} seasonNumber={e.season} episodeNumber={e.number} focus={e.stillFocus} />,
           title: e.title,
           sub: `${s.title} · ${episodeCode(e)} · ${e.runtime} min`,
           sortYear: parseInt(s.years, 10) || 0,
@@ -910,7 +944,7 @@ export function Search() {
             key: `${s.id}/${e.id}`,
             ref: episodeRef(s.id, e.id),
             to: `/watch/${encodeURIComponent(episodeRef(s.id, e.id))}`,
-            thumb: <Art src={e.still} focus={e.stillFocus} />,
+            thumb: <SearchCatalogueArtwork contentId={episodeRef(s.id,e.id)} title={e.title} type="episode-still" providerArt={e.still} seasonNumber={e.season} episodeNumber={e.number} focus={e.stillFocus} />,
             title: e.title,
             sub: `${s.title} · ${episodeCode(e)} · ${e.runtime} min`,
             sortYear: parseInt(s.years, 10) || 0,
@@ -966,6 +1000,9 @@ export function Search() {
       groups.episodes = groups.episodes.filter((h) => (h.sortYear ?? 0) >= minYearFilter)
     }
   }
+  const localIndexPending = isTauri() && scope !== 'guide'
+    && (filter === 'all' || filter === 'films' || filter === 'series' || filter === 'episodes' || filter === 'audio')
+    && catalogueStatus !== 'ready'
   const order: Group[] = ['channels', 'tv', 'films', 'series', 'episodes', 'audio', 'audiobooks', 'books', 'resources']
 
   if (sortBy === 'title') {
@@ -1070,7 +1107,7 @@ export function Search() {
         }
         if (suggestions.length < 5) {
           for (const it of mediaServerItems) {
-            if ((it.kind !== 'movie' && it.kind !== 'series') || (store.isKidsMode && !isExternalItemKidSafe(it.title, it.rating, it.overview))) continue
+            if ((it.kind !== 'movie' && it.kind !== 'series') || (store.isKidsMode && !isMediaServerItemKidSafe(it))) continue
             if (it.title.toLowerCase().includes(needle)) {
               suggestions.push({
                 title: it.title,
@@ -1307,10 +1344,14 @@ export function Search() {
 
       {needle && (
         <div className="chips search-filters" role="group" aria-label="Result type">
-          <button type="button" className="chip" aria-pressed={filter === 'all'} onClick={() => update('type', '')}>All <span className="count tnum">{total}</span></button>
-          {order.filter((g) => g === filter || groups[g].length > 0).map((g) => (
-            <button key={g} type="button" className="chip" aria-pressed={filter === g} onClick={() => update('type', g)}>
-              {groupLabels[g]} <span className="count tnum">{groups[g].length}</span>
+          <button type="button" className="chip" aria-pressed={filter === 'all'}
+            aria-describedby={feedIndex.unavailable ? 'search-audiobook-index-status' : undefined}
+            onClick={() => update('type', '')}>All <span className="count tnum">{total}{feedIndex.unavailable ? ' available' : ''}</span></button>
+          {order.filter((g) => g === filter || groups[g].length > 0 || (feedIndex.unavailable && g === 'audiobooks')).map((g) => (
+            <button key={g} type="button" className="chip" aria-pressed={filter === g}
+              aria-describedby={feedIndex.unavailable && g === 'audiobooks' ? 'search-audiobook-index-status' : undefined}
+              onClick={() => update('type', g)}>
+              {groupLabels[g]} <span className="count tnum">{groups[g].length}{feedIndex.unavailable && g === 'audiobooks' ? ' available' : ''}</span>
             </button>
           ))}
           <button
@@ -1416,7 +1457,7 @@ export function Search() {
                   </button>
                 )}
               </div>
-              {library.recentSearches.length === 0 ? (
+              {store.libraryAccess === 'unavailable' ? <p className="faint">Recent searches are unavailable while this profile’s library cannot be read.</p> : library.recentSearches.length === 0 ? (
                 <p className="faint">Searches you run with Enter are kept here on this device.</p>
               ) : (
                 <ul className="recent">
@@ -1452,9 +1493,35 @@ export function Search() {
           </StateBlock>
         )}
 
-        {needle && !isSafeSearchBlocked && shownTotal === 0 && (
+        {needle && !isSafeSearchBlocked && localIndexPending && (
+          <div className="search-scope-notice" aria-label="Local title index">
+            <span role="status">{catalogueStatus === 'checking'
+              ? 'Checking local titles. Search results may be incomplete.'
+              : catalogueHasReceipt
+                ? 'Could not refresh local titles. Search uses the last checked local titles.'
+                : 'Local titles could not be checked. Search results may be incomplete.'}</span>
+            {catalogueStatus === 'unavailable' && (
+              <button type="button" className="btn btn-small btn-secondary" onClick={() => {
+                input.current?.focus({ preventScroll: true })
+                void refreshCatalogue()
+              }}>Retry local titles</button>
+            )}
+          </div>
+        )}
+
+        {needle && !isSafeSearchBlocked && feedIndex.unavailable && (
+          <div className="search-scope-notice search-audiobook-index-notice" aria-label="Saved audiobook shelf">
+            <span id="search-audiobook-index-status" role="status">Saved audiobooks could not be checked. Search results may be incomplete. The saved shelf was not changed.</span>
+            <button type="button" className="btn btn-small btn-secondary" onClick={() => {
+              input.current?.focus({ preventScroll: true })
+              setFeedIndexRetry((attempt) => attempt + 1)
+            }}>Retry saved audiobooks</button>
+          </div>
+        )}
+
+        {needle && !isSafeSearchBlocked && !localIndexPending && !feedIndexAffectsSelection && shownTotal === 0 && (
           <StateBlock icon="search"
-            title={filter === 'all' || total === 0 ? `Nothing found for “${q.trim()}”` : `No matches in ${groupLabels[filter]}`}
+            title={filter === 'all' || (total === 0 && !feedIndex.unavailable) ? `Nothing found for “${q.trim()}”` : `No matches in ${groupLabels[filter]}`}
             action={hasRestrictions && <div className="search-empty-actions">
               {total > 0 && <button type="button" className="btn btn-primary btn-small" onClick={() => update('type', '')}>Show results in all categories</button>}
               <button type="button" className={`btn btn-small ${total > 0 ? 'btn-secondary' : 'btn-primary'}`} onClick={resetRestrictions}>Clear filters</button>
@@ -1471,7 +1538,7 @@ export function Search() {
         {needle && !isSafeSearchBlocked && shownTotal > 0 && (
           <div className="search-results-banner">
             <h2 className="section-title">Results for &ldquo;{q.trim()}&rdquo;</h2>
-            <p>{shownTotal} {shownTotal === 1 ? 'result' : 'results'}{filter === 'all' ? '' : ` in ${groupLabels[filter]}`}</p>
+            <p>{shownTotal} {feedIndexAffectsSelection ? 'available ' : ''}{shownTotal === 1 ? 'result' : 'results'}{filter === 'all' ? '' : ` in ${groupLabels[filter]}`}</p>
           </div>
         )}
 
@@ -1599,4 +1666,12 @@ export function Search() {
     </div>
     </>
   )
+}
+
+
+function AudioSearchArtwork({track,kind}:{track:AudioTrackState;kind:'music'|'audiobook'}) {
+  const {ref,visible,focused}=useVisibleCover()
+  const artwork=useAudioTrackArtwork(track,visible,focused?'focus':'browse')
+  return <span ref={ref} style={{display:'block'}}><Art key={artwork.imageKey} src={artwork.src} candidateSrcs={artwork.candidateSrcs} alt={track.name}
+    fitMode="cover" fallbackIcon={kind === 'music' ? 'music' : 'book'} /></span>
 }

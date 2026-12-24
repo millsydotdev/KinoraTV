@@ -13,6 +13,7 @@ import type {
   OpdsNavigation,
 } from './types'
 import { htmlToText } from '../htmlText'
+import { downloadAdmissionNotice } from '../downloadAdmission'
 
 export function classifyEbookFormat(mimeType?: string, href?: string): EbookFormat {
   const mime = (mimeType || '').toLowerCase()
@@ -35,6 +36,7 @@ export function classifyEbookFormat(mimeType?: string, href?: string): EbookForm
 
 // Only links advertised as direct full files can use Kinora's Reader/download workflow.
 export function opdsAcquisitionNotice(link: OpdsLink): string | null {
+  if (link.protectedAcquisition) return 'Protected or indirect acquisitions are not supported in Kinora. Use the catalogue provider.'
   const rel = link.rel.split(/\s+/)
   const acquisition = 'http://opds-spec.org/acquisition'
   if (rel.includes(`${acquisition}/sample`) || rel.includes(`${acquisition}/preview`)) {
@@ -52,7 +54,7 @@ export function opdsAcquisitionNotice(link: OpdsLink): string | null {
   if (classifyEbookFormat(link.type, link.href) === 'other') {
     return 'Kinora Reader does not support this format yet.'
   }
-  return null
+  return downloadAdmissionNotice(link.href, 'provider-file', link.type)
 }
 
 function resolveUrl(href: string, base: string): string {
@@ -183,6 +185,7 @@ function parseOpds1Atom(xmlText: string, feedUrl: string): OpdsFeedResult {
           href: absoluteHref,
           type,
           title: linkTitle || fmt.toUpperCase(),
+          protectedAcquisition: Array.from(l.getElementsByTagName('*')).some(node => ['indirectacquisition','encryption','encrypted'].includes(node.localName.toLowerCase())) || undefined,
         })
       } else if (rel === 'subsection' || rel === 'collection') {
         // Navigation entry (subcatalogue)
@@ -291,10 +294,11 @@ function parseOpds2Json(jsonText: string, feedUrl: string): OpdsFeedResult {
     const formatsSet = new Set<EbookFormat>()
 
     const pLinks = Array.isArray(p.links) ? p.links : []
-    pLinks.forEach((l: Record<string, string>) => {
-      const rel = l.rel || ''
-      const href = resolveUrl(l.href || '', feedUrl)
-      const type = l.type || ''
+    pLinks.forEach((l: Record<string, unknown>) => {
+      const rel = typeof l.rel === 'string' ? l.rel : Array.isArray(l.rel) ? l.rel.filter((item):item is string => typeof item === 'string').join(' ') : ''
+      const href = resolveUrl(typeof l.href === 'string' ? l.href : '', feedUrl)
+      const type = typeof l.type === 'string' ? l.type : ''
+      const props = l.properties && typeof l.properties === 'object' ? l.properties as Record<string,unknown> : {}
       if (rel.includes('acquisition')) {
         const fmt = classifyEbookFormat(type, href)
         formatsSet.add(fmt)
@@ -302,7 +306,8 @@ function parseOpds2Json(jsonText: string, feedUrl: string): OpdsFeedResult {
           rel,
           href,
           type,
-          title: l.title || fmt.toUpperCase(),
+          title: typeof l.title === 'string' ? l.title : fmt.toUpperCase(),
+          protectedAcquisition: ['indirectAcquisition','encryption','encrypted'].some(key => Object.hasOwn(props,key) || Object.hasOwn(l,key)) || undefined,
         })
       }
     })

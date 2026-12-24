@@ -13,18 +13,44 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { artworkEngine } from '../data/artworkEngine'
+import { artworkEngine, isSourceQualifiedArtworkIdentity } from '../data/artworkEngine'
+import { normalizeArtworkImdbId } from '../data/metadataProviders'
 import { resolveArtwork, type ArtworkResolution, type ResolveArtworkOptions } from './artworkResolver'
 import { loadLocalMediaArtwork, inNativeShell } from './native'
 
 export interface UseArtworkOptions extends ResolveArtworkOptions {
   /** Optional local media ID when rendering a scanned local movie, series, or episode. */
   localMediaId?: string | null
+  /** Checked local index generation; pending/unavailable generations cannot admit native artwork. */
+  localCatalogueKey?: number | 'checking' | 'unavailable'
   /** Whether to request on-demand external enrichment when artwork is missing or metadata-first is active. */
   autoEnrich?: boolean
 }
 
-export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
+/** Shared subscription for existing cached artwork consumers that do not enrich. */
+export function useArtworkRegistryRevision(observeMetadataSettings = true): number {
+  const [revision, setRevision] = useState(0)
+  // Subscribe to artwork engine, custom artwork, and metadata settings updates
+  useEffect(() => {
+    const bump = () => setRevision((v) => v + 1)
+    const unsubEngine = artworkEngine.subscribeArtwork(bump)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('kinora:custom-artwork-changed', bump)
+      if (observeMetadataSettings) window.addEventListener('kinora:metadata-config-changed', bump)
+    }
+    return () => {
+      unsubEngine()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('kinora:custom-artwork-changed', bump)
+        if (observeMetadataSettings) window.removeEventListener('kinora:metadata-config-changed', bump)
+      }
+    }
+  }, [observeMetadataSettings])
+
+  return revision
+}
+
+export function useArtwork(options: UseArtworkOptions): ArtworkResolution & { localArtworkChecking: boolean } {
   const {
     contentId,
     title,
@@ -35,6 +61,7 @@ export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
     providerArt,
     localArt,
     localMediaId,
+    localCatalogueKey,
     imdbId,
     year,
     seasonNumber,
@@ -42,52 +69,41 @@ export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
     autoEnrich = true,
   } = options
 
-  const [revision, setRevision] = useState(0)
+  const revision = useArtworkRegistryRevision()
   const localVariant: 'poster' | 'backdrop' | 'still' =
     type.includes('backdrop') ? 'backdrop' : type === 'episode-still' ? 'still' : 'poster'
-  const localArtworkKey = localMediaId ? `${localMediaId}:${localVariant}` : null
-  const [loadedLocalArtwork, setLoadedLocalArtwork] = useState<{ key: string; uri: string | null } | null>(null)
-  const localDataUri = loadedLocalArtwork?.key === localArtworkKey ? loadedLocalArtwork.uri : null
-
-  // Subscribe to artwork engine, custom artwork, and metadata settings updates
-  useEffect(() => {
-    const bump = () => setRevision((v) => v + 1)
-    const unsubEngine = artworkEngine.subscribeArtwork(bump)
-    if (typeof window !== 'undefined') {
-      window.addEventListener('kinora:custom-artwork-changed', bump)
-      window.addEventListener('kinora:metadata-config-changed', bump)
-    }
-    return () => {
-      unsubEngine()
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('kinora:custom-artwork-changed', bump)
-        window.removeEventListener('kinora:metadata-config-changed', bump)
-      }
-    }
-  }, [])
+  const blocked = localCatalogueKey === 'checking' || localCatalogueKey === 'unavailable'
+  const localArtworkKey = localMediaId && !blocked ? JSON.stringify([localMediaId, localVariant, localArt ?? null, localCatalogueKey]) : null
+  const localRequest = useMemo(() => localArtworkKey ? { key: localArtworkKey } : null, [localArtworkKey])
+  const [loadedLocalArtwork, setLoadedLocalArtwork] = useState<{ request: { key: string }; uri: string | null } | null>(null)
+  const localDataUri = loadedLocalArtwork && loadedLocalArtwork.request === localRequest ? loadedLocalArtwork.uri : null
 
   // Load validated local sidecar/folder artwork safely via Rust IPC when localMediaId is provided
   useEffect(() => {
     let active = true
-    if (!localMediaId) {
+    if (!localMediaId || !localRequest) {
       return
     }
     if (!inNativeShell()) {
       // Browser preview fallback: only use non-filesystem paths (data:, http:, /)
       if (localArt && (localArt.startsWith('data:') || localArt.startsWith('http') || localArt.startsWith('/art/'))) {
-        setLoadedLocalArtwork({ key: `${localMediaId}:${localVariant}`, uri: localArt })
+        setLoadedLocalArtwork({ request: localRequest, uri: localArt })
       } else {
-        setLoadedLocalArtwork({ key: `${localMediaId}:${localVariant}`, uri: null })
+        setLoadedLocalArtwork({ request: localRequest, uri: null })
       }
       return
     }
-    void loadLocalMediaArtwork(localMediaId, localVariant).then((uri) => {
-      if (active) setLoadedLocalArtwork({ key: `${localMediaId}:${localVariant}`, uri })
+    // A checked index can change bytes at the same path; never reuse the ID/role cache for this receipt.
+    const read = localCatalogueKey === undefined ? loadLocalMediaArtwork(localMediaId, localVariant) : loadLocalMediaArtwork(localMediaId, localVariant, true)
+    void read.then((uri) => {
+      if (active) setLoadedLocalArtwork({ request: localRequest, uri })
+    }, () => {
+      if (active) setLoadedLocalArtwork({ request: localRequest, uri: null })
     })
     return () => {
       active = false
     }
-  }, [localMediaId, localArt, localVariant])
+  }, [localMediaId, localArt, localVariant, localCatalogueKey, localRequest])
 
   const effectiveLocalArt = localMediaId
     ? localDataUri
@@ -118,7 +134,7 @@ export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
 
   // Request throttled on-demand enrichment if artwork is missing or only fallback/bundled
   useEffect(() => {
-    if (!autoEnrich || !title.trim()) return
+    if (!autoEnrich || !title.trim() || (isSourceQualifiedArtworkIdentity(contentId) && !normalizeArtworkImdbId(imdbId))) return
     const isMovie = type === 'movie-poster' || type === 'movie-backdrop' || type === 'movie-logo'
     const isSeries =
       type === 'series-poster' ||
@@ -140,5 +156,6 @@ export function useArtwork(options: UseArtworkOptions): ArtworkResolution {
     }
   }, [autoEnrich, contentId, title, type, year, imdbId, resolution.provider, revision])
 
-  return resolution
+  const localArtworkChecking = Boolean(localMediaId && (localCatalogueKey === 'checking' || (localRequest && loadedLocalArtwork?.request !== localRequest)))
+  return useMemo(() => ({ ...resolution, localArtworkChecking }), [resolution, localArtworkChecking])
 }

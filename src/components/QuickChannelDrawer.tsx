@@ -11,6 +11,7 @@ export interface QuickChannelDrawerProps {
   channels: Channel[]
   currentChannelId?: string
   favouriteIds: string[]
+  libraryUnavailable?: boolean
   onTune: (channel: Channel) => void
   onToggleFavourite: (channelId: string) => void
   onClose: () => void
@@ -23,6 +24,7 @@ export function QuickChannelDrawer({
   channels,
   currentChannelId,
   favouriteIds,
+  libraryUnavailable = false,
   onTune,
   onToggleFavourite,
   onClose,
@@ -188,7 +190,8 @@ export function QuickChannelDrawer({
                     e.stopPropagation()
                     onToggleFavourite(c.id)
                   }}
-                  aria-pressed={isFav}
+                  disabled={libraryUnavailable}
+                  aria-pressed={libraryUnavailable ? undefined : isFav}
                   aria-label={isFav ? `Remove ${clean} from favourites` : `Add ${clean} to favourites`}
                 >
                   <Icon name="heart" size={14} />

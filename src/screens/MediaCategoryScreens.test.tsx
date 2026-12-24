@@ -158,12 +158,17 @@ describe('Media Category Screens', () => {
     const tuneButton = form?.querySelector<HTMLButtonElement>('button[type="submit"]')!
     tuneButton.focus()
     await submit()
-    expect(document.activeElement).toBe(tuneButton)
+    const invalidInput = host.querySelector<HTMLInputElement>('input[type="url"]')!
+    expect(document.activeElement).toBe(invalidInput)
+    expect(invalidInput.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(invalidInput.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Enter a valid http:// or https:// radio stream address.')
+    expect(form?.querySelector('[role="alert"]')).not.toBeNull()
     expect(host.querySelector('section[aria-label="Selected radio station"]')).toBeNull()
     const toasts = host.querySelector('.ds-toast-stack')
-    expect(toasts?.textContent).toContain('Enter a valid http:// or https:// radio stream address.')
+    expect(toasts?.textContent).not.toContain('Enter a valid http:// or https:// radio stream address.')
 
     await typeInto('input[type="url"]', 'http://127.0.0.1/owned.mp3')
+    tuneButton.focus()
     await submit()
     const station = host.querySelector('section[aria-label="Selected radio station"]')
     expect(station?.querySelector('[role="status"]')?.textContent).toBe('Tuning into: Owned Radio')
@@ -262,7 +267,7 @@ describe('Media Category Screens', () => {
     expect(empty?.textContent).toContain('No documentary films or series are available in your connected sources.')
     const manage = Array.from(empty?.querySelectorAll('a') ?? []).find((link) => link.textContent?.trim() === 'Manage connected sources')
     expect(manage?.getAttribute('href')).toBe('/sources?tab=active')
-    expect(host.querySelector('a[href="/sources?tab=discovery"]')?.textContent).toContain('Find documentary sources')
+    expect(host.querySelector('a[href="/sources?tab=discovery&media=documentaries"]')?.textContent).toContain('Find documentary sources')
   })
 
   it('shows documentary titles from the enabled catalogue, not provider directories or disabled media', async () => {
@@ -278,7 +283,7 @@ describe('Media Category Screens', () => {
     expect(host.querySelector('[aria-label="Documentary films"] a')?.getAttribute('href')).toBe('/movies/xt%3Axt-harbor%3A101')
     expect(host.querySelector('[aria-label="Documentary series"] a')?.getAttribute('href')).toBe('/series/xt%3Axt-harbor%3A201')
     expect(host.textContent).not.toMatch(/Not a Documentary|Disabled Catalogue Documentary|Science documentaries/)
-    expect(host.querySelector('a[href="/sources?tab=discovery"]')?.textContent).toContain('Find documentary sources')
+    expect(host.querySelector('a[href="/sources?tab=discovery&media=documentaries"]')?.textContent).toContain('Find documentary sources')
   })
 
   it('does not turn stored source claims into current guarantees in category heroes', async () => {

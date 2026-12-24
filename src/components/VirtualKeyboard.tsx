@@ -12,6 +12,10 @@ export interface VirtualKeyboardProps {
   title?: string
   placeholder?: string
   urlMode?: boolean
+  /** Hide the value only for callers entering protected text. */
+  masked?: boolean
+  /** Restrict a protected numeric PIN keypad without affecting text keyboards. */
+  pinLength?: number
 }
 
 const URL_SHORTCUTS = [
@@ -41,6 +45,8 @@ export function VirtualKeyboard({
   title = 'On-Screen Remote Keyboard',
   placeholder = 'Enter URL or text with directional controls...',
   urlMode = true,
+  masked = false,
+  pinLength,
 }: VirtualKeyboardProps) {
   const [isShift, setIsShift] = useState(false)
   const [pasteStatus, setPasteStatus] = useState<string | null>(null)
@@ -135,18 +141,25 @@ export function VirtualKeyboard({
     }
   }, [open, value, onChange])
 
+  const numericPin = masked && pinLength !== undefined
+  const pinCanAppend = numericPin && /^[0-9]*$/.test(value) && value.length < (pinLength ?? 0)
+  const pinValid = numericPin && /^[0-9]+$/.test(value) && value.length === pinLength
+  const appendPinDigit = (digit: string) => {
+    if (pinLength !== undefined && /^[0-9]*$/.test(value) && value.length < pinLength) handleCharClick(digit)
+  }
+
   if (!open) return null
 
   return (
     <div
-      className="virtual-kb-backdrop"
+      className={`virtual-kb-backdrop${masked ? " virtual-kb-backdrop--masked" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={title}
       onClick={dismissKeyboard}
     >
       <div
-        className="virtual-kb-card"
+        className={`virtual-kb-card${numericPin ? " virtual-kb-card--pin" : ""}`}
         ref={containerRef}
         onClick={(e) => e.stopPropagation()}
         data-nav-boundary="virtual-keyboard"
@@ -171,7 +184,7 @@ export function VirtualKeyboard({
         <div className="virtual-kb-display">
           {value ? (
             <span className="virtual-kb-value">
-              {value}
+              {masked ? "•".repeat(value.length) : value}
               <span className="virtual-kb-cursor" aria-hidden="true" />
             </span>
           ) : (
@@ -180,7 +193,7 @@ export function VirtualKeyboard({
         </div>
 
         {/* URL Fast Shortcuts Bar */}
-        {urlMode && (
+        {urlMode && !numericPin && (
           <div className="virtual-kb-shortcuts-row">
             {URL_SHORTCUTS.map((shortcut) => (
               <button
@@ -196,7 +209,25 @@ export function VirtualKeyboard({
           </div>
         )}
 
-        {/* QWERTY Character Grid */}
+        {numericPin ? (
+          <div className="virtual-kb-grid virtual-kb-pin-grid">
+            <div className="virtual-kb-pin-keys">
+              {NUM_ROW.slice(0, 9).map(digit => (
+                <button key={digit} type="button" className="virtual-kb-key" data-nav-item="true" onClick={() => appendPinDigit(digit)} aria-disabled={!pinCanAppend}>{digit}</button>
+              ))}
+              <button type="button" className="virtual-kb-key virtual-kb-key-danger" data-nav-item="true" onClick={handleClear}>Clear</button>
+              <button type="button" className="virtual-kb-key" data-nav-item="true" onClick={() => appendPinDigit('0')} aria-disabled={!pinCanAppend}>0</button>
+              <button type="button" className="virtual-kb-key virtual-kb-key-danger" data-nav-item="true" aria-label="Backspace" onClick={handleBackspace}>Del</button>
+            </div>
+            <div className="virtual-kb-pin-actions">
+              <button type="button" className="virtual-kb-action-btn" data-nav-item="true" onClick={dismissKeyboard}>Cancel</button>
+              <button type="button" className="virtual-kb-action-btn virtual-kb-btn-submit" data-nav-item="true" disabled={!pinValid} onClick={() => { if (pinValid) { retirePaste(); onSubmit() } }}>
+                <Icon name="check" size={16} /><span>Submit</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+        /* QWERTY Character Grid */
         <div className="virtual-kb-grid">
           {/* Numbers row */}
           <div className="virtual-kb-row">
@@ -325,6 +356,7 @@ export function VirtualKeyboard({
             </button>
           </div>
         </div>
+        )}
         <div className="virtual-kb-paste-status" role="status">{pasteStatus}</div>
       </div>
     </div>

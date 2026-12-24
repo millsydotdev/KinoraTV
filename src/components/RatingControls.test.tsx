@@ -6,6 +6,7 @@ import { ToastProvider } from './Toast'
 import { RatingControls } from './RatingControls'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { loadUserPreferences } from '../state/userPreferences'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -32,6 +33,7 @@ describe('rating undo feedback', () => {
   })
 
   it('clears a new rating and restores the previous rating when Undo is pressed', async () => {
+    seedProfileRegistryFixture()
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
     try {
@@ -74,6 +76,7 @@ describe('rating undo feedback', () => {
   })
 
   it('exposes star choices with pressed state and reports the selected rating', async () => {
+    seedProfileRegistryFixture()
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
     try {

@@ -103,6 +103,43 @@ describe('Design System Primitives', () => {
       expect(input.getAttribute('aria-invalid')).toBe('true')
     })
 
+    it('keeps the description tied to rendered error text and any explicit owner reference', async () => {
+      const render = (error?: string) => <><p id="owner-description">Owner guidance</p><Input
+        id="owned-field" label="Owned field" helperText="Use four digits" error={error}
+        aria-describedby="owner-description" aria-invalid={false} /></>
+      await act(async () => root.render(render()))
+      const input = host.querySelector('input')!
+      expect(input.getAttribute('aria-describedby')).toBe('owner-description owned-field-helper')
+      expect(input.getAttribute('aria-invalid')).toBe('false')
+      await act(async () => root.render(render('Confirmation does not match')))
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(input.getAttribute('aria-describedby')).toBe('owner-description owned-field-error')
+      expect(host.querySelector('#owned-field-helper')).toBeNull()
+      expect(host.querySelector('#owned-field-error')?.getAttribute('role')).toBe('alert')
+      expect(input.getAttribute('aria-describedby')?.split(' ').every(id => document.getElementById(id))).toBe(true)
+    })
+
+    it('shows and hides only the owned password field without invoking the form submit', async () => {
+      const submit = vi.fn()
+      await act(async () => root.render(<form onSubmit={event=>{event.preventDefault();submit()}}>
+        <Input id="first-secret" type="password" label="First" value="1234" onChange={() => {}} />
+        <Input id="second-secret" type="password" label="Second" value="4321" onChange={() => {}} />
+      </form>))
+      const first = host.querySelector<HTMLInputElement>('#first-secret')!
+      const second = host.querySelector<HTMLInputElement>('#second-secret')!
+      const show = host.querySelector<HTMLButtonElement>('[aria-label="Show password"]')!
+      expect(show.type).toBe('button')
+      expect(show.querySelector('svg')?.classList.contains('tabler-icon-eye')).toBe(true)
+      await act(async () => show.click())
+      expect(first.type).toBe('text')
+      expect(second.type).toBe('password')
+      expect(show.getAttribute('aria-label')).toBe('Hide password')
+      expect(show.querySelector('svg')?.classList.contains('tabler-icon-eye-off')).toBe(true)
+      await act(async () => show.click())
+      expect(first.type).toBe('password')
+      expect(submit).not.toHaveBeenCalled()
+    })
+
     it('supports clearable button', async () => {
       const handleClear = vi.fn()
       await act(async () => {

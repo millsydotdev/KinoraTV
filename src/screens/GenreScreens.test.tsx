@@ -96,6 +96,76 @@ describe('Genre System Screens & UI Acceptance Suite', () => {
     expect(host!.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Movies')
   })
 
+  it('discloses inherited Martial Arts art on the actual browse screen and settings card', async () => {
+    await act(async () => root!.render(
+      <StoreProvider><ToastProvider>
+        <MemoryRouter initialEntries={['/genres/action/action-martial-arts']}>
+          <Routes><Route path="/genres/:genreId/:subgenreId" element={<GenreBrowseScreen />} /></Routes>
+          <GenreArtworkSettings />
+        </MemoryRouter>
+      </ToastProvider></StoreProvider>
+    ))
+    expect(host!.querySelector('.genre-hero-title')?.textContent).toBe('Martial Arts')
+    expect(host!.querySelector('[data-testid="genre-artwork-provenance"]')?.textContent).toBe('Inherited from Action')
+    expect(host!.querySelector('.genre-hero-banner-bg')?.getAttribute('src')).toBe('/art/genres/action.jpg')
+    const card = Array.from(host!.querySelectorAll('.genre-settings-card')).find(el =>
+      el.querySelector('.genre-settings-card-title')?.textContent === 'Martial Arts')
+    expect(card?.querySelector('.genre-settings-provenance')?.textContent).toBe('Inherited from Action')
+  })
+
+  it.each([
+    { route: '/genres/action/action-martial-arts?type=movies', custom: false },
+    { route: '/genres/action-martial-arts?type=movies', custom: false },
+    { route: '/genres/action/action-martial-arts?type=movies', custom: true },
+    { route: '/genres/action-martial-arts?type=movies', custom: true },
+  ])('uses the inherited artwork owner current name on $route (custom=$custom)', async ({ route, custom }) => {
+    const renamedParent = 'Action Adventure Cinema'
+    const parentArt = custom ? '/art/genres/cyberpunk.jpg' : '/art/genres/action.jpg'
+    const expectedLabel = `${custom ? 'Inherited custom art from' : 'Inherited from'} ${renamedParent}`
+    localStorage.setItem('kinora.genreCustomizations.v1', JSON.stringify({
+      version: 1,
+      customNames: { action: renamedParent },
+      customArtwork: custom ? { action: { landscape: parentArt } } : {},
+    }))
+    await act(async () => root!.render(
+      <StoreProvider><ToastProvider>
+        <MemoryRouter initialEntries={[route]}>
+          <Routes>
+            <Route path="/genres/:genreId" element={<GenreBrowseScreen />} />
+            <Route path="/genres/:genreId/:subgenreId" element={<GenreBrowseScreen />} />
+          </Routes>
+          <GenreArtworkSettings />
+        </MemoryRouter>
+      </ToastProvider></StoreProvider>
+    ))
+    expect(host!.querySelector('.genre-hero-title')?.textContent).toBe('Martial Arts')
+    expect(host!.querySelector('.genre-hero-kicker')?.textContent).toBe(`Subgenre of ${renamedParent}`)
+    expect(host!.querySelector('.genre-hero-banner-overlay a[href="/genres/action?type=movies"]')?.textContent).toBe(renamedParent)
+    expect(host!.querySelector('[data-testid="genre-artwork-provenance"]')?.textContent).toBe(expectedLabel)
+    expect(host!.querySelector('.genre-hero-banner-bg')?.getAttribute('src')).toBe(parentArt)
+    const card = Array.from(host!.querySelectorAll('.genre-settings-card')).find(el =>
+      el.querySelector('.genre-settings-card-title')?.textContent === 'Martial Arts')
+    expect(card?.querySelector('.genre-settings-provenance')?.textContent).toBe(expectedLabel)
+  })
+
+  it.each([
+    '/genres/action/scifi-cyberpunk',
+    '/genres/action/unknown-child',
+  ])('refuses an unknown or mismatched nested genre owner on %s', async (route) => {
+    await act(async () => root!.render(
+      <StoreProvider><ToastProvider>
+        <MemoryRouter initialEntries={[route]}>
+          <Routes>
+            <Route path="/genres/:genreId/:subgenreId" element={<GenreBrowseScreen />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider></StoreProvider>
+    ))
+    expect(host!.querySelector('.page-header h1')?.textContent).toBe('Genre Not Found')
+    expect(host!.querySelector('.genre-hero-banner-bg')).toBeNull()
+    expect(host!.querySelector('[data-testid="genre-artwork-provenance"]')).toBeNull()
+  })
+
   it('renders GenreBrowseScreen for a canonical parent genre with subgenre chips and sorting', async () => {
     await act(async () => {
       root!.render(

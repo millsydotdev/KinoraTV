@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 // Playback for playlist channels, driven in a DOM with the native commands and hls.js faked. Media
 // events are dispatched by hand: real decoding is covered by the native smoke tests instead.
-import { act } from 'react'
+import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { attachHlsMedia, fromDashError, fromHlsError, HLS_MSE_BUFFER_LIMITS, levelCap, matchLanguage, START_TIMEOUT_MS } from '../lib/playback'
+import { attachHlsMedia, fromDashError, fromHlsError, HLS_MSE_BUFFER_LIMITS, levelCap, matchLanguage, START_TIMEOUT_MS, useStreamPlayback, type Playback } from '../lib/playback'
 import { IngestError, type OpenedStream, type PlaylistChannel, type Recording } from '../lib/native'
 import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider, type XtreamSource, type XtreamTitle } from '../state/store'
@@ -45,7 +45,7 @@ const fake = vi.hoisted(() => {
       FakeHls.instances.push(this)
     }
     on(event: string, fn: (event: string, data: unknown) => void) { this.handlers.set(event, fn) }
-    attachMedia(el: HTMLVideoElement) { this.media = el }
+    attachMedia(el: HTMLVideoElement) { this.media = el; el.src='blob:https://fixture.invalid/hls-'+FakeHls.instances.length }
     loadSource(url: string) { this.source = url }
     destroy() { this.destroyed = true }
     emit(event: string, data: unknown = {}) { this.handlers.get(event)?.(event, data) }
@@ -62,7 +62,7 @@ const fake = vi.hoisted(() => {
     media: HTMLVideoElement | null = null
     source: string | null = null
     destroyed = false
-    settings: { streaming?: { abr?: { autoSwitchBitrate?: { video?: boolean } } } } = {
+    settings: { streaming?: { utcSynchronization?: { enabled?: boolean }; abr?: { autoSwitchBitrate?: { video?: boolean } } } } = {
       streaming: { abr: { autoSwitchBitrate: { video: true } } },
     }
     audioTracks: Array<{ id: string; lang: string; labels?: Array<{ text: string }> }> = []
@@ -80,7 +80,7 @@ const fake = vi.hoisted(() => {
     }
     getSettings() { return this.settings }
     on(event: string, fn: (data: unknown) => void) { this.handlers.set(event, fn) }
-    initialize(el: HTMLVideoElement, url: string) { this.media = el; this.source = url }
+    initialize(el: HTMLVideoElement, url: string) { this.media = el; this.source = url; el.src='blob:https://fixture.invalid/dash-'+FakeDash.instances.length }
     getTracksFor(type: string) { return type === 'audio' ? this.audioTracks : this.textTracks }
     getCurrentTrackFor() { return this.currentAudio }
     setCurrentTrack(t: { id: string; lang: string }) { this.currentAudio = t }
@@ -148,7 +148,17 @@ async function mount(path: string, playlists: PlaylistSource[] = [source], xtrea
 /** Lets the open/import promise chain finish. */
 const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve() }) }
 const video = () => document.querySelector<HTMLVideoElement>('video.player-video')!
-const media = (name: string) => act(async () => { video().dispatchEvent(new Event(name)) })
+const decoderMetadata=new WeakMap<HTMLVideoElement,string>()
+const media = (name: string) => act(async () => {
+  const node=video()
+  // The fake adaptive engine does not generate browser metadata itself.
+  // Simulate that event only once for its exact assigned media source.
+  if(name==='playing'&&node.currentSrc?.startsWith('blob:https://fixture.invalid/')&&decoderMetadata.get(node)!==node.currentSrc){
+    decoderMetadata.set(node,node.currentSrc)
+    node.dispatchEvent(new Event('loadedmetadata'))
+  }
+  node.dispatchEvent(new Event(name))
+})
 const text = () => document.body.textContent ?? ''
 const control = (label: string) => document.querySelector<HTMLButtonElement | HTMLInputElement>(`[aria-label="${label}"]`)
 const click = (el: HTMLElement) => act(async () => { el.click() })
@@ -178,6 +188,8 @@ beforeEach(() => {
   windowApi.getCurrentWindow.mockReturnValue(shellWindow)
   native.closeStream.mockResolvedValue(undefined)
   native.openStream.mockResolvedValue(opened(1))
+  vi.spyOn(HTMLMediaElement.prototype,'currentSrc','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')??''})
+  vi.spyOn(HTMLMediaElement.prototype,'readyState','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')?4:0})
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
 })
@@ -230,6 +242,296 @@ describe('Player DVR actions', () => {
     expect(text()).toContain('Could not change recording.')
     for (const fragment of SECRETS) expect(text()).not.toContain(fragment)
     expect(document.querySelector('[data-testid="player-record-btn"]')).not.toBeNull()
+  })
+})
+
+describe('VA26 exact server-switch feedback',()=>{
+  it('does not assert connection before the new decoder, retains silent history, and refuses an unavailable variant without changing playback',async()=>{
+    const direct=(letter:string):OpenedStream=>({url:'http://kstream.localhost/'+letter.repeat(32),session:letter==='a'?1:2,format:'direct'})
+    const lineups=['Primary Match','Mirror Match','Unavailable Match'].map((name,index)=>createSource(
+      'pl-feedback-'+index,{name,origin:'file',url:null,label:'fixture.m3u'},
+      {channels:[{...entry('shared','Owned Channel','https://fixture.invalid/'+index+'.webm'),tvgId:'feedback-shared'}],
+        skipped:0,duplicates:0,warnings:[],host:null},1))
+    lineups[2]!.channels=lineups[2]!.channels.map(c=>({...c,streamUrl:null}))
+    let resolveMirror!:(value:OpenedStream)=>void
+    native.openStream.mockResolvedValueOnce(direct('a')).mockReturnValueOnce(new Promise<OpenedStream>(resolve=>{resolveMirror=resolve}))
+    localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,autoFallbackEnabled:false}))
+    await mount(watch(lineups[0]!.channels[0]!.id),lineups)
+    const v=video()
+    let src=direct('a').url
+    Object.defineProperty(v,'currentSrc',{configurable:true,get:()=>src})
+    Object.defineProperty(v,'readyState',{configurable:true,get:()=>4})
+    await media('loadedmetadata');await media('playing')
+    const key=(key:string)=>act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true})))
+    const select=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>('.server-card-header-btn')].find(e=>e.textContent?.includes('Provider: '+name))!
+    const feedback=()=>host.querySelector<HTMLElement>('[data-testid="player-server-feedback"]')
+    const history=()=>JSON.parse(localStorage.getItem('kinora.notifications.v1')??'[]') as {message:string;level:string}[]
+    await key('s')
+    const mirror=select('Mirror Match');expect(mirror).toBeDefined()
+    const mirrorLabel=mirror.querySelector('.server-title')?.textContent
+    const beforePreferences=localStorage.getItem('kinora.userPreferences.v1.default')
+    await click(mirror)
+    expect(localStorage.getItem('kinora.userPreferences.v1.default')).toBe(beforePreferences)
+    expect(feedback()?.textContent).toBe(`Connecting to ${mirrorLabel}. Waiting for decoder confirmation.`)
+    expect(feedback()?.getAttribute('role')).toBe('status')
+    expect(history().some(n=>n.message===`Server switch requested: ${mirrorLabel}.`)).toBe(true)
+    expect(history().some(n=>n.message===`Connected to ${mirrorLabel}. Saved as preferred server.`)).toBe(false)
+    expect(host.querySelector('.ds-toast-stack')?.textContent).not.toContain(mirrorLabel)
+    // Reusing a media node does not make an old playing event evidence for the held open.
+    await media('playing')
+    expect(feedback()?.textContent).toContain('Waiting for decoder confirmation.')
+    await act(async()=>{resolveMirror(direct('b'));await Promise.resolve()});await settle()
+    src=direct('b').url
+    await media('loadedmetadata');await media('playing');await settle()
+    expect(feedback()?.textContent).toBe(`Connected to ${mirrorLabel}. Saved as preferred server.`)
+    expect(feedback()?.getAttribute('role')).toBe('status')
+    expect(history().filter(n=>n.message===`Connected to ${mirrorLabel}. Saved as preferred server.`)).toHaveLength(1)
+    expect(host.querySelector('.ds-toast-stack')?.textContent).not.toContain(mirrorLabel)
+    expect(select('Mirror Match').getAttribute('aria-pressed')).toBe('true')
+    const established=localStorage.getItem('kinora.userPreferences.v1.default')
+    expect(JSON.parse(established!).preferredServers).toEqual({[lineups[0]!.channels[0]!.id]:`${lineups[1]!.id}:${lineups[1]!.channels[0]!.id}`})
+    const before=native.openStream.mock.calls.length,unavailable=select('Unavailable Match'),label=unavailable.querySelector('.server-title')?.textContent
+    await click(unavailable);await settle()
+    expect(feedback()?.textContent).toBe(`${label} has no playable stream address. Current server unchanged.`)
+    expect(feedback()?.getAttribute('role')).toBe('alert')
+    expect(select('Mirror Match').getAttribute('aria-pressed')).toBe('true')
+    expect(native.openStream.mock.calls.length).toBe(before)
+    expect(localStorage.getItem('kinora.userPreferences.v1.default')).toBe(established)
+    expect(history().some(n=>n.message===feedback()?.textContent&&n.level==='error')).toBe(true)
+    expect(host.querySelector('.ds-toast-stack')?.textContent).not.toContain(label)
+    // The retained source may have valid metadata but still be buffering:
+    // clicking its selected row must not persist it until frame-ready again.
+    const preferredButton=select('Mirror Match').parentElement!.querySelector<HTMLButtonElement>('.server-preferred-btn')!
+    await click(preferredButton)
+    const resetRaw=localStorage.getItem('kinora.userPreferences.v1.default')
+    expect(JSON.parse(resetRaw!).preferredServers).toEqual({})
+    await media('waiting')
+    await click(select('Mirror Match'))
+    expect(feedback()?.textContent).toBe(`${mirrorLabel} is already selected. Decoder connection is not confirmed.`)
+    expect(localStorage.getItem('kinora.userPreferences.v1.default')).toBe(resetRaw)
+    Object.defineProperty(v,'currentTime',{configurable:true,value:1})
+    await media('timeupdate')
+    await click(select('Mirror Match'))
+    expect(feedback()?.textContent).toBe(`${mirrorLabel} is already the selected server. Saved as preferred server.`)
+    expect(JSON.parse(localStorage.getItem('kinora.userPreferences.v1.default')!).preferredServers).toEqual(JSON.parse(established!).preferredServers)
+    // A new request which the current native-shaped attempt refuses must not
+    // inherit the already connected state of the preceding mirror decoder.
+    const primary=select('Primary Match'),primaryLabel=primary.querySelector('.server-title')?.textContent
+    native.openStream.mockRejectedValueOnce(new IngestError('network','Authored selected server refusal'))
+    await click(primary);await settle()
+    expect(feedback()?.textContent).toBe(`Could not connect to ${primaryLabel}. Choose another server or retry.`)
+    expect(feedback()?.getAttribute('role')).toBe('alert')
+    expect(history().some(n=>n.message===feedback()?.textContent&&n.level==='error')).toBe(true)
+    expect(history().some(n=>n.message.startsWith(`Connected to ${primaryLabel}.`))).toBe(false)
+    expect(JSON.parse(localStorage.getItem('kinora.userPreferences.v1.default')!).preferredServers).toEqual(JSON.parse(established!).preferredServers)
+    expect(host.querySelector('.ds-toast-stack')?.textContent).not.toContain(primaryLabel)
+  })
+})
+
+it.each([false,true])('keeps the confirmed default if a newer explicit reset is admitted/refused (%s) while the earlier decoder connects',async(refuse)=>{
+  const direct=(letter:string):OpenedStream=>({url:'http://kstream.localhost/'+letter.repeat(32),session:letter==='a'?1:2,format:'direct'})
+  const lineups=['Primary Match','Mirror Match'].map((name,index)=>createSource('pl-race-preferred-'+index,{name,origin:'file',url:null,label:'fixture.m3u'},{
+    channels:[{...entry('shared','Owned Channel','https://fixture.invalid/'+index+'.webm'),tvgId:'preferred-race'}],
+    skipped:0,duplicates:0,warnings:[],host:null},1))
+  const id=lineups[0]!.channels[0]!.id
+  localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,autoFallbackEnabled:false,preferredServers:{[id]:`${lineups[0]!.id}:${id}`,'unrelated':'retain'}}))
+  let resolveMirror!:(value:OpenedStream)=>void
+  native.openStream.mockResolvedValueOnce(direct('a')).mockReturnValueOnce(new Promise<OpenedStream>(resolve=>{resolveMirror=resolve}))
+  await mount(watch(id),lineups)
+  const v=video()
+  let src=direct('a').url
+  Object.defineProperty(v,'currentSrc',{configurable:true,get:()=>src})
+  Object.defineProperty(v,'readyState',{configurable:true,get:()=>4})
+  await media('loadedmetadata');await media('playing')
+  await act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true})))
+  const card=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>('.server-card-header-btn')].find(e=>e.textContent?.includes('Provider: '+name))!
+  const mirror=card('Mirror Match'),mirrorLabel=mirror.querySelector('.server-title')?.textContent
+  await click(mirror)
+  const feedback=()=>host.querySelector('[data-testid="player-server-feedback"]')?.textContent
+  expect(feedback()).toContain('Waiting for decoder confirmation.')
+  const star=card('Primary Match').parentElement!.querySelector<HTMLButtonElement>('.server-preferred-btn')!
+  const prefKey='kinora.userPreferences.v1.default'
+  const beforeRaw=localStorage.getItem(prefKey)
+  expect(JSON.parse(beforeRaw!).preferredServers).toEqual({[id]:`${lineups[0]!.id}:${id}`,'unrelated':'retain'})
+  // HappyDOM exposes the actual Storage instance separately from its global
+  // prototype; spy on the same object used by the checked product write.
+  const originalSet=localStorage.setItem.bind(localStorage)
+  const attempted:string[]=[]
+  const scoped=refuse?vi.spyOn(localStorage,'setItem').mockImplementation((key,value)=>{
+    if(key===prefKey){attempted.push(value);return} // explicit silent no-op
+    originalSet(key,value)
+  }):null
+  try {
+    await click(star)
+    if(refuse){
+      expect(attempted).toHaveLength(1)
+      expect(JSON.parse(attempted[0]!).preferredServers).toEqual({'unrelated':'retain'})
+      expect(localStorage.getItem(prefKey)).toBe(beforeRaw)
+    }
+    expect(feedback()).toBe(refuse?'Preferred server could not be saved. Last confirmed default retained. Retry this action.':'Reset to default server order.')
+  }finally{scoped?.mockRestore()}
+  const read=()=>JSON.parse(localStorage.getItem('kinora.userPreferences.v1.default')!).preferredServers
+  const expected=refuse?{[id]:`${lineups[0]!.id}:${id}`,'unrelated':'retain'}:{'unrelated':'retain'}
+  expect(read()).toEqual(expected)
+  await act(async()=>{resolveMirror(direct('b'));await Promise.resolve()});await settle()
+  src=direct('b').url
+  await media('loadedmetadata');await media('playing');await settle()
+  expect(feedback()).toBe(`Connected to ${mirrorLabel}.`+(refuse?' Newer preferred-server change could not be saved. Last confirmed default retained. Retry that action.':' Newer preferred-server choice retained.'))
+  expect(read()).toEqual(expected)
+  expect(mirror.getAttribute('aria-pressed')).toBe('true')
+})
+
+it('a held native open cannot be made playing or have its watchdog cleared by old media events',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']})
+  try{
+    const direct=(letter:string):OpenedStream=>({url:'http://kstream.localhost/'+letter.repeat(32),session:letter==='a'?1:2,format:'direct'})
+    const lineups=['First','Mirror'].map((name,index)=>createSource('pl-held-'+index,{name,origin:'file',url:null,label:'fixture.m3u'},{
+      channels:[{...entry('shared','Owned Channel','https://fixture.invalid/'+index+'.webm'),tvgId:'feedback-held'}],
+      skipped:0,duplicates:0,warnings:[],host:null},1))
+    let resolveMirror!:(value:OpenedStream)=>void
+    native.openStream.mockResolvedValueOnce(direct('a')).mockReturnValueOnce(new Promise<OpenedStream>(resolve=>{resolveMirror=resolve}))
+    localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,autoFallbackEnabled:false}))
+    await mount(watch(lineups[0]!.channels[0]!.id),lineups)
+    const v=video()
+    Object.defineProperty(v,'currentSrc',{configurable:true,get:()=>direct('a').url})
+    Object.defineProperty(v,'readyState',{configurable:true,get:()=>4})
+    await media('loadedmetadata');await media('playing')
+    await act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true})))
+    const mirror=[...host.querySelectorAll<HTMLButtonElement>('.server-card-header-btn')].find(e=>e.textContent?.includes('Provider: Mirror'))!
+    await click(mirror);await settle()
+    const feedback=()=>host.querySelector('[data-testid="player-server-feedback"]')?.textContent??''
+    expect(feedback()).toContain('Waiting for decoder confirmation.')
+    await media('loadedmetadata');await media('playing');await media('pause');await media('waiting');await media('timeupdate')
+    expect(feedback()).toContain('Waiting for decoder confirmation.')
+    await act(async()=>{await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS+1)})
+    expect(feedback()).toContain('Could not connect')
+    await act(async()=>{resolveMirror(direct('b'));await Promise.resolve()});await settle()
+    expect(native.closeStream).toHaveBeenCalledWith(2)
+    expect(feedback()).not.toContain('Connected to')
+  }finally{vi.useRealTimers()}
+})
+
+describe('VA26 admitted canplay retry ownership',()=>{
+  it('does not consume direct canplay with a stale event before the assigned decoder metadata',async()=>{
+    const direct='http://kstream.localhost/'+'a'.repeat(32)
+    native.openStream.mockResolvedValueOnce({url:direct,session:42,format:'direct'})
+    await mount(watch(one.id))
+    const v=video()
+    let source='http://kstream.localhost/'+'b'.repeat(32)
+    Object.defineProperty(v,'currentSrc',{configurable:true,get:()=>source})
+    Object.defineProperty(v,'readyState',{configurable:true,get:()=>4})
+    const play=vi.mocked(HTMLMediaElement.prototype.play)
+    const before=play.mock.calls.length
+    await media('canplay')
+    expect(play.mock.calls.length).toBe(before)
+    source=direct
+    play.mockRejectedValueOnce(new DOMException('pipeline interrupted','AbortError'))
+    await media('loadedmetadata');await media('canplay')
+    expect(play.mock.calls.length).toBe(before+1)
+    // Abort re-arms the same exact listener, which also survives stale events.
+    source='http://kstream.localhost/'+'b'.repeat(32)
+    await media('canplay')
+    expect(play.mock.calls.length).toBe(before+1)
+    source=direct
+    await media('canplay')
+    expect(play.mock.calls.length).toBe(before+2)
+    // The admitted retry is once per actual decoder opportunity.
+    await media('canplay')
+    expect(play.mock.calls.length).toBe(before+2)
+  })
+
+  it('retains HLS AbortError retry through stale canplay and consumes only admitted current media',async()=>{
+    const play=vi.mocked(HTMLMediaElement.prototype.play)
+    play.mockRejectedValueOnce(new DOMException('pipeline interrupted','AbortError'))
+    await mount(watch(one.id))
+    const v=video()
+    const attached=v.getAttribute('src')!
+    expect(attached).toContain('blob:https://fixture.invalid/hls-')
+    await act(async()=>{latest().emit('hlsManifestParsed');await Promise.resolve()})
+    const before=play.mock.calls.length
+    expect(before).toBeGreaterThan(0)
+    let source='blob:https://fixture.invalid/retired'
+    Object.defineProperty(v,'currentSrc',{configurable:true,get:()=>source})
+    await media('canplay')
+    expect(play.mock.calls.length).toBe(before)
+    source=attached
+    await media('loadedmetadata');await media('canplay')
+    expect(play.mock.calls.length).toBe(before+1)
+    await media('canplay')
+    expect(play.mock.calls.length).toBe(before+1)
+  })
+})
+
+describe('technical source evidence and unknown device output', () => {
+  it('withholds diagnostics during a same-ref alternate-source switch until a new report', async () => {
+    const alternateStream = 'https://alternate.example/real.m3u8'
+    const lineups = ['First', 'Alternate'].map((name, index) => createSource(
+      `pl-diagnostics-${index}`, { name, origin: 'file', url: null, label: 'fixture.m3u' },
+      { channels: [{ ...entry('tvg:shared', 'Channel One', index === 0 ? UPSTREAM : alternateStream), tvgId: 'shared.example' }], skipped: 0, duplicates: 0, warnings: [], host: null },
+      Date.now(),
+    ))
+    let resolveAlternate!: (value: OpenedStream) => void
+    native.openStream.mockResolvedValueOnce(opened(1))
+    native.openStream.mockReturnValueOnce(new Promise<OpenedStream>(resolve => { resolveAlternate = resolve }))
+    await mount(watch(lineups[0]!.channels[0]!.id), lineups)
+    const first = latest()
+    // Simulated decoder/manifest events exercise report ownership, not actual media decoding.
+    first.levels = [Object.assign({ height: 2160 }, { width: 3840, bitrate: 18000000 })]
+    first.currentLevel = 0
+    first.audioTracks = [{ id: 0, name: 'English', lang: 'en' }]
+    await act(async () => { first.emit('hlsManifestParsed') })
+    await media('playing')
+    const key = (key: string) => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
+    const metric = (label: string) => Array.from(host.querySelectorAll('dt')).find(el => el.textContent === label)?.nextElementSibling?.textContent
+    await key('d')
+    expect(metric('Status')).toBe('playing (Player reported)')
+    expect(metric('Resolution')).toBe('3840 x 2160 (Manifest)')
+    expect(metric('Audio Tracks')).toBe('1 track reported')
+    await key('s')
+    const variant = [...document.querySelectorAll<HTMLButtonElement>('.server-card-header-btn')].find(el => el.textContent?.includes('Provider: Alternate'))!
+    expect(variant).toBeDefined()
+    await click(variant)
+    await settle()
+    expect(native.openStream).toHaveBeenCalledWith(alternateStream)
+    await key('d')
+    expect(metric('Status')).toBe('Not reported for this stream yet')
+    expect(metric('Resolution')).toBe('Not reported yet')
+    expect(metric('Audio Tracks')).toBe('Not reported for this item yet')
+    // Superseded callbacks cannot republish old evidence while the new open is pending.
+    await act(async () => { first.emit('hlsManifestParsed'); first.emit('ls') })
+    expect(metric('Status')).toBe('Not reported for this stream yet')
+    expect(metric('Resolution')).toBe('Not reported yet')
+    await act(async () => { resolveAlternate(opened(2)); await Promise.resolve() })
+    await settle()
+    const second = latest()
+    expect(second).not.toBe(first)
+    second.levels = [Object.assign({ height: 720 }, { width: 1280, bitrate: 4000000 })]
+    second.currentLevel = 0
+    await act(async () => { second.emit('hlsManifestParsed') })
+    await media('playing')
+    expect(metric('Status')).toBe('playing (Player reported)')
+    expect(metric('Resolution')).toBe('1280 x 720 (Manifest)')
+    expect(metric('Audio Tracks')).toBe('No audio track details reported')
+    expect(metric('Device output')).toContain('Not reported')
+  })
+
+  it('keeps device output explicitly unknown even when an active manifest has format metadata', async () => {
+    await mount(watch(one.id))
+    const hls = latest()
+    // Simulated manifest for a wording/ownership unit regression, NOT physical decode evidence.
+    hls.levels = [Object.assign({ height: 2160 }, { width: 3840, bitrate: 18000000, videoCodec: 'avc1.640028' })]
+    hls.currentLevel = 0
+    await act(async () => { hls.emit('hlsManifestParsed') })
+    await media('playing')
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true }))
+    })
+    const metric = (label: string) => Array.from(host.querySelectorAll('dt')).find(el => el.textContent === label)?.nextElementSibling?.textContent
+    expect(metric('Resolution')).toBe('3840 x 2160 (Manifest)')
+    expect(metric('Advertised bitrate')).toContain('not measured network throughput')
+    expect(metric('Device output')).toContain('Not reported')
+    expect(metric('Device output')).toContain('do not establish display output or hardware certification')
+    expect(metric('Status')).toBe('playing (Player reported)')
   })
 })
 
@@ -289,6 +591,68 @@ describe('OS Media Session video transport', () => {
       else Reflect.deleteProperty(navigator, 'mediaSession')
     }
   })
+})
+
+it('keeps requested HLS audio separate from observed group and attempt ownership', async () => {
+  let playback: Playback | undefined
+  function TrackProbe({ url }: { url: string }) {
+    const ref = useRef<HTMLVideoElement>(null)
+    playback = useStreamPlayback(url, ref)
+    return <video ref={ref} />
+  }
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  const render = async (url: string) => {
+    await act(async () => { root.render(<TrackProbe url={url} />) })
+    await settle()
+  }
+  const tracks = () => playback!.tracks
+  const track = (id: number, groupId: string, channels: string) => ({
+    id, groupId, name: id === 0 ? 'English' : 'French',
+    lang: id === 0 ? 'en' : 'fr', channels, url: id === 0 ? 'a.m3u8' : 'b.m3u8',
+  })
+  const english = track(0, 'original', '6')
+  const french = track(1, 'original', '2')
+  await render(UPSTREAM)
+  const first = latest()
+  first.audioTracks = [english, french]
+  first.audioTrack = 0
+  await act(async () => first.emit('a', { audioTracks: first.audioTracks }))
+  expect(tracks().audioId).toBe(0)
+  expect(tracks().activeAudioId).toBe(-1)
+  await act(async () => first.emit('as', english))
+  expect(tracks().activeAudioId).toBe(0)
+  await act(async () => playback!.setAudioTrack(1))
+  expect(first.audioTrack).toBe(1)
+  expect(tracks().audioId).toBe(1)
+  expect(tracks().activeAudioId).toBe(0)
+  await act(async () => first.emit('as', french))
+  expect(tracks().activeAudioId).toBe(1)
+  // A new group may reuse the numeric ID. Its rendition has not switched yet.
+  first.audioTracks = [track(0, 'replacement', '2'), track(1, 'replacement', '8')]
+  await act(async () => first.emit('a', { audioTracks: first.audioTracks }))
+  expect(tracks().activeAudioId).toBe(-1)
+  await act(async () => first.emit('as', french))
+  expect(tracks().activeAudioId).toBe(-1)
+  await act(async () => first.emit('as', first.audioTracks[1]))
+  expect(tracks().activeAudioId).toBe(1)
+  // Neither prior-owner nor prior-attempt events can label a new stream.
+  await render('https://alternate.example/replacement.m3u8')
+  expect(playback!.hasCurrentTrackReport).toBe(false)
+  expect(tracks().activeAudioId).toBe(-1)
+  await act(async () => first.emit('as', first.audioTracks[1]))
+  expect(tracks().activeAudioId).toBe(-1)
+  const second = latest()
+  second.audioTracks = [english, french]
+  second.audioTrack = 0
+  await act(async () => second.emit('as', english))
+  expect(tracks().activeAudioId).toBe(0)
+  await act(async () => playback!.retry())
+  await settle()
+  expect(tracks().activeAudioId).toBe(-1)
+  await act(async () => second.emit('as', english))
+  expect(tracks().activeAudioId).toBe(-1)
 })
 
 describe('starting playback', () => {
@@ -432,6 +796,24 @@ describe('errors and retry', () => {
     expect(text()).toContain('could not be decoded')
   })
 
+  it('retires a terminal HLS attempt before late manifest and fatal callbacks', async () => {
+    native.openStream.mockResolvedValueOnce(opened(51))
+    await mount(watch(one.id))
+    const old = latest()
+    await act(async () => { old.emit('hlsError', { fatal: true, type: 'networkError', details: 'manifestLoadError', response: { code: 504 } }) })
+    expect(old.destroyed).toBe(true)
+    expect(native.closeStream.mock.calls.filter(([id]) => id === 51)).toHaveLength(1)
+    const play = vi.spyOn(video(), 'play')
+    await act(async () => {
+      old.emit('hlsManifestParsed')
+      old.emit('hlsError', { fatal: true, type: 'mediaError', details: 'bufferAppendError' })
+    })
+    expect(play).not.toHaveBeenCalled()
+    expect(old.recoverMediaError).not.toHaveBeenCalled()
+    expect(text()).toContain('The stream server did not answer in time.')
+    expect(native.closeStream.mock.calls.filter(([id]) => id === 51)).toHaveLength(1)
+  })
+
   it('ignores non-fatal hls.js errors', async () => {
     await mount(watch(one.id))
     await media('playing')
@@ -482,12 +864,13 @@ describe('errors and retry', () => {
       expect(FakeHls.instances).toHaveLength(0)
       expect(FakeDash.instances).toHaveLength(1)
       expect(FakeDash.instances[0]?.source).toBe(dashUrl)
+      expect(FakeDash.instances[0]?.settings.streaming?.utcSynchronization).toEqual({ enabled: false })
       FakeDash.instances[0]!.videoReps = [
         { id: 'v0', height: 720, width: 1280, bandwidth: 2_500_000 },
         { id: 'v1', height: 1080, width: 1920, bandwidth: 5_000_000 },
       ]
       await act(async () => { FakeDash.instances[0]!.emit(FakeDash.events.STREAM_INITIALIZED) })
-      await act(async () => { video().dispatchEvent(new Event('playing')) })
+      await media('playing')
       expect(host.textContent).not.toContain('not supported')
     } finally {
       ;(globalThis as { MediaSource?: unknown }).MediaSource = prevMs
@@ -560,6 +943,21 @@ describe('switching and leaving', () => {
     }
   })
 
+  it('releases the opened session when DASH initialization throws', async () => {
+    const prevMs = (globalThis as { MediaSource?: unknown }).MediaSource
+    ;(globalThis as { MediaSource?: unknown }).MediaSource = { isTypeSupported: () => true }
+    try {
+      vi.spyOn(FakeDash.prototype, 'initialize').mockImplementationOnce(() => { throw new Error('init failed') })
+      native.openStream.mockResolvedValueOnce({ ...opened(52), format: 'dash' })
+      await mount(watch(one.id))
+      expect(FakeDash.instances[0]?.destroyed).toBe(true)
+      expect(text()).toContain('Playback could not start.')
+      expect(native.closeStream.mock.calls.filter(([id]) => id === 52)).toHaveLength(1)
+    } finally {
+      ;(globalThis as { MediaSource?: unknown }).MediaSource = prevMs
+    }
+  })
+
   it('closes the Rust session when HLS is unsupported by the system', async () => {
     vi.spyOn(FakeHls, 'isSupported').mockReturnValue(false)
     native.openStream.mockResolvedValueOnce({ ...opened(10), format: 'hls' })
@@ -580,6 +978,19 @@ describe('switching and leaving', () => {
     player.emit(FakeHls.Events.ERROR, { fatal: true, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'decode' })
     expect(onFatalError).toHaveBeenCalledTimes(1)
     expect(player.destroyed).toBe(true)
+  })
+
+  it('ignores audio HLS callbacks after the attachment has been aborted', async () => {
+    const onFatal = vi.fn()
+    const controller = new AbortController()
+    await attachHlsMedia(document.createElement('audio'), 'kstream://localhost/audio', onFatal, controller.signal)
+    const player = latest()
+    controller.abort()
+    expect(player.destroyed).toBe(true)
+    player.emit(FakeHls.Events.ERROR, { fatal: true, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'decode' })
+    player.emit(FakeHls.Events.ERROR, { fatal: true, type: FakeHls.ErrorTypes.NETWORK_ERROR, details: 'manifestLoadError' })
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
+    expect(onFatal).not.toHaveBeenCalled()
   })
 
   it('leaving the player preserves playback in the dock; explicit stop destroys hls.js and closes the session', async () => {
@@ -890,6 +1301,29 @@ describe('direct DVR recording recovery', () => {
     expect(text()).toContain('No saved recording media')
     expect(activeRecording()).toBeNull()
     expect(FakeHls.instances).toHaveLength(0)
+  })
+
+  it('rejects invalid saved media and ambiguous duplicate owners in direct recording routes', async () => {
+    native.dvrGetRecordings.mockResolvedValue([
+      { ...recording, durationSecs: 1.5 },
+      { ...recording, id: 'blank', filePath: '  ' },
+      { ...recording, id: 'duplicate' },
+      { ...recording, id: 'duplicate', title: 'Conflicting row' },
+      { ...recording, id: 'valid', status: 'failed', partialReason: 'source_ended_early', durationSecs: 71 },
+    ])
+    await mount(route, [])
+    expect(text()).toContain('No saved recording media')
+    expect(activeRecording()).toBeNull()
+    for (const [id, message] of [['blank', 'No saved recording media'], ['duplicate', 'Recording not found']]) {
+      await act(async () => { go(`/watch/${encodeURIComponent(`recording:${id}`)}`) })
+      await settle()
+      expect(text()).toContain(message)
+      expect(activeRecording()).toBeNull()
+    }
+    expect(FakeHls.instances).toHaveLength(0)
+    await act(async () => { go(`/watch/${encodeURIComponent('recording:valid')}`) })
+    await settle()
+    expect(activeRecording()).toMatchObject({ ref: 'recording:valid', duration: 71, streamUrl: 'kstream://localhost/dvr/valid/playlist.m3u8' })
   })
 
   it('does not carry an earlier recording session into a different missing route', async () => {

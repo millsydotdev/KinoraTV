@@ -4,9 +4,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { ProfileProvider, useProfiles } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { StoreProvider } from '../state/store'
 import { BooksScreen } from './BooksScreen'
 import { loadAllBookProgress } from '../lib/bookParser'
+import * as bookParser from '../lib/bookParser'
+import { getBookshelfStorageKey, loadCachedBookFile } from '../state/bookshelf'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -27,6 +31,7 @@ vi.mock('../lib/native', async (importOriginal) => {
     loadCachedArtwork,
     startDownload,
     getDownloads: vi.fn().mockResolvedValue([]),
+    loadPodcastProfileVault: vi.fn(async()=>null),
   }
 })
 
@@ -39,7 +44,7 @@ vi.mock('../state/bookshelf', async (importOriginal) => {
       cachedFiles.set(`${profileId}:${id}`, file)
       return true
     }),
-    loadCachedBookFile: vi.fn(async (id: string, profileId = 'default') => cachedFiles.get(`${profileId}:${id}`) ?? null),
+    loadCachedBookFile: vi.fn(async (id: string, profileId = 'default') => {const file=cachedFiles.get(`${profileId}:${id}`);return file?{status:'found',file}:{status:'missing'}}),
   }
 })
 
@@ -115,9 +120,16 @@ const MULTI_CHAPTER_BOOK = [
 describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', () => {
   let host: HTMLDivElement
   let root: Root
+  let profileApi: ReturnType<typeof useProfiles>
+  function ProfileProbe() {
+    profileApi = useProfiles()
+    return null
+  }
 
   beforeEach(() => {
     localStorage.clear()
+    seedProfileRegistryFixture('profile-peer')
+    localStorage.setItem('kinora.podcast.confirmed_empty.v1','1')
     cachedFiles.clear()
     // Seed a single public OPDS fixture catalogue for deterministic browsing
     localStorage.setItem('kinora.opds.catalogs.v1', JSON.stringify([
@@ -162,15 +174,107 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     await act(async () => {
       root.render(
         <MemoryRouter initialEntries={['/books']}>
-          <ToastProvider>
+          <ProfileProvider><ProfileProbe /><ToastProvider>
             <StoreProvider initialDemo={false}>
               <BooksScreen />
             </StoreProvider>
-          </ToastProvider>
+          </ToastProvider></ProfileProvider>
         </MemoryRouter>,
       )
     })
   }
+
+  it('retires an actual held file parse across durable same-turn A to B to A and then opens a fresh edition', async () => {
+    await mount()
+    const ownKey = getBookshelfStorageKey()
+    const peerKey = getBookshelfStorageKey('profile-peer')
+    const peerRaw = JSON.stringify([{id:'txt:peer',title:'Peer owned book',author:'Peer',format:'txt',addedAt:'2026-12-12',lastOpenedAt:'2026-12-12'}])
+    localStorage.setItem(peerKey, peerRaw)
+    const initial = localStorage.getItem(ownKey)
+    const file = new File(['Authored retired content'], 'Retired fixture.txt', { type: 'text/plain' })
+    const raw = await file.arrayBuffer()
+    let finish!: (buffer: ArrayBuffer) => void
+    const heldBytes = new Promise<ArrayBuffer>(resolve => { finish = resolve })
+    const held = vi.spyOn(file, 'arrayBuffer').mockReturnValueOnce(heldBytes)
+    const parsing = vi.spyOn(bookParser, 'parseLocalBookFile')
+    const importFile = async (selected: File) => {
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, 'files', { value: [selected], configurable: true })
+      await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    }
+    try {
+      await importFile(file)
+      expect(held).toHaveBeenCalledOnce()
+      expect(parsing).toHaveBeenCalledOnce()
+      const api = profileApi
+      const original = api.getProfileOwnershipSnapshot()!
+      await act(async () => {
+        api.switchProfile('profile-peer')
+        expect(localStorage.getItem('kinora.active_profile.v1')).toBe('profile-peer')
+        expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'profile-peer',epoch:original.epoch+1})
+        api.switchProfile('default')
+        expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
+        expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'default',epoch:original.epoch+2})
+        finish(raw)
+        await parsing.mock.results[0]!.value
+      })
+      expect(localStorage.getItem(ownKey)).toBe(initial)
+      expect(localStorage.getItem(peerKey)).toBe(peerRaw)
+      expect(cachedFiles.size).toBe(0)
+      expect(host.querySelector('dialog.book-reader-overlay[open]')).toBeNull()
+      await importFile(new File(['Fresh authored content'], 'Fresh fixture.txt', {type:'text/plain'}))
+      await vi.waitFor(() => expect(host.querySelector('dialog.book-reader-overlay[open]')?.textContent).toContain('Fresh authored content'))
+      const rows = JSON.parse(localStorage.getItem(ownKey)!)
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({title:'Fresh fixture',hasCachedFile:true})
+      expect(cachedFiles.get('default:'+rows[0].id)?.name).toBe('Fresh fixture.txt')
+      expect(localStorage.getItem(peerKey)).toBe(peerRaw)
+    } finally { held.mockRestore(); parsing.mockRestore() }
+  })
+
+  it('retires an actual selected cached-book read across same-turn A to B to A and permits the current retry', async () => {
+    const ownKey = getBookshelfStorageKey()
+    const peerKey = getBookshelfStorageKey('profile-peer')
+    const selected = {id:'txt:owned-fixture',title:'Owned fixture',author:'Reader',format:'txt',addedAt:'2026-12-12',lastOpenedAt:'2026-12-12',hasCachedFile:true}
+    const ownRaw = JSON.stringify([selected])
+    const peerRaw = JSON.stringify([{...selected,title:'Peer copy'}])
+    localStorage.setItem(ownKey, ownRaw)
+    localStorage.setItem(peerKey, peerRaw)
+    const file = new File(['Owned authored content'], 'Owned fixture.txt', {type:'text/plain'})
+    cachedFiles.set('default:'+selected.id,file)
+    const peerFile = new File(['Peer authored content'],'Peer.txt',{type:'text/plain'})
+    cachedFiles.set('profile-peer:'+selected.id,peerFile)
+    let release!: (result: {status:'found';file:File}) => void
+    const held = new Promise<{status:'found';file:File}>(resolve => { release=resolve })
+    vi.mocked(loadCachedBookFile).mockReturnValueOnce(held)
+    await mount()
+    const clickOwned = async () => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('Owned fixture (TXT)'))!
+      expect(button).toBeDefined()
+      await act(async () => button.click())
+    }
+    await clickOwned()
+    const api = profileApi
+    const original = api.getProfileOwnershipSnapshot()!
+    await act(async () => {
+      api.switchProfile('profile-peer')
+      expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'profile-peer',epoch:original.epoch+1})
+      api.switchProfile('default')
+      expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'default',epoch:original.epoch+2})
+      release({status:'found',file})
+      await held
+    })
+    expect(host.querySelector('dialog.book-reader-overlay[open]')).toBeNull()
+    expect(localStorage.getItem(ownKey)).toBe(ownRaw)
+    expect(localStorage.getItem(peerKey)).toBe(peerRaw)
+    expect(cachedFiles.get('profile-peer:'+selected.id)).toBe(peerFile)
+    await clickOwned()
+    await vi.waitFor(() => expect(host.querySelector('dialog.book-reader-overlay[open]')?.textContent).toContain('Owned authored content'))
+    expect(JSON.parse(localStorage.getItem(ownKey)!)).toMatchObject([{id:selected.id,hasCachedFile:true}])
+    expect(localStorage.getItem(peerKey)).toBe(peerRaw)
+    expect(cachedFiles.get('default:'+selected.id)).toBe(file)
+    expect(cachedFiles.get('profile-peer:'+selected.id)).toBe(peerFile)
+  })
 
   it('does not offer a Reader or download action for loan, sample or unsupported-only results', async () => {
     await mount()
@@ -267,10 +371,9 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     await vi.waitFor(() => expect(host.textContent).toContain('The harbour lights faded behind the stern'))
 
     // 6. Advance to Chapter 2 and add a bookmark
-    const nextChapterBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-      b.textContent?.includes('Next') || b.getAttribute('aria-label')?.toLowerCase().includes('next chapter'),
-    )
-    expect(nextChapterBtn).toBeDefined()
+    const nextChapterBtn = host.querySelector<HTMLButtonElement>('dialog.book-reader-overlay[open] button[aria-label="Next page"]')
+    expect(nextChapterBtn).not.toBeNull()
+    expect(nextChapterBtn?.disabled).toBe(false)
     await act(async () => {
       nextChapterBtn!.click()
     })

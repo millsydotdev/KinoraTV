@@ -1,6 +1,13 @@
 import type { XtreamEntry } from '../lib/native'
+import type { MediaServerSourceClassification } from '../lib/mediaServer/types'
 
 export type Certificate = 'U' | 'PG' | '12A' | '15' | '18'
+
+/** Display lineage is distinct from the certificate used by profile policy. */
+export type AuthoredSampleClassification = { origin: 'authored-sample'; value: Certificate }
+export type TitleClassification = AuthoredSampleClassification | (
+  { origin: 'source-reported' } & MediaServerSourceClassification
+)
 
 /** movie:<id>, series:<id>, channel:<id> or episode:<seriesId>/<episodeId> */
 export type Ref = string
@@ -43,6 +50,10 @@ export interface Movie {
   runtime: number
   genres: string[]
   certificate?: Certificate
+  /** Only present when the classification has explicit display lineage. */
+  titleClassification?: TitleClassification
+  /** Preserve denial from legacy invalid community-rating data, not a content classification. */
+  kidSafetySourceUnverified?: boolean
   tagline: string
   synopsis: string
   art: string
@@ -61,8 +72,10 @@ export interface Movie {
   subtitles: string[]
   /** Optional WebVTT storyboard content for trickplay scrub thumbnails. */
   storyboardVtt?: string
-  /** Optional direct playable/downloadable stream URL for open-access films. */
+  /** Optional direct playable stream. A playable URL alone grants no download permission. */
   streamUrl?: string
+  /** Explicit source-supplied permission for this exact ordinary direct file. */
+  downloadPermission?: 'allowed' | 'denied'
   /** Optional director name for search and detail views. */
   director?: string
   /** Optional cast member names for search and detail views. */
@@ -77,7 +90,10 @@ export interface Episode {
   title: string
   synopsis: string
   runtime: number
+  /** Exact supplied individual episode image, if available. */
   still: string
+  /** Decorative fictional sample illustration, never an individual episode still or metadata candidate. */
+  sampleArtwork?: string
   stillFocus: number
   /** Optional WebVTT storyboard content for trickplay scrub thumbnails. */
   storyboardVtt?: string
@@ -96,6 +112,8 @@ export interface Series {
   years: string
   genres: string[]
   certificate?: Certificate
+  /** Only present when the classification has explicit display lineage. */
+  titleClassification?: TitleClassification
   tagline: string
   synopsis: string
   art: string
@@ -199,6 +217,18 @@ export interface Channel {
   catchupSourceId?: string
 }
 
+/** Native GuideStore committed programme-icon origin. No arbitrary artwork
+ * URL or renderer-derived channel ID can supply native admission. */
+export interface ProgrammeArtworkOrigin {
+  guide: string
+  channel: string
+  start: number
+  stop: number
+  publication: string
+  role: 'programme-icon'
+  urlDigest: string
+}
+
 /** Shaped after an XMLTV `<programme>` element (start, stop, channel, title, desc, category, episode-num). */
 export interface Programme {
   id: string
@@ -217,8 +247,11 @@ export interface Programme {
   stopEstimated?: boolean
   /** Validated XMLTV `<icon src="...">` URL; fetched and cached securely via Rust backend. */
   icon?: string | null
+  artworkOrigin?: ProgrammeArtworkOrigin
   /** XMLTV `<rating><value>` content rating, when supplied by the guide. */
   rating?: string | null
+  /** Source-declared rating system, not viewer territory; unknown for legacy cached XMLTV. */
+  ratingSystem?: string | null
   /** True when the XMLTV guide marks this broadcast with `<new/>`. */
   isNew?: boolean
   /** True when the XMLTV guide marks this broadcast with `<previously-shown/>`. */

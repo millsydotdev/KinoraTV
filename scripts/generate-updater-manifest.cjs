@@ -158,26 +158,9 @@ if (androidRemoteApk) {
   throw new Error('Missing required Kinora Remote Android APK artifact (--require-android).');
 }
 
-function loadStructuredReleaseNotes(version) {
-  try {
-    const changelogPath = path.resolve(__dirname, '..', 'src', 'data', 'changelog.json');
-    const db = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
-    const rel = Array.isArray(db.releases) ? db.releases.find((r) => r.version === version) : null;
-    if (!rel) return null;
-    const userEntries = (rel.entries || []).filter((e) => e.audience !== 'developer');
-    const bullets = userEntries.slice(0, 8).map((e) => `- ${e.title}: ${e.description}`);
-    return `Kinora v${rel.version}: ${rel.title}\n\n${rel.summary}\n\n${bullets.join('\n')}`;
-  } catch {
-    return null;
-  }
-}
-
-const defaultNotes = loadStructuredReleaseNotes(authVersion) || (
-  `Kinora v${authVersion} Desktop Release\n\n` +
-  '- Centralised version synchronization across React frontend, Rust backend, installers, and updater\n' +
-  '- Multi-Platform matrix builds: Linux (DEB, RPM, AppImage), macOS (Apple Silicon ARM64, Intel x64 DMG), and Windows (NSIS, MSI)\n' +
-  '- Zero em-dashes and strict privacy-first local architecture'
-);
+const { renderUpdaterReleaseNotes } = require('./updater-release-notes.cjs');
+const changelogPath = path.resolve(__dirname, '..', 'src', 'data', 'changelog.json');
+const defaultNotes = renderUpdaterReleaseNotes(JSON.parse(fs.readFileSync(changelogPath, 'utf8')), authVersion);
 
 function readBuildProvenance() {
   const repoRoot = path.resolve(__dirname, '..');
@@ -199,7 +182,7 @@ function readBuildProvenance() {
 const provenance = readBuildProvenance();
 const manifest = {
   version: authVersion,
-  notes: process.env.RELEASE_NOTES || defaultNotes,
+  notes: defaultNotes,
   pub_date: new Date().toISOString(),
   release_url: `https://github.com/millsydotdev/KinoraTV/releases/tag/${tag}`,
   ...(provenance.commit ? { build_commit: provenance.commit } : {}),

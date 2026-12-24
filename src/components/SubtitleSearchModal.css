@@ -10,7 +10,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: max(24px, var(--safe-top, 0px)) max(24px, var(--safe-right, 0px))
+    max(24px, var(--safe-bottom, 0px)) max(24px, var(--safe-left, 0px));
   animation: subtitleModalFadeIn 180ms var(--ease);
 }
 
@@ -22,12 +23,12 @@
 .subtitle-modal-dialog {
   width: 100%;
   max-width: 680px;
-  max-height: 85vh;
+  max-height: min(85dvh, calc(100dvh - max(24px, var(--safe-top, 0px)) - max(24px, var(--safe-bottom, 0px))));
   display: flex;
   flex-direction: column;
   background: var(--raised);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-l, 14px);
+  border-radius: var(--geometry-radius-dialog, var(--r-l, 14px));
   box-shadow: var(--shadow-modal);
   color: var(--text);
   overflow: hidden;
@@ -225,4 +226,22 @@
   padding: 14px 24px;
   border-top: 1px solid var(--line);
   background: var(--surface-2);
+}
+
+/* One scroll owner keeps the whole form and footer reachable at short heights. */
+@media (max-height: 520px) {
+  .subtitle-modal-dialog {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .subtitle-modal-dialog > * {
+    flex-shrink: 0;
+  }
+
+  .subtitle-results-container {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
 }

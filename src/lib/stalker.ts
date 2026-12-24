@@ -198,7 +198,7 @@ export function mapStalkerToKinoraChannels(catalogue: StalkerCatalogue): Channel
       streamUrl: `stalker://${encodeURIComponent(c.cmd)}`,
       logoUrl: c.logo || null,
       mark: { text: 'STALKER', tone: 'accent' },
-      hd: c.name.toLowerCase().includes('hd'),
+      hd: /\b(?:hd|fhd|1080p|720p|uhd|4k)\b/i.test(c.name),
       sourceId: null,
       tvgId: null,
     }

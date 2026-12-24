@@ -108,6 +108,26 @@ export class AudioEnhancer {
     return this.attached
   }
 
+  public isAttachedTo(video: HTMLVideoElement): boolean {
+    return this.attached && this.videoEl === video
+  }
+
+  // Report the measured DelayNode parameter of the same running graph,
+  // not requested preferences or physical audio-output latency.
+  public readAppliedDelay(video: HTMLVideoElement): number | null {
+    if (!this.attached || this.videoEl !== video || !this.delayNode || this.ctx?.state !== 'running') return null
+    const seconds = this.delayNode.delayTime.value
+    return Number.isFinite(seconds) && seconds >= 0 && seconds <= 1 ? Math.round(seconds * 1000) : null
+  }
+
+  public observeDelayState(video: HTMLVideoElement, onChange: (value: number | null) => void): () => void {
+    const context = this.ctx
+    const report = () => onChange(this.readAppliedDelay(video))
+    context?.addEventListener?.('statechange', report)
+    report()
+    return () => context?.removeEventListener?.('statechange', report)
+  }
+
   public attach(video: HTMLVideoElement): boolean {
     if (this.attached && this.videoEl === video) return true
     if (this.attached && this.videoEl !== video) {

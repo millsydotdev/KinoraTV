@@ -42,6 +42,7 @@ pub const MAX_DESC_CHARS: usize = 1000;
 pub const MAX_CATEGORY_CHARS: usize = 80;
 pub const MAX_EPISODE_CHARS: usize = 40;
 const MAX_RATING_CHARS: usize = 32;
+const MAX_RATING_SYSTEM_CHARS: usize = 64;
 const MAX_CREDIT_CHARS: usize = 80;
 const MAX_CREDITS_ITEMS: usize = 10;
 
@@ -90,6 +91,8 @@ pub struct Programme {
     pub icon: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_system: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_new: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -527,6 +530,7 @@ struct Pending {
     xmltv_ns: Option<String>,
     icon: Option<String>,
     rating: Option<String>,
+    rating_system: Option<String>,
     is_new: bool,
     is_repeat: bool,
     credits: Vec<String>,
@@ -542,6 +546,7 @@ struct Raw {
     episode: Option<String>,
     icon: Option<String>,
     rating: Option<String>,
+    rating_system: Option<String>,
     is_new: Option<bool>,
     is_repeat: Option<bool>,
     credits: Option<Vec<String>>,
@@ -664,6 +669,7 @@ impl Builder {
             episode: episode.and_then(|e| clean(&e, MAX_EPISODE_CHARS)),
             icon: p.icon,
             rating: p.rating,
+            rating_system: p.rating_system,
             is_new: p.is_new.then_some(true),
             is_repeat: p.is_repeat.then_some(true),
             credits: (!p.credits.is_empty()).then_some(p.credits),
@@ -738,6 +744,7 @@ impl Builder {
                         episode: p.episode.take().map(String::into_boxed_str),
                         icon: p.icon.take().map(String::into_boxed_str),
                         rating: p.rating.take().map(String::into_boxed_str),
+                        rating_system: p.rating_system.take().map(String::into_boxed_str),
                         is_new: p.is_new,
                         is_repeat: p.is_repeat,
                         credits: p.credits.take().map(|c| {
@@ -885,6 +892,7 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
     // The field being read, the stack depth of its element, and its text so far.
     let mut field: Option<(Field, usize)> = None;
     let mut text_buf = String::new();
+    let mut current_rating_system: Option<String> = None;
 
     loop {
         let event = reader
@@ -941,6 +949,16 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                 }
                 (Some(Elem::Programme), n) => {
                     if n == "rating" {
+                        current_rating_system = Some(
+                            attr_cow(e, "system")?
+                                .map(|raw| raw.trim().to_owned())
+                                .filter(|value| {
+                                    !value.is_empty()
+                                        && value.chars().count() <= MAX_RATING_SYSTEM_CHARS
+                                        && !value.chars().any(char::is_control)
+                                })
+                                .unwrap_or_else(|| "unknown".to_owned()),
+                        );
                         Elem::Rating
                     } else if n == "credits" {
                         Elem::Credits
@@ -1036,7 +1054,12 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                                 Field::Category => p.category = value,
                                 Field::Onscreen => p.onscreen = value,
                                 Field::XmltvNs => p.xmltv_ns = value,
-                                Field::RatingValue => p.rating = value,
+                                Field::RatingValue => {
+                                    if value.is_some() && p.rating.is_none() {
+                                        p.rating = value;
+                                        p.rating_system = current_rating_system.clone();
+                                    }
+                                }
                                 Field::CreditPerson => {
                                     if let Some(person) = value {
                                         if p.credits.len() < MAX_CREDITS_ITEMS
@@ -1067,7 +1090,8 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                             b.programme(p)?;
                         }
                     }
-                    Elem::Tv | Elem::Rating | Elem::Credits | Elem::Other => {}
+                    Elem::Rating => current_rating_system = None,
+                    Elem::Tv | Elem::Credits | Elem::Other => {}
                 }
             }
             Event::Text(t) => {
@@ -1205,6 +1229,7 @@ mod tests {
                 episode: Some("S2 E5".into()),
                 icon: Some("https://img.example/p.png".into()),
                 rating: None,
+                rating_system: None,
                 is_new: None,
                 is_repeat: None,
                 credits: None,
@@ -1410,7 +1435,9 @@ mod tests {
             r#"<channel id="one.uk"><display-name>One</display-name></channel>
                <programme start="20260329120000 +0000" stop="20260329130000 +0000" channel="one.uk">
                  <title>Premiere Drama</title>
+                 <rating system="MPAA"><value></value></rating>
                  <rating system="BBFC"><value>15</value></rating>
+                 <rating system="MPAA"><value>PG-13</value></rating>
                  <new/>
                  <credits>
                    <director>Jane Doe</director>
@@ -1420,12 +1447,14 @@ mod tests {
                </programme>
                <programme start="20260329130000 +0000" stop="20260329140000 +0000" channel="one.uk">
                  <title>Classic Rebroadcast</title>
+                 <rating><value>12</value></rating>
                  <previously-shown start="20240101000000 +0000"/>
                </programme>"#,
         );
         let s = &g.schedules[0];
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].rating.as_deref(), Some("15"));
+        assert_eq!(s[0].rating_system.as_deref(), Some("BBFC"));
         assert_eq!(s[0].is_new, Some(true));
         assert_eq!(s[0].is_repeat, None);
         assert_eq!(
@@ -1440,7 +1469,8 @@ mod tests {
         );
         assert_eq!(s[1].is_new, None);
         assert_eq!(s[1].is_repeat, Some(true));
-        assert_eq!(s[1].rating, None);
+        assert_eq!(s[1].rating.as_deref(), Some("12"));
+        assert_eq!(s[1].rating_system.as_deref(), Some("unknown"));
         assert_eq!(s[1].credits, None);
     }
 

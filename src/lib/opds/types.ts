@@ -18,6 +18,8 @@ export interface OpdsLink {
   href: string
   type?: string
   title?: string
+  /** Indirect acquisition or declared encryption, never a direct unprotected file. */
+  protectedAcquisition?: boolean
 }
 
 export interface OpdsEntry {

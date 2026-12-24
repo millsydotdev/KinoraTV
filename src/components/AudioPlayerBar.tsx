@@ -1,3 +1,4 @@
+import { AudioQueuePersistenceNotice } from './AudioQueuePersistenceNotice'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IngestError, isTauri, isKstreamUrl, kstreamOrigin, openStream, closeStream } from '../lib/native'
@@ -9,7 +10,7 @@ import { useOptionalUIState } from '../state/uiState'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioNowPlayingModal'
-import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
+import type { AudioQueueSaveStatus, AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { moveAudioQueueOccurrence, type QueueMove } from '../lib/audioQueueOrder'
 import { isNativeSavedWav, readNativeSavedWav, SavedWavOpenError } from '../lib/downloadPlayback'
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
@@ -103,6 +104,20 @@ export function getEqPresetGains(preset: EqualizerPreset): EqGains {
 }
 
 type AttachedAudio = { profileId: string; id: string; streamUrl: string; element: HTMLAudioElement }
+type PendingAudioSeek = {
+  owner: AttachedAudio
+  decoderSrc: string
+  target: number
+  kind: 'manual' | 'resume'
+  progressId: string | null
+  resumeKey: string | null
+  timer: number | null
+  expired: boolean
+  decoderChanged: boolean
+  observation: {position: number; at: number} | null
+}
+const AUDIO_SEEK_DEADLINE_MS = 5000
+const AUDIO_SEEK_TOLERANCE = 0.05
 
 interface AudioPlayerBarProps {
   profileId?: string
@@ -114,6 +129,8 @@ interface AudioPlayerBarProps {
   onStop: () => void
   onVolumeChange: (vol: number) => void
   queue?: AudioTrackState[]
+  queueSaveStatus?: AudioQueueSaveStatus
+  onRetryQueueSave?: () => void
   canPlayPrevious?: boolean
   onPlayPrevious?: () => void
   onPlayNext?: () => void
@@ -122,7 +139,7 @@ interface AudioPlayerBarProps {
   onToggleShuffle?: () => void
   repeatMode?: 'off' | 'all' | 'one'
   onCycleRepeatMode?: () => void
-  onRemoveFromQueue?: (index: number) => void
+  onRemoveFromQueue?: (snapshot: readonly AudioTrackState[], index: number) => void
   onMoveInQueue?: (snapshot: readonly AudioTrackState[], index: number, direction: QueueMove) => void
   onClearQueue?: () => void
   sleepTimerRemaining?: number | null
@@ -147,6 +164,8 @@ export function AudioPlayerBar({
   onStop,
   onVolumeChange,
   queue = [],
+  queueSaveStatus = 'idle',
+  onRetryQueueSave,
   canPlayPrevious = false,
   onPlayPrevious,
   onPlayNext,
@@ -174,6 +193,13 @@ export function AudioPlayerBar({
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const sourceReadyRef = useRef<AttachedAudio | null>(null)
+  const pendingAudioSeekRef = useRef<PendingAudioSeek | null>(null)
+  const [seekNotice, setSeekNotice] = useState<string | null>(null)
+  const retireAudioSeek = useCallback(() => {
+    const pending = pendingAudioSeekRef.current
+    if (pending?.timer != null) window.clearTimeout(pending.timer)
+    pendingAudioSeekRef.current = null
+  }, [])
   const [compactSeekOwner, setCompactSeekOwner] = useState<AttachedAudio | null>(null)
   const startedAudioRef = useRef<{ ready: AttachedAudio; occurrence: QueuedMusicReplay | null } | null>(null)
   const barRef = useRef<HTMLElement | null>(null)
@@ -190,6 +216,8 @@ export function AudioPlayerBar({
   const queueDrawerRef = useRef<HTMLDivElement>(null)
   const queueTriggerRef = useRef<HTMLButtonElement>(null)
   const queueMoveFocus = useRef<{ before: AudioTrackState[]; expected: AudioTrackState[]; index: number; direction: QueueMove } | null>(null)
+  const queueRemoveFocus = useRef<{ profileId: string; before: AudioTrackState[]; expected: AudioTrackState[]; index: number; name: string; origin: HTMLButtonElement; ownedFocus: boolean } | null>(null)
+  const [queueRemovalAttempt, setQueueRemovalAttempt] = useState(0)
   const [queueAnnouncement, setQueueAnnouncement] = useState('')
   const [timerOpen, setTimerOpen] = useState(false)
   const timerPaneRef = useRef<HTMLDivElement>(null)
@@ -356,85 +384,131 @@ export function AudioPlayerBar({
 
   const podcastResumeKey = track?.mediaType === 'podcast' ? `${profileId}:podcast:${track.id}` : null
   const audiobookResumeKey = track?.mediaType === 'audiobook' ? `${profileId}:audiobook:${track.id}` : null
-  const restoreAudiobookPosition = (el: HTMLAudioElement) => {
-    if (!audiobookResumeKey || !track || resumedTrackIdRef.current === audiobookResumeKey) return
-    const saved = getEpisodePlaybackProgress(progressTrackId(track), profileId)
-    if (!saved || saved.isFinished || !Number.isFinite(saved.positionMs) || saved.positionMs <= 0) {
-      resumedTrackIdRef.current = audiobookResumeKey
-      return
-    }
-
-    const target = saved.positionMs / 1000
-    // Metadata can arrive before seekable ranges, so retry when the decoder can play.
-    if (!Number.isFinite(el.duration) || el.duration <= 0) return
-    if (target >= el.duration) {
-      resumedTrackIdRef.current = audiobookResumeKey
-      return
-    }
-    for (let index = 0; index < el.seekable.length; index += 1) {
-      if (target >= el.seekable.start(index) && target < el.seekable.end(index)) {
-        el.currentTime = target
-        resumedTrackIdRef.current = audiobookResumeKey
-        setCurrentTime(target)
-        return
-      }
-    }
-  }
-  const savePausedAudiobookPosition = (el: HTMLAudioElement) => {
-    if (track?.mediaType !== 'audiobook' || !audiobookResumeKey ||
-        resumedTrackIdRef.current !== audiobookResumeKey || !sourceReadyRef.current ||
-        el.ended || !Number.isFinite(el.currentTime) || el.currentTime <= 0) return
-    saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
-  }
-
   const isCurrentAudioSource = (el: HTMLAudioElement) => {
     const ready = sourceReadyRef.current
-    return Boolean(track && ready && ready.element === el &&
+    return Boolean(track && ready && ready.element === el && audioRef.current === el &&
       ready.profileId === profileId && ready.id === track.id && ready.streamUrl === track.streamUrl)
   }
-  const isCurrentPodcastSource = (el: HTMLAudioElement) => Boolean(podcastResumeKey && isCurrentAudioSource(el))
   const reportAudioBuffering = (el: HTMLAudioElement) => {
     if (!playIntentRef.current || !isCurrentAudioSource(el) || el.error) return
     setConfirmedAudio(null)
     setLoading(true)
     setPlaybackPhase('buffering')
   }
-  const restorePodcastPosition = (el: HTMLAudioElement) => {
-    if (!track || !podcastResumeKey || resumedTrackIdRef.current === podcastResumeKey ||
-        !isCurrentPodcastSource(el)) return
+
+  // A pending seek belongs to the exact attached decoder, not just the item ID.
+  const decoderAddress = (el: HTMLAudioElement) => el.currentSrc || el.getAttribute('src') || ''
+  const pendingFor = (el: HTMLAudioElement) => {
+    const pending = pendingAudioSeekRef.current
+    return pending && !pending.decoderChanged && sourceReadyRef.current === pending.owner && pending.owner.element === el &&
+      isCurrentAudioSource(el) && decoderAddress(el) === pending.decoderSrc ? pending : null
+  }
+  const quarantineChangedDecoder = (el: HTMLAudioElement, emptied = false) => {
+    const pending = pendingAudioSeekRef.current
+    if (!pending || sourceReadyRef.current !== pending.owner || pending.owner.element !== el) return false
+    if (!pending.decoderChanged && !emptied && decoderAddress(el) === pending.decoderSrc) return false
+    if (!pending.decoderChanged) {
+      pending.decoderChanged = true
+      pending.expired = true
+      pending.observation = null
+      if (pending.timer != null) window.clearTimeout(pending.timer)
+      pending.timer = null
+      setSeekNotice('Audio decoder changed before seek confirmation. Previous saved progress was retained. Reload audio to continue.')
+    }
+    return true
+  }
+  const requestAudioSeek = (element: HTMLAudioElement, position: number, kind: 'manual' | 'resume' = 'manual') => {
+    const owner = Number.isFinite(position) ? readCompactSeekOwner(element, position) : null
+    if (!owner || !track || activeVideoRef.current || !decoderAddress(element)) return false
+    if (quarantineChangedDecoder(element)) return false
+    const previous = pendingFor(element)
+    if (pendingAudioSeekRef.current && !previous) return false
+    const key = podcastResumeKey ?? audiobookResumeKey
+    // A decoder already at the requested current position needs no invented seek.
+    if (!previous && !element.seeking && Math.abs(element.currentTime - position) < 0.001) {
+      if (key) resumedTrackIdRef.current = key
+      setSeekNotice(null)
+      return true
+    }
+    retireAudioSeek()
+    const request: PendingAudioSeek = {
+      owner, decoderSrc: decoderAddress(element), target: position, kind,
+      progressId: key ? progressTrackId(track) : null, resumeKey: key,
+      timer: null, expired: false, decoderChanged: false, observation: null,
+    }
+    pendingAudioSeekRef.current = request
+    const expire = () => {
+      if (pendingAudioSeekRef.current !== request) return
+      if (quarantineChangedDecoder(element)) return
+      if (pendingFor(element) !== request) {
+        request.expired = true
+        request.decoderChanged = true
+        request.timer = null
+        request.observation = null
+        setSeekNotice('Audio owner changed before seek confirmation. Previous saved progress was retained. Reload audio to continue.')
+        return
+      }
+      request.expired = true
+      request.timer = null
+      request.observation = null
+      setSeekNotice('Audio seek was not confirmed. Previous saved progress was retained.')
+    }
+    setSeekNotice('Seeking audio…')
+    request.timer = window.setTimeout(expire, AUDIO_SEEK_DEADLINE_MS)
+    try {
+      element.currentTime = position
+    } catch {
+      if (request.timer != null) window.clearTimeout(request.timer)
+      expire()
+      refreshCompactSeek(element)
+      return false
+    }
+    return true
+  }
+  const commitAudioSeek = (element: HTMLAudioElement, position: number) => requestAudioSeek(element, position)
+  const acknowledgeAudioSeek = (event: React.SyntheticEvent<HTMLAudioElement>) => {
+    const el = event.currentTarget
+    if (quarantineChangedDecoder(el)) return
+    const request = pendingFor(el)
+    if (!event.nativeEvent.isTrusted || !request || activeVideoRef.current ||
+        el.seeking || el.error || el.ended || !Number.isFinite(el.currentTime) ||
+        !readCompactSeekOwner(el, request.target) || !readCompactSeekOwner(el, el.currentTime) ||
+        Math.abs(el.currentTime - request.target) > AUDIO_SEEK_TOLERANCE) return
+    const observed = el.currentTime
+    retireAudioSeek()
+    if (request.resumeKey) resumedTrackIdRef.current = request.resumeKey
+    setCurrentTime(observed)
+    setSeekNotice(null)
+    // Restoring an existing checkpoint does not itself write another checkpoint.
+    if (request.progressId && request.kind === 'manual') {
+      lastProgressSaveRef.current = Date.now()
+      saveEpisodePlaybackProgress(request.progressId, Math.round(observed * 1000), false, request.owner.profileId)
+    }
+  }
+  const restoreSpokenPosition = (el: HTMLAudioElement, key: string | null, minimum: number) => {
+    if (!track || !key || resumedTrackIdRef.current === key ||
+        !isCurrentAudioSource(el) || pendingAudioSeekRef.current) return
     const saved = getEpisodePlaybackProgress(progressTrackId(track), profileId)
     const target = (saved?.positionMs ?? 0) / 1000
-    // Natural completion, not proximity to the end, decides whether to start over.
-    if (!saved || saved.isFinished || !Number.isFinite(target) || target <= 2 ||
+    if (!saved || saved.isFinished || !Number.isFinite(target) || target <= minimum ||
         (Number.isFinite(el.duration) && el.duration > 0 && target >= el.duration)) {
-      resumedTrackIdRef.current = podcastResumeKey
+      resumedTrackIdRef.current = key
       return
     }
-    // Some decoders report metadata before the saved offset is actually seekable.
-    // Do not start saving progress until the current source can honour that saved position.
-    if (!readCompactSeekOwner(el, target)) return
-    try {
-      el.currentTime = target
-      resumedTrackIdRef.current = podcastResumeKey
-      setCurrentTime(target)
-    } catch {
-      // A seekable range can move while assigning currentTime. Keep the previous checkpoint.
-    }
+    if (readCompactSeekOwner(el, target)) requestAudioSeek(el, target, 'resume')
   }
-  const savePausedPodcastPosition = (el: HTMLAudioElement) => {
-    if (!track || !podcastResumeKey || resumedTrackIdRef.current !== podcastResumeKey ||
-        !isCurrentPodcastSource(el) || el.ended || el.seeking ||
-        !Number.isFinite(el.currentTime) || el.currentTime <= 0 ||
-        (Number.isFinite(el.duration) && el.currentTime >= el.duration)) return
-    saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
+  const restoreAudiobookPosition = (el: HTMLAudioElement) => restoreSpokenPosition(el, audiobookResumeKey, 0)
+  const restorePodcastPosition = (el: HTMLAudioElement) => restoreSpokenPosition(el, podcastResumeKey, 2)
+  const canSaveSpokenProgress = (el: HTMLAudioElement) => {
+    const key = podcastResumeKey ?? audiobookResumeKey
+    return Boolean(key && resumedTrackIdRef.current === key && isCurrentAudioSource(el) &&
+      !pendingAudioSeekRef.current && !activeVideoRef.current && !el.seeking && !el.error && !el.ended &&
+      Number.isFinite(el.currentTime) && el.currentTime > 0 &&
+      (!Number.isFinite(el.duration) || el.currentTime < el.duration))
   }
-
-  const commitAudioSeek = (element: HTMLAudioElement, position: number) => {
-    element.currentTime = position
-    setCurrentTime(position)
-    if (podcastResumeKey && isCurrentPodcastSource(element)) resumedTrackIdRef.current = podcastResumeKey
-    if (track?.mediaType === 'podcast' || track?.mediaType === 'audiobook') {
-      saveEpisodePlaybackProgress(progressTrackId(track), Math.round(position * 1000), false, profileId)
+  const savePausedSpokenPosition = (el: HTMLAudioElement) => {
+    if (track && canSaveSpokenProgress(el)) {
+      saveEpisodePlaybackProgress(progressTrackId(track), Math.round(el.currentTime * 1000), false, profileId)
     }
   }
 
@@ -442,7 +516,7 @@ export function AudioPlayerBar({
     const ready = sourceReadyRef.current
     if (!ready || element !== audioRef.current || ready.element !== element ||
         ready.profileId !== profileId || ready.id !== track?.id || ready.streamUrl !== track?.streamUrl ||
-        track?.mediaType === 'radio' || element.error ||
+        track?.mediaType === 'radio' || activeVideoRef.current || element.error ||
         !Number.isFinite(element.duration) || element.duration <= 0) return null
     return ready
   }
@@ -480,14 +554,15 @@ export function AudioPlayerBar({
   const handleSeek = (targetSec: number) => {
     if (audioRef.current && Number.isFinite(targetSec)) {
       const clamped = duration > 0 ? Math.max(0, Math.min(duration, targetSec)) : Math.max(0, targetSec)
-      commitAudioSeek(audioRef.current, clamped)
+      return commitAudioSeek(audioRef.current, clamped)
     }
+    return false
   }
 
   const audiobookBookmarkElement = () => {
     const audio = audioRef.current
     return audio && audiobookResumeKey && resumedTrackIdRef.current === audiobookResumeKey &&
-      sourceReadyRef.current ? audio : null
+      isCurrentAudioSource(audio) && !pendingAudioSeekRef.current && !activeVideoRef.current && !audio.seeking ? audio : null
   }
   const readAudiobookBookmarkPosition = () => {
     const audio = audiobookBookmarkElement()
@@ -499,8 +574,7 @@ export function AudioPlayerBar({
     const audio = audiobookBookmarkElement()
     if (!audio || !isAudiobookPositionSeekable(audio, seconds)) return false
     try {
-      handleSeek(seconds)
-      return true
+      return handleSeek(seconds)
     } catch { return false }
   }
 
@@ -509,18 +583,18 @@ export function AudioPlayerBar({
     handleSeek(base + deltaSec)
   }
 
+  const seekDispatchRef = useRef(commitAudioSeek)
+  seekDispatchRef.current = commitAudioSeek
   const handlePrevious = useCallback(() => {
     const el = audioRef.current
     if (el && el.currentTime > 3 && track?.mediaType !== 'radio') {
-      el.currentTime = 0
-      setCurrentTime(0)
+      seekDispatchRef.current(el, 0)
       return
     }
     if (canPlayPrevious && onPlayPrevious) {
       onPlayPrevious()
     } else if (el && track?.mediaType !== 'radio') {
-      el.currentTime = 0
-      setCurrentTime(0)
+      seekDispatchRef.current(el, 0)
     }
   }, [canPlayPrevious, onPlayPrevious, track?.mediaType])
 
@@ -531,9 +605,16 @@ export function AudioPlayerBar({
     // An empty audio bar must not clear the Media Session owned by docked video.
     if (!track) return
     let ownsRelativeSeek = true
+    const ownsAudioAction = () => {
+      const el = audioRef.current
+      const attached = sourceReadyRef.current
+      return Boolean(ownsRelativeSeek && !activeVideoRef.current && el && !quarantineChangedDecoder(el) && attached &&
+        attached.element === el && attached.profileId === profileId &&
+        attached.id === track.id && attached.streamUrl === track.streamUrl)
+    }
     const seekRelative = (direction: -1 | 1, offset: number | undefined) => {
       const seconds = offset === undefined ? (direction === -1 ? 15 : 30) : offset
-      if (!ownsRelativeSeek || !Number.isFinite(seconds) || seconds <= 0) return
+      if (!ownsAudioAction() || !Number.isFinite(seconds) || seconds <= 0) return
       const element = audioRef.current
       const attached = sourceReadyRef.current
       if (!element || !attached || attached.element !== element || attached.profileId !== profileId ||
@@ -561,17 +642,17 @@ export function AudioPlayerBar({
       }
       ms.playbackState = isPlaying ? 'playing' : 'paused'
       ms.setActionHandler('play', () => {
-        if (!playIntentRef.current) transportToggleRef.current()
+        if (ownsAudioAction() && !playIntentRef.current) transportToggleRef.current()
       })
       ms.setActionHandler('pause', () => {
-        if (playIntentRef.current) transportToggleRef.current()
+        if (ownsAudioAction() && playIntentRef.current) transportToggleRef.current()
       })
-      ms.setActionHandler('previoustrack', canPlayPrevious || track.mediaType !== 'radio' ? () => handlePrevious() : null)
-      ms.setActionHandler('nexttrack', queue.length > 0 && onPlayNext ? () => onPlayNext() : null)
+      ms.setActionHandler('previoustrack', canPlayPrevious || track.mediaType !== 'radio' ? () => { if (ownsAudioAction()) handlePrevious() } : null)
+      ms.setActionHandler('nexttrack', queue.length > 0 && onPlayNext ? () => { if (ownsAudioAction()) onPlayNext() } : null)
       ms.setActionHandler('seekbackward', track.mediaType !== 'radio' ? ({ seekOffset }) => seekRelative(-1, seekOffset) : null)
       ms.setActionHandler('seekforward', track.mediaType !== 'radio' ? ({ seekOffset }) => seekRelative(1, seekOffset) : null)
       ms.setActionHandler('seekto', track.mediaType !== 'radio' ? (details) => {
-        if (typeof details.seekTime === 'number') handleSeek(details.seekTime)
+        if (ownsAudioAction() && typeof details.seekTime === 'number') handleSeek(details.seekTime)
       } : null)
     } catch {
       // Safe ignore on platforms without full MediaSession support
@@ -605,10 +686,12 @@ export function AudioPlayerBar({
 
   useEffect(() => {
     resumedTrackIdRef.current = null
+    retireAudioSeek()
+    setSeekNotice(null)
     lastProgressSaveRef.current = 0
     setCurrentTime(0)
     setDuration(0)
-  }, [track?.id, track?.streamUrl, profileId])
+  }, [track?.id, track?.streamUrl, profileId, retireAudioSeek])
 
   // Web Audio Equalizer & Analyser DSP Nodes
   const [savedEqPreset, setSavedEqPreset] = useState(() => ({ profileId, value: readEqPreset(profileId) }))
@@ -621,7 +704,6 @@ export function AudioPlayerBar({
   const midFilterRef = useRef<BiquadFilterNode | null>(null)
   const trebleFilterRef = useRef<BiquadFilterNode | null>(null)
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null)
-  const [sampleRate, setSampleRate] = useState<number | null>(null)
   const [runningAnalysisContext, setRunningAnalysisContext] = useState<BaseAudioContext | null>(null)
 
   useEffect(() => {
@@ -641,6 +723,17 @@ export function AudioPlayerBar({
     ? analyserNode
     : undefined
   const playbackConfirmed = Boolean(isPlaying && track && confirmedAudio?.id === track.id && confirmedAudio.streamUrl === track.streamUrl)
+  // AudioContext describes the Web Audio graph's processing rate. Expose it
+  // only while the currently selected, attached profile/source owns playback.
+  const currentAudioElement = audioRef.current
+  const mixerSampleRate = playbackConfirmed && currentAudioElement &&
+    isCurrentAudioSource(currentAudioElement) &&
+    startedAudioRef.current?.ready === sourceReadyRef.current &&
+    sourceElementRef.current === currentAudioElement &&
+    runningAnalysisContext && runningAnalysisContext.state === 'running' &&
+    analyserNode?.context === runningAnalysisContext &&
+    audioCtxRef.current === runningAnalysisContext
+    ? runningAnalysisContext.sampleRate : null
   useEffect(() => {
     if (!radioTrack) return
     if (playbackConfirmed && inlineAnalyser) onRadioPlayback?.(radioTrack, true, inlineAnalyser)
@@ -648,6 +741,7 @@ export function AudioPlayerBar({
   }, [radioTrack, playbackConfirmed, inlineAnalyser, onRadioPlayback])
 
   const releaseActiveSession = useCallback(() => {
+    retireAudioSeek()
     if (engineCleanupRef.current) {
       engineCleanupRef.current()
       engineCleanupRef.current = null
@@ -659,7 +753,7 @@ export function AudioPlayerBar({
     } else {
       sessionRef.current = null
     }
-  }, [])
+  }, [retireAudioSeek])
 
   // Initialize Web Audio graph once the <audio> element actually mounts (when track is non-null).
   // Previous mount-only effect ran while track was null and left EQ/Analyser permanently dead.
@@ -723,7 +817,6 @@ export function AudioPlayerBar({
       analyser.connect(ctx.destination)
 
       setAnalyserNode(analyser)
-      setSampleRate(ctx.sampleRate ?? null)
     } catch {
       // Gracefully fall back if Web Audio cannot capture media element
     }
@@ -772,6 +865,7 @@ export function AudioPlayerBar({
   const moveQueueRow = (index: number, direction: QueueMove) => {
     const expected = moveAudioQueueOccurrence(queue, index, direction)
     if (!onMoveInQueue || expected === queue) return
+    queueRemoveFocus.current = null
     queueMoveFocus.current = { before: queue, expected, index: index + direction, direction }
     onMoveInQueue(queue, index, direction)
   }
@@ -792,6 +886,37 @@ export function AudioPlayerBar({
     ;(same ?? fallback)?.focus()
     setQueueAnnouncement(`Moved ${queue[move.index]?.name} to position ${move.index + 1} of ${queue.length}.`)
   }, [queue, queueOpen])
+
+  const removeQueueRow = (index: number, origin: HTMLButtonElement) => {
+    if (!onRemoveFromQueue || !Number.isSafeInteger(index) || index < 0 || index >= queue.length) return
+    queueMoveFocus.current = null
+    queueRemoveFocus.current = {
+      profileId, before: queue, expected: queue.filter((_, i) => i !== index),
+      index, name: queue[index]!.name, origin, ownedFocus: document.activeElement === origin,
+    }
+    // removeFromQueue admits its in-memory edit synchronously. Force one
+    // commit even on refusal/no-op, so a later unrelated edit can never
+    // resurrect this removal's focus intent or announcement.
+    setQueueRemovalAttempt(attempt => attempt + 1)
+    onRemoveFromQueue(queue, index)
+  }
+
+  useLayoutEffect(() => {
+    const removal = queueRemoveFocus.current
+    if (!removal) return
+    queueRemoveFocus.current = null
+    if (!queueOpen || profileId !== removal.profileId || queue === removal.before ||
+      queue.length !== removal.expected.length || !queue.every((item, index) => item === removal.expected[index])) return
+    setQueueAnnouncement(`Removed ${removal.name} from position ${removal.index + 1}. ${queue.length} ${queue.length === 1 ? 'item remains' : 'items remain'} in Up Next.`)
+    const active = document.activeElement
+    if (!removal.ownedFocus || (active?.isConnected && active !== removal.origin && active !== document.body && active !== document.documentElement)) return
+    const pane = queueDrawerRef.current
+    const nextPosition = Math.min(removal.index, queue.length - 1)
+    const next = pane?.querySelector<HTMLButtonElement>(`[data-queue-position="${nextPosition}"] [data-queue-remove]`)
+    const phoneClose = pane?.closest('dialog')?.querySelector<HTMLButtonElement>('.audio-phone-sheet-close')
+    const embeddedSummary = pane?.closest('details')?.querySelector<HTMLElement>('summary')
+    ;(next ?? phoneClose ?? embeddedSummary ?? queueTriggerRef.current)?.focus()
+  }, [queue, queueOpen, profileId, queueRemovalAttempt])
 
   const handleQueueEscape = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!queueOpen || event.key !== 'Escape') return
@@ -819,6 +944,13 @@ export function AudioPlayerBar({
   // Load audio track and enforce audio/video mutual exclusion
   useEffect(() => {
     sourceReadyRef.current = null
+    retireAudioSeek()
+    resumedTrackIdRef.current = null
+    lastProgressSaveRef.current = 0
+    setCurrentTime(0)
+    setDuration(0)
+    setCompactSeekOwner(null)
+    setSeekNotice(null)
     startedAudioRef.current = null
     setConfirmedAudio(null)
     if (!track) {
@@ -841,7 +973,6 @@ export function AudioPlayerBar({
       midFilterRef.current = null
       trebleFilterRef.current = null
       setAnalyserNode(null)
-      setSampleRate(null)
       if (audioRef.current) {
         audioRef.current.pause()
         audioRef.current.removeAttribute('src')
@@ -1056,11 +1187,11 @@ export function AudioPlayerBar({
     const clearPosition = () => {
       if (!published) return
       published = false
-      clearMediaSessionPositionState()
+      if (!activeVideoRef.current) clearMediaSessionPositionState()
     }
     const updatePosition = () => {
       const ready = sourceReadyRef.current
-      if (!ready || ready.element !== el || ready.profileId !== profileId || ready.id !== track.id ||
+      if (activeVideoRef.current || !ready || pendingAudioSeekRef.current || ready.element !== el || ready.profileId !== profileId || ready.id !== track.id ||
           ready.streamUrl !== track.streamUrl || el.error || !el.seekable?.length ||
           !Number.isFinite(el.duration) || el.duration <= 0 || !Number.isFinite(el.currentTime) ||
           !Number.isFinite(el.playbackRate) || el.playbackRate <= 0) {
@@ -1171,6 +1302,8 @@ export function AudioPlayerBar({
   }, [track, registerWidget, unregisterWidget])
 
   const handleStop = () => {
+    sourceReadyRef.current = null
+    setSeekNotice(null)
     startedAudioRef.current = null
     releaseActiveSession()
     setPlaybackPhase(null)
@@ -1278,15 +1411,17 @@ export function AudioPlayerBar({
           </button>
         )}
       </div>
+      <AudioQueuePersistenceNotice status={queueSaveStatus} onRetry={onRetryQueueSave} />
       {queue.length === 0 ? (
-        <p className="faint" style={{ padding: '16px', margin: 0, textAlign: 'center', fontSize: '0.8125rem' }}>
+        queueSaveStatus !== 'unavailable' && <p className="faint" style={{ padding: '16px', margin: 0, textAlign: 'center', fontSize: '0.8125rem' }}>
           Queue is empty. Add audio from your library or catalogue.
         </p>
       ) : (
-        <ul className="audio-queue-list">
+        <ol className="audio-queue-list">
           {queue.map((item, idx) => (
             <li key={`${item.id}-${idx}`} className="audio-queue-item" data-queue-position={idx}>
               <div className="audio-queue-item-info">
+                <span className="audio-queue-item-position tnum" aria-hidden="true">{idx + 1}</span>
                 <span className="audio-queue-item-title">{item.name}</span>
                 <span className="audio-queue-item-provider">{item.collectionTitle || item.provider}</span>
               </div>
@@ -1301,18 +1436,32 @@ export function AudioPlayerBar({
                   </button>
                 ))}
                 {onRemoveFromQueue && (
-                  <button type="button" className="icon-btn" onClick={() => onRemoveFromQueue(idx)}
-                    aria-label={`Remove ${item.name} from queue`}>
+                  <button type="button" className="icon-btn" data-queue-remove onClick={(event) => removeQueueRow(idx, event.currentTarget)}
+                    aria-label={`Remove ${item.name} from queue (queue item ${idx + 1})`}>
                     <Icon name="close" size={14} />
                   </button>
                 )}
               </div>
             </li>
           ))}
-        </ul>
+        </ol>
       )}
     </div>
   )
+  const seekFeedback = !error && seekNotice ? {
+    notice: seekNotice,
+    action: pendingAudioSeekRef.current?.decoderChanged ? {
+      label: 'Reload audio',
+      run: () => setRetryAttempt(attempt => attempt + 1),
+    } : pendingAudioSeekRef.current?.expired ? {
+      label: 'Retry seek',
+      run: () => {
+        const el = audioRef.current
+        const pending = el ? pendingFor(el) : null
+        if (el && pending) requestAudioSeek(el, pending.target, pending.kind)
+      },
+    } : undefined,
+  } : undefined
   const modalNode = nowPlayingExpanded || phonePane ? (
     <AudioNowPlayingModal
       isOpen
@@ -1342,6 +1491,7 @@ export function AudioPlayerBar({
       track={track}
       isPlaying={isPlaying}
       playbackStatus={status}
+      seekFeedback={seekFeedback}
       volume={volume}
       onTogglePlay={handleTogglePlay}
       onVolumeChange={onVolumeChange}
@@ -1350,7 +1500,7 @@ export function AudioPlayerBar({
       eqPreset={eqPreset}
       onSelectEqPreset={(value) => setSavedEqPreset({ profileId, value })}
       analyserNode={analyserNode}
-      sampleRate={sampleRate}
+      mixerSampleRate={mixerSampleRate}
       currentTime={currentTime}
       duration={duration}
       onSeek={spokenSeekable ? handleSeek : undefined}
@@ -1376,18 +1526,29 @@ export function AudioPlayerBar({
         <audio
           ref={audioRef}
           onProgress={(event) => {
+            quarantineChangedDecoder(event.currentTarget)
             refreshCompactSeek(event.currentTarget)
             restorePodcastPosition(event.currentTarget)
           }}
-          onEmptied={() => setCompactSeekOwner(null)}
+          onEmptied={(event) => {
+            quarantineChangedDecoder(event.currentTarget, event.currentTarget.readyState === event.currentTarget.HAVE_NOTHING)
+            setCompactSeekOwner(null)
+          }}
+          onSeeked={acknowledgeAudioSeek}
           onSeeking={(event) => {
+            if (quarantineChangedDecoder(event.currentTarget) || activeVideoRef.current) return
             if (isCurrentAudioSource(event.currentTarget) && !event.currentTarget.ended) {
               setPlaybackPhase(phase => phase === 'ended' ? null : phase)
             }
           }}
-          onWaiting={(event) => reportAudioBuffering(event.currentTarget)}
-          onStalled={(event) => reportAudioBuffering(event.currentTarget)}
+          onWaiting={(event) => {
+            if (!quarantineChangedDecoder(event.currentTarget) && !activeVideoRef.current) reportAudioBuffering(event.currentTarget)
+          }}
+          onStalled={(event) => {
+            if (!quarantineChangedDecoder(event.currentTarget) && !activeVideoRef.current) reportAudioBuffering(event.currentTarget)
+          }}
           onPlaying={(event) => {
+            if (quarantineChangedDecoder(event.currentTarget) || activeVideoRef.current) return
             const ready = sourceReadyRef.current
             if (!ready || ready.element !== event.currentTarget || ready.profileId !== profileId ||
                 ready.id !== track.id || ready.streamUrl !== track.streamUrl) return
@@ -1423,6 +1584,7 @@ export function AudioPlayerBar({
           }}
           onPause={(event) => {
             const el = event.currentTarget
+            if (quarantineChangedDecoder(el) || activeVideoRef.current) return
             const ready = sourceReadyRef.current
             if (el.ended || !el.paused || !ready || ready.element !== el || ready.profileId !== profileId ||
                 ready.id !== track.id || ready.streamUrl !== track.streamUrl) return
@@ -1437,33 +1599,52 @@ export function AudioPlayerBar({
               setLoading(false)
               clearPlaybackIntent()
             }
-            savePausedAudiobookPosition(el)
-            savePausedPodcastPosition(el)
+            savePausedSpokenPosition(el)
             setPlaybackPhase(null)
           }}
-          onTimeUpdate={() => {
-            if (audioRef.current) {
-              const nowSec = audioRef.current.currentTime
-              setCurrentTime(nowSec)
-              const canSaveProgress = (podcastResumeKey && resumedTrackIdRef.current === podcastResumeKey &&
-                isCurrentPodcastSource(audioRef.current) && !audioRef.current.seeking) ||
-                (track.mediaType === 'audiobook' && resumedTrackIdRef.current === audiobookResumeKey)
-              if (canSaveProgress && nowSec > 0 && !audioRef.current.ended) {
-                const nowMs = Date.now()
-                if (nowMs - lastProgressSaveRef.current >= 5000) {
-                  lastProgressSaveRef.current = nowMs
-                  saveEpisodePlaybackProgress(progressTrackId(track), Math.round(nowSec * 1000), false, profileId)
-                }
+          onTimeUpdate={(event) => {
+            const el = event.currentTarget
+            if (quarantineChangedDecoder(el)) return
+            if (!isCurrentAudioSource(el) || activeVideoRef.current || el.error || el.seeking || !Number.isFinite(el.currentTime)) return
+            const pending = pendingFor(el)
+            if (pending) {
+              // A timed-out/mismatched seek must not poison saved progress. Resume only
+              // after two trusted, advancing observations of this exact decoder.
+              if (!pending.expired || !event.nativeEvent.isTrusted || el.paused || el.ended || el.readyState < el.HAVE_CURRENT_DATA || !Number.isFinite(el.playbackRate) || el.playbackRate <= 0) return
+              const now = performance.now(), current = el.currentTime
+              const previous = pending.observation
+              if (!previous || current < previous.position || current - previous.position > Math.max(0.1, (now - previous.at) / 1000 * el.playbackRate + 0.25)) {
+                pending.observation = {position: current, at: now}
+                return
+              }
+              if (now - previous.at < 100 || current - previous.position < 0.03) return
+              retireAudioSeek()
+              if (pending.resumeKey) resumedTrackIdRef.current = pending.resumeKey
+              setSeekNotice(null)
+            } else if (pendingAudioSeekRef.current) {
+              // A source URL changed without a matching owner admission. Do not
+              // transfer its unresolved checkpoint to the new decoder.
+              return
+            }
+            const nowSec = el.currentTime
+            setCurrentTime(nowSec)
+            if (canSaveSpokenProgress(el)) {
+              const nowMs = Date.now()
+              if (nowMs - lastProgressSaveRef.current >= 5000) {
+                lastProgressSaveRef.current = nowMs
+                saveEpisodePlaybackProgress(progressTrackId(track), Math.round(nowSec * 1000), false, profileId)
               }
             }
           }}
           onDurationChange={(event) => {
+            quarantineChangedDecoder(event.currentTarget)
             refreshCompactSeek(event.currentTarget)
             if (audioRef.current) {
               setDuration(Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0)
             }
           }}
           onLoadedMetadata={(event) => {
+            quarantineChangedDecoder(event.currentTarget)
             refreshCompactSeek(event.currentTarget)
             if (audioRef.current) {
               const dur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0
@@ -1474,15 +1655,19 @@ export function AudioPlayerBar({
             }
           }}
           onCanPlay={(event) => {
+            quarantineChangedDecoder(event.currentTarget)
             refreshCompactSeek(event.currentTarget)
             restoreAudiobookPosition(event.currentTarget)
             restorePodcastPosition(event.currentTarget)
           }}
           onEnded={(event) => {
             if (!isCurrentAudioSource(event.currentTarget) || !event.currentTarget.ended) return
+            if (activeVideoRef.current || quarantineChangedDecoder(event.currentTarget)) return
+            const seekWasPending = Boolean(pendingAudioSeekRef.current)
+            if (!seekWasPending) setSeekNotice(null)
             startedAudioRef.current = null
             setConfirmedAudio(null)
-            if (playIntentRef.current && repeatMode === 'one' && audioRef.current) {
+            if (!seekWasPending && playIntentRef.current && repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0
               setCurrentTime(0)
               if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
@@ -1494,7 +1679,7 @@ export function AudioPlayerBar({
             // A lone Music item is the whole repeat-all set. Reuse only this decoder
             // and only if its current finite seekable range still includes the beginning.
             const el = event.currentTarget
-            if (playIntentRef.current && repeatMode === 'all' && queue.length === 0 && track.mediaType === 'music') {
+            if (!seekWasPending && playIntentRef.current && repeatMode === 'all' && queue.length === 0 && track.mediaType === 'music') {
               const owner = readCompactSeekOwner(el, 0)
               if (owner) {
                 try {
@@ -1513,7 +1698,7 @@ export function AudioPlayerBar({
               }
             }
             if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
-              saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
+              if (!seekWasPending) saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
             }
             if (playIntentRef.current && queue.length > 0 && onPlayNext) {
               onPlayNext()
@@ -1803,6 +1988,14 @@ export function AudioPlayerBar({
                 <Icon name="close" size={14} />
               </button>
             </div>
+          </div>
+        )}
+        {!modalNode && seekFeedback && (
+          <div className="audio-player-status-row">
+            <span role="status" className="faint">{seekFeedback.notice}</span>
+            {seekFeedback.action && (
+              <button type="button" className="btn btn-small" onClick={seekFeedback.action.run}>{seekFeedback.action.label}</button>
+            )}
           </div>
         )}
         {!error && playbackPhase && (

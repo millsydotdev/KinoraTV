@@ -14,32 +14,34 @@ mod artwork;
 #[cfg(feature = "desktop")]
 mod dash;
 mod dlna;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", test))]
 mod downloader;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", test))]
 mod dvr;
 mod fetch;
 #[cfg(feature = "desktop")]
 mod google_cast;
 mod guides;
+mod person_artwork;
 mod headless;
 mod hls;
 mod ingest;
 pub mod lan_proxy;
 #[cfg(feature = "desktop")]
 mod linux_speech;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", test))]
 mod local_media;
 mod m3u;
 mod metadata_vault;
 #[cfg(feature = "desktop")]
 pub mod parking;
-#[cfg(feature = "desktop")]
+// Unit-test the native PIN authority without enabling the desktop shell.
+#[cfg(any(feature = "desktop", test))]
 mod pin;
 #[cfg(feature = "desktop")]
 mod receiver_relay;
 mod remote_server;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", test))]
 mod setup_fetch;
 mod source_index;
 mod source_index_store;
@@ -50,7 +52,8 @@ mod stalker;
 mod stream;
 mod updater;
 mod xmltv;
-#[cfg(feature = "desktop")]
+// Keep production headless unchanged; exercise the same provider module in unit tests.
+#[cfg(any(feature = "desktop", test))]
 mod xtream;
 
 pub use headless::{default_server_data_dir, hydrate_headless_sources, run_headless_server};
@@ -108,6 +111,25 @@ mod desktop {
             mime_type: a.mime_type,
             bytes: a.bytes,
         }))
+    }
+
+    /// Exact native committed XMLTV programme owner, not a renderer URL.
+    #[tauri::command]
+    async fn programme_artwork_receipt(
+        origin:guides::ProgrammeArtworkOrigin,
+        guides:tauri::State<'_,guides::GuideStore>,
+        artwork:tauri::State<'_,artwork::ArtworkStore>,
+    )->Result<Option<guides::ProgrammeArtworkWireReceipt>,ingest::IngestError>{
+        guides.programme_artwork_wire(&origin,&artwork).await
+    }
+
+    #[tauri::command]
+    async fn programme_artwork_retry(
+        origin:guides::ProgrammeArtworkOrigin,failed_sha256:String,
+        guides:tauri::State<'_,guides::GuideStore>,
+        artwork:tauri::State<'_,artwork::ArtworkStore>,
+    )->guides::ProgrammeArtworkRetryOutcome{
+        guides.retry_programme_artwork(&origin,&failed_sha256,&artwork).await
     }
 
     /// Fetches and persistently caches typed artwork (movie poster, backdrop, season poster, still).
@@ -171,8 +193,39 @@ mod desktop {
     async fn fetch_metadata(
         url: String,
         auth_header: Option<String>,
+        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
+        vault:tauri::State<'_,metadata_vault::MetadataVault>,
     ) -> Result<String, ingest::IngestError> {
-        fetch::fetch_metadata(&url, auth_header.as_deref()).await
+        let ticket=people.begin_detail_checked(&url,auth_header.as_deref(),||checked_tmdb_portrait_digest(&vault));
+        match fetch::fetch_metadata_attested(&url,auth_header.as_deref()).await{
+            Ok((raw,exact))=>Ok(people.complete(&url,raw,exact,ticket)),
+            Err(error)=>{people.cancel(ticket);Err(error)}
+        }
+    }
+
+    fn checked_tmdb_portrait_digest(vault:&metadata_vault::MetadataVault)->Option<[u8;32]>{
+        let credentials=vault.load_checked().ok()?;
+        let key=credentials.tmdb_api_key.trim();
+        (!key.is_empty()&&key.len()<=4096).then(||openssl::sha::sha256(key.as_bytes()))
+    }
+
+    #[tauri::command]
+    fn set_metadata_portrait_consent(
+        tmdb_enabled:bool,tvmaze_enabled:bool,
+        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
+        vault:tauri::State<'_,metadata_vault::MetadataVault>,
+    )->serde_json::Value{
+        let tmdb=people.configure_checked(||if tmdb_enabled{checked_tmdb_portrait_digest(&vault)}else{None},tvmaze_enabled);
+        serde_json::json!({"tmdbEnabled":tmdb,"tvmazeEnabled":tvmaze_enabled})
+    }
+
+    #[tauri::command]
+    async fn metadata_person_portrait(
+        artwork_key:String,
+        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
+        artwork:tauri::State<'_,artwork::ArtworkStore>,
+    )->Result<Option<person_artwork::PersonPortraitWire>,ingest::IngestError>{
+        people.portrait(&artwork_key,&artwork).await
     }
 
     /// Queries an approved subtitle provider or downloads subtitle text (OpenSubtitles).
@@ -246,8 +299,9 @@ mod desktop {
     fn save_metadata_credentials(
         credentials: metadata_vault::MetadataCredentials,
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
+        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
     ) -> Result<(), ingest::IngestError> {
-        vault.save_metadata(credentials)
+        people.mutate_tmdb_credentials(||vault.save_metadata(credentials))
     }
 
     #[tauri::command]
@@ -261,8 +315,9 @@ mod desktop {
     fn save_media_server_tokens(
         tokens: std::collections::BTreeMap<String, String>,
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
-    ) -> Result<(), ingest::IngestError> {
-        vault.save_media_server_tokens(tokens)
+    ) -> Result<bool, ingest::IngestError> {
+        vault.save_media_server_tokens(tokens)?;
+        Ok(vault.media_server_tokens_are_persistent())
     }
 
     #[tauri::command]
@@ -302,8 +357,9 @@ mod desktop {
     #[tauri::command]
     fn clear_metadata_credentials(
         vault: tauri::State<'_, metadata_vault::MetadataVault>,
+        people:tauri::State<'_,person_artwork::PersonPortraitOwners>,
     ) -> Result<(), ingest::IngestError> {
-        vault.save_metadata(metadata_vault::MetadataCredentials::default())
+        people.mutate_tmdb_credentials(||vault.save_metadata(metadata_vault::MetadataCredentials::default()))
     }
 
     #[tauri::command]
@@ -598,9 +654,10 @@ mod desktop {
         password: String,
         providers: tauri::State<'_, xtream::Providers>,
     ) -> Result<xtream::Catalogue, ingest::IngestError> {
-        providers
+        let catalogue = providers
             .connect(&source_id, &server, &username, &password)
-            .await
+            .await?;
+        Ok(providers.frontend_catalogue(&source_id, catalogue))
     }
 
     #[tauri::command]
@@ -608,7 +665,8 @@ mod desktop {
         source_id: String,
         providers: tauri::State<'_, xtream::Providers>,
     ) -> Result<xtream::Catalogue, ingest::IngestError> {
-        providers.catalogue(&source_id).await
+        let catalogue = providers.catalogue(&source_id).await?;
+        Ok(providers.frontend_catalogue(&source_id, catalogue))
     }
 
     #[tauri::command]
@@ -633,24 +691,50 @@ mod desktop {
     }
 
     #[tauri::command]
+    async fn xtream_artwork_receipt(
+        artwork_key: String,
+        providers: tauri::State<'_, xtream::Providers>,
+        artwork: tauri::State<'_, artwork::ArtworkStore>,
+    ) -> Result<Option<xtream::OwnedArtworkWireReceipt>, ingest::IngestError> {
+        providers.owned_artwork_wire(&artwork_key, &artwork).await
+    }
+
+    #[tauri::command]
+    async fn xtream_artwork_retry(
+        artwork_key: String,
+        failed_sha256: String,
+        providers: tauri::State<'_, xtream::Providers>,
+        artwork: tauri::State<'_, artwork::ArtworkStore>,
+    ) -> xtream::OwnedArtworkRetryOutcome {
+        // Only the exact opaque typed handle and failed-byte digest cross IPC.
+        // The native provider owns the address; no arbitrary URL or cache path.
+        providers.retry_owned_artwork(&artwork_key, &failed_sha256, &artwork).await
+    }
+
+    #[tauri::command]
     fn load_xtream_catalogue(
         source_id: String,
         providers: tauri::State<'_, xtream::Providers>,
     ) -> Option<xtream::Catalogue> {
-        providers.load_cache(&source_id)
+        providers
+            .load_cache(&source_id)
+            .map(|catalogue| providers.frontend_catalogue(&source_id, catalogue))
     }
 
     #[tauri::command]
-    fn disconnect_xtream(source_id: String, providers: tauri::State<'_, xtream::Providers>) {
-        providers.disconnect(&source_id);
+    fn disconnect_xtream(
+        source_id: String,
+        providers: tauri::State<'_, xtream::Providers>,
+    ) -> Result<(), ingest::IngestError> {
+        providers.disconnect(&source_id)
     }
 
     #[tauri::command]
     fn is_xtream_connected(
         source_id: String,
         providers: tauri::State<'_, xtream::Providers>,
-    ) -> bool {
-        providers.is_connected(&source_id)
+    ) -> Option<bool> {
+        providers.connection_status(&source_id)
     }
 
     #[tauri::command]
@@ -917,8 +1001,8 @@ mod desktop {
     }
 
     #[tauri::command]
-    fn dvr_get_recordings(dvr: tauri::State<'_, dvr::DvrEngine>) -> Vec<dvr::Recording> {
-        dvr.get_recordings()
+    fn dvr_get_recordings(dvr: tauri::State<'_, dvr::DvrEngine>) -> Result<Vec<dvr::Recording>, ingest::IngestError> {
+        dvr.get_recordings_checked()
     }
 
     #[tauri::command]
@@ -1088,23 +1172,23 @@ mod desktop {
     }
 
     #[tauri::command]
-    fn dvr_open_recording(
+    async fn dvr_open_recording(
         recording_id: String,
-        dvr: tauri::State<'_, dvr::DvrEngine>,
+        app: tauri::AppHandle,
     ) -> Result<stream::Opened, ingest::IngestError> {
-        let recs = dvr.get_recordings();
-        if recs.iter().any(|r| r.id == recording_id) {
-            Ok(stream::Opened {
-                url: format!("{}dvr/{}/playlist.m3u8", hls::HANDLE_BASE, recording_id),
-                session: 0,
-                format: "hls",
-            })
-        } else {
-            Err(ingest::IngestError::new(
+        // Verify the owned manifest and segment metadata off the UI/async
+        // thread. The renderer's command arguments and receipt stay unchanged.
+        let url = tauri::async_runtime::spawn_blocking(move || {
+            app.state::<dvr::DvrEngine>().open_recording_url(&recording_id)
+        })
+        .await
+        .map_err(|_| {
+            ingest::IngestError::new(
                 ingest::ErrorCode::Storage,
-                "Recording not found.",
-            ))
-        }
+                "Saved recording media is unavailable.",
+            )
+        })??;
+        Ok(stream::Opened { url, session: 0, format: "hls" })
     }
 
     #[tauri::command]
@@ -1134,6 +1218,13 @@ mod desktop {
     }
 
     #[tauri::command]
+    fn dvr_get_backup_configuration(
+        dvr: tauri::State<'_, dvr::DvrEngine>,
+    ) -> Result<dvr::DvrBackupConfiguration, ingest::IngestError> {
+        dvr.get_backup_configuration_checked()
+    }
+
+    #[tauri::command]
     fn dvr_save_config(
         config: dvr::DvrConfig,
         dvr: tauri::State<'_, dvr::DvrEngine>,
@@ -1142,8 +1233,8 @@ mod desktop {
     }
 
     #[tauri::command]
-    fn dvr_get_storage_info(dvr: tauri::State<'_, dvr::DvrEngine>) -> dvr::StorageInfo {
-        dvr.get_storage_info()
+    fn dvr_get_storage_info(dvr: tauri::State<'_, dvr::DvrEngine>) -> Result<dvr::StorageInfo, ingest::IngestError> {
+        dvr.get_storage_info_checked()
     }
 
     #[tauri::command]
@@ -1403,12 +1494,19 @@ mod desktop {
         server_url: String,
         fingerprint: String,
         auth_token: String,
+        stream_id: String,
         sse: tauri::State<'_, lan_proxy::ClientSseBridge>,
     ) -> Result<bool, String> {
         use tauri::Emitter;
+        if stream_id.len() != 32 || !stream_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("Invalid client event stream identifier.".to_string());
+        }
         let handle = app.clone();
         sse.connect(&server_url, &fingerprint, &auth_token, move |payload| {
-            let _ = handle.emit("kinora:client_sync_event", payload);
+            // The consumer uses this non-secret connection identifier to reject
+            // already queued events from a previous pairing on the global bus.
+            let envelope = serde_json::json!({ "streamId": &stream_id, "payload": payload });
+            let _ = handle.emit("kinora:client_sync_event", envelope);
         })
         .await
     }
@@ -1438,7 +1536,7 @@ mod desktop {
         let loaded = store.load();
         if loaded.notice.is_none() {
             let keep: Vec<&str> = loaded.saved.guides.iter().map(|g| g.id.as_str()).collect();
-            guides.prune(&keep);
+            guides.prune(&keep)?;
         }
         if loaded
             .saved
@@ -1455,6 +1553,14 @@ mod desktop {
             }
         }
         Ok(loaded)
+    }
+
+    /// Read-only backup receipt, independent from startup guide-cache pruning.
+    #[tauri::command]
+    async fn read_saved_sources_receipt(
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<sources::Loaded, ingest::IngestError> {
+        store.read_receipt()
     }
 
     /// Replaces the saved playlist sources atomically. Validated in Rust; refused while read-only.
@@ -1504,13 +1610,28 @@ mod desktop {
         guides: tauri::State<'_, guides::GuideStore>,
         requests: tauri::State<'_, setup_fetch::Registry>,
     ) -> Result<guides::Summary, ingest::IngestError> {
-        let generation = guides.begin(&id)?;
         requests
-            .with_cancellation(operation_id, async {
+            .with_cancellation_admission(operation_id, |fence| async move {
+                let generation = guides.begin(&id)?;
                 let accept = "application/xml, text/xml, application/gzip;q=0.9, */*;q=0.1";
                 let (bytes, _host) =
                     fetch::download_bytes(&url, &fetch::Policy::guide(), accept).await?;
-                finish_guide(app, id, generation, bytes).await
+                tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<guides::GuideStore>().finish_setup(
+                        &id,
+                        generation,
+                        bytes,
+                        now_ms(),
+                        || fence.admit(),
+                    )
+                })
+                .await
+                .map_err(|_| {
+                    ingest::IngestError::new(
+                        ingest::ErrorCode::NotGuide,
+                        "Kinora could not read that guide.",
+                    )
+                })?
             })
             .await
     }
@@ -1665,6 +1786,14 @@ mod desktop {
         engine: tauri::State<'_, local_media::LocalMediaEngine>,
     ) -> Vec<local_media::LocalLibrary> {
         engine.get_libraries()
+    }
+
+    /// Strict native snapshot used by encrypted backup and restore admission.
+    #[tauri::command]
+    fn get_backup_local_libraries(
+        engine: tauri::State<'_, local_media::LocalMediaEngine>,
+    ) -> Result<Vec<local_media::LocalLibrary>, ingest::IngestError> {
+        engine.get_backup_libraries()
     }
 
     /// Saves or updates a local media library definition.
@@ -2097,16 +2226,7 @@ end run"#;
     /// backup restoration wizard to warn about missing media directories during device migration).
     #[tauri::command]
     fn check_local_paths_exist(paths: Vec<String>) -> Vec<bool> {
-        paths
-            .into_iter()
-            .take(64)
-            .map(|p| {
-                let trimmed = p.trim();
-                !trimmed.is_empty()
-                    && trimmed.len() <= 1024
-                    && std::path::Path::new(trimmed).exists()
-            })
-            .collect()
+        local_media::check_local_paths_exist(paths)
     }
 
     /// Scans the local network for running Kinora servers via UDP discovery beacons.
@@ -2146,15 +2266,18 @@ end run"#;
                 app.manage(local_engine);
                 app.manage(dvr::DvrEngine::new(app_data.clone()));
                 app.manage(metadata_vault::MetadataVault::new(app_data.clone()));
+                app.manage(person_artwork::PersonPortraitOwners::default());
                 app.manage(guides::GuideStore::new(dir.clone()));
                 app.manage(sources::Store::new(dir.clone()));
                 app.manage(source_index_store::Store::new(dir.clone()));
                 app.manage(artwork::ArtworkStore::new(dir.clone()));
-                app.manage(xtream::Providers::new(dir));
+                let xtream_providers = xtream::Providers::new(dir);
+                app.manage(xtream_providers.clone());
                 app.manage(stalker::StalkerEngine::new(app_data.clone()));
                 app.manage(downloader::DownloadEngine::new(app_data.clone()));
                 app.manage(updater::UpdaterCache::default());
-                let remote_mgr = remote_server::RemoteServerManager::new(app_data);
+                let remote_mgr = remote_server::RemoteServerManager::new(app_data)
+                    .with_xtream_providers(xtream_providers);
                 let remote_mgr_boot = remote_mgr.clone();
                 app.manage(remote_mgr);
                 let remote_app_handle = app.handle().clone();
@@ -2328,6 +2451,8 @@ end run"#;
                 app_info,
                 fetch_channel_logo,
                 fetch_programme_artwork,
+                programme_artwork_receipt,
+                programme_artwork_retry,
                 fetch_artwork,
                 artwork_cache_stats,
                 clear_artwork_cache,
@@ -2350,6 +2475,8 @@ end run"#;
                 load_xtream_catalogue,
                 xtream_series_details,
                 xtream_artwork,
+                xtream_artwork_receipt,
+                xtream_artwork_retry,
                 disconnect_xtream,
                 is_xtream_connected,
                 open_xtream_stream,
@@ -2368,6 +2495,7 @@ end run"#;
                 dvr_save_rule,
                 dvr_delete_rule,
                 dvr_get_config,
+                dvr_get_backup_configuration,
                 dvr_save_config,
                 dvr_get_storage_info,
                 dvr_evaluate_series_rules,
@@ -2382,6 +2510,7 @@ end run"#;
                 open_client_server_stream,
                 close_client_server_stream,
                 load_sources,
+                read_saved_sources_receipt,
                 save_sources,
                 fetch_guide,
                 import_guide_file,
@@ -2396,6 +2525,8 @@ end run"#;
                 hash_parental_pin,
                 verify_parental_pin,
                 fetch_metadata,
+                set_metadata_portrait_consent,
+                metadata_person_portrait,
                 fetch_subtitle,
                 download_opensubtitles_file,
                 fetch_feed_xml,
@@ -2405,6 +2536,7 @@ end run"#;
                 install_discovered_update,
                 restart_app,
                 get_local_libraries,
+                get_backup_local_libraries,
                 save_local_library,
                 delete_local_library,
                 scan_local_library,

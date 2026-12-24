@@ -1,10 +1,11 @@
 import { findEpisode, movieById, nextEpisode as nextDemoEpisode, seriesById } from './catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from './openCatalogue'
 import { channelById, programmeAt } from './channels'
-import type { Channel, Episode, Movie, Programme, Series } from './types'
+import type { Channel, Episode, Movie, Programme, Series, TitleClassification } from './types'
 import type { LocalEpisode, LocalMovie, LocalSeries, LocalSubtitleTrack } from '../lib/native'
 import { mediaServerManager, type MediaServerEpisode } from '../lib/mediaServer'
 import { findStalkerVodItem } from '../lib/stalker'
+import { hasNonChildSourceClassification } from '../lib/kidsMode'
 import { describeSavedVideo } from '../lib/downloadPlayback'
 
 let globalLocalMovieFinder: ((id: string) => LocalMovie | undefined) | null = null
@@ -115,9 +116,9 @@ export function registerResourceLookup(
 }
 
 export type Resolved =
-  | { kind: 'movie'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; focus: number; href: string; play: string; item: Movie | { name: string; year: number | null; artworkKey: string | null; extension: string }; streamUrl?: string | null; localSubtitles?: LocalSubtitleTrack[] }
-  | { kind: 'series'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; focus: number; href: string; play: string; item: Series | { name: string; year: number | null; artworkKey: string | null } }
-  | { kind: 'episode'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; focus: number; href: string; play: string; item: Episode | { id: string; number: number; seasonNumber: number; title: string; plot: string | null; runtimeSeconds: number | null; extension: string; artworkKey: string | null }; series?: Series | { name: string; year: number | null; artworkKey: string | null }; streamUrl?: string | null; localSubtitles?: LocalSubtitleTrack[] }
+  | { kind: 'movie'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; backdropArtworkKey?: string; focus: number; href: string; play: string; item: Movie | { name: string; year: number | null; artworkKey: string | null; extension: string }; streamUrl?: string | null; localSubtitles?: LocalSubtitleTrack[] }
+  | { kind: 'series'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; backdropArtworkKey?: string; focus: number; href: string; play: string; item: Series | { name: string; year: number | null; artworkKey: string | null; titleClassification?: TitleClassification; kidSafetySourceUnverified?: boolean } }
+  | { kind: 'episode'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; focus: number; href: string; play: string; item: Episode | { id: string; number: number; seasonNumber: number; title: string; plot: string | null; runtimeSeconds: number | null; extension: string; artworkKey: string | null }; series?: Series | { name: string; year: number | null; artworkKey: string | null; titleClassification?: TitleClassification; kidSafetySourceUnverified?: boolean }; streamUrl?: string | null; localSubtitles?: LocalSubtitleTrack[] }
   | { kind: 'channel'; ref: string; title: string; meta: string; art: string; focus: number; href: string; play: string; item: Channel }
   | { kind: 'recording'; ref: string; title: string; meta: string; art: string; focus: number; href: string; play: string; streamUrl: string; item: { id: string; title: string; channelName: string; durationSecs: number } }
   | { kind: 'catchup'; ref: string; title: string; meta: string; art: string; focus: number; href: string; play: string; streamUrl: string; item: { sourceId?: string; streamId?: string; channelId?: string; startTimestamp: number; durationMins: number; stopTimestamp?: number } }
@@ -178,8 +179,8 @@ export function resolve(
   ref: string, now = Date.now(), findChannel: (id: string) => Channel | undefined = channelById,
   at: (c: Channel, t: number) => Programme | undefined = programmeAt,
   titles = true,
-  findXtreamMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; extension: string } | undefined,
-  findXtreamSeries?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null } | undefined,
+  findXtreamMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string; extension: string } | undefined,
+  findXtreamSeries?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string } | undefined,
   findXtreamEpisode?: (sourceId: string, seriesId: string, episodeId: string) => { id: string; number: number; seasonNumber: number; title: string; plot: string | null; runtimeSeconds: number | null; extension: string; artworkKey: string | null } | undefined,
 ): Resolved | undefined {
   const colonIndex = ref.indexOf(':')
@@ -456,7 +457,7 @@ export function resolve(
     if (isMediaServer) {
       const [, serverId = '', ...idParts] = rest.split(':')
       const itemId = idParts.join(':')
-      const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId)
+      const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId && it.serverId === serverId && it.kind === 'movie')
       if (msItem) {
         const accessIssue = mediaServerManager.getCatalogueAccessIssue(serverId)
         const runtimeMins = msItem.durationMs ? Math.max(1, Math.round(msItem.durationMs / 60_000)) : 120
@@ -478,7 +479,14 @@ export function resolve(
             year: msItem.year ?? new Date().getFullYear(),
             runtime: runtimeMins,
             genres: [serverName],
-            ...(['U', 'PG', '12A', '15', '18'].includes(msItem.rating ?? '') ? { certificate: msItem.rating as 'U' | 'PG' | '12A' | '15' | '18' } : {}),
+            // Community votes are not certificates. Keep the existing unrated gate active
+            // and preserve prior denials for malformed cached votes that resembled adult codes.
+            certificate: undefined,
+            ...(['12A', '15', '18'].includes(msItem.rating ?? '') || hasNonChildSourceClassification(msItem.sourceClassification)
+              ? { kidSafetySourceUnverified: true } : {}),
+            ...(msItem.sourceClassification ? {
+              titleClassification: { ...msItem.sourceClassification, origin: 'source-reported' as const },
+            } : {}),
             tagline: `${msItem.serverType.charAt(0).toUpperCase()}${msItem.serverType.slice(1)} · ${serverName}`,
             synopsis: msItem.overview || 'Streamed from your personal media server.',
             art: msItem.posterUrl ?? '',
@@ -504,7 +512,7 @@ export function resolve(
         const sourceLabel = paired ? 'Kinora Server' : 'Provider catalogue'
         return {
           kind, ref, title: m.name, meta: m.year ? `${m.year} · ${paired ? sourceLabel : 'Provider'}` : sourceLabel,
-          art: '', artworkKey: m.artworkKey, focus: 50, href: `/movies/${encodeURIComponent(rest)}`, play,
+          art: '', artworkKey: m.artworkKey, backdropArtworkKey: m.backdropArtworkKey, focus: 50, href: `/movies/${encodeURIComponent(rest)}`, play,
           item: m,
           streamUrl: paired ? `client-sync-media://${idStr}` : `xtream://${sourceId}/movie/${idStr}${m.extension ? `?ext=${m.extension}` : ''}`,
         }
@@ -517,7 +525,7 @@ export function resolve(
     if (isMediaServer) {
       const [, serverId = '', ...idParts] = rest.split(':')
       const itemId = idParts.join(':')
-      const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId)
+      const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId && it.serverId === serverId && it.kind === 'series')
       if (msItem) {
         const serverName = mediaServerManager.loadServers().find((s) => s.id === serverId)?.name ?? msItem.serverType.toUpperCase()
         return {
@@ -529,17 +537,26 @@ export function resolve(
           focus: 50,
           href: `/series/${encodeURIComponent(rest)}`,
           play: `/series/${encodeURIComponent(rest)}`,
-          item: { name: msItem.title, year: msItem.year ?? null, artworkKey: null },
+          item: {
+            name: msItem.title, year: msItem.year ?? null, artworkKey: null,
+            ...(msItem.sourceClassification ? {
+              titleClassification: { ...msItem.sourceClassification, origin: 'source-reported' as const },
+            } : {}),
+            ...(hasNonChildSourceClassification(msItem.sourceClassification) ? { kidSafetySourceUnverified: true } : {}),
+          },
         }
       }
     }
     if (isXtream && findXtreamSeries) {
-      const [, sourceId = '', idStr = ''] = rest.split(':')
+      const [, sourceId = '', localId = ''] = rest.split(':')
+      const paired = sourceId === 'kinora-server'
+      const idStr = paired ? rest.slice('xt:kinora-server:'.length) : localId
       const s = findXtreamSeries(sourceId, idStr)
       if (s) {
+        const sourceLabel = paired ? 'Kinora Server' : 'Provider catalogue'
         return {
-          kind, ref, title: s.name, meta: s.year ? `${s.year} · Provider` : 'Provider catalogue',
-          art: '', artworkKey: s.artworkKey, focus: 50, href: `/series/${encodeURIComponent(rest)}`, play: `/series/${encodeURIComponent(rest)}`,
+          kind, ref, title: s.name, meta: s.year ? `${s.year} · ${paired ? sourceLabel : 'Provider'}` : sourceLabel,
+          art: '', artworkKey: s.artworkKey, backdropArtworkKey: s.backdropArtworkKey, focus: 50, href: `/series/${encodeURIComponent(rest)}`, play: `/series/${encodeURIComponent(rest)}`,
           item: s,
         }
       }
@@ -558,7 +575,7 @@ export function resolve(
         const serverId = colonIdx >= 0 ? seriesPart.slice(0, colonIdx) : ''
         const seriesId = colonIdx >= 0 ? seriesPart.slice(colonIdx + 1) : ''
         const cachedEp = mediaServerEpisodeCache.get(`${serverId}:${seriesId}/${episodeId}`)?.episode
-        const msSeries = mediaServerManager.getCachedItems(serverId).find((it) => it.id === seriesId)
+        const msSeries = mediaServerManager.getCachedItems(serverId).find((it) => it.id === seriesId && it.serverId === serverId && it.kind === 'series')
         if (!msSeries) return undefined
         const accessIssue = mediaServerManager.getCatalogueAccessIssue(serverId)
         const runtimeMins = cachedEp?.durationMs ? Math.max(1, Math.round(cachedEp.durationMs / 60_000)) : 45
@@ -586,10 +603,18 @@ export function resolve(
             stillFocus: 50,
             ...(cachedEp?.chapters ? { chapters: cachedEp.chapters } : {}),
           },
-          series: msSeries ? { name: msSeries.title, year: msSeries.year ?? null, artworkKey: null } : undefined,
+          series: {
+            name: msSeries.title, year: msSeries.year ?? null, artworkKey: null,
+            ...(msSeries.sourceClassification ? {
+              titleClassification: { ...msSeries.sourceClassification, origin: 'source-reported' as const },
+            } : {}),
+            ...(hasNonChildSourceClassification(msSeries.sourceClassification) ? { kidSafetySourceUnverified: true } : {}),
+          },
         }
       }
     }
+    // Paired catalogue does not publish or authorize individual series episodes.
+    if (rest.startsWith('xt:kinora-server:')) return undefined
     if (isXtream && findXtreamEpisode) {
       const withoutPrefix = rest.slice('xt:'.length)
       const [seriesPart = '', episodeId = ''] = withoutPrefix.split('/')

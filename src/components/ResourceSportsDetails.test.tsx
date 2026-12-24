@@ -35,7 +35,7 @@ describe('Sports publisher source details', () => {
   const press = (label: string) => act(async () => { button(label)!.click() })
   const render = (resource: MediaResource) => act(async () => root.render(<MemoryRouter>
     <ResourceDetailModal resource={resource} inLibrary isCustomResource isFavourite={false} userNotes=""
-      onClose={() => {}} onToggleLibrary={() => {}} onToggleFavourite={() => {}} onSaveNotes={() => {}}
+      onClose={() => {}} onToggleLibrary={() => {}} onToggleFavourite={() => {}} onSaveNotes={() => true}
       onSaveConfig={save} onVerifyNow={verify} onPlay={play} />
   </MemoryRouter>))
 
@@ -54,7 +54,7 @@ describe('Sports publisher source details', () => {
     const corruptLegacy = { ...sports, playbackUrl: 'https://media.example/sample.mp3', playbackType: 'audio' as const }
     await render(corruptLegacy)
     expect(getRoleLabel(corruptLegacy)).toBe('Sports Publisher Feed')
-    expect(document.body.textContent).toContain('Feed readable when added')
+    expect(document.body.textContent).toContain('Recorded feed status: Verified (not independently checked this session)')
     expect(document.body.textContent).toContain('Publisher host:')
     expect(document.body.textContent).toContain('sports.example')
     expect(document.body.innerHTML).not.toContain('PRIVATE-MARKER')
@@ -65,7 +65,7 @@ describe('Sports publisher source details', () => {
     expect(verify).not.toHaveBeenCalled()
     expect(play).not.toHaveBeenCalled()
     await render({ ...sports, verificationStatus: 'discovered', lastVerified: 'Not checked' })
-    expect(document.body.textContent).toContain('Feed address not checked during setup')
+    expect(document.body.textContent).toContain('Recorded feed status: Discovered (not independently checked this session)')
   })
 
   it('uses no pre-filled value and never submits a private address to keep it unchanged', async () => {

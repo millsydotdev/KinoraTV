@@ -235,13 +235,6 @@ export function handleIncomingRemoteCommand(event: RemoteCommandEvent): void {
     case 'seek_to': {
       const rawPos = Number(payload.positionSec)
       if (!Number.isFinite(rawPos) || rawPos < 0) break
-      if (typeof document !== 'undefined') {
-        const video = document.querySelector('video') as HTMLVideoElement | null
-        if (video) {
-          const maxDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : rawPos
-          video.currentTime = Math.min(rawPos, maxDur)
-        }
-      }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kinora:remote_seek', { detail: { positionSec: rawPos } }))
       }

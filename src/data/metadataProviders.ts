@@ -23,13 +23,23 @@ import {
   loadMetadataCredentialsVault,
   postMetadata,
   saveMetadataCredentialsVault,
+  setNativeMetadataPortraitConsent,
+  isNativePersonPortraitHandle,
+  type NativePersonPortraitOwner,
   type MetadataCredentials as VaultCredentials,
 } from '../lib/native'
-import { canonicalizeTitle, scoreArtworkMatch, type ArtworkAspectRatio, type ArtworkType } from './artworkEngine'
+import { canonicalizeTitle, scoreArtworkMatch } from './artworkMatch'
+import type { ArtworkAspectRatio, ArtworkType } from './artworkEngine'
 import { htmlToText } from '../lib/htmlText'
 
 export type ExternalProviderId = 'tmdb' | 'tvmaze' | 'tvdb'
 export type ArtworkSourcePreference = 'local-first' | 'metadata-first' | 'provider-first'
+/** Canonical default only. Existing valid saved choices are deliberate
+ * user overrides and are never overwritten by default selection. */
+export const DEFAULT_ARTWORK_SOURCE_PREFERENCE:ArtworkSourcePreference='metadata-first'
+export function getArtworkSourcePreference(value:unknown,fallback:ArtworkSourcePreference=DEFAULT_ARTWORK_SOURCE_PREFERENCE):ArtworkSourcePreference{
+  return value==='metadata-first'||value==='local-first'||value==='provider-first'?value:fallback
+}
 
 export interface MetadataConfig {
   tmdbEnabled: boolean
@@ -60,7 +70,7 @@ export const DEFAULT_METADATA_CONFIG: MetadataConfig = {
   language: 'en-US',
   movieProviderPriority: ['tmdb', 'tvdb'],
   seriesProviderPriority: ['tmdb', 'tvmaze', 'tvdb'],
-  artworkSourcePreference: 'local-first',
+  artworkSourcePreference: DEFAULT_ARTWORK_SOURCE_PREFERENCE,
 }
 
 export interface ProviderCapabilities {
@@ -106,6 +116,115 @@ export type MetadataCredentialSaveStatus = 'unknown' | 'encrypted' | 'session-on
 let metadataCredentialSaveStatus: MetadataCredentialSaveStatus = 'unknown'
 let metadataCredentialRevision = 0
 let metadataCredentialWriteQueue = Promise.resolve()
+// Native portrait authority is session-only. Persisted metadata may contain
+// historical handles, but they cannot be reused across this publication ledger.
+let portraitGeneration=0
+let portraitConsent={tmdbEnabled:false,tvmazeEnabled:false}
+let portraitConsentQueue=Promise.resolve()
+let nativeMetadataHydration:Promise<void>|null=null
+let nativeMetadataHydrationSettled=false
+let nextNativeMetadataRetry=0
+let portraitConsentChecked=false
+let portraitConsentMismatch=false
+// Live exact provider-result claims cannot survive serialization/cold restart.
+type PortraitLegacyCredit={name:string;role:'Cast'|'Director'}
+type PortraitWorkIdentity={title:string;year?:number;imdbId?:string}
+type PortraitCreditPublication={people:MetadataPersonCredit[];legacy:PortraitLegacyCredit[];work:PortraitWorkIdentity}
+function samePortraitWork(a:PortraitWorkIdentity,b:PortraitWorkIdentity):boolean{
+  const ai=normalizeArtworkImdbId(a.imdbId),bi=normalizeArtworkImdbId(b.imdbId)
+  if(ai||bi)return Boolean(ai&&bi&&ai===bi)
+  const normalize=(title:string)=>title.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()
+  return typeof a.title==='string'&&typeof b.title==='string'&&Boolean(a.title.trim())&&Number.isInteger(a.year)&&a.year===b.year&&normalize(a.title)===normalize(b.title)
+}
+const portraitCreditPublications=new Map<string,PortraitCreditPublication>()
+const portraitCreditListClaims=new WeakMap<MetadataPersonCredit[],{generation:number;key:string;work:PortraitWorkIdentity}>()
+const portraitDetailFlights=new Map<string,Promise<unknown>>()
+const portraitCreditClaims=new WeakMap<object,{generation:number;work:PortraitWorkIdentity;identity:Omit<NativePersonPortraitOwner,'artworkKey'>}>()
+const portraitRequests=new Map<string,object>()
+const portraitPublications=new Map<string,Map<string,NativePersonPortraitOwner>>()
+const notifyPortraitChange=()=>{if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('kinora:metadata-person-portrait-changed'))}
+function refreshNativePortraitConsent(enable:boolean):Promise<void>{
+  if(!inNativeShell())return Promise.resolve()
+  const generation=++portraitGeneration
+  portraitConsent={tmdbEnabled:false,tvmazeEnabled:false};portraitConsentChecked=false;portraitConsentMismatch=false
+  portraitPublications.clear();portraitRequests.clear();portraitCreditPublications.clear();portraitDetailFlights.clear()
+  notifyPortraitChange()
+  const snapshot=loadMetadataConfig()
+  const desired={tmdbEnabled:enable&&snapshot.tmdbEnabled===true&&Boolean(snapshot.tmdbApiKey?.trim())&&metadataCredentialSaveStatus==='encrypted',
+    tvmazeEnabled:enable&&snapshot.tvmazeEnabled===true}
+  const work=portraitConsentQueue.then(async()=>{
+    // Always retire on a queued disable; never apply an obsolete enable.
+    if(enable&&generation!==portraitGeneration)return
+    const receipt=await setNativeMetadataPortraitConsent(desired.tmdbEnabled,desired.tvmazeEnabled)
+    if(generation===portraitGeneration&&receipt){portraitConsent=receipt;portraitConsentChecked=true;portraitConsentMismatch=receipt.tmdbEnabled!==desired.tmdbEnabled||receipt.tvmazeEnabled!==desired.tvmazeEnabled;notifyPortraitChange()}
+  })
+  portraitConsentQueue=work.catch(()=>undefined)
+  return portraitConsentQueue
+}
+const portraitTitleKey=(provider:string,kind:string,id:number)=>JSON.stringify([provider,kind,id])
+export function isCurrentNativePersonPortrait(owner:NativePersonPortraitOwner):boolean{
+  const config=loadMetadataConfig()
+  if(!inNativeShell()||!(owner.provider==='tmdb'?portraitConsent.tmdbEnabled&&config.tmdbEnabled&&Boolean(config.tmdbApiKey?.trim()):portraitConsent.tvmazeEnabled&&config.tvmazeEnabled))return false
+  const stored=portraitPublications.get(portraitTitleKey(owner.provider,owner.titleKind,owner.titleId))?.get(owner.artworkKey)
+  return Boolean(stored&&(['artworkKey','provider','titleKind','titleId','personId','role','portraitUrl'] as const).every(k=>stored[k]===owner[k]))
+}
+/** A live credit occurrence may recover only the currently settled native
+ * handle for the same exact provider/title/person/role/photo. Never mint a
+ * handle from a name, URL, cached legacy object or a retired consent epoch. */
+export function currentNativePersonPortraitForCredit(credit:MetadataPersonCredit,titleKind:'movie'|'series',titleId:number):NativePersonPortraitOwner|undefined{
+  const claim=portraitCreditClaims.get(credit)
+  if(!claim||claim.generation!==portraitGeneration)return undefined
+  const identity=claim.identity
+  if(identity.provider!==credit.provider||identity.titleKind!==titleKind||identity.titleId!==titleId||
+    identity.personId!==credit.personId||identity.role!==credit.role||identity.portraitUrl!==credit.portraitUrl)return undefined
+  const key=portraitTitleKey(identity.provider,titleKind,titleId)
+  const publication=portraitCreditPublications.get(key)
+  if(!publication||!samePortraitWork(claim.work,publication.work))return undefined
+  const current=portraitPublications.get(key)
+  const matches=[...(current?.values()??[])].filter(owner=>owner.personId===identity.personId&&owner.role===identity.role&&owner.portraitUrl===identity.portraitUrl&&isCurrentNativePersonPortrait(owner))
+  return matches.length===1?matches[0]:undefined
+}
+/** Current whole credit publication replaces stale people and legacy names,
+ * including an explicit empty result, only for a live exact same-title claim. */
+export function currentNativeCreditPublication(people:MetadataPersonCredit[]|undefined,provider:ExternalProviderId|undefined,kind:'movie'|'series'|undefined,id:number|undefined):PortraitCreditPublication|undefined{
+  if(!inNativeShell()||!people||!provider||!kind||!id)return undefined
+  const claim=portraitCreditListClaims.get(people),key=portraitTitleKey(provider,kind,id)
+  const config=loadMetadataConfig()
+  const permitted=provider==='tmdb'?portraitConsent.tmdbEnabled&&config.tmdbEnabled&&Boolean(config.tmdbApiKey?.trim()):provider==='tvmaze'&&portraitConsent.tvmazeEnabled&&config.tvmazeEnabled
+  const publication=portraitCreditPublications.get(key)
+  return permitted&&claim?.generation===portraitGeneration&&claim.key===key&&publication&&samePortraitWork(claim.work,publication.work)?publication:undefined
+}
+async function shareNativePersonTitleDetail<T extends {people?:MetadataPersonCredit[]}>(provider:'tmdb'|'tvmaze',kind:'movie'|'series',id:number,load:(expectedGeneration?:number,expectedLanguage?:string)=>Promise<T|null>):Promise<T|null>{
+  if(!inNativeShell())return load()
+  await hydrateMetadataCredentialsFromVault();await portraitConsentQueue
+  const generation=portraitGeneration
+  const language=provider==='tmdb'?nativePortraitLanguage():undefined
+  const key=JSON.stringify([generation,provider,kind,id,language])
+  const existing=portraitDetailFlights.get(key) as Promise<T|null>|undefined
+  // Rich-series callers append their own season/episode results. Do not
+  // share mutable detail objects, only the exact live credit list claim.
+  const copy=(value:T|null):T|null=>value?{...structuredClone(value),people:value.people}:null
+  if(existing)return copy(await existing)
+  if(portraitDetailFlights.size>=128)return null
+  const pending=load(generation,language)
+  portraitDetailFlights.set(key,pending)
+  try{return copy(await pending)}finally{if(portraitDetailFlights.get(key)===pending)portraitDetailFlights.delete(key)}
+}
+function nativePortraitLanguage():string{return (loadMetadataConfig().language||'en-US').trim().toLowerCase()}
+async function capturePortraitGeneration(provider:string,kind:string,id:number,expectedGeneration?:number,expectedLanguage?:string):Promise<{generation:number;ticket:object}|null>{
+  if(inNativeShell())await hydrateMetadataCredentialsFromVault()
+  await portraitConsentQueue
+  if((expectedGeneration!==undefined&&expectedGeneration!==portraitGeneration)||(expectedLanguage!==undefined&&expectedLanguage!==nativePortraitLanguage()))return null
+  const ticket={}
+  const key=portraitTitleKey(provider,kind,id)
+  portraitRequests.delete(key);portraitRequests.set(key,ticket)
+  // A new exact title read may retire its native handle before its response
+  // reaches this renderer. Withhold the prior publication while it settles.
+  const hadPeople=portraitCreditPublications.delete(key)
+  if(portraitPublications.delete(key)||hadPeople)notifyPortraitChange()
+  while(portraitRequests.size>128)portraitRequests.delete(portraitRequests.keys().next().value!)
+  return {generation:portraitGeneration,ticket}
+}
 const providerHealth: Record<ExternalProviderId, ProviderHealthStatus> = {
   tmdb: { provider: 'tmdb' },
   tvmaze: { provider: 'tvmaze' },
@@ -151,9 +270,9 @@ export function loadMetadataConfig(): MetadataConfig {
           : typeof parsed.tmdbApiKey === 'string'
             ? parsed.tmdbApiKey
             : ''
-        const tmdbEnabled = parsed.tmdbEnabled !== undefined
-          ? Boolean(parsed.tmdbEnabled)
-          : Boolean(tmdbApiKey)
+        // Credentials are not consent. Missing/corrupt/legacy truthy flags
+        // must not silently re-enable a provider whose key still exists.
+        const tmdbEnabled = parsed.tmdbEnabled === true
         const tvdbApiKey =
           vaultMemoryCreds !== null
             ? vaultMemoryCreds.tvdbApiKey
@@ -175,8 +294,8 @@ export function loadMetadataConfig(): MetadataConfig {
         return {
           tmdbEnabled,
           tmdbApiKey,
-          tvmazeEnabled: Boolean(parsed.tvmazeEnabled),
-          tvdbEnabled: Boolean(parsed.tvdbEnabled),
+          tvmazeEnabled: parsed.tvmazeEnabled === true,
+          tvdbEnabled: parsed.tvdbEnabled === true,
           tvdbApiKey,
           tvdbPin,
           opensubtitlesApiKey,
@@ -191,16 +310,11 @@ export function loadMetadataConfig(): MetadataConfig {
             Array.isArray(parsed.seriesProviderPriority) && parsed.seriesProviderPriority.length > 0
               ? (parsed.seriesProviderPriority as Array<'tmdb' | 'tvmaze' | 'tvdb'>)
               : ['tmdb', 'tvmaze', 'tvdb'],
-          artworkSourcePreference:
-            parsed.artworkSourcePreference === 'metadata-first' ||
-            parsed.artworkSourcePreference === 'provider-first' ||
-            parsed.artworkSourcePreference === 'local-first'
-              ? parsed.artworkSourcePreference
-              : 'local-first',
+          artworkSourcePreference: getArtworkSourcePreference(parsed.artworkSourcePreference),
         }
       }
     } else if (memoryConfig) {
-      return { ...DEFAULT_METADATA_CONFIG, ...memoryConfig }
+      return { ...DEFAULT_METADATA_CONFIG, ...memoryConfig, artworkSourcePreference:getArtworkSourcePreference(memoryConfig.artworkSourcePreference) }
     }
   } catch {
     // Fallback on corrupt or unavailable storage
@@ -210,13 +324,53 @@ export function loadMetadataConfig(): MetadataConfig {
     return {
       ...DEFAULT_METADATA_CONFIG,
       tmdbApiKey,
-      tmdbEnabled: Boolean(tmdbApiKey),
+      tmdbEnabled: false,
       tvdbApiKey: vaultMemoryCreds.tvdbApiKey,
       tvdbPin: vaultMemoryCreds.tvdbPin,
       opensubtitlesApiKey: vaultMemoryCreds.opensubtitlesApiKey,
     }
   }
   return { ...DEFAULT_METADATA_CONFIG }
+}
+
+export type MetadataPublicPreferences = Pick<MetadataConfig,
+  'tmdbEnabled' | 'tvmazeEnabled' | 'tvdbEnabled' | 'autoEnrichEpg' |
+  'preferHighResPosters' | 'language' | 'artworkSourcePreference'>
+
+/** Update a single noncredential setting without touching vault ownership or stale peers. */
+export function saveMetadataPublicPreference<K extends keyof MetadataPublicPreferences>(
+  key: K, value: NonNullable<MetadataPublicPreferences[K]>,
+): boolean {
+  const booleanKeys = ['tmdbEnabled', 'tvmazeEnabled', 'tvdbEnabled', 'autoEnrichEpg', 'preferHighResPosters']
+  if (booleanKeys.includes(key)) {
+    if (typeof value !== 'boolean') return false
+  } else if (key === 'language') {
+    if (typeof value !== 'string' || !/^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(value)) return false
+  } else if (key === 'artworkSourcePreference') {
+    if (!['local-first', 'metadata-first', 'provider-first'].includes(value as string)) return false
+  } else {
+    return false
+  }
+  let changed=true
+  try {
+    const old: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+    if (!old || typeof old !== 'object' || Array.isArray(old)) return false
+    const settings = old as Record<string, unknown>
+    if (['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'opensubtitlesApiKey']
+      .some(field => settings[field] != null && settings[field] !== '')) return false
+    changed=settings[key]!==value
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, [key]: value }))
+  } catch {
+    return false
+  }
+  if(changed&&(key==='tmdbEnabled'||key==='tvmazeEnabled')){
+    const retryHydration=nativeMetadataHydrationSettled&&(metadataCredentialSaveStatus==='failed'||!portraitConsentChecked||portraitConsentMismatch)
+    void refreshNativePortraitConsent(false)
+    if(retryHydration)void hydrateMetadataCredentialsFromVault(true)
+    else void refreshNativePortraitConsent(true)
+  }
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:metadata-config-changed'))
+  return true
 }
 
 /** Commit only this public preference. Credentials remain with the existing vault owner. */
@@ -243,6 +397,12 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
   const normalized: MetadataConfig = {
     ...DEFAULT_METADATA_CONFIG,
     ...config,
+    tmdbEnabled:config.tmdbEnabled===true,
+    tvmazeEnabled:config.tvmazeEnabled===true,
+    tvdbEnabled:config.tvdbEnabled===true,
+    // Older callers can omit this optional property. Retain the current
+    // valid stored choice rather than committing the new default over it.
+    artworkSourcePreference:getArtworkSourcePreference(config.artworkSourcePreference,getArtworkSourcePreference(loadMetadataConfig().artworkSourcePreference)),
     tmdbApiKey: typeof config.tmdbApiKey === 'string' ? config.tmdbApiKey : '',
     tvdbApiKey: typeof config.tvdbApiKey === 'string' ? config.tvdbApiKey : '',
     tvdbPin: typeof config.tvdbPin === 'string' ? config.tvdbPin : '',
@@ -250,6 +410,9 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
   }
 
   const native = inNativeShell()
+  const previousConfig=loadMetadataConfig()
+  const portraitChanged=normalized.tmdbEnabled!==previousConfig.tmdbEnabled||normalized.tvmazeEnabled!==previousConfig.tvmazeEnabled||normalized.tmdbApiKey!==previousConfig.tmdbApiKey
+  if(native&&portraitChanged)void refreshNativePortraitConsent(false)
   const credentials: VaultCredentials = {
     ...vaultMemoryCreds,
     tmdbApiKey: normalized.tmdbApiKey,
@@ -279,7 +442,7 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
     configSaved = false
   }
 
-  if (!credentialsChanged) return configSaved ? metadataCredentialSaveStatus : 'failed'
+  if (!credentialsChanged) {if(native&&portraitChanged&&configSaved)await refreshNativePortraitConsent(true);return configSaved ? metadataCredentialSaveStatus : 'failed'}
   if (!native) {
     metadataCredentialSaveStatus = 'session-only'
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
@@ -289,6 +452,10 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
     const saved = await write
     if (revision === metadataCredentialRevision) metadataCredentialSaveStatus = saved ? 'encrypted' : 'failed'
     if (typeof window !== 'undefined' && revision === metadataCredentialRevision) window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
+    if(revision===metadataCredentialRevision&&saved&&configSaved){
+      await refreshNativePortraitConsent(true)
+      if(!nativeMetadataHydration){nativeMetadataHydration=Promise.resolve();nativeMetadataHydrationSettled=true;nextNativeMetadataRetry=Date.now()+30000}
+    }
     return revision === metadataCredentialRevision
       ? (saved && configSaved ? 'encrypted' : 'failed')
       : metadataCredentialSaveStatus
@@ -302,9 +469,28 @@ export async function saveMetadataConfig(config: MetadataConfig): Promise<Metada
  * Automatically migrates any legacy plaintext key found in localStorage into the encrypted vault,
  * Browser credentials stay in memory; native credentials are stored in the Rust vault.
  */
-export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
+export function hydrateMetadataCredentialsFromVault(explicitRetry=false):Promise<void>{
+  if(!inNativeShell())return hydrateMetadataCredentialsImpl()
+  // A missing/failed checked credential read must not permanently disable
+  // retry. Ordinary keyless browse with valid native consent does not
+  // repeatedly retire its working title publications merely to retry a vault.
+  if(nativeMetadataHydration&&!nativeMetadataHydrationSettled)return nativeMetadataHydration
+  const retry=explicitRetry&&(metadataCredentialSaveStatus==='failed'||!portraitConsentChecked||portraitConsentMismatch)
+    || !portraitConsentChecked&&Date.now()>=nextNativeMetadataRetry
+  if(nativeMetadataHydration&&!retry)return nativeMetadataHydration
+  nativeMetadataHydrationSettled=false
+  const task=hydrateMetadataCredentialsImpl().catch(()=>{
+    metadataCredentialSaveStatus='failed';portraitConsentChecked=false
+  }).finally(()=>{
+    if(nativeMetadataHydration===task){nativeMetadataHydrationSettled=true;nextNativeMetadataRetry=Date.now()+30000}
+  })
+  nativeMetadataHydration=task
+  return task
+}
+async function hydrateMetadataCredentialsImpl(): Promise<void> {
   const native = inNativeShell()
   const initialRevision = metadataCredentialRevision
+  if(native)await refreshNativePortraitConsent(false)
   let vault: VaultCredentials | null = null
   if (native) {
     vault = await loadMetadataCredentialsVault()
@@ -355,11 +541,15 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
             metadataCredentialSaveStatus = 'failed'
           }
         }
-        if (native && vault === null) return
+        if (native && vault === null) {
+          // TVmaze needs no vault key. Checked TMDB remains denied.
+          if(initialRevision===metadataCredentialRevision)await refreshNativePortraitConsent(true)
+          return
+        }
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          tmdbEnabled: Boolean(parsed.tmdbEnabled),
-          tvmazeEnabled: Boolean(parsed.tvmazeEnabled),
-          tvdbEnabled: Boolean(parsed.tvdbEnabled),
+          tmdbEnabled: parsed.tmdbEnabled === true,
+          tvmazeEnabled: parsed.tvmazeEnabled === true,
+          tvdbEnabled: parsed.tvdbEnabled === true,
           autoEnrichEpg: Boolean(parsed.autoEnrichEpg),
           preferHighResPosters: parsed.preferHighResPosters !== false,
           language: typeof parsed.language === 'string' ? parsed.language : 'en-US',
@@ -377,10 +567,124 @@ export async function hydrateMetadataCredentialsFromVault(): Promise<void> {
     if (native) metadataCredentialSaveStatus = 'failed'
   }
 
+  if(native&&initialRevision===metadataCredentialRevision)await refreshNativePortraitConsent(true)
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('kinora:metadata-config-changed'))
     window.dispatchEvent(new CustomEvent('kinora:metadata-credential-status-changed'))
   }
+}
+
+/** A credit occurrence from a provider's exact title response, not a name-search match. */
+export interface MetadataPersonCredit {
+  provider: 'tmdb' | 'tvmaze'
+  personId: number
+  name: string
+  role: 'Cast' | 'Director'
+  portraitUrl?: string
+  portraitOwner?: NativePersonPortraitOwner
+}
+
+function admitPortraitPublication(people:MetadataPersonCredit[],legacy:PortraitLegacyCredit[],work:PortraitWorkIdentity,raw:unknown,provider:'tmdb'|'tvmaze',titleKind:'movie'|'series',titleId:number,request:{generation:number;ticket:object}):MetadataPersonCredit[]{
+  if(!inNativeShell())return people
+  const key=portraitTitleKey(provider,titleKind,titleId)
+  if(request.generation!==portraitGeneration||!(provider==='tmdb'?portraitConsent.tmdbEnabled:portraitConsent.tvmazeEnabled))return people.map(({portraitUrl:_,...person})=>person)
+  const claim=(person:MetadataPersonCredit):MetadataPersonCredit=>{
+    if(person.portraitUrl)portraitCreditClaims.set(person,{generation:request.generation,work,identity:{
+      provider,titleKind,titleId,personId:person.personId,role:person.role,portraitUrl:person.portraitUrl}})
+    return person
+  }
+  // Native may have superseded this ticket. Its live metadata occurrence is
+  // useful only in conjunction with a later exact settled native publication.
+  if(portraitRequests.get(key)!==request.ticket){const live=people.map(claim);portraitCreditListClaims.set(live,{generation:request.generation,key,work});return live}
+  const admitted=new Map<string,NativePersonPortraitOwner>()
+  const rows=Array.isArray(raw)?raw:[]
+  const result=people.map(person=>{
+    const exact=rows.filter((row):row is NativePersonPortraitOwner=>Boolean(row&&typeof row==='object'&&isNativePersonPortraitHandle(row.artworkKey)&&
+      row.provider===provider&&row.titleKind===titleKind&&row.titleId===titleId&&row.personId===person.personId&&row.role===person.role&&
+      person.portraitUrl&&row.portraitUrl===person.portraitUrl))
+    const exactOwner=exact.length===1?exact[0]:undefined
+    if(!exactOwner)return claim(person)
+    const owner={artworkKey:exactOwner.artworkKey,provider,titleKind,titleId,personId:person.personId,role:person.role,portraitUrl:person.portraitUrl!}
+    admitted.set(owner.artworkKey,owner)
+    return claim({...person,portraitOwner:owner})
+  })
+  // A current denied/empty publication cannot keep displaying a retired
+  // portrait from a previous response. Stale tickets were rejected above.
+  portraitPublications.delete(key)
+  if(admitted.size)portraitPublications.set(key,admitted)
+  portraitCreditListClaims.set(result,{generation:request.generation,key,work})
+  portraitCreditPublications.delete(key);portraitCreditPublications.set(key,{people:result,legacy,work})
+  while(portraitCreditPublications.size>64){const oldest=portraitCreditPublications.keys().next().value!;portraitCreditPublications.delete(oldest);portraitPublications.delete(oldest)}
+  notifyPortraitChange()
+  return result
+}
+
+/** Revalidate this even when a URL was restored from an older metadata cache. */
+export function admitMetadataPersonPortraitUrl(provider: MetadataPersonCredit['provider'], raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length > 512 || raw.trim() !== raw) return undefined
+  if (provider === 'tmdb') {
+    return /^https:\/\/image\.tmdb\.org\/t\/p\/w185\/[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(raw) &&
+      raw.startsWith('https://image.tmdb.org/t/p/w185/') ? raw : undefined
+  }
+  if (provider === 'tvmaze') {
+    return /^https:\/\/static\.tvmaze\.com\/uploads\/images\/(?:original_untouched|medium_portrait)\/\d+\/\d+\.(?:jpe?g|png|webp)$/i.test(raw) &&
+      raw.startsWith('https://static.tvmaze.com/uploads/images/') ? raw : undefined
+  }
+  return undefined
+}
+
+function creditName(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const name = (raw as Record<string, unknown>).name
+  return typeof name === 'string' && name.length <= 2048 && name.trim() ? name.trim() : undefined
+}
+function creditPersonId(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : undefined
+}
+function collectPersonCredits(credits: MetadataPersonCredit[]): MetadataPersonCredit[] {
+  const seen = new Set<string>()
+  return credits.filter(credit => {
+    const key = JSON.stringify([credit.provider, credit.personId, credit.role])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+function tmdbPersonCredits(cast: unknown, crew: unknown): MetadataPersonCredit[] {
+  const entries: MetadataPersonCredit[] = []
+  const add = (raw: unknown, role: MetadataPersonCredit['role']) => {
+    if (!raw || typeof raw !== 'object') return
+    const person = raw as Record<string, unknown>
+    const name = creditName(person), personId = creditPersonId(person.id)
+    if (!name || personId === undefined) return
+    const profile = typeof person.profile_path === 'string' ? person.profile_path : ''
+    const portraitUrl = /^\/[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(profile)
+      ? admitMetadataPersonPortraitUrl('tmdb', 'https://image.tmdb.org/t/p/w185' + profile) : undefined
+    entries.push({provider:'tmdb',personId,name,role,...(portraitUrl ? {portraitUrl} : {})})
+  }
+  if (Array.isArray(crew)) for (const raw of crew.slice(0, 100)) {
+    if (raw && typeof raw === 'object' && (raw as Record<string, unknown>).job === 'Director') add(raw,'Director')
+  }
+  if (Array.isArray(cast)) for (const raw of cast.slice(0, 10)) add(raw,'Cast')
+  return collectPersonCredits(entries)
+}
+function tvmazePersonCredits(cast: unknown): MetadataPersonCredit[] {
+  if (!Array.isArray(cast)) return []
+  const entries: MetadataPersonCredit[] = []
+  for (const raw of cast.slice(0, 8)) {
+    if (!raw || typeof raw !== 'object') continue
+    const person = (raw as Record<string, unknown>).person
+    if (!person || typeof person !== 'object') continue
+    const p = person as Record<string, unknown>
+    const name = creditName(p), personId = creditPersonId(p.id)
+    if (!name || personId === undefined) continue
+    const image = p.image && typeof p.image === 'object' ? p.image as Record<string, unknown> : {}
+    const portraitUrl = admitMetadataPersonPortraitUrl('tvmaze', image.original) ||
+      admitMetadataPersonPortraitUrl('tvmaze', image.medium)
+    // Never substitute the corresponding character's image for the person.
+    entries.push({provider:'tvmaze',personId,name,role:'Cast',...(portraitUrl ? {portraitUrl} : {})})
+  }
+  return collectPersonCredits(entries)
 }
 
 export interface MovieMetadataDetails {
@@ -396,6 +700,7 @@ export interface MovieMetadataDetails {
   genres: string[]
   voteAverage?: number
   cast: string[]
+  people?: MetadataPersonCredit[]
   director?: string
   posterUrl?: string
   cardPosterUrl?: string
@@ -438,6 +743,7 @@ export interface SeriesMetadataDetails {
   genres: string[]
   voteAverage?: number
   cast: string[]
+  people?: MetadataPersonCredit[]
   network?: string
   broadcastSchedule?: string
   posterUrl?: string
@@ -697,11 +1003,12 @@ export class TmdbProvider {
     externalId: string,
     source: 'imdb_id' | 'tvdb_id' = 'imdb_id',
     mediaHint?: 'movie' | 'series',
+    strict = false,
   ): Promise<MetadataSearchResult[]> {
     const config = loadMetadataConfig()
     if (!config.tmdbEnabled || !config.tmdbApiKey.trim() || isProviderRateLimited('tmdb')) return []
     const cleanId = externalId.trim()
-    if (!cleanId) return []
+    if (!cleanId || (strict && (source !== 'imdb_id' || !mediaHint || !normalizeArtworkImdbId(cleanId)))) return []
 
     const key = config.tmdbApiKey.trim()
     const authHeader = this.getAuthHeader(key)
@@ -730,6 +1037,11 @@ export class TmdbProvider {
           backdrop_path?: string | null
           overview?: string
         }>
+      }
+
+      if (strict) {
+        const matches = mediaHint === 'movie' ? data.movie_results : data.tv_results
+        if (!Array.isArray(matches) || matches.length !== 1 || !Number.isSafeInteger(matches[0]?.id) || matches[0]!.id <= 0) return []
       }
 
       const posterSize = config.preferHighResPosters ? 'w500' : 'w342'
@@ -1000,6 +1312,10 @@ export class TmdbProvider {
   }
 
   async getMovieDetails(movieId: number): Promise<MovieMetadataDetails | null> {
+    return shareNativePersonTitleDetail('tmdb','movie',movieId,(generation,language)=>this.getMovieDetailsOwned(movieId,generation,language))
+  }
+  private async getMovieDetailsOwned(movieId:number,expectedGeneration?:number,expectedLanguage?:string):Promise<MovieMetadataDetails|null>{
+    if(inNativeShell())await hydrateMetadataCredentialsFromVault()
     const config = loadMetadataConfig()
     if (!config.tmdbEnabled || !config.tmdbApiKey.trim()) return null
 
@@ -1013,9 +1329,13 @@ export class TmdbProvider {
 
     try {
       await tmdbLimiter.throttle()
+      const portraitRequestGeneration=await capturePortraitGeneration('tmdb','movie',movieId,expectedGeneration,expectedLanguage)
+      if(!portraitRequestGeneration)return null
+      const current=loadMetadataConfig();if(!current.tmdbEnabled||current.tmdbApiKey.trim()!==key)return null
       const raw = await fetchMetadata(url, authHeader)
-      if (!raw) return null
+      if (!raw || (expectedLanguage!==undefined&&expectedLanguage!==nativePortraitLanguage())) return null
       const data = JSON.parse(raw) as {
+        kinoraPersonPortraits?:unknown
         id: number
         title: string
         original_title?: string
@@ -1028,8 +1348,8 @@ export class TmdbProvider {
         backdrop_path?: string | null
         status?: string
         credits?: {
-          cast?: Array<{ name: string }>
-          crew?: Array<{ name: string; job: string }>
+          cast?: Array<{ id?: number; name: string; profile_path?: string | null }>
+          crew?: Array<{ id?: number; name: string; job: string; profile_path?: string | null }>
         }
         external_ids?: {
           imdb_id?: string
@@ -1039,8 +1359,10 @@ export class TmdbProvider {
         }
       }
 
+      if (data.id !== movieId) return null
       const releaseYear = data.release_date ? Number.parseInt(data.release_date.slice(0, 4), 10) : undefined
-      const director = data.credits?.crew?.find((c) => c.job === 'Director')?.name
+      const director = Array.isArray(data.credits?.crew)
+        ? creditName(data.credits.crew.find((c) => c?.job === 'Director')) : undefined
       const logoEntry = data.images?.logos?.find((l) => l.iso_639_1 === langPrefix || l.iso_639_1 === 'en') ?? data.images?.logos?.[0]
 
       return {
@@ -1055,7 +1377,8 @@ export class TmdbProvider {
         overview: data.overview,
         genres: Array.isArray(data.genres) ? data.genres.map((g) => g.name) : [],
         voteAverage: data.vote_average,
-        cast: Array.isArray(data.credits?.cast) ? data.credits!.cast.slice(0, 10).map((c) => c.name) : [],
+        cast: Array.isArray(data.credits?.cast) ? data.credits.cast.slice(0, 10).flatMap(c => creditName(c) ?? []) : [],
+        people: admitPortraitPublication(tmdbPersonCredits(data.credits?.cast, data.credits?.crew),[...(director?[{name:director,role:'Director' as const}]:[]),...(Array.isArray(data.credits?.cast)?data.credits.cast.slice(0,10).flatMap(c=>{const name=creditName(c);return name?[{name,role:'Cast' as const}]:[]}):[])],{title:data.title,year:releaseYear,imdbId:data.external_ids?.imdb_id},data.kinoraPersonPortraits,'tmdb','movie',movieId,portraitRequestGeneration),
         director,
         posterUrl: tmdbImageUrl(data.poster_path, 'w500'),
         cardPosterUrl: tmdbImageUrl(data.poster_path, 'w342'),
@@ -1070,6 +1393,10 @@ export class TmdbProvider {
   }
 
   async getSeriesDetails(seriesId: number): Promise<SeriesMetadataDetails | null> {
+    return shareNativePersonTitleDetail('tmdb','series',seriesId,(generation,language)=>this.getSeriesDetailsOwned(seriesId,generation,language))
+  }
+  private async getSeriesDetailsOwned(seriesId:number,expectedGeneration?:number,expectedLanguage?:string):Promise<SeriesMetadataDetails|null>{
+    if(inNativeShell())await hydrateMetadataCredentialsFromVault()
     const config = loadMetadataConfig()
     if (!config.tmdbEnabled || !config.tmdbApiKey.trim()) return null
 
@@ -1083,9 +1410,13 @@ export class TmdbProvider {
 
     try {
       await tmdbLimiter.throttle()
+      const portraitRequestGeneration=await capturePortraitGeneration('tmdb','series',seriesId,expectedGeneration,expectedLanguage)
+      if(!portraitRequestGeneration)return null
+      const current=loadMetadataConfig();if(!current.tmdbEnabled||current.tmdbApiKey.trim()!==key)return null
       const raw = await fetchMetadata(url, authHeader)
-      if (!raw) return null
+      if (!raw || (expectedLanguage!==undefined&&expectedLanguage!==nativePortraitLanguage())) return null
       const data = JSON.parse(raw) as {
+        kinoraPersonPortraits?:unknown
         id: number
         name: string
         original_name?: string
@@ -1105,7 +1436,8 @@ export class TmdbProvider {
           episode_count: number
         }>
         credits?: {
-          cast?: Array<{ name: string }>
+          cast?: Array<{ id?: number; name: string; profile_path?: string | null }>
+          crew?: Array<{ id?: number; name: string; job: string; profile_path?: string | null }>
         }
         external_ids?: {
           imdb_id?: string
@@ -1116,6 +1448,7 @@ export class TmdbProvider {
         }
       }
 
+      if (data.id !== seriesId) return null
       const year = data.first_air_date ? Number.parseInt(data.first_air_date.slice(0, 4), 10) : undefined
       const logoEntry = data.images?.logos?.find((l) => l.iso_639_1 === langPrefix || l.iso_639_1 === 'en') ?? data.images?.logos?.[0]
       const seasons: SeasonMetadataDetails[] = Array.isArray(data.seasons)
@@ -1143,7 +1476,8 @@ export class TmdbProvider {
         overview: data.overview,
         genres: Array.isArray(data.genres) ? data.genres.map((g) => g.name) : [],
         voteAverage: data.vote_average,
-        cast: Array.isArray(data.credits?.cast) ? data.credits!.cast.slice(0, 10).map((c) => c.name) : [],
+        cast: Array.isArray(data.credits?.cast) ? data.credits.cast.slice(0, 10).flatMap(c => creditName(c) ?? []) : [],
+        people: admitPortraitPublication(tmdbPersonCredits(data.credits?.cast, data.credits?.crew),Array.isArray(data.credits?.cast)?data.credits.cast.slice(0,10).flatMap(c=>{const name=creditName(c);return name?[{name,role:'Cast' as const}]:[]}):[],{title:data.name,year,imdbId:data.external_ids?.imdb_id},data.kinoraPersonPortraits,'tmdb','series',seriesId,portraitRequestGeneration),
         network: data.networks?.[0]?.name,
         posterUrl: tmdbImageUrl(data.poster_path, 'w500'),
         cardPosterUrl: tmdbImageUrl(data.poster_path, 'w342'),
@@ -1271,10 +1605,11 @@ export class TvmazeProvider {
   /**
    * Deterministic lookup by IMDb or TheTVDB ID via TVmaze /lookup/shows.
    */
-  async lookupByExternalId(ids: { imdb?: string; thetvdb?: number }): Promise<MetadataSearchResult[]> {
+  async lookupByExternalId(ids: { imdb?: string; thetvdb?: number }, strict = false): Promise<MetadataSearchResult[]> {
     const config = loadMetadataConfig()
     if (!config.tvmazeEnabled || isProviderRateLimited('tvmaze')) return []
 
+    if (strict && !normalizeArtworkImdbId(ids.imdb)) return []
     let url = ''
     if (ids.imdb && ids.imdb.trim()) {
       url = `https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(ids.imdb.trim())}`
@@ -1296,7 +1631,8 @@ export class TvmazeProvider {
         image?: { medium?: string; original?: string } | null
         externals?: { imdb?: string; thetvdb?: number }
       }
-      if (!show?.id) return []
+      if (!show?.id || (strict && (!Number.isSafeInteger(show.id) || show.id <= 0 ||
+        normalizeArtworkImdbId(show.externals?.imdb) !== normalizeArtworkImdbId(ids.imdb)))) return []
       const showYear = show.premiered ? Number.parseInt(show.premiered.slice(0, 4), 10) : undefined
       const posterUrl = show.image?.original || show.image?.medium
       const cardPosterUrl = show.image?.medium || show.image?.original
@@ -1515,15 +1851,23 @@ export class TvmazeProvider {
   }
 
   async getSeriesDetails(showId: number): Promise<SeriesMetadataDetails | null> {
+    return shareNativePersonTitleDetail('tvmaze','series',showId,generation=>this.getSeriesDetailsOwned(showId,generation))
+  }
+  private async getSeriesDetailsOwned(showId:number,expectedGeneration?:number):Promise<SeriesMetadataDetails|null>{
+    if(inNativeShell())await hydrateMetadataCredentialsFromVault()
     const config = loadMetadataConfig()
     if (!config.tvmazeEnabled) return null
 
     const url = `https://api.tvmaze.com/shows/${showId}?embed=cast`
     try {
       await tvmazeLimiter.throttle()
+      const portraitRequestGeneration=await capturePortraitGeneration('tvmaze','series',showId,expectedGeneration)
+      if(!portraitRequestGeneration)return null
+      if(!loadMetadataConfig().tvmazeEnabled)return null
       const raw = await fetchMetadata(url, null)
       if (!raw) return null
       const data = JSON.parse(raw) as {
+        kinoraPersonPortraits?:unknown
         id: number
         name: string
         premiered?: string
@@ -1536,14 +1880,15 @@ export class TvmazeProvider {
         status?: string
         externals?: { imdb?: string; thetvdb?: number }
         _embedded?: {
-          cast?: Array<{ person: { name: string } }>
+          cast?: Array<{ person: { id?: number; name: string; image?: { original?: string; medium?: string } | null } }>
         }
       }
 
+      if (data.id !== showId) return null
       const year = data.premiered ? Number.parseInt(data.premiered.slice(0, 4), 10) : undefined
       const overview = data.summary ? htmlToText(data.summary) : undefined
       const cast = Array.isArray(data._embedded?.cast)
-        ? data._embedded!.cast.slice(0, 8).map((c) => c.person.name)
+        ? data._embedded.cast.slice(0, 8).flatMap(c => creditName(c?.person) ?? [])
         : []
       const broadcastSchedule =
         data.schedule?.days && data.schedule.days.length > 0
@@ -1562,6 +1907,7 @@ export class TvmazeProvider {
         genres: Array.isArray(data.genres) ? data.genres : [],
         voteAverage: data.rating?.average,
         cast,
+        people: admitPortraitPublication(tvmazePersonCredits(data._embedded?.cast),cast.map(name=>({name,role:'Cast' as const})),{title:data.name,year,imdbId:data.externals?.imdb},data.kinoraPersonPortraits,'tvmaze','series',showId,portraitRequestGeneration),
         network: data.network?.name,
         broadcastSchedule,
         posterUrl: data.image?.original || data.image?.medium,
@@ -1810,6 +2156,35 @@ export const tvdbProvider = new TvdbProvider()
  * Uses IMDb external ID first when provided for deterministic matching.
  * Strictly respects user configuration: returns empty array if no provider is enabled.
  */
+export function normalizeArtworkImdbId(value?: string | null): string | undefined {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return /^tt\d{7,12}$/.test(normalized) ? normalized : undefined
+}
+
+/** No title fallback is permitted for an independently sourced owner. */
+export async function searchExactArtworkMetadata(type: 'movie' | 'series', imdbId: string): Promise<MetadataSearchResult[]> {
+  const id = normalizeArtworkImdbId(imdbId)
+  if (!id) return []
+  const config = loadMetadataConfig()
+  const priority = type === 'movie' ? config.movieProviderPriority ?? ['tmdb', 'tvdb']
+    : config.seriesProviderPriority ?? ['tmdb', 'tvmaze', 'tvdb']
+  const result: MetadataSearchResult[] = []
+  for (const provider of priority) {
+    const found = provider === 'tmdb' && config.tmdbEnabled && config.tmdbApiKey.trim()
+      ? await tmdbProvider.findByExternalId(id, 'imdb_id', type, true)
+      : provider === 'tvmaze' && type === 'series' && config.tvmazeEnabled
+        ? await tvmazeProvider.lookupByExternalId({ imdb: id }, true) : []
+    for (const item of found) {
+      if (item.provider !== provider || normalizeArtworkImdbId(item.imdbId) !== id ||
+          (item.artworkType !== type + '-poster' && item.artworkType !== type + '-backdrop') ||
+          result.some(existing => existing.artworkType === item.artworkType)) continue
+      result.push(item)
+    }
+    if (result.length === 2) break
+  }
+  return result
+}
+
 export async function searchMovieMetadata(
   title: string,
   year?: number,
@@ -1921,6 +2296,16 @@ export async function searchSeriesMetadata(
   return collected
 }
 
+// A provider's matching numeric detail ID is not by itself the user's
+// title/edition identity. A returned exact IMDb ID, or exact title+year when
+// no external ID was supplied, is required before rich artwork is registered.
+export function matchesRichMetadataOwner(query:{title:string;year?:number;imdbId?:string},details:{title:string;year?:number;imdbId?:string}|null|undefined):boolean {
+  if(!details)return false
+  if(query.imdbId){const id=normalizeArtworkImdbId(query.imdbId);return Boolean(id&&normalizeArtworkImdbId(details.imdbId)===id)}
+  const normalize=(title:string)=>title.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()
+  return typeof details.title==='string'&&Boolean(query.title.trim())&&query.year!==undefined&&details.year===query.year&&normalize(details.title)===normalize(query.title)
+}
+
 /**
  * Resolves rich movie metadata details (overview, cast, director, genres, poster, backdrop, logo).
  */
@@ -1930,16 +2315,19 @@ export async function resolveRichMovieDetails(query: {
   imdbId?: string
   tmdbId?: number
 }): Promise<MovieMetadataDetails | null> {
+  if(inNativeShell())await hydrateMetadataCredentialsFromVault()
   const config = loadMetadataConfig()
   if (!config.tmdbEnabled || !config.tmdbApiKey.trim()) return null
 
   if (query.tmdbId) {
-    return tmdbProvider.getMovieDetails(query.tmdbId)
+    const details=await tmdbProvider.getMovieDetails(query.tmdbId)
+    return matchesRichMetadataOwner(query,details)?details:null
   }
   const results = await searchMovieMetadata(query.title, query.year, { imdbId: query.imdbId })
   const top = results.find((r) => r.provider === 'tmdb' && r.numericId)
   if (!top?.numericId) return null
-  return tmdbProvider.getMovieDetails(top.numericId)
+  const details=await tmdbProvider.getMovieDetails(top.numericId)
+  return matchesRichMetadataOwner(query,details)?details:null
 }
 
 /**
@@ -1955,6 +2343,7 @@ export async function resolveRichSeriesDetails(query: {
   thetvdbId?: number
   seasonNumber?: number
 }): Promise<SeriesMetadataDetails | null> {
+  if(inNativeShell())await hydrateMetadataCredentialsFromVault()
   const config = loadMetadataConfig()
   const priority = config.seriesProviderPriority ?? ['tmdb', 'tvmaze', 'tvdb']
   let primary: SeriesMetadataDetails | null = null
@@ -1970,7 +2359,7 @@ export async function resolveRichSeriesDetails(query: {
       }
       if (tmdbId) {
         const details = await tmdbProvider.getSeriesDetails(tmdbId)
-        if (details) {
+        if (details && matchesRichMetadataOwner(query,details)) {
           if (query.seasonNumber) {
             const season = await tmdbProvider.getSeasonDetails(tmdbId, query.seasonNumber)
             if (season) {
@@ -1996,7 +2385,7 @@ export async function resolveRichSeriesDetails(query: {
       }
       if (tvmazeId) {
         const details = await tvmazeProvider.getSeriesDetails(tvmazeId)
-        if (details) {
+        if (details && matchesRichMetadataOwner(query,details)) {
           const [imgs, seasons, episodes] = await Promise.all([
             tvmazeProvider.getShowImages(tvmazeId),
             tvmazeProvider.getShowSeasons(tvmazeId),
@@ -2072,6 +2461,8 @@ export async function testProviderConnection(
  * Completely revokes and clears saved metadata credentials (TMDB and TVDB).
  */
 export async function clearMetadataCredentials(): Promise<void> {
+  if(!inNativeShell()){nativeMetadataHydration=null;nativeMetadataHydrationSettled=false;nextNativeMetadataRetry=0;portraitConsentChecked=false;portraitConsentMismatch=false}
+  await refreshNativePortraitConsent(false)
   await clearMetadataCredentialsVault()
   const current = loadMetadataConfig()
   vaultMemoryCreds = { ...vaultMemoryCreds, tmdbApiKey: '', tvdbApiKey: '', tvdbPin: '', opensubtitlesApiKey: '' }
@@ -2086,4 +2477,5 @@ export async function clearMetadataCredentials(): Promise<void> {
     tvdbEnabled: false,
     opensubtitlesApiKey: '',
   })
+  if(inNativeShell())await refreshNativePortraitConsent(true)
 }

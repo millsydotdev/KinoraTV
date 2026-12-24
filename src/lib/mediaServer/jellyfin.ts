@@ -16,6 +16,8 @@ import { APP_VERSION } from '../native'
 import { mediaServerFetch, requireMediaServerCatalogueAccess, readVideoLibraryPages } from './transport'
 import {
   extractTicksChapters,
+  readSourceClassification,
+  ticksServerArtworkUrl,
   type MediaServerConnectionTest,
   type MediaServerLibrary,
   type MediaServerItem,
@@ -185,11 +187,20 @@ export class JellyfinAdapter {
     }
   }
 
+  /** Resolves the current account through the supplied authentication token. */
+  async getCurrentUser(): Promise<string> {
+    const res = await mediaServerFetch(`${this.baseUrl}/Users/Me`, { headers: this.headers() })
+    requireMediaServerCatalogueAccess(res, 'Could not verify the media-server account.')
+    const data = await res.json()
+    if (typeof data?.Id !== 'string' || !data.Id.trim()) throw new Error('Media server did not return an authenticated user.')
+    return data.Id
+  }
+
   /**
    * Discovers top-level user libraries (Movies, TV Shows).
    */
   async getLibraries(): Promise<MediaServerLibrary[]> {
-    const url = `${this.baseUrl}/Users/${this.userId}/Views`
+    const url = `${this.baseUrl}/Users/${encodeURIComponent(this.userId)}/Views`
     const res = await mediaServerFetch(url, { headers: this.headers() })
     requireMediaServerCatalogueAccess(res, `Failed to load Jellyfin libraries: HTTP ${res.status}`)
 
@@ -217,14 +228,14 @@ export class JellyfinAdapter {
    * Retrieves media items for a specific library.
    */
   async getItems(libraryId: string, serverId: string, isCurrent = () => true): Promise<MediaServerItem[]> {
-    const url = `${this.baseUrl}/Users/${encodeURIComponent(this.userId)}/Items?ParentId=${encodeURIComponent(libraryId)}&IncludeItemTypes=Movie,Series&Fields=Overview,MediaSources,UserData,ProviderIds,Chapters&SortBy=SortName&SortOrder=Ascending`
+    const url = `${this.baseUrl}/Users/${encodeURIComponent(this.userId)}/Items?ParentId=${encodeURIComponent(libraryId)}&IncludeItemTypes=Movie,Series&Fields=Overview,MediaSources,UserData,ProviderIds,Chapters,CanDownload&SortBy=SortName&SortOrder=Ascending`
     const items = await readVideoLibraryPages(url, this.headers(), 'Jellyfin', isCurrent)
     return items.map(({ record: it, id, isSeries }) => {
       const year = typeof it.ProductionYear === 'number' ? it.ProductionYear : null
       const userData = (it.UserData as Record<string, unknown>) || {}
 
-      const posterUrl = `${this.baseUrl}/Items/${id}/Images/Primary?quality=90`
-      const backdropUrl = `${this.baseUrl}/Items/${id}/Images/Backdrop/0?quality=90`
+      const posterUrl = ticksServerArtworkUrl(this.baseUrl, id, it, 'primary')
+      const backdropUrl = ticksServerArtworkUrl(this.baseUrl, id, it, 'backdrop')
       const streamUrl = isSeries
         ? ''
         : `${this.baseUrl}/Videos/${id}/stream?static=true&api_key=${this.token}`
@@ -245,6 +256,8 @@ export class JellyfinAdapter {
         posterUrl,
         backdropUrl,
         rating: typeof it.CommunityRating === 'number' ? it.CommunityRating.toFixed(1) : null,
+        sourceClassification: readSourceClassification(it.OfficialRating, 'OfficialRating'),
+        downloadPermission: typeof it.CanDownload === 'boolean' ? it.CanDownload ? 'allowed' : 'denied' : undefined,
         durationMs,
         streamUrl,
         playbackPositionTicks: playbackTicks,
@@ -264,12 +277,20 @@ export class JellyfinAdapter {
     if (!res.ok) throw new Error(`Failed to load seasons for series ${seriesId}: HTTP ${res.status}`)
 
     const data = await res.json()
-    const items = data.Items || []
+    const items = data?.Items
+    if (!Array.isArray(items)) throw new Error('Invalid season list from media server')
 
-    return items.map((s: Record<string, unknown>) => {
-      const id = String(s.Id)
+    const seen = new Set<string>()
+    return items.map((s: Record<string, unknown> | null) => {
+      const rawId = s?.Id
+      if (!s || !((typeof rawId === 'string' && rawId.trim() === rawId && rawId.length > 0))) {
+        throw new Error('Invalid season identity from media server')
+      }
+      const id = String(rawId)
+      if (seen.has(id)) throw new Error('Duplicate season identity from media server')
+      seen.add(id)
       const seasonNumber = typeof s.IndexNumber === 'number' ? s.IndexNumber : 1
-      const posterUrl = `${this.baseUrl}/Items/${id}/Images/Primary?quality=90`
+      const posterUrl = ticksServerArtworkUrl(this.baseUrl, id, s, 'primary')
 
       return {
         id,
@@ -291,13 +312,21 @@ export class JellyfinAdapter {
     if (!res.ok) throw new Error(`Failed to load episodes for season ${seasonId}: HTTP ${res.status}`)
 
     const data = await res.json()
-    const items = data.Items || []
+    const items = data?.Items
+    if (!Array.isArray(items)) throw new Error('Invalid episode list from media server')
 
-    return items.map((ep: Record<string, unknown>) => {
-      const id = String(ep.Id)
+    const seen = new Set<string>()
+    return items.map((ep: Record<string, unknown> | null) => {
+      const rawId = ep?.Id
+      if (!ep || !((typeof rawId === 'string' && rawId.trim() === rawId && rawId.length > 0))) {
+        throw new Error('Invalid episode identity from media server')
+      }
+      const id = String(rawId)
+      if (seen.has(id)) throw new Error('Duplicate episode identity from media server')
+      seen.add(id)
       const seasonNumber = typeof ep.ParentIndexNumber === 'number' ? ep.ParentIndexNumber : 1
       const episodeNumber = typeof ep.IndexNumber === 'number' ? ep.IndexNumber : 1
-      const stillUrl = `${this.baseUrl}/Items/${id}/Images/Primary?quality=90`
+      const stillUrl = ticksServerArtworkUrl(this.baseUrl, id, ep, 'primary')
       const streamUrl = `${this.baseUrl}/Videos/${id}/stream?static=true&api_key=${this.token}`
       const userData = (ep.UserData as Record<string, unknown>) || {}
       const durationMs = typeof ep.RunTimeTicks === 'number' ? Math.round(ep.RunTimeTicks / 10000) : null

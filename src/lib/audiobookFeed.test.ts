@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { audiobookChapterTrack, continueAudiobookIndex, parseAudiobookFeed } from './audiobookFeed'
+import { audiobookChapterTrack, continueAudiobookIndex, loadFeedAudiobooks, parseAudiobookFeed } from './audiobookFeed'
 
 const url = 'https://library.example.test/story/rss'
 const xml = `<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>The Harbour</title>
@@ -33,6 +33,36 @@ describe('public single-audiobook feeds', () => {
     })
     const denied = withArt.replace('/cover.webp', 'https://user:pass@library.example.test/cover.webp')
     expect((await parseAudiobookFeed(denied, url)).artworkUrl).toBeUndefined()
+  })
+
+  it('canonicalizes valid historical saved artwork in memory without rewriting the shelf', async () => {
+    const book = await parseAudiobookFeed(xml, url)
+    const original = { ...book, artworkUrl: '  HTTPS://LIBRARY.EXAMPLE.TEST/cover.webp#legacy  ' }
+    const key = 'kinora.feed_audiobooks.v1.cover-owner'
+    const raw = JSON.stringify([original])
+    localStorage.setItem(key, raw)
+    try {
+      const loaded = loadFeedAudiobooks(localStorage, 'cover-owner')
+      expect(loaded).toEqual([{ ...original, artworkUrl: 'https://library.example.test/cover.webp' }])
+      expect(audiobookChapterTrack(loaded[0]!, loaded[0]!.chapters[0]!).artworkUrl).toBe('https://library.example.test/cover.webp')
+      expect(localStorage.getItem(key)).toBe(raw)
+    } finally { localStorage.removeItem(key) }
+  })
+
+  it.each([
+    ' HTTPS://user:pass@library.example.test/cover.webp ',
+    'file:///private/cover.webp',
+    'javascript:alert(1)',
+    'data:image/png;base64,AAAA',
+  ])('rejects unsupported or credentialed persisted artwork and preserves the bytes: %s', async (artworkUrl) => {
+    const book = await parseAudiobookFeed(xml, url)
+    const key = 'kinora.feed_audiobooks.v1.cover-owner'
+    const raw = JSON.stringify([{ ...book, artworkUrl }])
+    localStorage.setItem(key, raw)
+    try {
+      expect(() => loadFeedAudiobooks(localStorage, 'cover-owner')).toThrow('Could not read the saved audiobooks.')
+      expect(localStorage.getItem(key)).toBe(raw)
+    } finally { localStorage.removeItem(key) }
   })
 
   it('continues the most recently listened chapter or follows a completed chapter', async () => {

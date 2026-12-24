@@ -16,6 +16,7 @@ import type { PodcastEpisode, PodcastFeed, PodcastSubscription } from '../lib/po
 import { clearPodcastProfileVault, inNativeShell, loadPodcastProfileVault, savePodcastProfileVault } from '../lib/native'
 import type { AudioTrackState } from './mediaLibrary'
 import { isAudioQueueRevision } from '../lib/audioQueueOrder'
+import { readStoredProfileRegistry, sameProfileRegistryReceipt, type ProfileRegistryRead } from './profileRegistry'
 
 export { PODCAST_EPISODES_STORAGE_KEY, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY, podcastStorageKey }
 
@@ -48,7 +49,17 @@ interface PodcastProfileData {
   queueRevision?: string
 }
 
+// Owner-specific durable admission marker. An intentionally absent vault is
+// authoritative and must never be replaced by older plaintext on cold start.
+const confirmedEmptyKey = (profileId: string) => podcastStorageKey('kinora.podcast.confirmed_empty.v1', profileId)
+const emptyProfile = (): PodcastProfileData => ({ subscriptions: [], episodes: {}, queue: [] })
+function suppressLegacy(profileId: string): boolean {
+  if (!isNativePodcastStore()) return false
+  try { return localStorage.getItem(confirmedEmptyKey(profileId)) !== null }
+  catch { return true } // Unreadable admission state must not resurrect plaintext.
+}
 const nativeProfiles = new Map<string, PodcastProfileData>()
+const nativeProfileRaw = new Map<string, string | null>()
 const blockedProfiles = new Set<string>()
 const nativeWrites = new Map<string, Promise<boolean>>()
 const isNativePodcastStore = () => {
@@ -87,91 +98,221 @@ function legacyData(profileId: string): PodcastProfileData | null {
   } catch { return null }
 }
 
-function clearLegacyPodcastData(profileId: string): void {
-  localStorage.removeItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId))
-  localStorage.removeItem(podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId))
-  const queueKey = profileId === 'default' ? 'kinora.audio_queue.v1' : `kinora.audio_queue.v1.${profileId}`
+function clearLegacyPodcastData(profileId: string, before: readonly (string | null)[]): boolean {
+  const keys = [podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId),
+    podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId),
+    profileId === 'default' ? 'kinora.audio_queue.v1' : `kinora.audio_queue.v1.${profileId}`]
   try {
-    const queue = JSON.parse(localStorage.getItem(queueKey) || '[]')
-    if (Array.isArray(queue)) localStorage.setItem(queueKey, JSON.stringify(queue.filter((track: AudioTrackState) => track?.mediaType !== 'podcast')))
-  } catch { /* Keep unparseable legacy data for recovery. */ }
+    if (keys.some((key,index)=>localStorage.getItem(key)!==before[index])) return false
+    for (let i=0;i<2;i++) {
+      if (localStorage.getItem(keys[i]!)!==before[i]) return false
+      localStorage.removeItem(keys[i]!)
+      if(localStorage.getItem(keys[i]!)!==null)return false
+    }
+    const queueKey=keys[2]!
+    if(localStorage.getItem(queueKey)!==before[2]) return false
+    const raw=before[2]
+    if(raw!==null){
+      const queue:unknown=JSON.parse(raw)
+      if(!Array.isArray(queue))return false
+      // Do not rewrite an already ordinary-only exact receipt.
+      if(queue.some((track:AudioTrackState)=>track?.mediaType==='podcast')){
+        const next=JSON.stringify(queue.filter((track:AudioTrackState)=>track?.mediaType!=='podcast'))
+        localStorage.setItem(queueKey,next)
+        if(localStorage.getItem(queueKey)!==next)return false
+      }
+    }
+    return true
+  }catch{return false}
 }
 
-export async function initializePodcastStorage(): Promise<void> {
-  if (!isNativePodcastStore()) return
-  let profileIds = ['default']
+function quarantineNativeProfile(profileId:string):void {
+  blockedProfiles.add(profileId)
+  nativeProfiles.delete(profileId)
+  nativeProfileRaw.delete(profileId)
+}
+
+type ReadyRegistry = Extract<ProfileRegistryRead, { status: 'ready' }>
+
+function currentRegistryReceipt(): ReadyRegistry | null {
   try {
-    const profiles = JSON.parse(localStorage.getItem('kinora.profiles.v1') || '[]')
-    if (Array.isArray(profiles)) profileIds = [...new Set(['default', ...profiles.map((p: { id?: unknown }) => p?.id).filter((id): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id))])]
-  } catch { /* Default profile remains available. */ }
-  for (const profileId of profileIds) {
+    const current = readStoredProfileRegistry(localStorage)
+    return current.status === 'ready' ? current : null
+  } catch { return null }
+}
+
+function legacySnapshot(profileId: string): [string | null, string | null, string | null] {
+  return [
+    localStorage.getItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)),
+    localStorage.getItem(podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId)),
+    localStorage.getItem(profileId === 'default' ? 'kinora.audio_queue.v1' : `kinora.audio_queue.v1.${profileId}`),
+  ]
+}
+
+/** Never infer a default owner or migrate profile data before registry admission. */
+export async function initializePodcastStorage(expected?: ReadyRegistry): Promise<boolean> {
+  if (!isNativePodcastStore()) return true
+  const receipt = expected ?? currentRegistryReceipt()
+  if (!receipt) return false
+  const isCurrent = () => {
+    const current = currentRegistryReceipt()
+    return current !== null && sameProfileRegistryReceipt(receipt, current)
+  }
+  if (!isCurrent()) return false
+  for (const { id: profileId } of receipt.profiles) {
+    if (!isCurrent()) return false
     try {
+      const before = legacySnapshot(profileId)
       const savedRaw = await loadPodcastProfileVault(profileId)
+      if (!isCurrent()) return false
       const saved = parseProfileData(savedRaw)
       if (savedRaw !== null && !saved) throw new Error('Saved podcast data is invalid.')
-      const data = saved ?? legacyData(profileId)
-      if (!data) {
-        blockedProfiles.add(profileId)
-        continue
+      const marker = localStorage.getItem(confirmedEmptyKey(profileId))
+      if (marker !== null && marker !== '1') throw new Error('Podcast storage admission is invalid.')
+      if (savedRaw === null && marker === '1') {
+        nativeProfiles.set(profileId, emptyProfile())
+        nativeProfileRaw.set(profileId, null)
+        blockedProfiles.delete(profileId)
+        continue // Preserve existing plaintext bytes, including nonpodcast queue.
       }
-      if (savedRaw === null && !await savePodcastProfileVault(profileId, JSON.stringify(data))) {
-        blockedProfiles.add(profileId)
-        continue
+      const sameLegacy = () => legacySnapshot(profileId).every((raw, index) => raw === before[index])
+        && localStorage.getItem(confirmedEmptyKey(profileId)) === marker
+      if (!sameLegacy()) { quarantineNativeProfile(profileId); continue }
+      const data = saved ?? legacyData(profileId)
+      if (!data) { quarantineNativeProfile(profileId); continue }
+      if (savedRaw === null) {
+        if (!isCurrent()) return false
+        if (!sameLegacy()) { quarantineNativeProfile(profileId); continue }
+        if (!await savePodcastProfileVault(profileId, JSON.stringify(data))) {
+          if (!isCurrent()) { quarantineNativeProfile(profileId); return false }
+          quarantineNativeProfile(profileId)
+          continue
+        }
+      }
+      // The IPC already validates its exact readback. A registry change while
+      // native work was pending cannot retract that work, but must never
+      // publish stale state or clear plaintext in the changed household.
+      if (!isCurrent()) { quarantineNativeProfile(profileId); return false }
+      if (!sameLegacy()) { quarantineNativeProfile(profileId); continue }
+      if (marker !== '1') {
+        // On an existing native vault, plaintext is safe to retire only if its
+        // nonempty owned records exactly match the admitted data. A newer or
+        // unrelated plaintext record is a conflict, not a cleanup target.
+        const legacy=legacyData(profileId)
+        if(!legacy || (savedRaw!==null && (
+          (legacy.subscriptions.length>0 && JSON.stringify(legacy.subscriptions)!==JSON.stringify(data.subscriptions)) ||
+          (Object.keys(legacy.episodes).length>0 && JSON.stringify(legacy.episodes)!==JSON.stringify(data.episodes)) ||
+          (legacy.queue.length>0 && JSON.stringify(legacy.queue)!==JSON.stringify(data.queue))
+        ))) { quarantineNativeProfile(profileId); continue }
+        if (!clearLegacyPodcastData(profileId,before)) { quarantineNativeProfile(profileId); continue }
       }
       nativeProfiles.set(profileId, data)
-      clearLegacyPodcastData(profileId)
+      nativeProfileRaw.set(profileId, savedRaw ?? JSON.stringify(data))
+      blockedProfiles.delete(profileId)
     } catch {
-      blockedProfiles.add(profileId)
+      if (!isCurrent()) return false
+      quarantineNativeProfile(profileId)
     }
   }
+  return isCurrent()
 }
 
-export async function reloadPodcastProfile(profileId: string): Promise<boolean> {
-  if (!isNativePodcastStore()) return false
-  try {
-    const raw = await loadPodcastProfileVault(profileId)
-    const data = parseProfileData(raw)
-    if (!data) {
-      if (raw === null) nativeProfiles.delete(profileId)
-      return false
-    }
-    nativeProfiles.set(profileId, data)
-    blockedProfiles.delete(profileId)
-    return true
-  } catch { return false }
+export async function reloadPodcastProfile(profileId: string, expectedRaw?: string | null, isCurrent: () => boolean = () => true): Promise<boolean> {
+  if (!isNativePodcastStore() || !/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) || !isCurrent()) return false
+  const previous = nativeWrites.get(profileId) ?? Promise.resolve(true)
+  const read = previous.catch(()=>false).then(async()=>{
+    try {
+      if(!isCurrent())return false
+      const raw = await loadPodcastProfileVault(profileId)
+      if (!isCurrent()) return false
+      if (expectedRaw !== undefined && raw !== expectedRaw) {
+        if (!nativeProfileRaw.has(profileId) || nativeProfileRaw.get(profileId)!==raw) quarantineNativeProfile(profileId)
+        return false
+      }
+      if (raw === null && (expectedRaw === null || (expectedRaw === undefined && localStorage.getItem(confirmedEmptyKey(profileId))==='1'))) {
+        quarantineNativeProfile(profileId)
+        if(expectedRaw===null){
+          const key=confirmedEmptyKey(profileId)
+          localStorage.setItem(key,'1')
+          if(localStorage.getItem(key)!=='1')return false
+        }
+        nativeProfiles.set(profileId,emptyProfile())
+        nativeProfileRaw.set(profileId,null)
+        blockedProfiles.delete(profileId)
+        return true
+      }
+      const data = parseProfileData(raw)
+      if (!data) { quarantineNativeProfile(profileId); return false }
+      nativeProfiles.set(profileId,data)
+      nativeProfileRaw.set(profileId,raw)
+      blockedProfiles.delete(profileId)
+      return true
+    }catch{quarantineNativeProfile(profileId);return false}
+  })
+  nativeWrites.set(profileId,read)
+  return read
 }
 
-async function updateNativeProfile(profileId: string, update: (current: PodcastProfileData) => PodcastProfileData): Promise<boolean> {
+async function updateNativeProfile(profileId: string, update: (current: PodcastProfileData) => PodcastProfileData, ownerCurrent: () => boolean = () => true): Promise<boolean> {
   const previous = nativeWrites.get(profileId) ?? Promise.resolve(true)
   const write = previous.catch(() => false).then(async () => {
-    if (blockedProfiles.has(profileId)) return false
-    const current = nativeProfiles.get(profileId) ?? legacyData(profileId)
-    if (!current) return false
-    const next = update(current)
-    if (!await savePodcastProfileVault(profileId, JSON.stringify(next))) return false
-    nativeProfiles.set(profileId, next)
-    clearLegacyPodcastData(profileId)
-    return true
+    if (!ownerCurrent() || blockedProfiles.has(profileId) || !nativeProfileRaw.has(profileId)) return false
+    try {
+      const current=nativeProfiles.get(profileId),expected=nativeProfileRaw.get(profileId)
+      if(!current)return false
+      const fresh=await loadPodcastProfileVault(profileId)
+      if(!ownerCurrent())return false
+      if(fresh!==expected || (expected===null && localStorage.getItem(confirmedEmptyKey(profileId))!=='1')){
+        quarantineNativeProfile(profileId);return false
+      }
+      const next=update(current),raw=JSON.stringify(next)
+      // Once this IPC is issued the effect is unknown on refusal or owner retirement.
+      if(!await savePodcastProfileVault(profileId,raw) || !ownerCurrent()){
+        quarantineNativeProfile(profileId);return false
+      }
+      nativeProfiles.set(profileId,next);nativeProfileRaw.set(profileId,raw)
+      // Legacy cleanup belongs ONLY to checked startup migration, not queue or subscription updates.
+      return true
+    }catch{quarantineNativeProfile(profileId);return false}
   })
   nativeWrites.set(profileId, write)
   return write
 }
 
 export function getPodcastQueue(profileId = 'default'): AudioTrackState[] {
-  return nativeProfiles.get(profileId)?.queue ?? legacyData(profileId)?.queue ?? []
+  if(isNativePodcastStore() && (blockedProfiles.has(profileId)||!nativeProfileRaw.has(profileId)))return []
+  return nativeProfiles.get(profileId)?.queue ?? (suppressLegacy(profileId) ? [] : legacyData(profileId)?.queue ?? [])
 }
 
 export function getPodcastQueueRevision(profileId = 'default'): string | null {
+  if(isNativePodcastStore() && (blockedProfiles.has(profileId)||!nativeProfileRaw.has(profileId)))return null
   return nativeProfiles.get(profileId)?.queueRevision ?? null
 }
 
-export async function savePodcastQueue(queue: AudioTrackState[], profileId = 'default', revision?: string): Promise<void> {
-  if (!isNativePodcastStore()) return
-  await updateNativeProfile(profileId, (data) => ({
+export function canSavePodcastQueue(profileId = 'default'): boolean {
+  if (!isNativePodcastStore()) return false
+  return !blockedProfiles.has(profileId) && nativeProfileRaw.has(profileId) && nativeProfiles.has(profileId)
+}
+
+/** A verified native admission plus the exact durable marker proves old
+ * plaintext podcast queue rows were deliberately retired, never current. */
+export function hasConfirmedRetiredPodcastLegacy(profileId = 'default'): boolean {
+  if(!canSavePodcastQueue(profileId))return false
+  try {
+    if(localStorage.getItem(confirmedEmptyKey(profileId))!=='1')return false
+    const admitted=nativeProfiles.get(profileId)
+    return Boolean(admitted && (nativeProfileRaw.get(profileId)!==null ||
+      (!admitted.queue.length && !admitted.subscriptions.length && !Object.keys(admitted.episodes).length)))
+  }catch{return false}
+}
+
+export async function savePodcastQueue(queue: AudioTrackState[], profileId = 'default', revision?: string, ownerCurrent?: () => boolean): Promise<boolean> {
+  if (!isNativePodcastStore()) return false
+  return updateNativeProfile(profileId, (data) => ({
     ...data,
     queue: queue.filter((track) => track.mediaType === 'podcast'),
     queueRevision: isAudioQueueRevision(revision) ? revision : undefined,
-  }))
+  }), ownerCurrent)
 }
 
 export async function clearPodcastProfile(profileId: string): Promise<boolean> {
@@ -184,11 +325,14 @@ export async function clearPodcastProfile(profileId: string): Promise<boolean> {
     }
   }
   nativeProfiles.delete(profileId)
+  nativeProfileRaw.delete(profileId)
   return true
 }
 
 export function getPodcastSubscriptions(profileId = 'default'): PodcastSubscription[] {
+  if(isNativePodcastStore() && (blockedProfiles.has(profileId)||!nativeProfileRaw.has(profileId)))return []
   if (isNativePodcastStore() && nativeProfiles.has(profileId)) return nativeProfiles.get(profileId)!.subscriptions
+  if (suppressLegacy(profileId)) return []
   try {
     const raw = localStorage.getItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId))
     if (!raw) return []
@@ -280,21 +424,54 @@ export function removePodcastSubscription(feedId: string, profileId = 'default')
       return { ...data, subscriptions, episodes }
     })
   }
-  const current = getPodcastSubscriptions(profileId)
-  const removed = current.find((s) => s.id === feedId || s.feedUrl === feedId)
-  const subs = current.filter((s) => s.id !== feedId && s.feedUrl !== feedId)
+  const subscriptionsKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)
+  const episodesKey = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId)
+  let previousEpisodes: string | null = null
+  let episodesChanged = false
   try {
-    localStorage.setItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId), JSON.stringify(subs))
-    if (removed) clearPodcastEpisodesCache(removed.id, profileId)
+    const rawSubscriptions = localStorage.getItem(subscriptionsKey)
+    previousEpisodes = localStorage.getItem(episodesKey)
+    const parsed = parseProfileData(JSON.stringify({
+      subscriptions: rawSubscriptions === null ? [] : JSON.parse(rawSubscriptions),
+      episodes: previousEpisodes === null ? {} : JSON.parse(previousEpisodes),
+      queue: [],
+    }))
+    if (!parsed) return false
+    const matches = (subscription: PodcastSubscription) => subscription.id === feedId || subscription.feedUrl === feedId
+    const removed = parsed.subscriptions.filter(matches)
+    if (removed.length === 0) return false
+    const remaining = parsed.subscriptions.filter(subscription => !matches(subscription))
+    const episodes = { ...parsed.episodes }
+    for (const subscription of removed) {
+      if (!remaining.some(peer => peer.id === subscription.id) && Object.hasOwn(episodes, subscription.id)) {
+        delete episodes[subscription.id]
+        episodesChanged = true
+      }
+    }
+    // If removing the indexed episodes fails, the subscription stays intact.
+    // If the second write fails, restore the exact prior episode cache.
+    if (episodesChanged) localStorage.setItem(episodesKey, JSON.stringify(episodes))
+    try {
+      localStorage.setItem(subscriptionsKey, JSON.stringify(remaining))
+    } catch {
+      if (episodesChanged) {
+        try {
+          if (previousEpisodes === null) localStorage.removeItem(episodesKey)
+          else localStorage.setItem(episodesKey, previousEpisodes)
+        } catch { /* Do not claim success if storage cannot roll back. */ }
+      }
+      return false
+    }
     return true
   } catch {
-    // Storage safety
     return false
   }
 }
 
 export function getPodcastEpisodes(podcastId: string, profileId = 'default'): PodcastEpisode[] {
+  if(isNativePodcastStore() && (blockedProfiles.has(profileId)||!nativeProfileRaw.has(profileId)))return []
   if (isNativePodcastStore() && nativeProfiles.has(profileId)) return nativeProfiles.get(profileId)!.episodes[podcastId] || []
+  if (suppressLegacy(profileId)) return []
   try {
     const raw = localStorage.getItem(podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId))
     if (!raw) return []
@@ -302,19 +479,6 @@ export function getPodcastEpisodes(podcastId: string, profileId = 'default'): Po
     return map[podcastId] || []
   } catch {
     return []
-  }
-}
-
-function clearPodcastEpisodesCache(podcastId: string, profileId: string): void {
-  try {
-    const key = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId)
-    const raw = localStorage.getItem(key)
-    if (!raw) return
-    const map: Record<string, PodcastEpisode[]> = JSON.parse(raw)
-    delete map[podcastId]
-    localStorage.setItem(key, JSON.stringify(map))
-  } catch {
-    // Storage safety
   }
 }
 

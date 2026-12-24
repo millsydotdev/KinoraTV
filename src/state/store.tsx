@@ -4,13 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { hydrateMetadataCredentialsFromVault, loadMetadataConfig } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
 import { addDays, channels as demoChannels, nextProgramme as demoNext, programmeAt as demoAt, scheduleFor as demoSchedule, startOfDay } from '../data/channels'
-import { realLibrary, sanitizeLibrary } from '../lib/migrate'
+import { parseProfileLibrary, readProfileLibrary, restoreLibraryRawReceipt, sameProfileLibraryReceipt, writeProfileLibrary, type ProfileLibraryRead } from './profileLibraryStorage'
 import { demoSources } from '../data/sources'
 import type { Channel, Collection, Library, Programme, Progress, Ref, Source, StreamVariant, XtreamTitle } from '../data/types'
 import {
   disconnectXtream, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
   connectStalker, loadStalkerCatalogue,
-  removeGuide as forgetGuide, saveSources, loadXtreamVodDetails, loadXtreamEpg, updateRemoteChannels, updateRemoteSources, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
+  removeGuide as forgetGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteChannels, updateRemoteSources, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, dvrScheduleRecording, dvrCancelRecording, dvrDeleteRecording, dvrProtectRecording,
   dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
@@ -18,7 +18,9 @@ import {
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
+import { mapPairedXtreamCatalogue,projectPairedXtreamMedia } from '../lib/pairedXtreamArtwork'
 import { scheduledSourceBindings } from './scheduledSources'
+import { canProtectRecording, confirmedRecordingProtection, recordingOwners } from '../lib/recordingPlayback'
 import { createGuideRequestTracker, withoutGuideDays } from './guideRequests'
 import { DEFAULT_TASK_FEEDBACK_DETAIL, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } from '../lib/taskFeedback'
 import { createGuideScope, readGuideScopeReceipts, type GuideWindowReadiness } from './guideScope'
@@ -33,16 +35,42 @@ import { activeChannels, createPlaylistImportOwners, createSource, fileLabel, pl
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary } from './mediaLibrary'
+import { parseSubtitleAppearanceDocument, readSubtitleAppearance, subtitleAppearanceKey, subtitleAppearanceStorageEvent } from '../lib/subtitleAppearance'
+import { calibrationStorageKey, parseCalibrationDocument, readCalibration, notifyCalibrationRestored } from '../lib/playerCalibration'
 import { writePortableBackupSections } from '../lib/portableBackupTransaction'
 import { useUserPreferencesStore } from './userPreferences'
-import { useProfiles } from './profiles'
+import { isProfileStoreMutationAllowed, useProfiles, type ProfileRestoreLease } from './profiles'
+import { readStoredProfileRegistry } from './profileRegistry'
 import { filterKidSafeChannels, filterKidSafeProgrammes, filterKidSafeXtreamTitles, isProgrammeKidSafe } from '../lib/kidsMode'
 import { PlaybackProvider } from './playbackContext'
-import { clientSyncManager, mergeRemoteLibraryIntoLocal, useClientSync } from '../lib/clientSync'
+import { clientSyncManager, mergeRemoteLibraryIntoLocal, useClientSync, type RemoteMembershipBatchOutcome } from '../lib/clientSync'
 import { loadSavedStalkerPortals, removeStalkerVodForPortal, saveStalkerVodItems, stalkerToPlaylistReport } from '../lib/stalker'
 import { emptyOnboardingRecord, loadOnboardingRecord, onboardingStorageKey, ONBOARDING_LEGACY_KEY, shouldOfferOnboarding, updateOnboardingRecord, type OnboardingInterest, type OnboardingPath, type OnboardingRecord } from '../lib/onboarding'
 
 export type { Collection, Library, Progress, Ref, XtreamTitle }
+
+/** Reinsert removed members in original relative order, without reordering newer members. */
+function restoreMembershipOrder(current: readonly Ref[], original: readonly Ref[], restoring: readonly Ref[]): Ref[] {
+  const present = new Set(current), wanted = new Set(restoring)
+  const before = new Map<Ref | null, Ref[]>()
+  let anchor: Ref | null = null
+  for (let i = original.length - 1; i >= 0; i--) {
+    const ref = original[i]!
+    if (present.has(ref)) anchor = ref
+    else if (wanted.has(ref)) {
+      const group = before.get(anchor) ?? []
+      group.push(ref)
+      before.set(anchor, group)
+    }
+  }
+  const next: Ref[] = []
+  for (const ref of current) {
+    for (const item of (before.get(ref) ?? []).reverse()) next.push(item)
+    next.push(ref)
+  }
+  for (const item of (before.get(null) ?? []).reverse()) next.push(item)
+  return next
+}
 
 export interface StreamFailure {
   channelId: string
@@ -80,7 +108,8 @@ function xtreamStreamToChannel(stream: XtreamLiveStream, sourceId: string, _sour
     streamUrl: `xtream://${sourceId}/live/${stream.id}`,
     logoUrl: stream.streamIcon ?? null,
     mark: { text: stream.name.slice(0, 2).toUpperCase(), tone: '#3d4650' },
-    hd: true,
+    // The Xtream live catalogue does not carry measured or explicitly declared resolution.
+    hd: false,
     tvgId: stream.epgChannelId || stream.name,
     group: cat,
     categories: [cat],
@@ -260,15 +289,18 @@ function load<T>(key: string, fallback: () => T): T {
   }
 }
 
-function usePersisted<T>(key: string, fallback: () => T, sanitize: (v: T) => T = (v) => v) {
+function usePersisted<T>(key: string, fallback: () => T, sanitize: (v: T) => T = (v) => v, exactReceipt?: {current:T|null}, ownerCurrent?: () => boolean) {
   const [value, setValue] = useState<T>(() => sanitize(load(key, fallback)))
   useEffect(() => {
+    if (ownerCurrent && !ownerCurrent()) return
+    if (exactReceipt?.current === value) { exactReceipt.current=null;return }
+    if (exactReceipt) exactReceipt.current=null
     try {
       localStorage.setItem(key, JSON.stringify(value))
     } catch {
       // Storage full or blocked (private mode). State still works for this session.
     }
-  }, [key, value])
+  }, [key, value, exactReceipt, ownerCurrent])
   return [value, setValue] as const
 }
 
@@ -440,22 +472,10 @@ const NO_DAYS = new Map<number, Map<string, Programme[]>>()
 const NO_FAILURES = new Map<number, Set<string>>()
 const NO_GUIDE_OBSERVATIONS = new Map<number, Set<string>>()
 
-/** The real library: loaded and persisted per profile. The default profile uses kinora.library.v2 for backwards compatibility. */
-export function loadProfileLibrary(profileId = 'default'): Library {
-  try {
-    const key = profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
-    let raw = localStorage.getItem(key)
-    if (!raw && profileId === 'default') {
-      const old = localStorage.getItem('kinora.library.v1')
-      if (old) return realLibrary(sanitizeLibrary(JSON.parse(old)))
-    }
-    if (raw) {
-      return sanitizeLibrary(JSON.parse(raw))
-    }
-  } catch {
-    // Unreadable: start empty.
-  }
-  return emptyLibrary
+/** A failed read has no authority to replace persistent bytes. */
+export function loadProfileLibrary(profileId = 'default'): ProfileLibraryRead {
+  try { return readProfileLibrary(localStorage,profileId) }
+  catch { return {status:'unavailable',profileId} }
 }
 
 function loadProfilePrefs(profileId: string, initialDemo: boolean): Prefs {
@@ -476,10 +496,34 @@ function useStoreValue(
   initialXtreamCatalogue: Partial<XtreamCatalogueState> = { movies: [], series: [] },
   initialStreamFailures?: Map<string, StreamFailure> | Record<string, StreamFailure>,
 ) {
-  const { activeProfile, isKidsMode, profiles } = useProfiles()
+  const { activeProfile, isKidsMode, profiles, getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
   const liveProfileIds = useRef(new Set(profiles.map(({ id }) => id)))
   liveProfileIds.current = new Set(profiles.map(({ id }) => id))
   const profileId = activeProfile?.id ?? 'default'
+  const renderedProfileOwnership=getProfileOwnershipSnapshot()
+  const renderedProfileEpoch=renderedProfileOwnership?.epoch??null
+  const renderedWriteOwner=useMemo(()=>({profileId,epoch:renderedProfileEpoch}),[profileId,renderedProfileEpoch])
+  const currentWriteOwner=useRef(renderedWriteOwner)
+  currentWriteOwner.current=renderedWriteOwner
+  const writeOwnerMounted=useRef(true)
+  useLayoutEffect(()=>{
+    writeOwnerMounted.current=true
+    return ()=>{writeOwnerMounted.current=false}
+  },[])
+  // Current durable registry plus this exact mounted render owner. Unlike a
+  // restore lease admission this predicate is also usable by the existing
+  // transaction's owner-bound personal-media and Setup callbacks.
+  const canWriteProfileOwner=useCallback(()=>{
+    if(!writeOwnerMounted.current||currentWriteOwner.current!==renderedWriteOwner||!isProfileOwnershipCurrent())return false
+    try{
+      const owner=getProfileOwnershipSnapshot()
+      return owner===null?renderedWriteOwner.epoch===null:
+        owner.profileId===renderedWriteOwner.profileId&&owner.epoch===renderedWriteOwner.epoch&&
+        localStorage.getItem('kinora.active_profile.v1')===renderedWriteOwner.profileId
+    }catch{return false}
+  },[renderedWriteOwner,getProfileOwnershipSnapshot,isProfileOwnershipCurrent])
+  const canPublishProfileRestore=useCallback((lease?:ProfileRestoreLease)=>
+    isProfileStoreMutationAllowed(lease)&&canWriteProfileOwner(),[canWriteProfileOwner])
   const clientSync = useClientSync()
 
   // Track real-play stream failures in session state (in-memory only, no background probing).
@@ -536,34 +580,90 @@ function useStoreValue(
     }
   }, [])
 
-  const [realLibState, setRealLibState] = useState(() => ({ profileId, value: loadProfileLibrary(profileId) }))
-  const realLib = realLibState.profileId === profileId ? realLibState.value : loadProfileLibrary(profileId)
+  const [realLibState, setRealLibState] = useState(() => loadProfileLibrary(profileId))
+  const realLibraryOwner = useRef({owner:renderedWriteOwner, receipt:realLibState})
+  // A new profile epoch must read its own receipt before exposing any library.
+  if (realLibraryOwner.current.owner !== renderedWriteOwner) {
+    realLibraryOwner.current = {owner:renderedWriteOwner,receipt:loadProfileLibrary(profileId)}
+  }
+  const realReceipt = realLibraryOwner.current.receipt
+  const realLib = realReceipt.status === 'ready' ? realReceipt.value : emptyLibrary
+  const publishRealReceipt = useCallback((receipt:ProfileLibraryRead) => {
+    if (realLibraryOwner.current.owner !== renderedWriteOwner) return
+    const held = realLibraryOwner.current.receipt
+    // Exact durable no-op receipts do not change the library owner or its
+    // value. Preserve identity instead of scheduling another render and
+    // republishing the same playback/history or remote state.
+    if (sameProfileLibraryReceipt(held, receipt) ||
+        (held.status === 'unavailable' && receipt.status === 'unavailable' && held.profileId === receipt.profileId)) return
+    realLibraryOwner.current.receipt = receipt
+    setRealLibState(receipt)
+  },[renderedWriteOwner])
+  const readCurrentRealLibrary = useCallback((lease?:ProfileRestoreLease): ProfileLibraryRead | null => {
+    if (!canPublishProfileRestore(lease) || realLibraryOwner.current.owner !== renderedWriteOwner) return null
+    const before = realLibraryOwner.current.receipt
+    if (before.status !== 'ready') return null
+    const current = loadProfileLibrary(profileId)
+    if (!sameProfileLibraryReceipt(before,current)) {
+      publishRealReceipt({status:'unavailable',profileId})
+      return null
+    }
+    return before
+  }, [canPublishProfileRestore,renderedWriteOwner,profileId,publishRealReceipt])
+  const setRealLib = useCallback((updater: Library | ((prev: Library) => Library), lease?:ProfileRestoreLease, exact = false):boolean => {
+    const before = readCurrentRealLibrary(lease)
+    if (!before || before.status !== 'ready') return false
+    const next = typeof updater === 'function' ? updater(before.value) : updater
+    const result = writeProfileLibrary(localStorage,before,next,exact)
+    publishRealReceipt(result.receipt)
+    return result.saved
+  },[readCurrentRealLibrary,publishRealReceipt])
+  const retryLibraryAccess = useCallback(() => {
+    if (!canPublishProfileRestore()) return
+    const current = loadProfileLibrary(profileId)
+    publishRealReceipt(current)
+    if (current.status === 'ready' && current.raw === null) {
+      const result = writeProfileLibrary(localStorage,current,current.value)
+      publishRealReceipt(result.saved ? result.receipt : {status:'unavailable',profileId})
+    }
+  },[canPublishProfileRestore,profileId,publishRealReceipt])
 
   useEffect(() => {
-    setRealLibState({ profileId, value: loadProfileLibrary(profileId) })
-  }, [profileId])
-
-  const setRealLib = useCallback((updater: Library | ((prev: Library) => Library)) => {
-    setRealLibState((state) => {
-      const prev = state.profileId === profileId ? state.value : loadProfileLibrary(profileId)
-      const next = typeof updater === 'function' ? updater(prev) : updater
-      try {
-        const key = profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
-        localStorage.setItem(key, JSON.stringify(next))
-      } catch {}
-      return { profileId, value: next }
+    // Parent ProfileProvider persists its active ID in a passive effect.
+    // Defer this initialization until both effects have run, never write
+    // from the render or from a stale profile's effect.
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled || !canPublishProfileRestore() || realLibraryOwner.current.owner !== renderedWriteOwner) return
+      const before = realLibraryOwner.current.receipt
+      const current = loadProfileLibrary(profileId)
+      if (!sameProfileLibraryReceipt(before,current)) {
+        publishRealReceipt({status:'unavailable',profileId})
+        return
+      }
+      if (current.status === 'ready' && current.raw === null) {
+        const result = writeProfileLibrary(localStorage,current,current.value)
+        publishRealReceipt(result.saved ? result.receipt : {status:'unavailable',profileId})
+      } else {
+        publishRealReceipt(current)
+      }
     })
-  }, [profileId])
-
+    return () => {cancelled=true}
+  },[renderedWriteOwner,canPublishProfileRestore,publishRealReceipt,profileId])
   useEffect(() => {
-    if (realLibState.profileId !== profileId) return
-    try {
-      const key = profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
-      localStorage.setItem(key, JSON.stringify(realLibState.value))
-    } catch {}
-  }, [profileId, realLibState])
+    const key=profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
+    const changed=(event:StorageEvent) => {
+      if (event.storageArea !== localStorage || (event.key !== null && event.key !== key && !(profileId==='default' && event.key==='kinora.library.v1'))) return
+      if (realLibraryOwner.current.owner !== renderedWriteOwner) return
+      const held=realLibraryOwner.current.receipt
+      if (!sameProfileLibraryReceipt(held,loadProfileLibrary(profileId))) publishRealReceipt({status:'unavailable',profileId})
+    }
+    window.addEventListener('storage',changed)
+    return () => window.removeEventListener('storage',changed)
+  },[profileId,renderedWriteOwner,publishRealReceipt])
 
-  const [demoLib, setDemoLib] = usePersisted<Library>('kinora.demoLibrary.v1', () => demoLibrary(Date.now()))
+  const sampleExactReceipt=useRef<Library|null>(null)
+  const [demoLib, setDemoLib] = usePersisted<Library>('kinora.demoLibrary.v1', () => demoLibrary(Date.now()),v=>v,sampleExactReceipt,canWriteProfileOwner)
   const [prefsState, setPrefsState] = useState(() => ({ profileId, value: loadProfilePrefs(profileId, initialDemo) }))
   const prefs = prefsState.profileId === profileId ? prefsState.value : loadProfilePrefs(profileId, initialDemo)
 
@@ -572,7 +672,9 @@ function useStoreValue(
   }, [profileId, initialDemo])
 
   const setPrefs = useCallback((updater: Prefs | ((prev: Prefs) => Prefs)) => {
+    if (!canPublishProfileRestore()) return
     setPrefsState((state) => {
+      if (!canPublishProfileRestore()) return state
       const prev = state.profileId === profileId ? state.value : loadProfilePrefs(profileId, initialDemo)
       const next = typeof updater === 'function' ? updater(prev) : updater
       const clean = sanitizePrefs(next)
@@ -582,15 +684,17 @@ function useStoreValue(
       } catch {}
       return { profileId, value: clean }
     })
-  }, [profileId, initialDemo])
-  const [setupState, setSetupState] = useState(() => ({
-    profileId,
-    value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const } : loadOnboardingRecord(localStorage, profileId),
-  }))
+  }, [profileId, initialDemo, canPublishProfileRestore])
+  const readSetupForOwner = useCallback(():OnboardingRecord => {
+    if (typeof localStorage === 'undefined') return { ...emptyOnboardingRecord(), persistence: 'session_only' }
+    // Reading a missing checkpoint initializes it. Never call that helper on
+    // a render whose exact household/profile authority has been retired.
+    if (!canWriteProfileOwner()) return { ...emptyOnboardingRecord(), status: 'recovery_required', recoveryIssue: 'storage_unavailable', persistence: 'failed' }
+    return loadOnboardingRecord(localStorage, profileId)
+  }, [profileId, canWriteProfileOwner])
+  const [setupState, setSetupState] = useState(() => ({ profileId, value: readSetupForOwner() }))
   const setupRecordsRef = useRef(new Map<string, OnboardingRecord>())
-  const setup = setupState.profileId === profileId ? setupState.value : setupRecordsRef.current.get(profileId) ?? (typeof localStorage === 'undefined'
-    ? { ...emptyOnboardingRecord(), persistence: 'session_only' as const }
-    : loadOnboardingRecord(localStorage, profileId))
+  const setup = setupState.profileId === profileId ? setupState.value : setupRecordsRef.current.get(profileId) ?? readSetupForOwner()
   setupRecordsRef.current.set(profileId, setup)
   const activeSetupOperations = useRef(new Set<string>())
   const setupOperationProfiles = useRef(new Map<string, string>())
@@ -598,17 +702,21 @@ function useStoreValue(
   const [setupDrafts, setSetupDrafts] = useState<Record<string, SetupDraft>>({})
   const setupDraft = setupDrafts[profileId] ?? emptySetupDraft()
   const updateSetupDraft = useCallback((changes: Partial<SetupDraft>) => {
+    if (!canWriteProfileOwner()) return
     setSetupDrafts((current) => ({
       ...current,
       [profileId]: { ...(current[profileId] ?? emptySetupDraft()), ...changes },
     }))
-  }, [profileId])
-  const clearSetupDraft = useCallback(() => setSetupDrafts((current) => {
-    if (!(profileId in current)) return current
-    const next = { ...current }
-    delete next[profileId]
-    return next
-  }), [profileId])
+  }, [profileId, canWriteProfileOwner])
+  const clearSetupDraft = useCallback(() => {
+    if (!canWriteProfileOwner()) return
+    setSetupDrafts((current) => {
+      if (!(profileId in current)) return current
+      const next = { ...current }
+      delete next[profileId]
+      return next
+    })
+  }, [profileId, canWriteProfileOwner])
   useEffect(() => {
     const profileIds = new Set(profiles.map(({ id }) => id))
     setSetupDrafts((current) => {
@@ -625,9 +733,11 @@ function useStoreValue(
   }, [profiles])
   const [continuedRecoveryProfile, setContinuedRecoveryProfile] = useState<string | null>(null)
   useEffect(() => {
-    setSetupState({ profileId, value: typeof localStorage === 'undefined' ? { ...emptyOnboardingRecord(), persistence: 'session_only' } : loadOnboardingRecord(localStorage, profileId) })
-  }, [profileId])
+    if (!canWriteProfileOwner()) return
+    setSetupState({ profileId, value: readSetupForOwner() })
+  }, [profileId, readSetupForOwner, canWriteProfileOwner])
   const preserveLegacyConfiguration = useCallback((configured: boolean) => {
+    if (!canWriteProfileOwner()) return
     if (!configured || profileId !== 'default' || typeof localStorage === 'undefined') return
     let current = emptyOnboardingRecord()
     try {
@@ -643,8 +753,9 @@ function useStoreValue(
         return { profileId, value: { ...value, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: value.status, persistence: 'failed' } }
       })
     }
-  }, [profileId])
+  }, [profileId, canWriteProfileOwner])
   const updateSetup = useCallback((changes: Partial<OnboardingRecord>) => {
+    if (!canWriteProfileOwner()) return false
     const current = setupRecordsRef.current.get(profileId) ?? setup
     if (current.status === 'recovery_required') return false
     const next = updateOnboardingRecord(current, changes)
@@ -665,8 +776,9 @@ function useStoreValue(
       setSetupState({ profileId, value })
       return false
     }
-  }, [profileId, setup, setupState])
+  }, [profileId, setup, setupState, canWriteProfileOwner])
   const retrySetupPersistence = useCallback(() => {
+    if (!canWriteProfileOwner()) return
     const current = setupState.profileId === profileId ? setupState.value : setup
     if (current.recoveryIssue !== 'persistence_failed') return
     const next = { ...current, status: current.recoveryResumeStatus ?? 'in_progress', recoveryIssue: null, recoveryResumeStatus: null, persistence: 'durable' as const }
@@ -685,8 +797,9 @@ function useStoreValue(
       setupRecordsRef.current.set(profileId, value)
       setSetupState({ profileId, value })
     }
-  }, [profileId, setup, setupState])
+  }, [profileId, setup, setupState, canWriteProfileOwner])
   const resetSetup = useCallback(() => {
+    if (!canWriteProfileOwner()) return
     const next = emptyOnboardingRecord()
     if (typeof localStorage === 'undefined') {
       const value = { ...next, persistence: 'session_only' as const }
@@ -703,9 +816,9 @@ function useStoreValue(
       setupRecordsRef.current.set(profileId, value)
       setSetupState({ profileId, value })
     }
-  }, [profileId])
+  }, [profileId, canWriteProfileOwner])
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
-  const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }))
+  const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }), undefined, canWriteProfileOwner)
 
   // Imported playlists: saved by Rust (sources.rs), never in localStorage. Restored once at start.
   const [playlists, setPlaylists] = useState<PlaylistSource[]>(() => {
@@ -723,11 +836,25 @@ function useStoreValue(
   }, [playlists.length, preserveLegacyConfiguration])
   const lastOp = useRef(0)
   const playlistImportOwners = useRef(createPlaylistImportOwners())
+  const sourceRestoreGate = useRef(false)
+  const sourceRestoreNativeLease = useRef<SavedSourceWriteLease | null>(null)
+  const [sourceRestartRequired, setSourceRestartRequired] = useState<string | null>(null)
+  const sourceWrites = useRef(new Set<Promise<void>>())
+  const normalSourceSave = (saved: SavedState) => {
+    const write = saveSources(saved)
+    sourceWrites.current.add(write)
+    void write.then(() => sourceWrites.current.delete(write), () => sourceWrites.current.delete(write))
+    return write
+  }
+  const forbidStaleSourceEdit=()=>{
+    if(sourceRestoreGate.current)throw new Error('Source restoration is in progress. Reload sources before editing.')
+  }
   const runOwnedPlaylistImport = useCallback(async (
     id: string,
     load: (isCurrent: () => boolean) => Promise<PlaylistReport | null>,
     observe?: PlaylistImportObserver,
   ): Promise<PlaylistImportOutcome> => {
+    if(sourceRestoreGate.current)return playlistImportSuperseded
     const op = ++lastOp.current
     const owner = playlistImportOwners.current.claim(id, op, observe)
     if (!owner) return playlistImportSuperseded
@@ -761,7 +888,7 @@ function useStoreValue(
   const [setupPlaylistSave, setSetupPlaylistSave] = useState<SetupPlaylistSave | null>(null)
   const pendingSetupPlaylistSave = useRef<SetupPlaylistSave | null>(null)
   const addSetupPlaylist = useCallback((input: Parameters<typeof createSource>[1], report: PlaylistReport) => {
-    if (!inNativeShell() || !restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve(false)
+    if (sourceRestoreGate.current || !inNativeShell() || !restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve(false)
     const now = Date.now()
     const id = `pl-${now.toString(36)}-${(++lastOp.current).toString(36)}`
     return new Promise<boolean>((resolve) => {
@@ -772,7 +899,7 @@ function useStoreValue(
   }, [restored])
   const applyPlaylistRemoval = useRef<(id: string, actor: string | null) => void>(() => {})
   const queueSourceRemoval = useCallback((target: SourceRemovalTarget): Promise<SourceRemovalResult> => {
-    if (!restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve('failed')
+    if (sourceRestoreGate.current || !restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve('failed')
     return new Promise((resolve) => {
       const intent: SourceRemoval = { ...target, started: false, resolve }
       pendingSourceRemoval.current = intent
@@ -786,14 +913,16 @@ function useStoreValue(
     id: string,
     load: () => Promise<GuideSummary | null>,
     onlyUntouched = false,
+    appliedFileLabel?: string,
   ): Promise<GuideImportOutcome> => {
+    if(sourceRestoreGate.current)return {kind:'ignored'}
     const previous = guideImportOwners.current.get(id)
     if (!previous || previous.running || (onlyUntouched && previous.op !== 0)) return { kind: 'ignored' }
     const owner = { op: ++lastOp.current, running: true }
     guideImportOwners.current.set(id, owner)
     const isCurrent = () => guideImportOwners.current.get(id) === owner
     try {
-      return await runGuideImport(setGuides, id, owner.op, load, Date.now, isCurrent)
+      return await runGuideImport(setGuides, id, owner.op, load, Date.now, isCurrent, appliedFileLabel)
     } finally {
       if (isCurrent()) guideImportOwners.current.set(id, { op: owner.op, running: false })
     }
@@ -810,12 +939,34 @@ function useStoreValue(
     seriesCategories: initialXtreamCatalogue.seriesCategories ?? [],
   }))
   const [xtreamSeriesDetails, setXtreamSeriesDetails] = useState<Record<string, XtreamSeriesDetails>>({})
+  // Catalogue receipts invalidate only their own provider, even when IDs/URLs
+  // are unchanged. Ref ownership fences asynchronous writes before React renders.
+  type XtreamDetailOwner = { revision: number; enabled: boolean; lineage: object }
+  const xtreamDetailClock = useRef(0)
+  const xtreamDetailOwners = useRef(new Map<string, XtreamDetailOwner>(
+    initialXtreamSources.map(source => [source.id, { revision: 0, enabled: source.enabled !== false, lineage: {} }]),
+  ))
+  const [xtreamSourceRevisions, setXtreamSourceRevisions] = useState<Record<string, number>>({})
+  const xtreamMutationPending = useRef(new Set<string>())
+  const xtreamDetailReads = useRef(new Map<string, { owner: XtreamDetailOwner; promise: Promise<XtreamSeriesDetails> }>())
+  const advanceXtreamDetailOwner = useCallback((sourceId: string, enabled: boolean | null, replaceConnection = false) => {
+    const revision = ++xtreamDetailClock.current
+    if (enabled === null) xtreamDetailOwners.current.delete(sourceId)
+    else xtreamDetailOwners.current.set(sourceId, { revision, enabled, lineage: replaceConnection ? {} : xtreamDetailOwners.current.get(sourceId)?.lineage ?? {} })
+    const prefix = sourceId + ':'
+    for (const key of xtreamDetailReads.current.keys()) {
+      if (key.startsWith(prefix)) xtreamDetailReads.current.delete(key)
+    }
+    setXtreamSourceRevisions(current => ({ ...current, [sourceId]: revision }))
+    setXtreamSeriesDetails(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(prefix))))
+  }, [])
+
   const [providerConfigKnown, setProviderConfigKnown] = useState(() => !inNativeShell())
   const [knownProviderCatalogues, setKnownProviderCatalogues] = useState(
     () => new Set(initialXtreamSources.map((source) => source.id)),
   )
   const remoteMediaPublication = useRef(Promise.resolve())
-  const mediaLibrary = usePersonalMediaLibrary(profileId)
+  const mediaLibrary = usePersonalMediaLibrary(profileId, canWriteProfileOwner, renderedWriteOwner)
   const userPreferences = useUserPreferencesStore(profileId)
 
   // Restore saved sources, then refresh URL sources one at a time through the guarded Rust fetcher.
@@ -843,6 +994,7 @@ function useStoreValue(
             }
           }),
         )
+        if (!live) return
         preserveLegacyConfiguration(list.length > 0 || restoredGuides.length > 0 || restoredXtream.length > 0)
         canSave.current = loaded.notice !== 'newer-version' && loaded.notice !== 'unreadable'
         setProviderConfigKnown(canSave.current)
@@ -867,7 +1019,12 @@ function useStoreValue(
         }
         setGuides((current) => (current.length > 0 ? current : restoredGuides))
         setMappings((current) => (current.length > 0 ? current : loaded.mappings))
-        setXtreamSources((current) => current.length > 0 ? current : restoredXtream)
+        if (xtreamDetailOwners.current.size === 0 && xtreamDetailClock.current === 0) {
+          for (const source of restoredXtream) {
+            advanceXtreamDetailOwner(source.id, source.enabled !== false)
+          }
+          setXtreamSources((current) => current.length > 0 ? current : restoredXtream)
+        }
         if (loaded.guides.length > 0) setRestoringGuideIds(new Set(loaded.guides.map((g) => g.id)))
         setRestored(true)
         // Guides: restore cached programmes immediately; only re-download stale/uncached address guides in bounded parallel.
@@ -910,11 +1067,16 @@ function useStoreValue(
           const xtList = loaded.xtreamSources ?? []
           if (xtList.length === 0) return
           const loadedCats = await Promise.all(
-            xtList.map(async (xs) => ({ xs, cat: await loadXtreamCatalogue(xs.id).catch(() => null) })),
+            xtList.map(async (xs) => {
+              const owner = xtreamDetailOwners.current.get(xs.id)
+              return { xs, owner, cat: owner ? await loadXtreamCatalogue(xs.id).catch(() => null) : null }
+            }),
           )
           if (!live) return
-          const valid = loadedCats.filter((entry): entry is { xs: SavedXtreamSource; cat: XtreamCatalogue } => entry.cat !== null)
+          const valid = loadedCats.filter((entry): entry is { xs: SavedXtreamSource; owner: XtreamDetailOwner; cat: XtreamCatalogue } =>
+            entry.cat !== null && entry.owner !== undefined && xtreamDetailOwners.current.get(entry.xs.id) === entry.owner)
           if (valid.length === 0) return
+          for (const { xs, owner } of valid) advanceXtreamDetailOwner(xs.id, owner.enabled)
           const loadedIds = new Set(valid.map((v) => v.xs.id))
           setKnownProviderCatalogues((current) => new Set([...current, ...loadedIds]))
           setXtreamCatalogue((current) => ({
@@ -971,11 +1133,11 @@ function useStoreValue(
         if (live) setRestored(true)
       })
     return () => { live = false }
-  }, [preserveLegacyConfiguration, runOwnedGuideImport, runOwnedPlaylistImport])
+  }, [preserveLegacyConfiguration, runOwnedGuideImport, runOwnedPlaylistImport, advanceXtreamDetailOwner])
 
   // Save whenever what is saved changes (status changes alone do not). Never while read-only.
   useEffect(() => {
-    if (!restored || !canSave.current) return
+    if (sourceRestoreGate.current || !restored || !canSave.current) return
     const saved: SavedState = {
       sources: playlists.map(toSaved), guides: guides.map(toSavedGuide), mappings,
       xtreamSources: xtreamSources.map(({ id, name, addedAt, lastSuccess, movies, series, liveChannels, hasLive, hasVod, hasSeries, hasEpg, hasCatchup, status, expDate, enabled }) => ({
@@ -1005,7 +1167,7 @@ function useStoreValue(
         setSetupPlaylistSave(null)
         resolve(ok)
       }
-      void saveSources(next).then(() => {
+      void normalSourceSave(next).then(() => {
         lastSaved.current = fingerprintJson(JSON.stringify(next))
         // Later unrelated edits remain live; ordinary saving will rebase on them.
         setPlaylists((current) => [...current, source])
@@ -1036,7 +1198,7 @@ function useStoreValue(
         setSourceRemoval(null)
         resolve(result)
       }
-      void saveSources(withoutSource).then(() => {
+      void normalSourceSave(withoutSource).then(() => {
         lastSaved.current = fingerprintJson(JSON.stringify(withoutSource))
         if (sourceRemoval.kind === 'playlist') {
           applyPlaylistRemoval.current(id, sourceRemoval.actorId)
@@ -1061,7 +1223,7 @@ function useStoreValue(
     const fingerprint = fingerprintJson(JSON.stringify(saved))
     if (fingerprint === lastSaved.current) return
     lastSaved.current = fingerprint
-    saveSources(saved).then(
+    normalSourceSave(saved).then(
       () => setStorageNotice((n) => (n === 'save-failed' ? null : n)),
       () => setStorageNotice('save-failed'),
     )
@@ -1088,13 +1250,59 @@ function useStoreValue(
   // Sample content needs an explicit opt-in, and goes away as soon as there is a real source.
   const demoActive = prefs.demoMode && playlists.length === 0 && xtreamSources.length === 0
   const library = demoActive ? demoLib : realLib
-  const setLibrary = demoActive ? setDemoLib : setRealLib
+  const libraryAccess = demoActive || realReceipt.status === 'ready' ? 'ready' as const : 'unavailable' as const
+  const setLibrary = useCallback((updater: Library | ((prev: Library)=>Library)):boolean => {
+    if (!demoActive) return setRealLib(updater)
+    if (!canPublishProfileRestore()) return false
+    setDemoLib(updater)
+    return true
+  },[demoActive,setRealLib,setDemoLib,canPublishProfileRestore])
+  const canMutateLibrary = () => demoActive ? canPublishProfileRestore() : readCurrentRealLibrary() !== null
+  const backupModeRef=useRef({owner:renderedWriteOwner,demoActive,value:demoLib})
+  backupModeRef.current={owner:renderedWriteOwner,demoActive,value:demoLib}
+  const backupOwnerCurrent=useCallback((lease?:ProfileRestoreLease) =>
+    canPublishProfileRestore(lease) && backupModeRef.current.owner===renderedWriteOwner &&
+      (lease!==undefined || backupModeRef.current.demoActive===demoActive),
+    [canPublishProfileRestore,renderedWriteOwner,demoActive])
+  const readRealLibraryForBackup=useCallback((lease?:ProfileRestoreLease):Library|null => {
+    const receipt=readCurrentRealLibrary(lease)
+    return receipt?.status==='ready' && receipt.raw!==null ? receipt.value : null
+  },[readCurrentRealLibrary])
+  const readSampleForBackup=useCallback((lease?:ProfileRestoreLease):{raw:string;value:Library}|null => {
+    if (!backupOwnerCurrent(lease) || !demoActive) return null
+    try {
+      const raw=localStorage.getItem('kinora.demoLibrary.v1')
+      if (raw===null) return null
+      const value=parseProfileLibrary(raw)
+      const current=parseProfileLibrary(JSON.stringify(backupModeRef.current.value))
+      return value && current && JSON.stringify(value)===JSON.stringify(current) ? {raw,value} : null
+    }catch{return null}
+  },[backupOwnerCurrent,demoActive])
+  const readOwnedLibraryForRestore=useCallback((lease?:ProfileRestoreLease):Library|null =>
+    backupOwnerCurrent(lease) ? (demoActive ? readSampleForBackup(lease)?.value??null : readRealLibraryForBackup(lease)) : null,
+    [backupOwnerCurrent,demoActive,readSampleForBackup,readRealLibraryForBackup])
+  const readOwnedLibraryForBackup=useCallback((lease?:ProfileRestoreLease):Library|null => {
+    const local=readOwnedLibraryForRestore(lease)
+    if (!local) return null
+    if (demoActive) return local
+    // The rendered client snapshot can lag the current paired manager. Use
+    // the live snapshot for export only; restore never writes its values
+    // into the profile's local durable library.
+    try {
+      const remote=clientSyncManager.getState()
+      return mergeRemoteLibraryIntoLocal(local,remote.library,remote.status==='connected')
+    } catch {return null}
+  },[readOwnedLibraryForRestore,demoActive])
   const recentSearchUndoRef = useRef<object | null>(null)
   // Undo is offered in the global toast layer, but it belongs to this library and profile.
-  useLayoutEffect(() => () => { recentSearchUndoRef.current = null }, [profileId, demoActive])
+  useLayoutEffect(() => () => { recentSearchUndoRef.current = null }, [renderedWriteOwner, demoActive, libraryAccess])
   const collectionWriteSnapshot = useRef<{ profileId: string; key: string; base: Library; persisted: Library } | null>(null)
   const collectionStorageKey = demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`
   const collectionWriteBase = () => {
+    if (!demoActive) {
+      const current = realLibraryOwner.current.receipt
+      return current.status === 'ready' ? current.value : emptyLibrary
+    }
     const previous = collectionWriteSnapshot.current
     // A second action may arrive before React commits the first. Only confirmed
     // writes from this render and profile can participate in that next change.
@@ -1102,6 +1310,8 @@ function useStoreValue(
       ? previous.persisted : library
   }
   const persistCollectionChange = (base: Library, update: (current: Library) => Library) => {
+    if (!demoActive) return setRealLib(update)
+    if (!canPublishProfileRestore()) return false
     const next = update(base)
     try {
       localStorage.setItem(collectionStorageKey, JSON.stringify(next))
@@ -1113,13 +1323,15 @@ function useStoreValue(
     setLibrary(update)
     return true
   }
-  const libraryWriteOwner = useMemo(() => ({}), [profileId, demoActive])
+  const libraryWriteOwner = useMemo(() => ({}), [renderedWriteOwner, demoActive, libraryAccess])
   const historyUndos = useRef(new Map<Ref, object>())
   const resumeUndos = useRef(new Map<Ref, object>())
   const resumePaired = !demoActive && ['connecting', 'syncing', 'connected'].includes(clientSync.status)
   const collectionUndos = useRef(new Map<string, object>())
+  const membershipUndos = useRef(new Map<string, object>())
   const scopedLibraryWriter = useRef<{
     owner: object
+    keepHistory: boolean
     read: () => Library
     write: (base: Library, update: (current: Library) => Library) => boolean
   } | null>(null)
@@ -1127,20 +1339,33 @@ function useStoreValue(
     historyUndos.current.clear()
     resumeUndos.current.clear()
     collectionUndos.current.clear()
+    membershipUndos.current.clear()
     scopedLibraryWriter.current = null
   }, [libraryWriteOwner])
   useLayoutEffect(() => {
-    scopedLibraryWriter.current = { owner: libraryWriteOwner, read: collectionWriteBase, write: persistCollectionChange }
+    scopedLibraryWriter.current = { owner: libraryWriteOwner, keepHistory: prefs.keepHistory, read: collectionWriteBase, write: persistCollectionChange }
   })
   const resumePairedRef = useRef(resumePaired)
   useLayoutEffect(() => {
     resumePairedRef.current = resumePaired
-    if (resumePaired) resumeUndos.current.clear()
+    if (resumePaired) {
+      resumeUndos.current.clear()
+      membershipUndos.current.clear()
+    }
   }, [resumePaired])
+  useLayoutEffect(() => {
+    if (demoActive) return
+    // Observe the manager synchronously as well as the render so a short
+    // connection cycle cannot revive an older local Undo receipt.
+    return clientSyncManager.subscribe(() => {
+      if (clientSyncManager.getState().status !== 'disconnected') membershipUndos.current.clear()
+    })
+  }, [demoActive, libraryWriteOwner])
   const removeLocalResumeWithUndo = (ref: Ref):
     { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } |
     { status: 'missing' | 'storage' | 'paired' } => {
     const writer = scopedLibraryWriter.current
+    if (!canMutateLibrary()) return { status: 'storage' }
     if (writer?.owner !== libraryWriteOwner) return { status: 'missing' }
     if (resumePairedRef.current) return { status: 'paired' }
     const base = writer.read()
@@ -1179,6 +1404,7 @@ function useStoreValue(
   const removeHistoryWithUndo = (ref: Ref):
     { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } | { status: 'storage' | 'missing' } => {
     const writer = scopedLibraryWriter.current
+    if (!canMutateLibrary()) return { status: 'storage' }
     if (writer?.owner !== libraryWriteOwner) return { status: 'missing' }
     const base = writer.read()
     const removed = base.history.find((entry) => entry.ref === ref)
@@ -1212,24 +1438,177 @@ function useStoreValue(
   }
   const clearHistory = () => {
     const writer = scopedLibraryWriter.current
-    if (writer?.owner !== libraryWriteOwner || !writer.write(writer.read(), (current) => ({ ...current, history: [], progress: {} }))) return false
+    if (!canMutateLibrary() || writer?.owner !== libraryWriteOwner || !writer.write(writer.read(), (current) => ({ ...current, history: [], progress: {} }))) return false
     historyUndos.current.clear()
     resumeUndos.current.clear()
+    return true
+  }
+  // Imported viewing history belongs to the profile that started the sync.
+  // Do not acknowledge a batch unless its local watched/progress/history write is durable.
+  const importTraktWatchedChecked = (rows: readonly { ref: string; title: string; timestamp: number }[], ownerProfileId: string): boolean => {
+    const writer = scopedLibraryWriter.current
+    if (!canMutateLibrary() || writer?.owner !== libraryWriteOwner || ownerProfileId !== profileId || demoActive || isKidsMode ||
+        resumePairedRef.current || clientSyncManager.getState().status !== 'disconnected') return false
+    const timestamps = new Map<Ref, number>()
+    for (const row of rows) {
+      if (!row || typeof row.ref !== 'string' || !/^(movie|episode):.+$/.test(row.ref) ||
+          typeof row.title !== 'string' || !Number.isFinite(row.timestamp) || row.timestamp < 0) return false
+      timestamps.set(row.ref, Math.max(timestamps.get(row.ref) ?? 0, row.timestamp))
+    }
+    if (!timestamps.size) return true
+    const refs = [...timestamps.keys()]
+    const keepImportedHistory = writer.keepHistory
+    const apply = (current: Library): Library => {
+      const progress = { ...current.progress }
+      // Older remote watch events must not erase a newer local resume.
+      for (const ref of refs) {
+        if (progress[ref] && progress[ref].at <= timestamps.get(ref)!) delete progress[ref]
+      }
+      const watched = [...refs, ...current.watched.filter(ref => !timestamps.has(ref))]
+      let history = current.history
+      if (keepImportedHistory) {
+        const byRef = new Map<Ref, number>()
+        for (const entry of current.history) {
+          byRef.set(entry.ref, Math.max(byRef.get(entry.ref) ?? 0, entry.at))
+        }
+        for (const [ref, at] of timestamps) byRef.set(ref, Math.max(byRef.get(ref) ?? 0, at))
+        history = [...byRef].map(([ref, at]) => ({ ref, at }))
+          .sort((left, right) => right.at - left.at).slice(0, 100)
+      }
+      return { ...current, watched, progress, history }
+    }
+    if (!writer.write(writer.read(), apply)) return false
+    for (const ref of refs) {
+      historyUndos.current.delete(ref)
+      resumeUndos.current.delete(ref)
+    }
     return true
   }
   // A receipt-driven editor must not report a successful local write for a server-owned list.
   const hasPairedFavouriteOwner = ['connecting', 'syncing', 'connected'].includes(clientSync.status)
   const favouritesOwner = demoActive ? 'sample' as const : hasPairedFavouriteOwner ? 'server' as const : 'profile' as const
-  const setLocalFavouriteChecked = (ref: Ref, include: boolean): 'saved' | 'storage' | 'paired' => {
-    if (favouritesOwner === 'server') return 'paired'
-    const base = collectionWriteBase()
-    if (base.favourites.includes(ref) === include) return 'saved'
-    return persistCollectionChange(base, current => {
-      if (current.favourites.includes(ref) === include) return current
-      const favourites = include ? [ref, ...current.favourites] : current.favourites.filter(item => item !== ref)
-      return { ...current, favourites }
-    }) ? 'saved' : 'storage'
+  // An accepted local write and a paired server's HTTP response are different receipts.
+  // Scope any undo to this exact library owner and latest change, not the global toast's lifetime.
+  const setSavedMembershipChecked = (list: 'watchlist' | 'favourites', ref: Ref, requested: boolean | 'toggle'):
+    { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } |
+    { status: 'unchanged' | 'storage' | 'stale' | 'paired-unavailable' | 'paired-busy' } |
+    { status: 'paired-pending'; completion: Promise<'accepted' | 'failed' | 'stale' | 'unchanged' | 'busy'> } => {
+    const writer = scopedLibraryWriter.current
+    if (!canMutateLibrary()) return { status: 'storage' }
+    if (writer?.owner !== libraryWriteOwner) return { status: 'stale' }
+    const liveClient = clientSyncManager.getState()
+    // The render may be older than the manager's live connection transition.
+    if (!demoActive && (resumePairedRef.current || liveClient.status !== 'disconnected')) {
+      if (liveClient.status !== 'connected' || !liveClient.serverUrl || !liveClient.authToken ||
+        !liveClient.library || !Array.isArray(liveClient.library[list]) || !liveClient.library[list].every(item => typeof item === 'string')) return { status: 'paired-unavailable' }
+      if (clientSyncManager.isMembershipRequestPending(list, ref)) return { status: 'paired-busy' }
+      const include = requested === 'toggle' ? !liveClient.library[list].includes(ref) : requested
+      if (liveClient.library[list].includes(ref) === include) return { status: 'unchanged' }
+      return {
+        status: 'paired-pending',
+        completion: clientSyncManager.requestLibraryMembership(list, ref, include).then((result) =>
+          scopedLibraryWriter.current?.owner === libraryWriteOwner && canMutateLibrary() ? result : 'stale'),
+      }
+    }
+    const base = writer.read()
+    const include = requested === 'toggle' ? !base[list].includes(ref) : requested
+    if (base[list].includes(ref) === include) return { status: 'unchanged' }
+    const update = (state: Library, desired: boolean): Library => {
+      if (state[list].includes(ref) === desired) return state
+      return { ...state, [list]: desired ? [ref, ...state[list]] : state[list].filter(item => item !== ref) }
+    }
+    if (!writer.write(base, (state) => update(state, include))) return { status: 'storage' }
+    const key = JSON.stringify([list, ref])
+    const receipt = {}
+    membershipUndos.current.delete(key)
+    membershipUndos.current.set(key, receipt)
+    while (membershipUndos.current.size > 100) {
+      const oldest = membershipUndos.current.keys().next()
+      if (oldest.done) break
+      membershipUndos.current.delete(oldest.value)
+    }
+    return {
+      status: 'saved',
+      undo: () => {
+        const latest = scopedLibraryWriter.current
+        if (latest?.owner !== libraryWriteOwner || membershipUndos.current.get(key) !== receipt ||
+          (!demoActive && (resumePairedRef.current || clientSyncManager.getState().status !== 'disconnected'))) return 'stale'
+        membershipUndos.current.delete(key)
+        const current = latest.read()
+        if (current[list].includes(ref) !== include) return 'stale'
+        return latest.write(current, (state) => include ? update(state, false) :
+          { ...state, [list]: restoreMembershipOrder(state[list], base[list], [ref]) }) ? 'saved' : 'storage'
+      },
+    }
   }
+  /** Distinct saved items are one durable local transaction; paired batches are request receipts only. */
+  const setSavedMembershipBatchChecked = (list: 'watchlist' | 'favourites', refs: readonly Ref[], include: boolean):
+    { status: 'saved'; changed: Ref[]; unchanged: Ref[]; undo: () => { status: 'saved' | 'storage' | 'stale'; restored: number; skipped: number } } |
+    { status: 'unchanged'; unchanged: Ref[] } |
+    { status: 'storage' | 'stale' | 'paired-unavailable' | 'paired-busy' | 'paired-limit' } |
+    { status: 'paired-pending'; completion: Promise<RemoteMembershipBatchOutcome> } => {
+    const ids = [...new Set(refs)]
+    const writer = scopedLibraryWriter.current
+    if (!canMutateLibrary()) return { status: 'storage' }
+    if (writer?.owner !== libraryWriteOwner) return { status: 'stale' }
+    if (!ids.length) return { status: 'unchanged', unchanged: [] }
+    const liveClient = clientSyncManager.getState()
+    if (!demoActive && (resumePairedRef.current || liveClient.status !== 'disconnected')) {
+      if (liveClient.status !== 'connected' || !liveClient.serverUrl || !liveClient.authToken ||
+        !liveClient.library || !Array.isArray(liveClient.library[list]) || !liveClient.library[list].every(item => typeof item === 'string')) return { status: 'paired-unavailable' }
+      if (ids.length > 100) return { status: 'paired-limit' }
+      if (clientSyncManager.isMembershipBatchPending(list)) return { status: 'paired-busy' }
+      return {
+        status: 'paired-pending',
+        completion: clientSyncManager.requestLibraryMembershipBatch(list, ids, include,
+          () => scopedLibraryWriter.current?.owner === libraryWriteOwner && canMutateLibrary()),
+      }
+    }
+    const base = writer.read(), present = new Set(base[list])
+    const changed = ids.filter(ref => present.has(ref) !== include)
+    const unchanged = ids.filter(ref => present.has(ref) === include)
+    if (!changed.length) return { status: 'unchanged', unchanged }
+    const apply = (state: Library, targets: Ref[], desired: boolean): Library => {
+      const existing = new Set(state[list]), affected = new Set(targets)
+      return { ...state, [list]: desired ? [...targets.filter(ref => !existing.has(ref)), ...state[list]]
+        : state[list].filter(ref => !affected.has(ref)) }
+    }
+    if (!writer.write(base, state => apply(state, changed, include))) return { status: 'storage' }
+    const token = {}
+    const keyFor = (ref: Ref) => JSON.stringify([list, ref])
+    for (const ref of changed) membershipUndos.current.delete(keyFor(ref))
+    while (membershipUndos.current.size + changed.length > Math.max(100, changed.length)) {
+      const oldest = membershipUndos.current.keys().next()
+      if (oldest.done) break
+      membershipUndos.current.delete(oldest.value)
+    }
+    for (const ref of changed) membershipUndos.current.set(keyFor(ref), token)
+    return {
+      status: 'saved', changed, unchanged,
+      undo: () => {
+        const latest = scopedLibraryWriter.current
+        if (latest?.owner !== libraryWriteOwner || (!demoActive &&
+          (resumePairedRef.current || clientSyncManager.getState().status !== 'disconnected'))) return { status:'stale', restored:0, skipped:changed.length }
+        const current = latest.read(), member = new Set(current[list])
+        const eligible = changed.filter(ref => membershipUndos.current.get(keyFor(ref)) === token && member.has(ref) === include)
+        if (!eligible.length) return { status:'stale', restored:0, skipped:changed.length }
+        if (!latest.write(current, state => include ? apply(state, eligible, false) :
+          { ...state, [list]: restoreMembershipOrder(state[list], base[list], eligible) })) return { status:'storage', restored:0, skipped:changed.length }
+        for (const ref of eligible) {
+          if (membershipUndos.current.get(keyFor(ref)) === token) membershipUndos.current.delete(keyFor(ref))
+        }
+        return { status:'saved', restored:eligible.length, skipped:changed.length-eligible.length }
+      },
+    }
+  }
+  const setLocalBookmarkChecked = (list: 'favourites' | 'watchlist', ref: Ref, include: boolean): 'saved' | 'storage' | 'paired' => {
+    // This list editor is intentionally local-only; never dispatch a hidden server mutation.
+    if (favouritesOwner === 'server' || (!demoActive && (resumePairedRef.current || clientSyncManager.getState().status !== 'disconnected'))) return 'paired'
+    const result = setSavedMembershipChecked(list, ref, include)
+    return result.status === 'saved' || result.status === 'unchanged' ? 'saved' : 'storage'
+  }
+  const setLocalFavouriteChecked = (ref: Ref, include: boolean) =>
+    setLocalBookmarkChecked('favourites', ref, include)
   // Refreshing/failed status stays live, without rebuilding the 10k-channel
   // indices and Guide inputs while the immutable source channel arrays are unchanged.
   const [previousPlaylistLineup, setPlaylistLineup] = useState(() => selectPlaylistLineup([], playlists))
@@ -1430,24 +1809,11 @@ function useStoreValue(
     return merged
   }, [current, hasPreviousEpg, epg.matches, unloadedMatches])
   const effectiveXtreamCatalogue = useMemo<XtreamCatalogueState>(() => {
-    if (clientSync.status === 'connected' && clientSync.media.length > 0) {
+    if (clientSync.status === 'connected') {
       const movies: XtreamTitle[] = []
       const series: XtreamTitle[] = []
-      for (const m of clientSync.media) {
-        const entry: XtreamTitle = {
-          id: m.id,
-          name: m.title,
-          categoryId: null,
-          categoryName: m.genres[0] ?? 'Server Library',
-          year: m.year ?? null,
-          rating: m.rating ?? null,
-          plot: m.overview ?? null,
-          extension: 'mp4',
-          artworkKey: m.artworkKey ?? '',
-          sourceId: 'kinora-server',
-          kind: m.kind === 'series' ? 'series' : 'movie',
-        }
-        if (m.kind === 'series') series.push(entry)
+      for (const entry of mapPairedXtreamCatalogue(clientSync.media)) {
+        if(entry.kind==='series')series.push(entry)
         else movies.push(entry)
       }
       return {
@@ -1468,9 +1834,10 @@ function useStoreValue(
   )
   const findXtreamSeries = useCallback(
     (sourceId: string, id: string | number): XtreamTitle | undefined => {
-      return xtreamCatalogue.series.find((s) => s.sourceId === sourceId && (s.id === id || String(s.id) === String(id)))
+      const series=sourceId==='kinora-server'?effectiveXtreamCatalogue.series:xtreamCatalogue.series
+      return series.find((s) => s.sourceId === sourceId && (s.id === id || String(s.id) === String(id)))
     },
-    [xtreamCatalogue.series],
+    [effectiveXtreamCatalogue.series,xtreamCatalogue.series],
   )
   const findXtreamEpisode = useCallback(
     (sourceId: string, seriesId: string | number, episodeId: string | number): (XtreamEpisode & { seasonNumber: number }) | undefined => {
@@ -1502,11 +1869,11 @@ function useStoreValue(
       mark: { text: c.name.slice(0, 3).toUpperCase(), tone: 'accent' },
       streamUrl: `client-sync://${c.id}`,
       streamDisplay: 'Kinora Server Stream',
-      hd: true,
+      // Paired channel summaries carry no resolution evidence.
+      hd: false,
       sourceId: 'kinora-server',
       tvgId: null,
       isRadio: false,
-      resolution: 'HD',
     }))
   }, [clientSync.status, clientSync.channels])
 
@@ -1582,8 +1949,10 @@ function useStoreValue(
   }, [playlists, clientSync.status])
 
   useEffect(() => {
-    if (demoActive || clientSync.status === 'connected') return
-    const watchProgress = Object.entries(library.progress || {}).map(([ref, p]) => ({
+    if (demoActive || clientSync.status === 'connected' || libraryAccess !== 'ready') return
+    const receipt = readCurrentRealLibrary()
+    if (receipt?.status !== 'ready' || receipt.raw === null) return
+    const watchProgress = Object.entries(receipt.value.progress).map(([ref, p]) => ({
       itemRef: ref,
       title: ref,
       position: p.pos,
@@ -1591,17 +1960,17 @@ function useStoreValue(
       updatedAt: p.at,
     }))
     void updateRemoteLibrary({
-      favourites: library.favourites || [],
-      watchlist: library.watchlist || [],
+      favourites: receipt.value.favourites,
+      watchlist: receipt.value.watchlist,
       watchProgress,
     })
-  }, [demoActive, library, clientSync.status])
+  }, [demoActive, library, clientSync.status, libraryAccess, readCurrentRealLibrary])
 
   useEffect(() => {
     if (typeof window === 'undefined' || clientSync.status === 'connected') return
     const onRemoteProgress = (e: Event) => {
       const detail = (e as CustomEvent<{ itemRef?: string; position?: number; duration?: number; updatedAt?: number; remove?: boolean }>).detail
-      if (!detail?.itemRef) return
+      if (!detail?.itemRef || !canMutateLibrary()) return
       const ref = detail.itemRef as Ref
       setLibrary((l) => {
         const progress = { ...l.progress }
@@ -1624,7 +1993,11 @@ function useStoreValue(
     }
     const onRemoteLibrary = (e: Event) => {
       const detail = (e as CustomEvent<{ action?: string; id?: string; favourites?: string[]; watchlist?: string[] }>).detail
-      if (!detail) return
+      if (!detail || !canMutateLibrary()) return
+      if (Array.isArray(detail.favourites) || Array.isArray(detail.watchlist)) {
+        membershipUndos.current.clear()
+        collectionWriteSnapshot.current = null
+      }
       setLibrary((l) => {
         const nextProgress = { ...l.progress }
         const nextWatched = [...l.watched]
@@ -1648,7 +2021,7 @@ function useStoreValue(
       window.removeEventListener('kinora:remote_sync_progress', onRemoteProgress)
       window.removeEventListener('kinora:remote_sync_library', onRemoteLibrary)
     }
-  }, [clientSync.status, setLibrary])
+  }, [clientSync.status, setLibrary, libraryAccess])
 
   useEffect(() => {
     if (clientSync.status === 'connected') return
@@ -1693,28 +2066,8 @@ function useStoreValue(
     if (xtreamSources.some((source) => source.enabled !== false && (source.connectionUnknown || !knownProviderCatalogues.has(source.id)))) return
     const catalogue = browsableXtreamCatalogue(xtreamCatalogue, xtreamSources)
     const items = [
-      ...catalogue.movies.slice(0, 1500).map((m) => ({
-        id: `${m.sourceId}:${m.id}`,
-        kind: 'movie',
-        title: m.name,
-        year: m.year ?? null,
-        overview: m.plot ?? null,
-        genres: m.categoryName ? [m.categoryName] : [],
-        rating: m.rating ?? null,
-        artworkKey: m.artworkKey || null,
-        sourceId: m.sourceId,
-      })),
-      ...catalogue.series.slice(0, 1500).map((s) => ({
-        id: `${s.sourceId}:${s.id}`,
-        kind: 'series',
-        title: s.name,
-        year: s.year ?? null,
-        overview: s.plot ?? null,
-        genres: s.categoryName ? [s.categoryName] : [],
-        rating: s.rating ?? null,
-        artworkKey: s.artworkKey || null,
-        sourceId: s.sourceId,
-      })),
+      ...catalogue.movies.slice(0,1500).map(projectPairedXtreamMedia),
+      ...catalogue.series.slice(0,1500).map(projectPairedXtreamMedia),
     ]
     let current = true
     remoteMediaPublication.current = remoteMediaPublication.current.catch(() => {}).then(async () => {
@@ -1755,13 +2108,23 @@ function useStoreValue(
       if (options.length === 0) return undefined
       const savedId = userPreferences.preferences.preferredServers?.[channel.id]
       if (savedId) {
-        const found = options.find((opt) => opt.id === savedId)
-        if (found) return found
+        const matches=options.filter(opt=>opt.id===savedId)
+        if(matches.length===1)return matches[0]
       }
       return options[0]
     },
     [userPreferences.preferences.preferredServers],
   )
+  const setPreferredServerChecked=useCallback((channelId:string,variantId:string):boolean=>{
+    if(!canPublishProfileRestore())return false
+    const channel=channels.find(c=>c.id===channelId)
+    if(channel?.streamOptions?.filter(v=>v.id===variantId).length!==1)return false
+    return userPreferences.setPreferredServer(channelId,variantId,canPublishProfileRestore)
+  },[channels,userPreferences.setPreferredServer,canPublishProfileRestore])
+  const resetPreferredServerChecked=useCallback((channelId:string):boolean=>{
+    if(!canPublishProfileRestore()||!channels.some(c=>c.id===channelId))return false
+    return userPreferences.resetPreferredServer(channelId,canPublishProfileRestore)
+  },[channels,userPreferences.resetPreferredServer,canPublishProfileRestore])
   const guide = useMemo(() => {
     const sourceListings = (c: Channel, day: number): Programme[] => {
       if (c.sourceId === 'kinora-server') {
@@ -1858,6 +2221,7 @@ function useStoreValue(
   const playlistActions = useMemo(() => {
     return {
       addPlaylist: (input: { name: string; origin: PlaylistSource['origin']; url: string | null; label: string }, report: PlaylistReport) => {
+        forbidStaleSourceEdit()
         const id = `pl-${Date.now().toString(36)}-${(++lastOp.current).toString(36)}`
         setPlaylists((l) => [...l, createSource(id, input, report, Date.now())])
         setGuides((l) => includePlaylistsInGuides(l, [id]))
@@ -1893,6 +2257,7 @@ function useStoreValue(
         return readPlaylistFile(file)
       }),
       removePlaylist: (id: string): Promise<SourceRemovalResult> => {
+        if(sourceRestoreGate.current)return Promise.resolve('failed')
         if (!playlists.some((source) => source.id === id) || pendingSourceRemoval.current) return Promise.resolve('failed')
         if (!inNativeShell()) {
           applyPlaylistRemoval.current(id, null)
@@ -1908,6 +2273,12 @@ function useStoreValue(
   applyPlaylistRemoval.current = (id, actorId) => {
     playlistImportOwners.current.cancel(id)
     if (actorId) {
+      // A confirmed source removal supersedes all outstanding saved-list receipts
+      // of its current real-library owner, even if the old membership was absent.
+      if (actorId === profileId && !demoActive) {
+        membershipUndos.current.clear()
+        collectionWriteSnapshot.current = null
+      }
       const target = playlists.find((source) => source.id === id)
       if (target?.url && target.label === 'Stalker Portal') removeStalkerVodForPortal(target.url)
       const remaining = playlists.filter((source) => source.id !== id)
@@ -1925,26 +2296,32 @@ function useStoreValue(
         for (const member of members) if (member.startsWith(`${id}~`)) remap.set(member, survivor.id)
         if (channel.id.startsWith(`${id}~`)) remap.set(channel.id, survivor.id)
       }
-      setRealLibState((state) => {
-        if (!liveProfileIds.current.has(actorId)) return state
-        const currentActor = state.profileId === actorId
-        const before = currentActor ? state.value : loadProfileLibrary(actorId)
-        const next = dropSourceRefs(before, id, remap)
-        try {
-          const key = actorId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${actorId}`
-          localStorage.setItem(key, JSON.stringify(next))
-        } catch {
-          return state
+      if (liveProfileIds.current.has(actorId)) {
+        const before = loadProfileLibrary(actorId)
+        const activeActor = realLibraryOwner.current.owner.profileId === actorId
+        const held = realLibraryOwner.current.receipt
+        // Inactive actor cleanup has its own fresh exact receipt; active
+        // owner must also still match the state we have published.
+        if (before.status === 'ready' && (!activeActor || sameProfileLibraryReceipt(held,before))) {
+          const result = writeProfileLibrary(localStorage,before,dropSourceRefs(before.value,id,remap))
+          if (activeActor) {
+            realLibraryOwner.current.receipt = result.receipt
+            setRealLibState(result.receipt)
+          }
+        } else if (activeActor) {
+          const unavailable:ProfileLibraryRead = {status:'unavailable',profileId:actorId}
+          realLibraryOwner.current.receipt = unavailable
+          setRealLibState(unavailable)
         }
-        return currentActor ? { profileId: actorId, value: next } : state
-      })
+      }
     }
     setPlaylists((current) => removeSource(current, id))
     setGuides((current) => current.map((guide) => guide.playlists.includes(id) ? { ...guide, playlists: guide.playlists.filter((playlist) => playlist !== id) } : guide))
     setMappings((current) => current.filter((mapping) => !mapping.channel.startsWith(`${id}~`)))
   }
   const xtreamActions = useMemo(() => {
-    const replaceCatalogue = (sourceId: string, catalogue: XtreamCatalogue) => {
+    const replaceCatalogue = (sourceId: string, catalogue: XtreamCatalogue, enabled?: boolean) => {
+      advanceXtreamDetailOwner(sourceId, enabled ?? xtreamDetailOwners.current.get(sourceId)?.enabled ?? true, enabled !== undefined)
       setKnownProviderCatalogues((current) => current.has(sourceId) ? current : new Set([...current, sourceId]))
       const withSource = (items: XtreamEntry[], kind: XtreamTitle['kind']): XtreamTitle[] => {
         const seen = new Set<string | number>()
@@ -1995,22 +2372,63 @@ function useStoreValue(
     }
     return {
       addXtreamSource: (source: XtreamSource, catalogue: XtreamCatalogue) => {
+        forbidStaleSourceEdit()
         setXtreamSources((current) => [...current.filter((saved) => saved.id !== source.id), source])
-        replaceCatalogue(source.id, catalogue)
+        replaceCatalogue(source.id, catalogue, source.enabled !== false)
       },
       refreshXtreamSource: async (sourceId: string) => {
-        const catalogue = await refreshXtream(sourceId)
-        if (!catalogue) throw new Error('Connect to a provider in the Kinora desktop app first.')
-        replaceCatalogue(sourceId, catalogue)
+        forbidStaleSourceEdit()
+        const owner = xtreamDetailOwners.current.get(sourceId)
+        if (!owner) throw new Error('That provider is no longer available.')
+        if (xtreamMutationPending.current.has(sourceId)) throw new Error('That provider is already being updated.')
+        xtreamMutationPending.current.add(sourceId)
+        try {
+          const catalogue = await refreshXtream(sourceId)
+          if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new Error('The provider changed before its refresh completed.')
+          if (!catalogue) throw new Error('Connect to a provider in the Kinora desktop app first.')
+          replaceCatalogue(sourceId, catalogue)
+        } finally { xtreamMutationPending.current.delete(sourceId) }
       },
       toggleXtreamSource: (sourceId: string, enabled?: boolean) => {
-        setXtreamSources((current) => current.map((s) => s.id === sourceId ? { ...s, enabled: enabled ?? !s.enabled } : s))
+        forbidStaleSourceEdit()
+        const owner = xtreamDetailOwners.current.get(sourceId)
+        if (!owner) return
+        const next = enabled ?? !owner.enabled
+        if (next !== owner.enabled) advanceXtreamDetailOwner(sourceId, next)
+        setXtreamSources((current) => current.map((s) => s.id === sourceId ? { ...s, enabled: next } : s))
       },
       loadXtreamSeries: async (sourceId: string, seriesId: string) => {
-        const details = await loadXtreamSeries(sourceId, seriesId)
-        if (!details) throw new Error('Connect to this provider in the Kinora desktop app to load episodes.')
-        setXtreamSeriesDetails((current) => ({ ...current, [`${sourceId}:${seriesId}`]: details }))
-        return details
+        const key = `${sourceId}:${seriesId}`
+        // Keep the paired-server flow separate from local provider ownership.
+        if (sourceId === 'kinora-server') {
+          throw new Error('Series episode details are not available from the paired server catalogue.')
+        }
+        const owner = xtreamDetailOwners.current.get(sourceId)
+        if (!owner?.enabled) throw new Error('This provider is disabled or no longer available.')
+        const existing = xtreamDetailReads.current.get(key)
+        if (existing?.owner === owner) {
+          const details = await existing.promise
+          if (xtreamDetailOwners.current.get(sourceId) !== owner) throw new Error('The provider changed before its episodes were loaded.')
+          return details
+        }
+        const promise = (async () => {
+          const details = await loadXtreamSeries(sourceId, seriesId)
+          if (xtreamDetailOwners.current.get(sourceId) !== owner) throw new Error('The provider changed before its episodes were loaded.')
+          if (!details) throw new Error('Connect to this provider in the Kinora desktop app to load episodes.')
+          // The state updater may run after another source lifecycle operation.
+          setXtreamSeriesDetails(current => xtreamDetailOwners.current.get(sourceId) === owner
+            ? { ...current, [key]: details } : current)
+          return details
+        })()
+        const receipt = { owner, promise }
+        xtreamDetailReads.current.set(key, receipt)
+        try {
+          const details = await promise
+          if (xtreamDetailOwners.current.get(sourceId) !== owner) throw new Error('The provider changed before its episodes were loaded.')
+          return details
+        } finally {
+          if (xtreamDetailReads.current.get(key) === receipt) xtreamDetailReads.current.delete(key)
+        }
       },
       loadXtreamVodDetails: async (sourceId: string, vodId: string) => {
         return loadXtreamVodDetails(sourceId, vodId)
@@ -2019,7 +2437,16 @@ function useStoreValue(
         return loadXtreamEpg(sourceId, streamId)
       },
       removeXtreamSource: async (sourceId: string) => {
-        await disconnectXtream(sourceId)
+        forbidStaleSourceEdit()
+        const owner = xtreamDetailOwners.current.get(sourceId)
+        if (!owner) return
+        if (xtreamMutationPending.current.has(sourceId)) throw new Error('That provider is already being updated.')
+        xtreamMutationPending.current.add(sourceId)
+        try {
+          await disconnectXtream(sourceId)
+          if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new Error('The provider changed before removal completed.')
+          advanceXtreamDetailOwner(sourceId, null)
+        } finally { xtreamMutationPending.current.delete(sourceId) }
         setXtreamSources((current) => current.filter((source) => source.id !== sourceId))
         setXtreamCatalogue((current) => ({
           movies: current.movies.filter((item) => item.sourceId !== sourceId),
@@ -2029,15 +2456,15 @@ function useStoreValue(
           vodCategories: current.vodCategories.filter((item) => item.sourceId !== sourceId),
           seriesCategories: current.seriesCategories.filter((item) => item.sourceId !== sourceId),
         }))
-        setXtreamSeriesDetails((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${sourceId}:`))))
       },
     }
-  }, [])
+  }, [advanceXtreamDetailOwner])
 
   const guideActions = useMemo(() => {
     return {
       /** `id` is the one the guide was read under in Add Source, so Rust already holds its programmes. */
       addGuide: (id: string, input: { name: string; origin: GuideSource['origin']; url: string | null; label: string; playlists: string[] }, summary: GuideSummary) => {
+        forbidStaleSourceEdit()
         guideImportOwners.current.set(id, { op: 0, running: false })
         setGuides((l) => [...l, createGuide(id, input, summary, Date.now())])
       },
@@ -2046,11 +2473,9 @@ function useStoreValue(
         const url = g.url
         return !url ? Promise.resolve({ kind: 'ignored' }) : runOwnedGuideImport(g.id, () => fetchGuide(g.id, url))
       },
-      reimportGuide: (id: string, file: File) => runOwnedGuideImport(id, () => {
-        setGuides((l) => l.map((g) => (g.id === id ? { ...g, label: fileLabel(file.name) } : g)))
-        return readGuideFile(id, file)
-      }),
+      reimportGuide: (id: string, file: File) => runOwnedGuideImport(id, () => readGuideFile(id, file), false, fileLabel(file.name)),
       removeGuide: (id: string): Promise<SourceRemovalResult> => {
+        if(sourceRestoreGate.current)return Promise.resolve('failed')
         if (!guides.some((guide) => guide.id === id) || pendingSourceRemoval.current) return Promise.resolve('failed')
         if (!inNativeShell()) {
           guideImportOwners.current.delete(id)
@@ -2060,8 +2485,9 @@ function useStoreValue(
         }
         return queueSourceRemoval({ kind: 'guide', id })
       },
-      setGuidePlaylists: (id: string, playlists: string[]) => setGuides((l) => l.map((g) => (g.id === id ? { ...g, playlists } : g))),
+      setGuidePlaylists: (id: string, playlists: string[]) => { forbidStaleSourceEdit(); setGuides((l) => l.map((g) => (g.id === id ? { ...g, playlists } : g))) },
       setMapping: (channel: string, guide: string, xmltvId: string) => {
+        forbidStaleSourceEdit()
         const target = findChannel(channel)
         const members = target?.memberIds ?? [channel]
         setMappings((l) => [
@@ -2070,6 +2496,7 @@ function useStoreValue(
         ])
       },
       clearMapping: (channel: string) => {
+        forbidStaleSourceEdit()
         const target = findChannel(channel)
         const members = target?.memberIds ?? [channel]
         setMappings((l) => l.filter((m) => !members.includes(m.channel)))
@@ -2121,7 +2548,7 @@ function useStoreValue(
   }, [])
 
   const refreshAllSources = useCallback(async () => {
-    if (isRefreshingRef.current || bulkRefreshEligibleCount === 0) return
+    if (sourceRestoreGate.current || isRefreshingRef.current || bulkRefreshEligibleCount === 0) return
     isRefreshingRef.current = true
     const generation = ++refreshGeneration.current
     const isCurrent = () => refreshGeneration.current === generation
@@ -2232,7 +2659,8 @@ function useStoreValue(
 
   const setViewMode = useCallback((mode?: Prefs['viewMode']) => setPrefs((current) => prefsForViewMode(current, mode)), [setPrefs])
 
-  const persistCheckedProfilePrefs = useCallback((value: Prefs) => {
+  const persistCheckedProfilePrefs = useCallback((value: Prefs,lease?:ProfileRestoreLease) => {
+    if(!canPublishProfileRestore(lease))return false
     const next = sanitizePrefs(value)
     try {
       localStorage.setItem(profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`, JSON.stringify(next))
@@ -2242,66 +2670,53 @@ function useStoreValue(
     // The active profile's value is already accepted; do not write it a second time.
     setPrefsState({ profileId, value: next })
     return true
-  }, [profileId])
+  }, [profileId,canPublishProfileRestore])
 
   const actions = useMemo(() => ({
-    toggleFavourite: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') => {
-      setLibrary((l) => {
-        const exists = l.favourites.includes(ref)
-        const include = action === 'toggle' ? !exists : action === 'add'
-        return exists === include ? l : { ...l, favourites: include ? [ref, ...l.favourites] : l.favourites.filter((item) => item !== ref) }
-      })
-      if (!demoActive && clientSync.status === 'connected') {
-        const syncAction = action === 'toggle' ? 'toggle_favourite' : action === 'add' ? 'add_favourite' : 'remove_favourite'
-        void clientSync.toggleLibraryItem(syncAction, String(ref))
-      }
-    },
-    toggleWatchlist: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') => {
-      setLibrary((l) => {
-        const exists = l.watchlist.includes(ref)
-        const include = action === 'toggle' ? !exists : action === 'add'
-        return exists === include ? l : { ...l, watchlist: include ? [ref, ...l.watchlist] : l.watchlist.filter((item) => item !== ref) }
-      })
-      if (!demoActive && clientSync.status === 'connected') {
-        const syncAction = action === 'toggle' ? 'toggle_watchlist' : action === 'add' ? 'add_watchlist' : 'remove_watchlist'
-        void clientSync.toggleLibraryItem(syncAction, String(ref))
-      }
-    },
+    toggleFavourite: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') =>
+      setSavedMembershipChecked('favourites', ref, action === 'toggle' ? 'toggle' : action === 'add'),
+    toggleWatchlist: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') =>
+      setSavedMembershipChecked('watchlist', ref, action === 'toggle' ? 'toggle' : action === 'add'),
     setWatched: (refs: Ref[], watched: boolean) => {
-      setLibrary((l) => {
+      const saved = setLibrary((l) => {
         const rest = l.watched.filter((r) => !refs.includes(r))
         const progress = { ...l.progress }
         if (watched) for (const r of refs) delete progress[r]
         return { ...l, watched: watched ? [...refs, ...rest] : rest, progress }
       })
+      if (!saved) return false
       if (watched && !demoActive && clientSync.status === 'connected') {
         for (const r of refs) {
           void clientSync.toggleLibraryItem('mark_watched', String(r))
         }
       }
+      return true
     },
     setProgress: (ref: Ref, pos: number, dur: number) => {
+      if (!setLibrary((l) => ({ ...l, progress: { ...l.progress, [ref]: { pos, dur, at: Date.now() } } }))) return false
       resumeUndos.current.delete(ref)
-      setLibrary((l) => ({ ...l, progress: { ...l.progress, [ref]: { pos, dur, at: Date.now() } } }))
       if (!demoActive && clientSync.status === 'connected') {
         void clientSync.syncWatchProgress(String(ref), String(ref), pos, dur)
       }
+      return true
     },
     removeProgress: (ref: Ref) => {
-      setLibrary((l) => {
+      const saved = setLibrary((l) => {
         const progress = { ...l.progress }
         delete progress[ref]
         return { ...l, progress }
       })
+      if (!saved) return false
       if (!demoActive && clientSync.status === 'connected') {
         void clientSync.removeWatchProgress(String(ref))
       }
+      return true
     },
     restoreProgress: (ref: Ref, p: Progress) =>
       setLibrary((l) => ({ ...l, progress: { ...l.progress, [ref]: p } })),
     recordView: (ref: Ref) => {
-      if (!keepHistory) return
-      setLibrary((l) => (l.history[0]?.ref === ref ? l : { ...l, history: [{ ref, at: Date.now() }, ...l.history.filter((h) => h.ref !== ref)].slice(0, 100) }))
+      if (!keepHistory) return false
+      return setLibrary((l) => (l.history[0]?.ref === ref ? l : { ...l, history: [{ ref, at: Date.now() }, ...l.history.filter((h) => h.ref !== ref)].slice(0, 100) }))
     },
     removeHistory: (ref: Ref) => setLibrary((l) => ({ ...l, history: l.history.filter((h) => h.ref !== ref) })),
     restoreHistoryItem: (ref: Ref, at = Date.now()) =>
@@ -2312,6 +2727,7 @@ function useStoreValue(
         return { ...l, history: history.slice(0, 100) }
       }),
     createCollection: (name: string, items: Ref[] = [], description = ''): { ok: true; id: string } | { ok: false; reason: 'duplicate' | 'storage' } => {
+      if (!canMutateLibrary()) return {ok:false,reason:'storage'}
       const base = collectionWriteBase()
       if (base.collections.some((existing) => existing.name.toLowerCase() === name.toLowerCase())) {
         return { ok: false, reason: 'duplicate' }
@@ -2325,6 +2741,7 @@ function useStoreValue(
     },
     renameCollection: (id: string, name: string, description?: string):
       { ok: true } | { ok: false; reason: 'missing' | 'duplicate' | 'storage' } => {
+      if (!canMutateLibrary()) return {ok:false,reason:'storage'}
       const base = collectionWriteBase()
       if (!base.collections.some((existing) => existing.id === id)) return { ok: false, reason: 'missing' }
       if (base.collections.some((existing) => existing.id !== id && existing.name.toLowerCase() === name.toLowerCase())) {
@@ -2339,6 +2756,7 @@ function useStoreValue(
       return { ok: true }
     },
     deleteCollection: (id: string): { ok: true } | { ok: false; reason: 'missing' | 'storage' } => {
+      if (!canMutateLibrary()) return {ok:false,reason:'storage'}
       const base = collectionWriteBase()
       if (!base.collections.some((collection) => collection.id === id)) return { ok: false, reason: 'missing' }
       if (!persistCollectionChange(base, (current) => ({
@@ -2348,6 +2766,7 @@ function useStoreValue(
     },
     setCollectionMembership: (id: string, createdAt: number, ref: Ref, included: boolean): 'saved' | 'unchanged' | 'missing' | 'storage' => {
       const writer = scopedLibraryWriter.current
+      if (!canMutateLibrary()) return 'storage'
       if (writer?.owner !== libraryWriteOwner) return 'missing'
       const base = writer.read()
       const owns = (entry: Library['collections'][number]) => entry.id === id && entry.createdAt === createdAt
@@ -2368,7 +2787,8 @@ function useStoreValue(
     removeCollectionItem: (id: string, ref: Ref):
       { status: 'saved'; undo: () => 'saved' | 'storage' | 'stale' } | { status: 'missing' | 'storage' } => {
       const writer = scopedLibraryWriter.current
-      if (writer?.owner !== libraryWriteOwner) return { status: 'missing' }
+      if (!canMutateLibrary()) return { status: 'storage' }
+    if (writer?.owner !== libraryWriteOwner) return { status: 'missing' }
       const base = writer.read()
       const original = base.collections.find((entry) => entry.id === id)
       const index = original?.items.indexOf(ref) ?? -1
@@ -2413,6 +2833,7 @@ function useStoreValue(
       }
     },
     moveCollectionItem: (id: string, from: Ref, to: Ref): 'saved' | 'missing' | 'storage' => {
+      if (!canMutateLibrary()) return 'storage'
       const base = collectionWriteBase()
       const collection = base.collections.find((entry) => entry.id === id)
       if (from === to || !collection?.items.includes(from) || !collection.items.includes(to)) return 'missing'
@@ -2436,16 +2857,16 @@ function useStoreValue(
       setLibrary((l) => ({ ...l, recentSearches: [q, ...l.recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 8) })),
     removeRecentSearch: (q: string) => setLibrary((l) => ({ ...l, recentSearches: l.recentSearches.filter((s) => s !== q) })),
     clearRecentSearches: () => {
-      if (library.recentSearches.length === 0) return null
+      if (!canMutateLibrary() || library.recentSearches.length === 0) return null
       const previous = [...library.recentSearches]
       const operation = {}
       recentSearchUndoRef.current = operation
-      setLibrary((current) => ({ ...current, recentSearches: [] }))
+      if (!setLibrary((current) => ({ ...current, recentSearches: [] }))) {recentSearchUndoRef.current=null;return null}
 
       return () => {
         if (recentSearchUndoRef.current !== operation) return false
         recentSearchUndoRef.current = null
-        setLibrary((current) => {
+        return setLibrary((current) => {
           if (current.recentSearches.length === 0) return { ...current, recentSearches: previous }
           const newerSearches = new Set(current.recentSearches.map((search) => search.toLowerCase()))
           return {
@@ -2456,48 +2877,181 @@ function useStoreValue(
             ].slice(0, 8),
           }
         })
-        return true
       }
     },
-    importLibrary: (lib: Library) => {
-      try {
-        localStorage.setItem(demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`, JSON.stringify(lib))
-      } catch {
+    beginBackupSourceRestore: async (lease:ProfileRestoreLease)=>{
+      if(!canPublishProfileRestore(lease)||sourceRestoreGate.current||!restored||!canSave.current||
+        pendingSetupPlaylistSave.current||pendingSourceRemoval.current||playlistImportOwners.current.isBusy()||
+        [...guideImportOwners.current.values()].some(owner=>owner.running)||xtreamMutationPending.current.size||isRefreshingRef.current)
+        return false
+      sourceRestoreGate.current=true
+      const nativeLease=acquireSavedSourceWriteLease()
+      if(!nativeLease){sourceRestoreGate.current=false;return false}
+      sourceRestoreNativeLease.current=nativeLease
+      try{
+        await Promise.all([nativeLease.ready,...sourceWrites.current])
+        if(!canPublishProfileRestore(lease))throw Error('Source restoration owner changed.')
+        return true
+      }catch{
+        nativeLease.release();sourceRestoreNativeLease.current=null;sourceRestoreGate.current=false
         return false
       }
-      setLibrary(lib)
+    },
+    saveBackupSources: async(saved:SavedState,lease:ProfileRestoreLease)=>{
+      const nativeLease=sourceRestoreNativeLease.current
+      if(!canPublishProfileRestore(lease)||!sourceRestoreGate.current||!nativeLease)throw Error('Source restoration owner changed.')
+      await saveSources(saved,nativeLease)
+    },
+    finishBackupSourceRestore:(attempted:boolean,status:string)=>{
+      sourceRestoreNativeLease.current?.release()
+      sourceRestoreNativeLease.current=null
+      if(attempted){
+        // Never let this generation publish pre-restore arrays over the disk.
+        canSave.current=false
+        setSourceRestartRequired(status)
+      }else sourceRestoreGate.current=false
+    },
+    readBackupPrefsReceipt:(lease:ProfileRestoreLease)=>{
+      if(!canPublishProfileRestore(lease))throw Error('Restore preferences owner changed.')
+      return localStorage.getItem(profileId==='default'?'kinora.prefs.v2':`kinora.prefs.v2.${profileId}`)
+    },
+    readBackupLibraryReceipt:(lease?:ProfileRestoreLease)=>{
+      if(!backupOwnerCurrent(lease))throw Error('Restore library owner changed.')
+      const raw=demoActive ? readSampleForBackup(lease)?.raw : (() => {
+        const receipt=readCurrentRealLibrary(lease)
+        return receipt?.status==='ready' ? receipt.raw : null
+      })()
+      if(typeof raw!=='string')throw Error('Restore library unavailable.')
+      return raw
+    },
+    restoreBackupLibraryReceipt:(previousRaw:unknown,expectedWrittenRaw:unknown,lease?:ProfileRestoreLease)=>{
+      if(!backupOwnerCurrent(lease))return false
+      const restored=restoreLibraryRawReceipt(localStorage,collectionStorageKey,previousRaw,expectedWrittenRaw)
+      if(!restored){
+        if(!demoActive)publishRealReceipt({status:'unavailable',profileId})
+        return false
+      }
+      if(demoActive){
+        sampleExactReceipt.current=restored
+        backupModeRef.current.value=restored
+        setDemoLib(restored)
+      }else{
+        const confirmed=loadProfileLibrary(profileId)
+        if(confirmed.status!=='ready'||confirmed.raw!==previousRaw){
+          publishRealReceipt({status:'unavailable',profileId})
+          return false
+        }
+        publishRealReceipt(confirmed)
+      }
+      membershipUndos.current.clear()
+      collectionWriteSnapshot.current=null
       return true
     },
-    importPrefs: (p: Partial<Prefs>) => persistCheckedProfilePrefs({ ...prefs, ...p }),
+    importLibrary: (lib: Library,lease?:ProfileRestoreLease) => {
+      if(!backupOwnerCurrent(lease))return false
+      if (!demoActive) { if (!readRealLibraryForBackup(lease) || !setRealLib(lib,lease,true)) return false }
+      else {
+        const before=readSampleForBackup(lease)
+        if(!before)return false
+        try{
+          const raw=JSON.stringify(lib)
+          const value=parseProfileLibrary(raw)
+          if(!value||localStorage.getItem(collectionStorageKey)!==before.raw)return false
+          localStorage.setItem(collectionStorageKey,raw)
+          if(localStorage.getItem(collectionStorageKey)!==raw)return false
+          sampleExactReceipt.current=value
+          backupModeRef.current.value=value
+          setDemoLib(value)
+        }catch{return false}
+      }
+      membershipUndos.current.clear()
+      collectionWriteSnapshot.current = null
+      return true
+    },
+    importPrefs: (p: Partial<Prefs>,lease?:ProfileRestoreLease) => persistCheckedProfilePrefs({ ...prefs, ...p },lease),
     resetProfilePrefs: () => persistCheckedProfilePrefs(defaultPrefs),
-    importPortableSettings: (sections: { prefs?: Partial<Prefs>; library?: Library; userPreferences?: object; streamOffsets?: object }) => {
+    enableSampleModeChecked: () => persistCheckedProfilePrefs({ ...prefs, demoMode: true }),
+    importPortableSettings: (sections: { prefs?: Partial<Prefs>; library?: Library; userPreferences?: object; streamOffsets?: unknown; subtitleAppearance?: unknown }) => {
+      if(!backupOwnerCurrent() || (sections.library && !readOwnedLibraryForRestore()))return 'rolled-back' as const
+      try { if (sections.library && !parseProfileLibrary(JSON.stringify(sections.library))) return 'rolled-back' as const }
+      catch { return 'rolled-back' as const }
       const nextPrefs = sections.prefs ? sanitizePrefs({ ...prefs, ...sections.prefs }) : undefined
       const writes: [string, unknown][] = []
+      const expected = new Map<string,string|null>()
       if (nextPrefs) writes.push([profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`, nextPrefs])
       if (sections.library) writes.push([demoActive ? 'kinora.demoLibrary.v1' : profileId === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileId}`, sections.library])
       if (sections.userPreferences) writes.push([`kinora.userPreferences.v1.${profileId}`, sections.userPreferences])
-      if (sections.streamOffsets) writes.push(['kinora.stream_offsets.v1', sections.streamOffsets])
+      let calibrationIncluded = false
+      if (sections.streamOffsets !== undefined) {
+        // An empty older archive section was historically a no-op. No other
+        // legacy or malformed value can establish exact source ownership.
+        const legacyEmpty = sections.streamOffsets !== null && typeof sections.streamOffsets === 'object' &&
+          !Array.isArray(sections.streamOffsets) && Object.keys(sections.streamOffsets).length === 0
+        const calibration = parseCalibrationDocument(sections.streamOffsets)
+        if (!calibration && !legacyEmpty) return 'rolled-back' as const
+        if (calibration) {
+          const baseline = readCalibration(localStorage, profileId)
+          if (!baseline) return 'rolled-back' as const
+          const key = calibrationStorageKey(profileId)
+          expected.set(key,baseline.raw)
+          writes.push([key, calibration])
+          calibrationIncluded = true
+        }
+      }
+      let subtitleIncluded = false
+      if (sections.subtitleAppearance !== undefined) {
+        const document = parseSubtitleAppearanceDocument(sections.subtitleAppearance)
+        const baseline = readSubtitleAppearance(localStorage,profileId)
+        if (!document || baseline.status !== 'ready') return 'rolled-back' as const
+        const key = subtitleAppearanceKey(profileId)
+        expected.set(key,baseline.raw)
+        writes.push([key,document])
+        subtitleIncluded = true
+      }
+      if (!writes.length || !backupOwnerCurrent()) return 'rolled-back' as const
+      const result = writePortableBackupSections(localStorage, writes, {expected, ownerCurrent: backupOwnerCurrent})
+      if (result !== 'saved') {
+        if (sections.library && !demoActive) readCurrentRealLibrary()
+        return result
+      }
 
-      const result = writePortableBackupSections(localStorage, writes)
-      if (result !== 'saved') return result
-
+      if (!backupOwnerCurrent()) return 'rollback-incomplete' as const
       // Don't publish anything until every selected section has been saved.
       if (nextPrefs) setPrefsState({ profileId, value: nextPrefs })
       if (sections.library) {
-        if (demoActive) setDemoLib(sections.library)
-        else setRealLibState({ profileId, value: sections.library })
+        membershipUndos.current.clear()
+        collectionWriteSnapshot.current = null
+        if (demoActive) {
+          sampleExactReceipt.current=sections.library
+          backupModeRef.current.value=sections.library
+          setDemoLib(sections.library)
+        } else {
+          const current=loadProfileLibrary(profileId)
+          if (current.status !== 'ready' || current.raw !== JSON.stringify(sections.library)) {
+            publishRealReceipt({status:'unavailable',profileId})
+            return 'rollback-incomplete' as const
+          }
+          publishRealReceipt(current)
+        }
       }
       if (sections.userPreferences) userPreferences.refreshRestoredPreferences()
+      if (calibrationIncluded) notifyCalibrationRestored(profileId)
+      if (subtitleIncluded) window.dispatchEvent(new CustomEvent(subtitleAppearanceStorageEvent,{detail:{profileId}}))
       return result
     },
     /** Empties the library in use; in sample mode, puts the sample activity back instead when asked. */
-    resetLibrary: (to: 'empty' | 'demo') => setLibrary(to === 'empty' ? emptyLibrary : demoLibrary(Date.now())),
+    resetLibrary: (to: 'empty' | 'demo') => {
+      if (!setLibrary(to === 'empty' ? emptyLibrary : demoLibrary(Date.now()))) return false
+      membershipUndos.current.clear()
+      collectionWriteSnapshot.current = null
+      return true
+    },
     resetPrefs: () => setPrefs(defaultPrefs),
     addSource: (s: Source) => setSrc((x) => ({ ...x, sources: [...x.sources, s] })),
     removeSource: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.filter((s) => s.id !== id) })),
     queueRefresh: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.map((s) => (s.id === id ? { ...s, status: 'queued' as const } : s)) })),
     resetSources: () => setSrc({ sources: demoSources(Date.now()) }),
-  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs])
+  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
 
   // DVR State & Actions
   const [recordings, setRecordings] = useState<Recording[]>([])
@@ -2650,11 +3204,17 @@ function useStoreValue(
       await dvrDeleteRecording(recordingId, deleteFiles)
       return refreshDvrState()
     }),
-    protectRecording: async (recordingId: string, isProtected: boolean) => {
-      const rec = await dvrProtectRecording(recordingId, isProtected)
-      await refreshDvrState()
-      return rec
-    },
+    protectRecording: (recordingId: string, isProtected: boolean) => withRecordingScheduleChange(recordingId, async () => {
+      const before = recordingOwners(recordings).get(recordingId)
+      if ((inNativeShell() && dvrAvailability !== 'available') || !before || !canProtectRecording(before)) {
+        throw new Error('Recording protection owner is not currently confirmed.')
+      }
+      const acknowledged = await dvrProtectRecording(recordingId, isProtected)
+      const readback = await refreshDvrState()
+      // An acknowledged write is not a confirmed current state if readback
+      // failed, was superseded, or identified a different owner/value.
+      return confirmedRecordingProtection(before, acknowledged, readback, isProtected)
+    }),
     saveSeriesRule: async (rule: SeriesRule) => {
       const saved = await dvrSaveRule(rule)
       await refreshDvrState()
@@ -2682,21 +3242,24 @@ function useStoreValue(
       }
       return legacy
     },
-  }), [refreshDvrState, recordings, clientSync, findChannel, withRecordingScheduleChange])
+  }), [refreshDvrState, recordings, dvrAvailability, clientSync, findChannel, withRecordingScheduleChange])
 
   const effectiveLibrary = useMemo(
     () =>
-      mergeRemoteLibraryIntoLocal(
+      libraryAccess === 'unavailable' ? emptyLibrary : mergeRemoteLibraryIntoLocal(
         library,
         clientSync.library,
         !demoActive && clientSync.status === 'connected'
       ),
-    [demoActive, library, clientSync.library, clientSync.status]
+    [demoActive, library, clientSync.library, clientSync.status, libraryAccess]
   )
 
   return {
-    library: effectiveLibrary, prefs, setPref, setViewMode, sources: demoActive ? src.sources : [], ...actions,
-    favouritesOwner, setLocalFavouriteChecked, removeHistoryWithUndo, clearHistory, removeLocalResumeWithUndo,
+    library: effectiveLibrary, libraryAccess, realLibraryAccess:realReceipt.status, retryLibraryAccess, readOwnedLibraryForBackup, readRealLibraryForBackup, readOwnedLibraryForRestore, prefs, setPref, setViewMode, sources: demoActive ? src.sources : [], ...actions,
+    canWritePlayerCalibration: canPublishProfileRestore,
+    // A restart-required state must render immediately, independent of memoized mutation actions.
+    sourceRestartRequired,
+    favouritesOwner, setLocalFavouriteChecked, setLocalBookmarkChecked, setSavedMembershipChecked, setSavedMembershipBatchChecked, removeHistoryWithUndo, clearHistory, removeLocalResumeWithUndo, importTraktWatchedChecked,
     hasLocalResumePoints: (visible: (ref: string) => boolean) => Object.keys(library.progress).some(visible),
     setupDone: !shouldOfferOnboarding(setup) || (setup.status === 'recovery_required' && continuedRecoveryProfile === profileId),
     setupStep: setup.step,
@@ -2720,12 +3283,60 @@ function useStoreValue(
       return saved
     },
     finishSetupOperation: (id: string) => {
-      if (setupOperationProfiles.current.get(id) !== profileId) return false
-      activeSetupOperations.current.delete(id)
-      setupOperationProfiles.current.delete(id)
-      if (!liveProfileIds.current.has(profileId)) return false
-      const current = setupRecordsRef.current.get(profileId) ?? setup
-      return updateSetup({ pendingOperations: current.pendingOperations.filter((item) => item !== id) })
+      if (setupOperationProfiles.current.get(id) !== profileId || !activeSetupOperations.current.has(id)) return false
+      try {
+        if (!liveProfileIds.current.has(profileId)) return false
+        if (canWriteProfileOwner()) {
+          const current = setupRecordsRef.current.get(profileId) ?? setup
+          return updateSetup({ pendingOperations: current.pendingOperations.filter((item) => item !== id) })
+        }
+        // A known operation may retire only its own pending ID for a still
+        // admitted inactive profile. Never use its stale screen snapshot to
+        // advance Setup or publish into the newly active profile's state.
+        const mayRetire = () => {
+          if (!writeOwnerMounted.current || !isProfileOwnershipCurrent() ||
+            !isProfileStoreMutationAllowed() || !liveProfileIds.current.has(profileId) ||
+            setupOperationProfiles.current.get(id) !== profileId || !activeSetupOperations.current.has(id)) return false
+          const registry = readStoredProfileRegistry(localStorage)
+          // Same-turn profile removal may precede the Store's next render.
+          return registry.status === 'ready' && registry.profiles.some(profile => profile.id === profileId)
+        }
+        if (!mayRetire() || typeof localStorage === 'undefined') return false
+        const key = onboardingStorageKey(profileId)
+        const raw = localStorage.getItem(key)
+        if (raw === null) return mayRetire() && localStorage.getItem(key) === null
+        // Parse this exact receipt without invoking automatic onboarding
+        // initialization or migration if the live key disappears.
+        const current = loadOnboardingRecord({
+          getItem: name => name === key ? raw : null,
+          setItem: () => { throw new Error('Inactive receipt is read-only') },
+        }, profileId)
+        if (current.status === 'recovery_required' || current.persistence !== 'durable') return false
+        const stored = JSON.parse(raw) as Record<string, unknown>
+        // Never normalize a malformed supplied field as part of retirement.
+        const decoded = current as unknown as Record<string, unknown>
+        if (Object.keys(stored).some(field => Object.hasOwn(decoded, field) &&
+          JSON.stringify(stored[field]) !== JSON.stringify(decoded[field]))) return false
+        const pending = stored.pendingOperations ?? []
+        if (!Array.isArray(pending) || pending.length !== current.pendingOperations.length ||
+          !pending.every((entry, index) => entry === current.pendingOperations[index])) return false
+        if (!mayRetire() || localStorage.getItem(key) !== raw) return false
+        if (!current.pendingOperations.includes(id)) return true
+        // Preserve every other raw field, including a newer step/operation.
+        const nextRaw = JSON.stringify({ ...stored, pendingOperations: current.pendingOperations.filter(item => item !== id), updatedAt: Date.now() })
+        localStorage.setItem(key, nextRaw)
+        if (!mayRetire() || localStorage.getItem(key) !== nextRaw) return false
+        setupRecordsRef.current.set(profileId, loadOnboardingRecord({
+          getItem: name => name === key ? nextRaw : null,
+          setItem: () => { throw new Error('Inactive receipt is read-only') },
+        }, profileId))
+        return true
+      } catch { return false }
+      finally {
+        // A refused cleanup remains interrupted on disk, not active in RAM.
+        activeSetupOperations.current.delete(id)
+        setupOperationProfiles.current.delete(id)
+      }
     },
     setupPath: setup.path,
     setupInterests: setup.interests,
@@ -2768,7 +3379,7 @@ function useStoreValue(
     },
     restartSetup: resetSetup,
     retrySetupPersistence,
-    continueSetupRecovery: () => { if (setup.status === 'recovery_required') setContinuedRecoveryProfile(profileId) },
+    continueSetupRecovery: () => { if (canWriteProfileOwner() && setup.status === 'recovery_required') setContinuedRecoveryProfile(profileId) },
     resetSetup,
     playlists, ...playlistActions, restored, storageNotice, guides, mappings, ...guideActions, ...guide,
     activeProfile,
@@ -2781,7 +3392,7 @@ function useStoreValue(
           series: filterKidSafeXtreamTitles(effectiveXtreamCatalogue.series, true),
         }
       : effectiveXtreamCatalogue,
-    xtreamSeriesDetails, ...xtreamActions,
+    xtreamSeriesDetails, xtreamSourceRevisions, ...xtreamActions,
     recordings,
     seriesRules,
     dvrConfig,
@@ -2796,8 +3407,8 @@ function useStoreValue(
     findChannel,
     orderGuideChannelsBySource,
     getPreferredServer,
-    setPreferredServer: userPreferences.setPreferredServer,
-    resetPreferredServer: userPreferences.resetPreferredServer,
+    setPreferredServer: setPreferredServerChecked,
+    resetPreferredServer: resetPreferredServerChecked,
     autoFallbackEnabled: userPreferences.preferences.autoFallbackEnabled ?? true,
     setAutoFallbackEnabled: userPreferences.setAutoFallbackEnabled,
     findXtreamMovie,
@@ -2825,7 +3436,12 @@ type Store = ReturnType<typeof useStoreValue>
 export const StoreContext = createContext<Store | null>(null)
 
 /** The `initial…` props seed imported playlists, guides, matches and sample mode for tests; the app always starts with none. */
-export function StoreProvider({
+export function StoreProvider(props: Omit<Parameters<typeof StoreOwnerProvider>[0], 'reloadSources'>) {
+  const [generation,setGeneration]=useState(0)
+  return <StoreOwnerProvider key={generation} {...props} reloadSources={()=>setGeneration(current=>current+1)}/>
+}
+
+function StoreOwnerProvider({
   children,
   initialPlaylists = [],
   initialGuides = [],
@@ -2833,9 +3449,10 @@ export function StoreProvider({
   initialDemo = false,
   initialXtreamSources = [],
   initialXtreamCatalogue = { movies: [], series: [] },
-  initialStreamFailures,
+  initialStreamFailures, reloadSources,
 }: {
   children: ReactNode
+  reloadSources?: () => void
   initialPlaylists?: PlaylistSource[]
   initialGuides?: GuideSource[]
   initialMappings?: Mapping[]
@@ -2854,7 +3471,7 @@ export function StoreProvider({
   // Wait for the saved sources (a local file) so an empty Home never flashes before real channels.
   return (
     <StoreContext.Provider value={store}>
-      {store.restored ? <PlaybackProvider>{children}</PlaybackProvider> : <div className="kinora-startup" role="status"><KPlayMark size={64} /><strong>KINORA</strong><span>Restoring your library and sources</span></div>}
+      {store.sourceRestartRequired ? <div className="kinora-startup" role="status"><KPlayMark size={64}/><strong>Reload sources</strong><span>{store.sourceRestartRequired} Reload saved sources before making further edits.</span><button type="button" className="btn btn-primary" onClick={reloadSources}>Reload sources</button></div> : store.restored ? <PlaybackProvider>{children}</PlaybackProvider> : <div className="kinora-startup" role="status"><KPlayMark size={64} /><strong>KINORA</strong><span>Restoring your library and sources</span></div>}
     </StoreContext.Provider>
   )
 }

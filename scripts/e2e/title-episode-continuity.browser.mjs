@@ -43,6 +43,7 @@ const trailerRoles=surface==='b03-trailer-role'
 const trailerRolesRed=process.env.KINORA_264_TRAILER_ROLE_BASELINE==='1'
 const resumeHome=surface==='home-local-resume'
 const resumeRemovalProof=Boolean(process.env.KINORA_263_RESUME_REMOVAL)
+const pairedResumeProof=Boolean(process.env.KINORA_098_PAIRED_RESUME)
 const home=surface.startsWith('home')&&!resumeHome
 const resumeRed=process.env.KINORA_263_HOME_RESUME_RED==='1'
 if(resumeHome){
@@ -134,7 +135,7 @@ if(surface==='s071-dock'){
  assert.equal(diffSha,process.env.KINORA_248_PRODUCT_DELTA??sha(''))
 }
 const result={head,indexSha,diffSha,clips:clips.map(c=>c.hash),records:[],failures:[]}
-function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome,resumeRemovalProof}){
+function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,savedLists,providerProof,ownedResults,serverBrowse,audioDock,audioPath,audioHandle,vodOwner,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome,resumeRemovalProof,pairedResumeProof}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
  put('kinora.prefs.v2',{demoMode:demo,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
@@ -159,7 +160,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
   })
   return
  }
- const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:resumeHome||resumeRemovalProof?'tv':'mixed',autoScan:false,scanIntervalHours:24}
+ const library={id:'lib-271',name:'D06 authored fixture folder',lastScannedAt:1765000000,folders:['/fixture-owned/d06'],mediaType:resumeHome||resumeRemovalProof||pairedResumeProof?'tv':'mixed',autoScan:false,scanIntervalHours:24}
  const makeEp=(id,title,seasonNumber,episodeNumber,durationSecs,resolution)=>({id,title,seasonNumber,episodeNumber,durationSecs,resolution,seriesId:ids.series,filePath:'/fixture-owned/d06/'+id+'.webm',container:'webm',fileSizeBytes:0,artPath:null})
  const catalogue={music:[],totalMediaBytes:0,
   movies:[{id:ids.movie,libraryId:library.id,title:names.movie,filePath:'/fixture-owned/d06/film.webm',year:null,edition:null,resolution:null,container:'webm',fileSizeBytes:0,durationSecs:null,artPath:null,backdropPath:null,discoveredAt:1,modifiedAt:1}],
@@ -169,7 +170,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    {seasonNumber:5,episodes:[]},
   ]}],
  }
- if(resumeHome||resumeRemovalProof)catalogue.movies[0].libraryId='lib-271-films'
+ if(resumeHome||resumeRemovalProof||pairedResumeProof)catalogue.movies[0].libraryId='lib-271-films'
  if(localExtras){
   library.mediaType='movies'
   catalogue.series[0].libraryId='lib-271-tv'
@@ -326,6 +327,26 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
    switch(cmd){
     case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
     case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+    case 'set_platform_mode': return {mode:args.mode,serverUrl:args.serverUrl??null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+    case 'client_server_sse_connect': return true
+    case 'client_server_sse_disconnect': return null
+    case 'client_server_request': {
+     const watchProgress=JSON.parse(sessionStorage.getItem('kinora-098-paired-progress')??'null')
+     if(!watchProgress || args.serverUrl!=='https://paired-resume.fixture.invalid:5198' || args.fingerprint!=='A'.repeat(64)) throw Error('Unexpected paired-resume fixture')
+     const audit=JSON.parse(sessionStorage.getItem('kinora-098-pair-audit')??'{"pairCount":0,"libraryReads":0,"progressRequests":[]}')
+     let response, status=200
+     if(args.path==='/pair'&&args.method==='POST'&&JSON.parse(args.body).pin==='120098'){
+      audit.pairCount++; response={ok:true,token:'authored-disposable-098-token'}
+     } else if(args.path==='/api/info' && args.method==='GET') response={name:'Authored paired fixture',version}
+     else if(args.authToken==='authored-disposable-098-token'){
+      if(args.path==='/api/library'&&args.method==='GET'){audit.libraryReads++;response={favourites:[],watchlist:[],watchProgress}}
+      else if(['/api/channels','/api/sources','/api/epg','/api/media'].includes(args.path)&&args.method==='GET') response=[]
+      else if(args.path==='/api/sync/progress'&&args.method==='POST'){audit.progressRequests.push(JSON.parse(args.body));status=503;response={ok:false}}
+     }
+     if(!response)throw Error('Unexpected paired-resume fixture action')
+     sessionStorage.setItem('kinora-098-pair-audit',JSON.stringify(audit))
+     return {ok:status===200,status,body:JSON.stringify(response)}
+    }
     case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:providerSources}
     case 'is_xtream_connected':return providerProof&&providerSources.some(item=>item.id===args?.sourceId)
     case 'load_xtream_catalogue':
@@ -339,7 +360,7 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
      window.kinora271.unexpected.push({cmd,args});throw{code:'blocked',message:'Unexpected authored provider fixture identity'}
     case 'get_local_libraries':
      if(localExtras&&sessionStorage.getItem('b03-index')==='folders-unavailable')throw{code:'storage',message:'Authored folder-read refusal'}
-     return localExtras?[library,{...library,id:'lib-271-tv',name:'Authored local series',mediaType:'tv'},{...library,id:'b03-bonus-north',name:'Authored North clips'},{...library,id:'b03-bonus-south',name:'Authored South clips'},{...library,id:'b03-bonus-cross',name:'Authored another copy'}]:resumeHome||resumeRemovalProof?[library,{...library,id:'lib-271-films',name:'Authored films',mediaType:'movies'}]:[library]
+     return localExtras?[library,{...library,id:'lib-271-tv',name:'Authored local series',mediaType:'tv'},{...library,id:'b03-bonus-north',name:'Authored North clips'},{...library,id:'b03-bonus-south',name:'Authored South clips'},{...library,id:'b03-bonus-cross',name:'Authored another copy'}]:resumeHome||resumeRemovalProof||pairedResumeProof?[library,{...library,id:'lib-271-films',name:'Authored films',mediaType:'movies'}]:[library]
     case 'get_local_media_catalogue':window.kinora271.reads++;
      if(resumeHome){
       const mode=()=>sessionStorage.getItem('fixture-home-263-index')
@@ -460,7 +481,7 @@ async function run(w,h,demo){
    return r.fulfill({status:first?206:200,contentType:'video/webm',headers,body:clip.data.subarray(lo,hi+1)})
   })
   if(surface==='d11-video-modes') await context.addInitScript(installBrowserFullscreenIpc)
-  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome,resumeRemovalProof})
+  await context.addInitScript(seed,{version:state.version,demo,ids,names,durations:clips.map(c=>c.duration),emptyCatalogue:surface==='home-empty',manualCollection:surface==='collection-manual',savedLists,providerProof:surface==='c17-combined'||ownedResults||serverBrowse||heroProof,ownedResults:ownedResults||serverBrowse||heroProof,serverBrowse,audioDock:surface==='s071-dock',audioPath,audioHandle,vodOwner:surface==='vod-profile-resume'||localExtras,localExtras,heroProof,heroHandle,heroMovie,heroPreview,c16Mode,resumeHome,resumeRemovalProof,pairedResumeProof})
   const page=await context.newPage()
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
   const act=loc=>touch?loc.tap():loc.press('Enter')
@@ -1961,6 +1982,10 @@ async function run(w,h,demo){
   },'local-episode:'+ids.later).then(value=>value.jsonValue())
   assert(served.includes(ids.later))
   assert.equal(served.includes(ids.first),false)
+  if(pairedResumeProof||resumeRemovalProof){
+   await act(page.getByRole('button',{name:'Pause',exact:true}).first())
+   await page.waitForFunction(()=>{const v=document.querySelector('.pip-video-element');return v?.paused&&!v.ended&&v.currentTime/v.duration<.98})
+  }
   await page.goBack()
   await selection().getByRole('heading',{name:names.later,exact:true}).waitFor()
   await exactPlay(primary(),'local-episode:'+ids.later)
@@ -2064,10 +2089,74 @@ async function run(w,h,demo){
    await page.waitForURL(url=>url.pathname==='/')
    const rail=page.locator('[data-rail-id="continue-watching"]')
    const options=rail.getByRole('button',{name:'Options for '+names.later,exact:true})
-   await options.waitFor()
    const before=await saved()
-   assert.ok(before.progress[ref].pos>=checkpoint.pos)
+   assert.ok(before.progress[ref]?.pos>=checkpoint.pos && before.progress[ref].pos/before.progress[ref].dur<.98,JSON.stringify({ref,checkpoint,p:before.progress[ref],watched:before.watched}))
+   await options.waitFor()
    const remove=page.getByRole('menuitem',{name:'Remove from Continue Watching',exact:true})
+   if(process.env.KINORA_098_PAIRED_RESUME){
+    assert.match(process.env.KINORA_E2E_EXPECTED_SHA??'',/^[0-9a-f]{40}$/)
+    assert.equal(diffSha,process.env.KINORA_098_PAIRED_PRODUCT_DELTA)
+    const arm=process.env.KINORA_098_PAIRED_RESUME
+    assert.ok(['red','green'].includes(arm))
+    const sibling='local-episode:'+ids.first
+    const paired=async()=>{
+     await page.goto(base+'/settings/data')
+     await act(page.getByRole('button',{name:'client',exact:true}))
+     await page.getByPlaceholder('https://192.168.1.50:5198',{exact:true}).fill('https://paired-resume.fixture.invalid:5198')
+     await page.getByPlaceholder('PIN',{exact:true}).fill('120098')
+     await page.getByLabel('Server TLS SHA-256 fingerprint',{exact:true}).fill('A'.repeat(64))
+     await act(page.getByRole('button',{name:'Connect',exact:true}))
+     await page.getByText(/Connected to https:\/\/paired-resume\.fixture\.invalid:5198/).waitFor()
+     if(touch&&!await page.locator('.sidebar.is-open').count()) await page.getByRole('button',{name:'Open menu',exact:true}).tap()
+     await act(page.locator('.sidebar a[href="/"]').first())
+     await page.waitForURL(url=>url.pathname==='/')
+     await options.waitFor()
+     await rail.getByRole('button',{name:'Options for '+names.first,exact:true}).waitFor()
+    }
+    const audit=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('kinora-098-pair-audit')??'{}'))
+    await page.evaluate(({ref,sibling,title,siblingTitle,prior})=>{
+     sessionStorage.setItem('kinora-098-paired-progress',JSON.stringify([
+      {itemRef:ref,title,position:prior.pos,duration:prior.dur,updatedAt:prior.at},
+      {itemRef:sibling,title:siblingTitle,position:15,duration:120,updatedAt:prior.at}
+     ]))
+     sessionStorage.removeItem('kinora-098-pair-audit')
+    },{ref,sibling,title:names.later,siblingTitle:names.first,prior:before.progress[ref]})
+    await paired()
+    const priorAudit=await audit()
+    assert.equal(priorAudit.pairCount,1)
+    assert.equal(priorAudit.libraryReads,1)
+    const dismiss=rail.getByRole('button',{name:'Remove '+names.later+' from Continue Watching',exact:true})
+    if(touch){await act(options);await act(remove)} else await act(dismiss)
+    const success=page.getByText(/Removed.*Jump Back In/)
+    const notice=page.getByText('This resume point is managed by the paired server. It was not removed on this device.',{exact:true})
+    const undo=page.locator('.ds-toast-stack').getByRole('button',{name:'Undo',exact:true})
+    if(arm==='red'){
+     await success.waitFor()
+     await undo.waitFor()
+     await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('kinora-098-pair-audit')??'{}').progressRequests?.length===1)
+     assert.deepEqual((await audit()).progressRequests,[{itemRef:ref,remove:true}])
+     return {w,scope:'mounted paired Home refusal red, authored native-shaped bridge',pairVerified:true,legacyWriteSent:true,falseSuccessAndUndo:true}
+    }
+    await notice.waitFor()
+    assert.equal(await success.count(),0)
+    assert.equal(await undo.count(),0)
+    await options.waitFor()
+    await rail.getByRole('button',{name:'Options for '+names.first,exact:true}).waitFor()
+    assert.deepEqual(await audit(),priorAudit)
+    assert.deepEqual(await saved(),before)
+    // Pairing credentials are intentionally memory-only. Reload first, then re-pair
+    // via the actual UI and read the same controlled authoritative server snapshot.
+    await page.reload()
+    assert.deepEqual(await saved(),before)
+    await paired()
+    assert.deepEqual(await saved(),before)
+    const afterAudit=await audit()
+    assert.equal(afterAudit.pairCount,2)
+    assert.equal(afterAudit.libraryReads,2)
+    assert.deepEqual(afterAudit.progressRequests,[])
+    assert.deepEqual(errors,[])
+    return {w,scope:'mounted paired Home refusal green, authored native-shaped bridge',pairVerified:true,retainedExactTargetAndSiblingAcrossReload:true,noUndo:true,noProgressWrites:true}
+   }
    const resumeRemoval=process.env.KINORA_263_RESUME_REMOVAL
    const resumeRemovalDelta=sha(execFileSync('git',['diff','--binary','HEAD','--','src/components/Tiles.tsx','src/screens/Home.tsx','src/state/store.tsx']))
    if(resumeRemoval){

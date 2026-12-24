@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
+import { appearanceLookSettings, saveAppearanceLooks } from '../lib/appearanceLooks'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
 import { Settings } from './Settings'
@@ -14,8 +15,7 @@ import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
-
-vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+import { registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup } from '../data/refs'
 
 vi.mock('../lib/native', async (original) => {
   const actual = await original<typeof import('../lib/native')>()
@@ -27,6 +27,7 @@ vi.mock('../lib/native', async (original) => {
       profile: 'release',
       os: 'linux',
       arch: 'x86_64',
+      tauriVersion: '2.0.0',
       commitHash: 'test-commit',
       dataDir: '/test/data',
     }),
@@ -35,7 +36,7 @@ vi.mock('../lib/native', async (original) => {
     getPlatformMode: vi.fn().mockResolvedValue({ mode: 'standalone' }),
     setPlatformMode: vi.fn().mockResolvedValue({ mode: 'standalone' }),
     startRemoteServer: vi.fn().mockResolvedValue({ running: true, serverUrl: 'https://localhost:5198' }),
-    getArtworkCacheStats: vi.fn().mockResolvedValue({ totalCount: 12, totalSizeBytes: 1048576, failedCount: 0 }),
+    getArtworkCacheStats: vi.fn().mockResolvedValue({ fileCount: 12, totalBytes: 1048576, maxBytes: 536870912, failedCount: 0 }),
     clearArtworkCache: vi.fn().mockResolvedValue(0),
     retryFailedArtwork: vi.fn().mockResolvedValue(true),
     getLocalLibraries: vi.fn().mockResolvedValue([]),
@@ -49,38 +50,56 @@ vi.mock('../lib/native', async (original) => {
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+let rootAttributes: [string, string][] = []
+const heldChannelReads = new Set<(response: Response) => void>()
 
 beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.clearAllMocks()
+  rootAttributes = Array.from(document.documentElement.attributes, ({ name, value }) => [name, value])
+  // These are the test-owned factory mocks: restore a fresh default receipt
+  // rather than retain a previous test's override or pending Once value.
+  vi.mocked(native.getAppInfo).mockReset().mockResolvedValue({
+    name: 'Kinora', version: '0.6.0', profile: 'release',
+    os: 'linux', arch: 'x86_64', tauriVersion: '2.0.0', commitHash: 'test-commit', dataDir: '/test/data',
+  })
+  vi.mocked(native.loadSources).mockReset().mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
+  vi.mocked(native.saveSources).mockReset().mockResolvedValue(undefined)
+  vi.mocked(native.getArtworkCacheStats).mockReset().mockResolvedValue({ fileCount: 12, totalBytes: 1048576, maxBytes: 536870912, failedCount: 0 })
+  vi.mocked(native.clearArtworkCache).mockReset().mockResolvedValue(0)
+  vi.mocked(native.retryFailedArtwork).mockReset().mockResolvedValue(true)
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   localStorage.clear()
-  vi.mocked(native.getPlatformMode).mockResolvedValue({
+  localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Primary User',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}]))
+  localStorage.setItem('kinora.active_profile.v1','default')
+  vi.mocked(native.getPlatformMode).mockReset().mockResolvedValue({
     mode: 'standalone',
     serverUrl: null,
     isServerActive: false,
     trustedDevicesCount: 0,
     activeConnections: 0,
   })
-  vi.mocked(native.setPlatformMode).mockImplementation(async (mode) => ({
+  vi.mocked(native.setPlatformMode).mockReset().mockImplementation(async (mode) => ({
     mode,
     serverUrl: null,
     isServerActive: mode === 'server',
     trustedDevicesCount: 0,
     activeConnections: 0,
   }))
-  vi.mocked(native.getLocalLibraries).mockResolvedValue([])
-  vi.mocked(native.inNativeShell).mockReturnValue(false)
+  vi.mocked(native.getLocalLibraries).mockReset().mockResolvedValue([])
+  vi.mocked(native.inNativeShell).mockReset().mockReturnValue(false)
   vi.mocked(native.selectLocalMediaFolder).mockReset()
   vi.mocked(native.selectLocalMediaFolder).mockResolvedValue({ status: 'cancelled' })
   vi.mocked(native.openLocalMediaFolder).mockReset()
   vi.mocked(native.openLocalMediaFolder).mockResolvedValue(true)
-  vi.mocked(native.getLocalMediaCatalogue).mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 })
-  vi.mocked(native.getStorageVolumesInfo).mockResolvedValue({
+  vi.mocked(native.getLocalMediaCatalogue).mockReset().mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 })
+  vi.mocked(native.getStorageVolumesInfo).mockReset().mockResolvedValue({
     volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
     percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
   })
-  vi.mocked(native.startRemoteServer).mockResolvedValue({
+  vi.mocked(native.startRemoteServer).mockReset().mockResolvedValue({
     running: true,
     port: 5198,
     localIp: '127.0.0.1',
@@ -94,19 +113,31 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  if (root) {
-    await act(async () => {
+  try {
+    if (root) await act(async () => {
+      // A failed assertion must not strand a test-owned native-shaped read.
+      for (const resolve of heldChannelReads) resolve({ ok: false, json: async () => [] } as Response)
+      heldChannelReads.clear()
       root!.unmount()
     })
-  }
-  root = null
-  if (host) {
-    host.remove()
+  } finally {
+    root = null
+    host?.remove()
     host = null
+    document.body.replaceChildren()
+    try {
+      clientSyncManager.clearServerConfig()
+    } finally {
+      registerLocalMediaLookups(null, null, null)
+      registerRecordingLookup(null)
+      registerResourceLookup(null)
+      const element = document.documentElement
+      for (const name of element.getAttributeNames()) element.removeAttribute(name)
+      for (const [name, value] of rootAttributes) element.setAttribute(name, value)
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
   }
-  document.body.replaceChildren()
-  clientSyncManager.clearServerConfig()
-  vi.restoreAllMocks()
 })
 
 const settle = async () => {
@@ -114,6 +145,27 @@ const settle = async () => {
     await act(async () => {
       await Promise.resolve()
     })
+  }
+}
+
+// Wait for the real fixture FileReader's terminal event, not a wall-clock
+// sleep that may finish before the load handler on a congested worker.
+async function readSelectedFixture(input: HTMLInputElement) {
+  const original = FileReader.prototype.readAsText
+  let terminal: Promise<void> | undefined
+  const reader = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader, file, encoding) {
+    if (terminal) throw new Error('Expected exactly one selected-file read')
+    terminal = new Promise<void>((resolve) => this.addEventListener('loadend', () => resolve(), { once: true }))
+    original.call(this, file, encoding)
+  })
+  try {
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      expect(terminal).toBeDefined()
+      await terminal
+    })
+  } finally {
+    reader.mockRestore()
   }
 }
 
@@ -139,6 +191,52 @@ async function renderSettingsLocalMediaFlow(initialPath: string) {
     )
   })
   await settle()
+}
+
+// Appearance-only checks do not navigate to storage, Library or Sources.
+// Keep the real Settings route, ProfileProvider, Store and focus/event code;
+// avoid unrelated local-media reads and generic five-round settling.
+async function renderAppearanceRoute(reuseInstalledStyleOptimizer = false) {
+  // Happy DOM reserializes the entire inline style attribute even for an
+  // identical custom-property write. Appearance preview publishes hundreds of
+  // tokens per change. Skip only already-identical, nonempty root tokens;
+  // every changed value, priority, removal and non-root write remains real.
+  // These assertions inspect actual current root values, not mutation counts.
+  const style = document.documentElement.style
+  if (!reuseInstalledStyleOptimizer) {
+    const original = style.setProperty
+    vi.spyOn(style, 'setProperty').mockImplementation((name, value, priority) => {
+      const normalized = String(value).trim()
+      if (name.startsWith('--') && normalized !== '' &&
+          style.getPropertyValue(name) === normalized &&
+          style.getPropertyPriority(name) === (priority ?? '')) return
+      original.call(style, name, value, priority)
+    })
+  } else {
+    expect(vi.isMockFunction(style.setProperty)).toBe(true)
+  }
+  await act(async () => {
+    root!.render(
+      <MemoryRouter initialEntries={['/settings/appearance']}>
+        <ProfileProvider>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </ProfileProvider>
+      </MemoryRouter>,
+    )
+  })
+  expect(document.querySelector('[aria-label="Appearance Studio preview status"]')).not.toBeNull()
+}
+
+function appearanceDraftButton(name: string): HTMLButtonElement | undefined {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>(
+    '[aria-label="Appearance Studio preview status"] .appearance-draft-actions button'
+  )).find(button => button.textContent?.trim() === name)
 }
 
 async function renderArtworkControls(owner: 'metadata' | 'data') {
@@ -180,9 +278,113 @@ function SettingsLocationProbe() {
 }
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+  it.each(['throw after mutation','one denied readback','newer bytes win'] as const)('rolls back only exact attempted plaintext library bytes after %s',async(mode)=>{
+    const key='kinora.library.v2', peer=key+'.attempt-fixture'
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify(['default','attempt-fixture'].map(id=>({id,name:id,avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}))))
+    const prior=' { "watchlist":["movie:before"], "recentSearches":["keep"] } \n'
+    const sibling='{"watchlist":["movie:peer"]}'
+    const newer=' {"watchlist":["movie:newer"], "recentSearches":["newer"]} '
+    localStorage.setItem(key,prior);localStorage.setItem(peer,sibling)
+    await renderSettingsLocalMediaFlow('/settings/data')
+    expect(localStorage.getItem(key)).toBe(prior)
+    const originalWrite=localStorage.setItem.bind(localStorage)
+    const originalRead=localStorage.getItem.bind(localStorage)
+    const receipts:string[]=[]
+    let denyNext=false
+    const readSpy=vi.spyOn(localStorage,'getItem').mockImplementation(k=>{
+      if(k===key&&denyNext){denyNext=false;throw Error('Authored one-shot readback refusal')}
+      return originalRead(k)
+    })
+    const writeSpy=vi.spyOn(localStorage,'setItem').mockImplementation((k,value)=>{
+      if(k!==key){originalWrite(k,value);return}
+      receipts.push(value)
+      if(JSON.parse(value).watchlist?.includes('movie:attempt')){
+        originalWrite(k,mode==='newer bytes win'?newer:value)
+        if(mode==='one denied readback'){denyNext=true;return}
+        throw Error('Authored storage throw after mutation')
+      }
+      originalWrite(k,value)
+    })
+    try {
+    const input=document.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input,'files',{configurable:true,value:[new File([JSON.stringify({library:{watchlist:['movie:attempt']}})],'attempt.fixture.json',{type:'application/json'})]})
+    await readSelectedFixture(input)
+    expect(receipts[0]&&JSON.parse(receipts[0]).watchlist).toEqual(['movie:attempt'])
+    expect(localStorage.getItem(peer)).toBe(sibling)
+    expect(document.body.textContent).toContain('Could not restore the library to this profile')
+    expect(document.body.textContent).not.toContain('Backup restored successfully')
+    if(mode==='newer bytes win'){
+      expect(receipts).toHaveLength(1)
+      expect(localStorage.getItem(key)).toBe(newer)
+      expect(document.body.textContent).toContain('Earlier data could not all be restored')
+    }else{
+      expect(receipts).toHaveLength(2)
+      expect(receipts.at(-1)).toBe(prior)
+      expect(localStorage.getItem(key)).toBe(prior)
+      expect(document.body.textContent).not.toContain('Earlier data could not all be restored')
+    }
+    } finally { writeSpy.mockRestore(); readSpy.mockRestore() }
+  },20_000)
+  it('restores exact previous partial library bytes after a later plain backup section fails',async()=>{
+    const key='kinora.library.v2',peer=key+'.rollback-fixture'
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify(['default','rollback-fixture'].map(id=>({id,name:id,avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}))))
+    const prior=' { "watchlist": ["movie:before"], "recentSearches": ["keep"] } \n'
+    const sibling='{"watchlist":["movie:peer"]}'
+    localStorage.setItem(key,prior);localStorage.setItem(peer,sibling)
+    await renderSettingsLocalMediaFlow('/settings/data')
+    expect(localStorage.getItem(key)).toBe(prior)
+    const receipts:string[]=[]
+    const write=localStorage.setItem.bind(localStorage)
+    const writeSpy=vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{if(k===key)receipts.push(v);write(k,v)})
+    try {
+    const input=document.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input,'files',{configurable:true,value:[new File([JSON.stringify({library:{watchlist:['movie:attempt']},personalMedia:'{invalid-personal-media'})],'failed.fixture.json',{type:'application/json'})]})
+    await readSelectedFixture(input)
+    expect(receipts.length).toBeGreaterThanOrEqual(2)
+    expect(JSON.parse(receipts[0]!).watchlist).toEqual(['movie:attempt'])
+    expect(receipts.at(-1)).toBe(prior)
+    expect(localStorage.getItem(key)).toBe(prior)
+    expect(localStorage.getItem(peer)).toBe(sibling)
+    expect(document.body.textContent).toContain('Invalid backup file: personal media section')
+    expect(document.body.textContent).not.toContain('Earlier data could not all be restored')
+    } finally { writeSpy.mockRestore() }
+  },20_000)
+  it.each(['before source','during source'] as const)('preserves library bytes when factory-reset owner storage fails %s', async when => {
+    const key='kinora.library.v2', peer=key+'.factory-fixture'
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify(['default','factory-fixture'].map(id=>({id,name:id,avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}))))
+    const primary=' { "watchlist": ["movie:factory-fixture"] } '
+    const sibling='{"watchlist":["movie:other-fixture"]}'
+    localStorage.setItem(key,primary);localStorage.setItem(peer,sibling)
+    await renderSettingsLocalMediaFlow('/settings/data')
+    const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.trim()===label)!
+    expect(button('Erase all').disabled).toBe(false)
+    await act(async()=>button('Erase all').click())
+    expect(button('Erase everything')).toBeDefined()
+    const calls=vi.mocked(native.saveSources).mock.calls.length
+    const bad='{unreadable-factory-fixture'
+    let finish:()=>void=()=>{}
+    if(when==='before source') localStorage.setItem(key,bad)
+    else vi.mocked(native.saveSources).mockImplementationOnce(()=>new Promise<void>(resolve=>{finish=resolve}))
+    try{
+      await act(async()=>button('Erase everything').click())
+      if(when==='during source'){
+        expect(vi.mocked(native.saveSources).mock.calls.length).toBe(calls+1)
+        localStorage.setItem(key,bad)
+        await act(async()=>finish())
+      }
+      await settle()
+      expect(vi.mocked(native.saveSources).mock.calls.length).toBe(calls+(when==='during source'?1:0))
+      expect(localStorage.getItem(key)).toBe(bad)
+      expect(localStorage.getItem(peer)).toBe(sibling)
+      expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/data')
+      expect(document.body.textContent).toContain(when==='before source'?'No factory-reset changes were made':'Library data was not erased')
+      expect(document.body.textContent).not.toContain('Saved sources and local records erased')
+    }finally{finish()}
+  },20_000)
   it('keeps ordinary preference reset open on storage failure and only acknowledges a saved retry', async () => {
     const key = 'kinora.prefs.v2'
     const peer = key + '.sibling'
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify(['default','sibling'].map(id=>({id,name:id,avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}))))
     const library = 'kinora.library.v2'
     const initial = { ...defaultPrefs, autoplayNext: false, audioLanguage: 'Welsh', subtitles: true, guideZoom: 2 }
     const raw = JSON.stringify(initial)
@@ -239,6 +441,55 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(chooser).toHaveBeenCalledTimes(1)
     chooser.mockRestore()
   })
+
+  it('exports and imports only canonical owned calibration and subtitle appearance; archive absence is not a replacement',async()=>{
+    const sk='kinora.subtitle_appearance.v2.default',peer='kinora.subtitle_appearance.v2.other'
+    const ck='kinora.stream_offsets.v2.default'
+    localStorage.setItem('kinora.sub_color.v1','#f000aa')
+    localStorage.setItem('kinora.sub_bg_opacity.v1','.2')
+    localStorage.setItem('kinora.stream_offsets.v1','{"legacy":{"audioDelayMs":25,"subDelaySecs":0}}')
+    localStorage.setItem(peer,JSON.stringify({version:2,color:'#67e8f9',backgroundOpacity:.2}))
+    const oldPeer=localStorage.getItem(peer)
+    const blobs:Blob[]=[]
+    vi.spyOn(URL,'createObjectURL').mockImplementation(blob=>{if(blob instanceof Blob)blobs.push(blob);return 'blob:portable-owned-calibration'})
+    vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{})
+    await renderSettingsLocalMediaFlow('/settings/data')
+    const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()===label)!
+    const exportBackup=async()=>{
+      const count=blobs.length
+      await act(async()=>button('Export Settings').click())
+      expect(blobs.length).toBe(count+1)
+      return JSON.parse(await blobs.at(-1)!.text())
+    }
+    const initial=await exportBackup()
+    expect(initial).not.toHaveProperty('subtitleAppearance')
+    expect(initial).not.toHaveProperty('streamOffsets')
+    expect(JSON.stringify(initial)).not.toContain('#f000aa')
+    expect(JSON.stringify(initial)).not.toContain('#67e8f9')
+    const explicit={version:2,color:'#fde047',backgroundOpacity:.5}
+    localStorage.setItem(sk,JSON.stringify(explicit));localStorage.setItem(ck,JSON.stringify({version:2,offsets:{}}))
+    const saved=await exportBackup()
+    expect(saved.subtitleAppearance).toEqual(explicit)
+    expect(saved.streamOffsets).toEqual({version:2,offsets:{}})
+    const input=button('Import Settings').closest('.set-row')!.querySelector<HTMLInputElement>('input[type="file"]')!
+    const load=async(doc:unknown)=>{
+      Object.defineProperty(input,'files',{configurable:true,value:[new File([JSON.stringify(doc)],'portable-owned.json',{type:'application/json'})]})
+      await readSelectedFixture(input)
+    }
+    const original=localStorage.getItem(sk)
+    await load({version:2,prefs:{audioLanguage:'French'},subtitleAppearance:null})
+    expect(document.body.textContent).toContain('invalid subtitle appearance')
+    expect(localStorage.getItem(sk)).toBe(original)
+    await load({version:2,prefs:{audioLanguage:'French'},streamOffsets:[]})
+    expect(document.body.textContent).toContain('invalid or older calibration')
+    expect(localStorage.getItem(sk)).toBe(original)
+    await load({version:2,prefs:{},subtitleAppearance:{version:2,color:'#86efac',backgroundOpacity:.75}})
+    expect(JSON.parse(localStorage.getItem(sk)!)).toEqual({version:2,color:'#86efac',backgroundOpacity:.75})
+    expect(localStorage.getItem(peer)).toBe(oldPeer)
+    expect(localStorage.getItem('kinora.sub_color.v1')).toBe('#f000aa')
+    expect(localStorage.getItem('kinora.sub_bg_opacity.v1')).toBe('.2')
+    expect(JSON.parse(localStorage.getItem(ck)!)).toEqual({version:2,offsets:{}})
+  },20_000)
 
   it('shows a storage volume label separately from its mount point', async () => {
     vi.mocked(native.inNativeShell).mockReturnValue(true)
@@ -370,7 +621,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     localStorage.setItem('kinora.settings.group.local-media-libraries', 'false')
     await renderSettingsLocalMediaFlow('/settings/appearance')
     expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent))
-      .toContain('Content & Libraries')
+      .toContain('Media')
     expect(document.querySelector('#set-navigation-customization .settings-navigation-customization')).not.toBeNull()
     const search = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')!
     await act(async () => {
@@ -511,8 +762,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       userPreferences: { version: 1, ratings: { 'movie:fixture-title': 'love' } },
     })], 'fixture-backup.json', { type: 'application/json' })
     Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
-    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    await readSelectedFixture(fileInput!)
 
     expect(localStorage.getItem('kinora.userPreferences.v1.junior')).toContain('movie:fixture-title')
     expect(localStorage.getItem('kinora.userPreferences.v1')).toBeNull()
@@ -561,7 +811,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).reduceTransparency).toBe(false)
   })
 
-  it.each(['route', 'profile', 'profile round trip', 'superseded'] as const)('does not apply a late JSON restore after %s changes', async (change) => {
+  it.each((['data','portable'] as const).flatMap(kind=>(['route','profile','profile round trip','same-turn round trip','superseded'] as const).map(change=>[kind,change] as const)))('does not apply a late %s JSON restore after %s changes', async (kind,change) => {
     const original = { favourites: [], watchlist: ['movie:retained'], watched: [], history: [], progress: {}, collections: [], reminders: [], recentSearches: [] }
     const sibling = { ...original, watchlist: ['movie:sibling'] }
     localStorage.setItem('kinora.library.v2', JSON.stringify(original))
@@ -570,6 +820,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
       { id: 'sibling-fixture', name: 'Sibling', avatarColor: '#123456', avatarIcon: 'star', isKids: false, createdAt: 2 },
     ]))
+    localStorage.setItem('kinora.active_profile.v1','default')
     function SessionControls() {
       const navigate = useNavigate()
       const profiles = useProfiles()
@@ -577,6 +828,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
         <button type="button" onClick={() => navigate('/help')}>Leave restore screen</button>
         <button type="button" onClick={() => profiles.switchProfile('sibling-fixture')}>Switch fixture profile</button>
         <button type="button" onClick={() => profiles.switchProfile('default')}>Return to fixture profile</button>
+        <button type="button" onClick={() => {profiles.switchProfile('sibling-fixture');profiles.switchProfile('default')}}>Round trip fixture profiles</button>
       </>
     }
     await act(async () => {
@@ -607,8 +859,11 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       readAsText.call(this, file, encoding)
     })
     const choose = async (ref: string, delayed = false) => {
-      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
-      const backup = new File([JSON.stringify({ library: { watchlist: [ref] } })], delayed ? 'fixture-delayed.json' : 'fixture-current.json')
+      const input = kind==='portable'
+        ? [...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()==='Import Settings')!.closest('.set-row')!.querySelector<HTMLInputElement>('input[type="file"]')!
+        : document.querySelector<HTMLInputElement>('input[type="file"]')!
+      const payload=kind==='portable'?{version:2,prefs:{},library:{...original,watchlist:[ref]}}:{library:{watchlist:[ref]}}
+      const backup = new File([JSON.stringify(payload)], delayed ? 'fixture-delayed.json' : 'fixture-current.json', { type: 'application/json' })
       Object.defineProperty(input, 'files', { configurable: true, value: [backup] })
       await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
     }
@@ -619,7 +874,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       await choose('movie:new-restore')
       await vi.waitFor(() => expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).watchlist).toEqual(['movie:new-restore']))
     } else {
-      const targetLabel = change === 'route' ? 'Leave restore screen' : 'Switch fixture profile'
+      const targetLabel = change === 'route' ? 'Leave restore screen' : change === 'same-turn round trip' ? 'Round trip fixture profiles' : 'Switch fixture profile'
       const button = [...document.querySelectorAll('button')].find((item) => item.textContent === targetLabel)!
       await act(async () => button.click())
       if (change === 'profile round trip') {
@@ -643,10 +898,11 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       'kinora.library.v1', 'kinora.library.v2', 'kinora.prefs.v2', 'kinora.userPreferences.v1',
       'kinora.onboarding.v2', 'kinora.personalMediaLibrary.v1', 'kinora.audio_queue.v1',
       'kinora.recently_played_stations.v1', 'kinora.appearance.looks.v1',
-      'kinora.userPreferences.v1.default',
+      'kinora.userPreferences.v1.default', 'kinora.backup_history.v1',
     ]
     const untouched = {
       'kinora.library.v2.sibling-fixture': '{"favourites":[],"watchlist":["movie:sibling"],"progress":{},"watched":[],"history":[],"collections":[],"reminders":[],"recentSearches":[]}',
+      'kinora.backup_history.v1.sibling-fixture': '[{"id":"bk-sibling"}]',
       'kinora.feature_flags.v1': '{"sourceDiscovery":false}',
       'kinora.local_libraries.v1': '[]',
       'kinora.vendor.fixture': '{"name":"Untouched vendor fixture"}',
@@ -711,8 +967,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       userPreferences: { version: 1, ratings: { 'movie:fixture-title': 'love' } },
     })], 'fixture-backup.json', { type: 'application/json' })
     Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
-    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    await readSelectedFixture(fileInput!)
 
     expect(document.body.textContent).toContain('Could not restore user preferences to this profile')
     expect(document.body.textContent).not.toContain('Backup restored successfully')
@@ -740,9 +995,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const backup = new File([JSON.stringify({ personalMedia: '{not-json' })], 'fixture-backup.json', { type: 'application/json' })
     Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
     await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
-
-    expect(document.body.textContent).toContain('Invalid backup file: personal media')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Invalid backup file: personal media'))
     expect(document.body.textContent).not.toContain('Backup restored successfully')
   })
 
@@ -853,8 +1106,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       personalMedia: '{not-json',
     })], 'fixture-backup.json', { type: 'application/json' })
     Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
-    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    await readSelectedFixture(fileInput!)
 
     const exposed = (window as typeof window & {
       __kinora_store?: { prefs: { reduceTransparency: boolean }; userPreferences: { preferences: { ratings: Record<string, string> } } }
@@ -898,8 +1150,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       library: { watchlist: ['movie:imported'] },
     })], 'fixture-backup.json', { type: 'application/json' })
     Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
-    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    await readSelectedFixture(fileInput!)
     setItemSpy.mockRestore()
 
     const exposed = (window as typeof window & {
@@ -938,8 +1189,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
     const backup = new File([JSON.stringify(payload)], 'fixture-backup.json', { type: 'application/json' })
     Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
-    await act(async () => fileInput!.dispatchEvent(new Event('change', { bubbles: true })))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    await readSelectedFixture(fileInput!)
     setItemSpy.mockRestore()
 
     expect(document.body.textContent).toContain(message)
@@ -1040,25 +1290,29 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       trustedDevicesCount: 0, activeConnections: 0,
     })
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const body = url.endsWith('/api/info')
         ? { appName: 'Kinora', version: '0.6.2', mode: 'server' }
         : url.endsWith('/api/library') ? { favourites: [], watchlist: [], watchProgress: [] } : []
       return { ok: true, json: async () => body } as Response
-    }) as typeof fetch
+    }) as typeof fetch)
     expect(await clientSyncManager.connect()).toBe(true)
 
     await renderSettingsLocalMediaFlow('/settings/data')
     let resolveChannels!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.endsWith('/api/channels')) {
-        return await new Promise<Response>((resolve) => { resolveChannels = resolve })
+        return await new Promise<Response>((resolve) => {
+          const release = (response: Response) => { heldChannelReads.delete(release); resolve(response) }
+          resolveChannels = release
+          heldChannelReads.add(release)
+        })
       }
       const body = url.endsWith('/api/library') ? { favourites: [], watchlist: [], watchProgress: [] } : []
       return { ok: true, json: async () => body } as Response
-    }) as typeof fetch
+    }) as typeof fetch)
 
     const syncButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('Sync Now'))
@@ -1088,29 +1342,50 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/subtitles']}>
-          <ToastProvider>
+          <ProfileProvider><ToastProvider>
             <StoreProvider>
               <Routes>
                 <Route path="/settings/:section" element={<Settings />} />
               </Routes>
             </StoreProvider>
-          </ToastProvider>
+          </ToastProvider></ProfileProvider>
         </MemoryRouter>
       )
     })
     await settle()
     const originalSetItem = localStorage.setItem.bind(localStorage)
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (key === 'kinora.sub_color.v1') throw new Error('Synthetic storage failure')
+    let refuse=true
+    const writes=vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (refuse && key === 'kinora.subtitle_appearance.v2.default') throw new Error('Synthetic storage failure')
       originalSetItem(key, value)
     })
 
-    const yellow = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Yellow'))
+    const findYellow=()=>[...document.querySelectorAll<HTMLButtonElement>('[aria-label="Subtitle colour"] button')].find(button=>button.textContent?.trim()==='Yellow')!
+    const yellow = findYellow()
     expect(yellow).toBeDefined()
     await act(async () => yellow!.click())
 
     expect(yellow!.className).not.toContain('is-active')
     expect(document.body.textContent).toContain('Could not save subtitle appearance')
+    expect(localStorage.getItem('kinora.subtitle_appearance.v2.default')).toBeNull()
+    expect(yellow!.disabled).toBe(true)
+    // Keep the actual authored storage interception installed; release only
+    // its refusal, not unrelated fixture mocks or the current live owner.
+    refuse=false
+    const retry=[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Reload subtitle appearance')!
+    await act(async()=>retry.click())
+    expect(findYellow().disabled).toBe(false)
+    expect(document.body.textContent).not.toContain('Could not save subtitle appearance')
+    await act(async()=>{const current=findYellow();expect(current.isConnected).toBe(true);current.click()})
+    const attempted=writes.mock.calls.filter(([key])=>key==='kinora.subtitle_appearance.v2.default')
+    expect(attempted).toHaveLength(2)
+    expect(JSON.parse(localStorage.getItem('kinora.subtitle_appearance.v2.default')!)).toEqual({version:2,color:'#fde047',backgroundOpacity:0.75})
+    expect(findYellow().getAttribute('aria-pressed')).toBe('true')
+    // No Player route is mounted. The actual persistent playback owner must
+    // update the cue variables from Settings' confirmed current-profile receipt.
+    expect(document.documentElement.style.getPropertyValue('--cue-color')).toBe('#fde047')
+    expect(document.documentElement.style.getPropertyValue('--cue-bg')).toBe('rgba(0, 0, 0, 0.75)')
+    expect(document.querySelector('[role="alert"]')?.textContent??'').not.toContain('Could not save subtitle appearance')
   })
 
   // Keep the real Appearance tree and focus checks. The full Happy DOM render
@@ -1160,31 +1435,16 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   it('previews appearance, applies it atomically, saves a look and reopens it for this profile', async () => {
     const original = { ...defaultPrefs, reduceTransparency: true, audioLanguage: 'Welsh' }
     localStorage.setItem('kinora.prefs.v2', JSON.stringify(original))
-    const renderSettings = async () => act(async () => {
-      root!.render(
-        <MemoryRouter initialEntries={['/settings/appearance']}>
-          <ToastProvider>
-            <StoreProvider>
-              <Routes>
-                <Route path="/settings/:section" element={<Settings />} />
-              </Routes>
-            </StoreProvider>
-          </ToastProvider>
-        </MemoryRouter>
-      )
-    })
-    await renderSettings()
-    await settle()
-    const classic = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-presets button')]
-      .find((button) => button.textContent?.includes('Kinora Classic'))
+    await renderAppearanceRoute()
+    const classic = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')
+    expect(classic?.textContent).toContain('Kinora Classic')
     expect(classic).toBeDefined()
     await act(async () => classic!.click())
 
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe(original.theme)
     expect(document.body.textContent).toContain('Preview has unapplied changes')
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Apply changes')!.click())
-    await settle()
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
     const applied = JSON.parse(localStorage.getItem('kinora.prefs.v2')!)
     expect(applied.theme).toBe('dark')
     expect(applied.reduceTransparency).toBe(true)
@@ -1195,8 +1455,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Night cinema')
       nameInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Save look')!.click())
-    await settle()
+    await act(async () => Array.from(nameInput.closest('#set-save-this-preview')!.querySelectorAll<HTMLButtonElement>('button')).find(button=>button.textContent?.trim()==='Save look')!.click())
     const savedLooks = JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!)
     expect(savedLooks.version).toBe(1)
     expect(savedLooks.looks[0].name).toBe('Night cinema')
@@ -1209,7 +1468,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       return 'blob:appearance-looks-test'
     })
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Export JSON')!.click())
+    await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('#set-import-or-export-looks button')).find(button=>button.textContent?.trim()==='Export JSON')!.click())
     expect(exports).toHaveLength(1)
     const exportedText = await exports[0]!.text()
     expect(exportedText).toContain('appearance-looks')
@@ -1217,16 +1476,15 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(exportedText).not.toContain('streamUrl')
     const importInput = document.querySelector<HTMLInputElement>('input[type="file"][accept=".json,application/json"]')!
     Object.defineProperty(importInput, 'files', { configurable: true, value: [new File([exportedText], 'looks.json', { type: 'application/json' })] })
-    await act(async () => importInput.dispatchEvent(new Event('change', { bubbles: true })))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    await readSelectedFixture(importInput)
     expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
 
-    const spatial = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-presets button')]
-      .find((button) => button.textContent?.includes('Spatial Glass'))
+    const spatial = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-spatial')
+    expect(spatial?.textContent).toContain('Spatial Glass')
     await act(async () => spatial!.click())
     expect(document.documentElement.dataset.theme).toBe('slate')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Preview')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Preview Night cinema"]')!.click())
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
 
@@ -1236,11 +1494,14 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
-    await renderSettings()
-    await settle()
+    const preReloadLooks = localStorage.getItem('kinora.appearance.looks.v1')
+    const preReloadPrefs = localStorage.getItem('kinora.prefs.v2')
+    await renderAppearanceRoute(true)
     expect(document.body.textContent).toContain('Night cinema')
     expect([...document.querySelectorAll<HTMLButtonElement>('button')].some((button) => button.textContent?.trim() === 'Rename')).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
+    expect(localStorage.getItem('kinora.appearance.looks.v1')).toBe(preReloadLooks)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(preReloadPrefs)
   }, 30_000)
 
   it('exports saved media choices but not configured source addresses or playback headers', async () => {
@@ -1310,6 +1571,58 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       items: { [original.id]: { resourceId: original.id, addedAt: 2, isFavourite: true } },
     })
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1')).toContain(playbackUrl)
+    const portable=[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()==='Export Settings')
+    expect(portable).toBeDefined()
+    await act(async()=>portable!.click())
+    expect(exported).toHaveLength(2)
+    const portableText=await exported[1]!.text()
+    expect(portableText).toContain('"prefs"')
+    for(const forbidden of [sourceUrl,playbackUrl,referrer,agent,id])expect(portableText).not.toContain(forbidden)
+    expect(JSON.parse(portableText).prefs).not.toHaveProperty('customReferrer')
+    expect(JSON.parse(portableText).prefs).not.toHaveProperty('customUserAgent')
+  }, 20_000)
+
+  it('refuses both backup export and selected-library restore paths after current library storage becomes unreadable', async () => {
+    const key='kinora.library.v2', siblingKey='kinora.library.v2.sibling-fixture'
+    const valid={favourites:[],watchlist:['movie:retained'],progress:{},watched:[],history:[],collections:[],reminders:[],recentSearches:[]}
+    const sibling=JSON.stringify({...valid,watchlist:['movie:sibling']})
+    localStorage.setItem(key,JSON.stringify(valid))
+    localStorage.setItem(siblingKey,sibling)
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+      {id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+      {id:'sibling-fixture',name:'Sibling',avatarColor:'#123456',avatarIcon:'star',isKids:false,createdAt:2},
+    ]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    localStorage.setItem('kinora.prefs.v2',JSON.stringify({...defaultPrefs,demoMode:false,reduceTransparency:false}))
+    await renderSettingsLocalMediaFlow('/settings/data')
+    const prefsBefore=localStorage.getItem('kinora.prefs.v2')
+    // A late external change after the real owner mounted is not safe to export
+    // from an earlier successful read, nor to replace using a backup merge.
+    const corrupt='{ "watchlist": ['
+    localStorage.setItem(key,corrupt)
+    const download=vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:blocked-fixture')
+    const find=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()===label)!
+    await act(async()=>find('Export').click())
+    expect(document.body.textContent).toContain('No backup was downloaded')
+    await act(async()=>find('Export Settings').click())
+    expect(document.body.textContent).toContain('No settings backup was downloaded')
+    expect(download).not.toHaveBeenCalled()
+    const incoming={...valid,watchlist:['movie:incoming']}
+    for(const [label,documentData,message] of [
+      ['Restore',{library:{watchlist:incoming.watchlist},prefs:{reduceTransparency:true}},'No backup changes were made'],
+      ['Import Settings',{version:2,library:incoming,prefs:{reduceTransparency:true}},'No settings backup changes were made'],
+    ] as const){
+      const input=find(label).closest('.set-row')!.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input,'files',{configurable:true,value:[new File([JSON.stringify(documentData)],'fixture.json',{type:'application/json'})]})
+      await readSelectedFixture(input)
+      expect(document.body.textContent).toContain(message)
+      expect(localStorage.getItem(key)).toBe(corrupt)
+      expect(localStorage.getItem(siblingKey)).toBe(sibling)
+      expect(localStorage.getItem('kinora.prefs.v2')).toBe(prefsBefore)
+    }
+    expect(document.body.textContent).not.toContain('Backup restored successfully.')
+    expect(document.body.textContent).not.toContain('Settings and library imported successfully')
+    download.mockRestore()
   }, 20_000)
 
   it('reports a failed plain JSON backup download instead of claiming success', async () => {
@@ -1345,7 +1658,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     ['metadata', 'Offline Artwork Cache'],
     ['data', 'Artwork & image cache'],
   ] as const)('reports failed artwork cache deletion through the %s artwork controls', async (section, rowTitle) => {
-    vi.mocked(native.clearArtworkCache).mockResolvedValue(null)
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    vi.mocked(native.clearArtworkCache).mockClear().mockResolvedValue(null)
     await renderArtworkControls(section)
 
     const row = [...document.querySelectorAll('.set-row')]
@@ -1356,8 +1670,23 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => clearButton!.click())
 
     expect(document.body.textContent).toContain('Could not clear the offline artwork cache')
-    expect(document.body.textContent).toContain('In-memory artwork entries were cleared')
+    expect(document.body.textContent).toContain(section === 'data' ? 'Session artwork cleared. Try again.' : 'In-memory artwork entries were cleared')
+    expect(native.clearArtworkCache).toHaveBeenCalledTimes(1)
     expect(document.body.textContent).not.toContain('Artwork and session caches cleared')
+    expect(document.body.textContent).not.toContain('Cleared artwork disk cache')
+  })
+
+  it.each([['metadata', 'Offline Artwork Cache'], ['data', 'Artwork & image cache']] as const)('describes browser-only artwork clearing through %s without claiming disk success', async (section, rowTitle) => {
+    vi.mocked(native.inNativeShell).mockReturnValue(false)
+    vi.mocked(native.clearArtworkCache).mockClear().mockResolvedValue(0)
+    await renderArtworkControls(section)
+    const row = [...document.querySelectorAll('.set-row')].find(item => item.textContent?.includes(rowTitle))
+    const button = [...(row?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(item => item.textContent?.trim() === 'Clear Cache')
+    expect(button).toBeDefined()
+    await act(async () => button!.click())
+    expect(document.body.textContent).toContain('Session artwork cleared. Offline cache is unavailable in the browser.')
+    expect(document.body.textContent).not.toContain('Cleared artwork disk cache')
+    expect(native.clearArtworkCache).toHaveBeenCalledTimes(1)
   })
 
   it('does not report artwork enrichment complete when every metadata provider is disabled', async () => {
@@ -1403,17 +1732,20 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     await settle()
 
-    const row = [...document.querySelectorAll('.settings-toggle-row')]
-      .find((item) => item.textContent?.includes('Reduce transparency'))
-    const input = row?.querySelector('input[type="checkbox"]') as HTMLInputElement | null
-    expect(input).not.toBeNull()
-    expect(input?.getAttribute('aria-label')).toBe('Reduce transparency')
-    expect(input?.checked).toBe(false)
+    const customization = document.querySelector<HTMLDetailsElement>('details.appearance-customize')!
+    expect(customization).not.toBeNull()
+    expect(customization.open).toBe(false)
+    await act(async () => customization.querySelector('summary')!.click())
+    expect(customization.open).toBe(true)
+    const toggle = customization.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Reduce transparency"]')
+    expect(toggle).not.toBeNull()
+    expect(toggle?.disabled).toBe(false)
+    expect(toggle?.getAttribute('aria-checked')).toBe('false')
 
-    await act(async () => input!.click())
+    await act(async () => toggle!.click())
     await settle()
 
-    expect(input?.checked).toBe(true)
+    expect(customization.querySelector('[role="switch"][aria-label="Reduce transparency"]')?.getAttribute('aria-checked')).toBe('true')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').reduceTransparency).toBe(true)
   }, 20_000)
 
@@ -1459,18 +1791,24 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     await settle()
 
-    const expectedGroups = ['Experience & Controls', 'Content & Libraries', 'Recording & Household', 'System']
+    const expectedGroups = ['Personal', 'Media', 'Connected', 'System']
     const desktopGroups = [...document.querySelectorAll('.settings-nav-group')]
     expect(desktopGroups.map((group) => group.querySelector('h3')?.textContent)).toEqual(expectedGroups)
     expect(desktopGroups.flatMap((group) => [...group.querySelectorAll('.settings-nav-btn')])).toHaveLength(19)
 
     const select = document.querySelector<HTMLSelectElement>('.settings-mobile-section-select')!
-    expect(document.querySelector('.settings-mobile-group-label > span')?.textContent).toBe('Experience & Controls')
+    expect(document.querySelector('.settings-mobile-group-label > span')?.textContent).toBe('Personal')
     const optgroups = [...select.querySelectorAll('optgroup')]
     expect(optgroups.map((group) => group.label)).toEqual(expectedGroups)
     expect(select.querySelectorAll(':scope > option')).toHaveLength(0)
     const groupedValues = optgroups.flatMap((group) => [...group.querySelectorAll('option')].map((option) => option.value))
     expect(new Set(groupedValues).size).toBe(19)
+    expect(optgroups.map((group) => [...group.querySelectorAll('option')].map((option) => option.value))).toEqual([
+      ['appearance', 'profiles', 'privacy', 'shortcuts', 'notifications'],
+      ['playback', 'audio', 'subtitles', 'epg', 'dvr', 'library', 'storage', 'metadata', 'genres'],
+      ['sources', 'casting'],
+      ['data', 'labs', 'about'],
+    ])
 
     await act(async () => {
       select.value = 'storage'
@@ -1478,7 +1816,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     await settle()
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
-    expect(document.querySelector('.settings-mobile-group-label > span')?.textContent).toBe('Content & Libraries')
+    expect(document.querySelector('.settings-mobile-group-label > span')?.textContent).toBe('Media')
     expect(document.getElementById('set-local-folders')).not.toBeNull()
   }, 20_000)
 
@@ -1499,8 +1837,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     await settle()
 
-    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Experience & Controls')
-    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Content & Libraries')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Personal')
+    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Media')
     const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')
     expect(input).not.toBeNull()
     await act(async () => {
@@ -1652,9 +1990,10 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     for (const section of sections) {
       await act(async () => {
         root!.render(
-          <MemoryRouter initialEntries={[`/settings/${section}`]}>
+          <MemoryRouter key={section} initialEntries={[`/settings/${section}`]}>
             <ToastProvider>
               <StoreProvider>
+                <SettingsLocationProbe />
                 <Routes>
                   <Route path="/settings/:section" element={<Settings />} />
                 </Routes>
@@ -1665,6 +2004,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       })
       await settle()
 
+      expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}`)
       const text = document.body.textContent || ''
       expect(text).not.toContain('\u2014')
     }
@@ -1787,12 +2127,107 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
   }, 20_000)
 
-  it('keeps the requested performance tier separate from coordinated appearance presets', async () => {
+  it('routes appearance typography and accent ranges to their native keyboard owner and restores role reset focus', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, appearance: { ...defaultPrefs.appearance, accentDistribution: 'custom', roleOverrides: { navigationSelection: .75, contentSelection: .55 } } }))
     await renderSettingsLocalMediaFlow('/settings/appearance')
-    const tier = [...document.querySelectorAll<HTMLSelectElement>('select')].find((control) => control.closest('label')?.textContent?.startsWith('Performance tier'))!
+    const labels = ['Global text scale', 'Heading scale', 'Supporting text scale', 'Text line height', 'Accent intensity']
+    for (const label of labels) expect(document.querySelector(`input[aria-label="${label}"]`)?.getAttribute('data-native-range-keys')).toBe('true')
+    const nav = document.querySelector<HTMLInputElement>('#accent-role-navigationSelection')!
+    const content = document.querySelector<HTMLInputElement>('#accent-role-contentSelection')!
+    expect(nav.getAttribute('data-native-range-keys')).toBe('true')
+    expect(content.getAttribute('data-native-range-keys')).toBe('true')
+    const reset = document.querySelector<HTMLButtonElement>('[aria-label="Reset Navigation selection to inherited"]')!
+    await act(async () => { reset.focus(); reset.click() })
+    expect(document.activeElement).toBe(nav)
+    expect(nav.value).toBe('35')
+    expect(content.value).toBe('55')
+    expect(document.querySelector('[aria-label="Reset Navigation selection to inherited"]')).toBeNull()
+  }, 20_000)
+
+  it('preserves the chosen geometry parent when editing one role and resets only that role', async () => {
+    const primary = JSON.stringify({ ...defaultPrefs, geometry: { version: 1, preset: 'rounded', intensity: 100, overrides: {} } })
+    const peer = JSON.stringify({ ...defaultPrefs, geometry: { version: 1, preset: 'soft', intensity: 75, overrides: { structural: 31 } } })
+    localStorage.setItem('kinora.prefs.v2', primary)
+    localStorage.setItem('kinora.prefs.v2.geometry-peer', peer)
+    await renderAppearanceRoute()
+    const customization = document.querySelector<HTMLDetailsElement>('details.appearance-customize')!
+    customization.open = true
+    const roles = document.querySelector<HTMLDetailsElement>('#appearance-individual-corner-roles')!.parentElement as HTMLDetailsElement
+    roles.open = true
+    const preset = document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!
+    const names = ['Structural surfaces', 'Floating surfaces', 'Controls', 'Artwork', 'Navigation', 'Player']
+    const slider = (name: string) => roles.querySelector<HTMLInputElement>(`[aria-label="${name} corner radius"]`)!
+    const values = () => names.map(name => Number(slider(name).value))
+    const change = async (input: HTMLInputElement, value: number) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, String(value))
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const apply = async () => act(async () => {
+      const button = appearanceDraftButton('Apply changes')!
+      expect(button.disabled).toBe(false)
+      button.click()
+    })
+    const read = () => JSON.parse(localStorage.getItem('kinora.prefs.v2')!)
+    expect(preset.value).toBe('rounded')
+    expect(values()).toEqual([28, 24, 14, 16, 18, 25])
+    const token = (role: string) => document.documentElement.style.getPropertyValue(`--geometry-radius-${role}`)
+    expect(token('control')).toBe('14px')
+    await change(slider('Controls'), 18)
+    expect(preset.value).toBe('rounded')
+    expect(values()).toEqual([28, 24, 18, 16, 18, 25])
+    expect(token('control')).toBe('18px')
+    expect(read().geometry.overrides).toEqual({})
+    await apply()
+    expect(read().geometry).toEqual({ version: 1, preset: 'rounded', intensity: 100, overrides: { control: 18 } })
+    await change(document.querySelector<HTMLInputElement>('[aria-label="Geometry intensity"]')!, 50)
+    expect(values()).toEqual([24, 20, 18, 13, 15, 22])
+    await change(slider('Navigation'), 22)
+    const reset = roles.querySelector<HTMLButtonElement>('[aria-label="Reset Controls corner radius to inherited"]')!
+    expect(reset).not.toBeNull()
+    await act(async () => { reset.focus(); reset.click() })
+    expect(document.activeElement).toBe(slider('Controls'))
+    expect(roles.querySelector('[aria-label="Reset Controls corner radius to inherited"]')).toBeNull()
+    expect(values()).toEqual([24, 20, 11, 13, 22, 22])
+    expect(token('control')).toBe('11px')
+    expect(token('navigation')).toBe('22px')
+    expect(preset.value).toBe('rounded')
+    await apply()
+    expect(read().geometry).toEqual({ version: 1, preset: 'rounded', intensity: 50, overrides: { navigation: 22 } })
+    expect(localStorage.getItem('kinora.prefs.v2.geometry-peer')).toBe(peer)
+    expect(token('navigation')).toBe('22px')
+  }, 20_000)
+
+  it('keeps a legacy Custom geometry parent and other role overrides on explicit reset', async () => {
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, geometry: { version: 1, preset: 'custom', intensity: 75, overrides: { structural: 31, artwork: 8 } } }))
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const roles = document.querySelector('#appearance-individual-corner-roles')!.parentElement as HTMLDetailsElement
+    roles.open = true
+    const preset = document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!
+    const structural = roles.querySelector<HTMLInputElement>('[aria-label="Structural surfaces corner radius"]')!
+    const artwork = roles.querySelector<HTMLInputElement>('[aria-label="Artwork corner radius"]')!
+    expect(preset.value).toBe('custom')
+    expect(structural.value).toBe('31')
+    expect(artwork.value).toBe('8')
+    const reset = roles.querySelector<HTMLButtonElement>('[aria-label="Reset Structural surfaces corner radius to inherited"]')!
+    expect(reset).not.toBeNull()
+    await act(async () => { reset.focus(); reset.click() })
+    expect(document.activeElement).toBe(structural)
+    expect(preset.value).toBe('custom')
+    expect(structural.value).toBe('20')
+    expect(artwork.value).toBe('8')
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).geometry).toEqual({ version: 1, preset: 'custom', intensity: 75, overrides: { artwork: 8 } })
+  }, 20_000)
+
+  it('keeps the requested performance tier separate from coordinated appearance presets', async () => {
+    await renderAppearanceRoute()
+    const tier = document.querySelector<HTMLSelectElement>('#material-performance-tier')!
+    expect(tier.closest('label')?.textContent?.startsWith('Performance tier')).toBe(true)
     const classic = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')!
     const spatial = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-spatial')!
-    const apply = () => [...document.querySelectorAll<HTMLButtonElement>('.appearance-draft-bar button')].find((button) => button.textContent?.trim() === 'Apply changes')!.click()
+    const apply = () => appearanceDraftButton('Apply changes')!.click()
     await act(async () => {
       tier.value = 'lightweight'
       tier.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1800,23 +2235,28 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => apply())
     const saved = localStorage.getItem('kinora.prefs.v2')
     expect(JSON.parse(saved!).material.values.tier).toBe('lightweight')
+    expect(document.documentElement.style.getPropertyValue('--material-tier')).toBe('lightweight')
     await act(async () => classic.click())
     expect(tier.value).toBe('lightweight')
     expect(document.documentElement.dataset.materialTier).toBe('solid')
+    expect(document.documentElement.style.getPropertyValue('--material-tier-effective-global')).toBe('solid')
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(saved)
     expect(classic.getAttribute('aria-pressed')).toBe('true')
     await act(async () => apply())
     await act(async () => spatial.click())
     expect(tier.value).toBe('lightweight')
     expect(document.documentElement.dataset.materialTier).toBe('lightweight')
+    expect(document.documentElement.style.getPropertyValue('--material-tier-effective-global')).toBe('lightweight')
     expect(spatial.getAttribute('aria-pressed')).toBe('true')
   }, 20_000)
 
-  it('edits a saved look in place without applying and restores the previous preview on cancel', async () => {
-    await renderSettingsLocalMediaFlow('/settings/appearance')
+  it('creates two looks through Settings and cancels the first edit without changing either', async () => {
+    await renderAppearanceRoute()
     const all = () => JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
-    const byText = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === name)!
+    const byText = (name: string) => name === 'Save look'
+      ? Array.from(input.closest('#set-save-this-preview')!.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === name)
+      : appearanceDraftButton(name)
     const edit = () => document.querySelector<HTMLButtonElement>('button[aria-label="Edit Night Cinema"]')!
     const saved = localStorage.getItem('kinora.prefs.v2')
     const selectClassic = () => document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')!.click()
@@ -1825,24 +2265,69 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, name)
         input.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      await act(async () => byText('Save look').click())
+      await act(async () => byText('Save look')!.click())
     }
     const original = all()
+    const opticalBlur = document.documentElement.style.getPropertyValue('--material-blur-global')
+    expect(opticalBlur).not.toBe('')
     await act(async () => edit().click())
     expect(document.activeElement?.textContent?.trim()).toBe('Editing saved look: Night Cinema')
     expect(byText('Apply changes')).toBeUndefined()
+    expect(Array.from(document.querySelectorAll('button')).some(button=>button.textContent?.trim()==='Apply changes')).toBe(false)
     expect(document.querySelector('#set-display-options')).toBeNull()
     await act(async () => selectClassic())
     expect(document.documentElement.dataset.materialStyle).toBe('solid')
+    expect(document.documentElement.style.getPropertyValue('--material-blur-global')).toBe('0px')
     expect(all()).toEqual(original)
-    await act(async () => byText('Cancel editing').click())
+    await act(async () => byText('Cancel editing')!.click())
     expect(document.activeElement).toBe(edit())
     expect(document.documentElement.dataset.materialStyle).toBe('optical')
+    expect(document.documentElement.style.getPropertyValue('--material-blur-global')).toBe(opticalBlur)
+    expect(all()).toEqual(original)
+
+    expect(original.map((look:{name:string})=>look.name)).toEqual(['Night Cinema','Reading Room'])
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(saved)
+  }, 20_000)
+
+  it('edits a saved look in place without applying and restores the previous preview on cancel', async () => {
+    // Start from already persisted, independently identifiable looks, exactly
+    // as a user reopening Settings. Real creation and cancellation are covered
+    // above; this case retains the complete cancel -> re-enter -> update flow.
+    const fixture = ['Night Cinema','Reading Room'].map((name,index)=>({
+      id:`look-existing-${index}`,name,createdAt:100+index,updatedAt:100+index,
+      settings:appearanceLookSettings(sanitizePrefs(defaultPrefs)),
+    }))
+    expect(saveAppearanceLooks(localStorage,'default',fixture)).toBe(true)
+    await renderAppearanceRoute()
+    const all = () => JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
+    const byText = (name: string) => name === 'Save look'
+      ? Array.from(input.closest('#set-save-this-preview')!.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === name)
+      : appearanceDraftButton(name)
+    const edit = () => document.querySelector<HTMLButtonElement>('button[aria-label="Edit Night Cinema"]')!
+    const saved = localStorage.getItem('kinora.prefs.v2')
+    const selectClassic = () => document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')!.click()
+    const original = all()
+    const opticalBlur = document.documentElement.style.getPropertyValue('--material-blur-global')
+    expect(opticalBlur).not.toBe('')
+    await act(async () => edit().click())
+    expect(document.activeElement?.textContent?.trim()).toBe('Editing saved look: Night Cinema')
+    expect(byText('Apply changes')).toBeUndefined()
+    expect(Array.from(document.querySelectorAll('button')).some(button=>button.textContent?.trim()==='Apply changes')).toBe(false)
+    expect(document.querySelector('#set-display-options')).toBeNull()
+    await act(async () => selectClassic())
+    expect(document.documentElement.dataset.materialStyle).toBe('solid')
+    expect(document.documentElement.style.getPropertyValue('--material-blur-global')).toBe('0px')
+    expect(all()).toEqual(original)
+    await act(async () => byText('Cancel editing')!.click())
+    expect(document.activeElement).toBe(edit())
+    expect(document.documentElement.dataset.materialStyle).toBe('optical')
+    expect(document.documentElement.style.getPropertyValue('--material-blur-global')).toBe(opticalBlur)
     expect(all()).toEqual(original)
 
     await act(async () => edit().click())
     await act(async () => selectClassic())
-    await act(async () => byText('Update saved look').click())
+    await act(async () => byText('Update saved look')!.click())
     const updated = all()
     expect(updated).toHaveLength(2)
     expect(updated[0]).toMatchObject({ id: original[0].id, createdAt: original[0].createdAt, name: 'Night Cinema' })
@@ -1850,7 +2335,10 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(updated[1]).toEqual(original[1])
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(saved)
     expect(document.documentElement.dataset.materialStyle).toBe('optical')
+    expect(document.documentElement.style.getPropertyValue('--material-blur-global')).toBe(opticalBlur)
     expect(document.activeElement).toBe(edit())
+
+    expect(original.map((look:{id:string})=>look.id)).toEqual(fixture.map(look=>look.id))
   }, 20_000)
 
   it('keeps keyboard focus attached to the exact saved look without applying or deleting another look', async () => {

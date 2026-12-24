@@ -1,5 +1,6 @@
-import { useTrackedDownloadAdmission } from '../components/useTrackedDownloadAdmission'
-import { useEffect, useMemo, useState } from 'react'
+import { displayClassificationForTitle, displayClassificationForMediaServer } from '../lib/titleClassification'
+import { mediaServerDownloadNotice } from '../lib/downloadAdmission'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { movieById, movies } from '../data/catalog'
 import { localMovieRef, mediaServerMovieRef, movieRef, runtimeLabel } from '../data/refs'
@@ -9,13 +10,17 @@ import { type LocalMovie, type XtreamMovieDetails } from '../lib/native'
 import { Icon } from '../components/Icon'
 import { Tabs } from '../components/design-system/Tabs'
 import { TitleActions } from '../components/TitleActions'
+import { matchesCreditTitleOwner, PersonCreditList } from '../components/PersonCreditList'
 import { PageHeader } from '../components/PageHeader'
 import { PosterCard, Section, XtreamArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
-import { Art, DemoNote, ProgressBar, StateBlock } from '../components/ui'
+import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
+import { Art, DemoNote, ProgressBar, StateBlock, type RenderedArtwork, TitleArtworkStatus } from '../components/ui'
+import { OpenTitleArtworkCredit } from '../components/OpenTitleArtworkCredit'
+import { verifiedOpenTitleArtwork, verifiedOpenTitlePoster } from '../lib/openTitleArtwork'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
-import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
-import { AgeRatingBadge, canDisplaySourceRating } from '../components/AgeRatingBadge'
+import { hasNonChildSourceClassification, isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
+import { TitleClassificationBadge, MediaServerCommunityScore } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges, resolutionFromDimensions } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
@@ -30,8 +35,8 @@ import { classifyMediaResource } from '../data/provenance'
 import { OPEN_MOVIES } from '../data/openCatalogue'
 import { findAlternateVodVariants } from '../lib/vodAggregation'
 import { bundledEditorialStill } from '../lib/bundledEditorialStill'
-import { useArtwork } from '../lib/useArtwork'
-import { resolveRichMovieDetails, type MovieMetadataDetails } from '../data/metadataProviders'
+import { useArtwork, useArtworkRegistryRevision } from '../lib/useArtwork'
+import { resolveRichMovieDetails, type MovieMetadataDetails, loadMetadataConfig, matchesRichMetadataOwner } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
 import './Detail.css'
 
@@ -55,6 +60,16 @@ export function MovieDetail() {
     const itemId = idParts.join(':')
     const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId && it.kind === 'movie')
     if (msItem) {
+      if (store.isKidsMode && hasNonChildSourceClassification(msItem.sourceClassification)) {
+        return (
+          <div className="page" style={{ padding: '48px 24px', textAlign: 'center' }}>
+            <StateBlock icon="lock" title="Restricted in Kids Mode"
+              action={<Link to="/movies" className="btn btn-primary">Browse Family Movies</Link>}>
+              This title is restricted for child profiles by the active content policy.
+            </StateBlock>
+          </div>
+        )
+      }
       const serverName = mediaServerManager.loadServers().find((s) => s.id === serverId)?.name ?? msItem.serverType.toUpperCase()
       return <MediaServerMovieDetail item={msItem} serverName={serverName} />
     }
@@ -76,13 +91,15 @@ export function MovieDetail() {
           title="Restricted in Kids Mode"
           action={<Link to="/movies" className="btn btn-primary">Browse Family Movies</Link>}
         >
-          {movie.title} is rated {movie.certificate} and is blocked for child profiles.
+          {movie.title} is blocked for child profiles by the active content policy.
         </StateBlock>
       </div>
     )
   }
 
-  const imported = store.xtreamCatalogue.movies.find((item) => `xt:${item.sourceId}:${item.id}` === id || String(item.id) === id)
+  const exactImported = store.xtreamCatalogue.movies.find(item => `xt:${item.sourceId}:${item.id}` === id)
+  const legacyImported = id.startsWith('xt:') ? [] : store.xtreamCatalogue.movies.filter(item => String(item.id) === id)
+  const imported = exactImported ?? (legacyImported.length === 1 ? legacyImported[0] : undefined)
 
   if (imported) {
     if (store.isKidsMode && !isXtreamTitleKidSafe(imported)) {
@@ -193,15 +210,28 @@ function MovieDetailView({
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const toast = useToast()
   const [lightboxOpen, setLightboxOpen] = useState(false)
-  const [richMeta, setRichMeta] = useState<MovieMetadataDetails | null>(() => {
+  const [heroReceipt, setHeroReceipt] = useState<{owner: string; artwork: RenderedArtwork}>()
+  const [posterReceipt, setPosterReceipt] = useState<{owner: string; artwork: RenderedArtwork}>()
+  const rememberHero = useCallback((artwork: RenderedArtwork) => setHeroReceipt({owner: ref, artwork}), [ref])
+  const rememberPoster = useCallback((artwork: RenderedArtwork) => setPosterReceipt({owner: ref, artwork}), [ref])
+  const [cachedRichMeta, setRichMeta] = useState<MovieMetadataDetails | null>(() => {
     const cached = artworkEngine.getMetadataDetails(ref)
     return cached && !('seasons' in cached) ? cached : null
   })
+  useArtworkRegistryRevision()
+  const metadataConfig = loadMetadataConfig()
+  const detailProvider = cachedRichMeta?.provider ?? 'tmdb'
+  const richMeta = cachedRichMeta && matchesRichMetadataOwner({title:movie.title,year:movie.year,imdbId:movie.imdbId},cachedRichMeta) && (
+    detailProvider === 'tmdb' ? metadataConfig.tmdbEnabled && Boolean(metadataConfig.tmdbApiKey?.trim()) :
+    detailProvider === 'tvmaze' ? metadataConfig.tvmazeEnabled :
+    detailProvider === 'tvdb' ? metadataConfig.tvdbEnabled && Boolean(metadataConfig.tvdbApiKey?.trim()) : false
+  ) ? cachedRichMeta : null
+
 
   useEffect(() => {
     let active = true
     const cached = artworkEngine.getMetadataDetails(ref)
-    if (cached && !('seasons' in cached)) {
+    if (cached && !('seasons' in cached) && matchesRichMetadataOwner({title:movie.title,year:movie.year,imdbId:movie.imdbId},cached)) {
       setRichMeta(cached)
       return
     }
@@ -210,7 +240,7 @@ function MovieDetailView({
       year: movie.year,
       imdbId: movie.imdbId,
     }).then((details) => {
-      if (active && details) {
+      if (active && details && matchesRichMetadataOwner({title:movie.title,year:movie.year,imdbId:movie.imdbId},details)) {
         artworkEngine.setMetadataDetails(ref, details)
         setRichMeta(details)
       }
@@ -224,7 +254,7 @@ function MovieDetailView({
     contentId: ref,
     title: movie.title,
     type: 'movie-backdrop',
-    providerArt: richMeta?.backdropUrl || movie.backdropUrl,
+    providerArt: movie.backdropUrl,
     imdbId: richMeta?.imdbId || movie.imdbId,
     year: movie.year,
   })
@@ -232,7 +262,7 @@ function MovieDetailView({
     contentId: ref,
     title: movie.title,
     type: 'movie-poster',
-    providerArt: richMeta?.posterUrl || movie.posterUrl || movie.art,
+    providerArt: movie.posterUrl || movie.art,
     imdbId: richMeta?.imdbId || movie.imdbId,
     year: movie.year,
   })
@@ -242,41 +272,55 @@ function MovieDetailView({
   const trailerUrl = movie.trailerUrl?.trim()
   const bundledStill = store.demoTitles || isSampleProvider ? bundledEditorialStill(movie.art) : undefined
   const effectiveBackdrop = resolvedBackdrop.src || movie.backdropUrl || bundledStill || ''
-  const effectivePoster = resolvedPoster.src || richMeta?.posterUrl || movie.posterUrl || movie.art
+  const effectivePoster = resolvedPoster.src || movie.posterUrl || movie.art
 
+  const ownedHeroPoster = !effectiveBackdrop && resolvedPoster.isGenuine && Boolean(verifiedOpenTitlePoster(ref, resolvedPoster.src))
+  const decodedHeroUrl = heroReceipt?.owner === ref && heroReceipt.artwork.status === 'loaded' ? heroReceipt.artwork.sourceUrl : undefined
+  const decodedPosterUrl = posterReceipt?.owner === ref && posterReceipt.artwork.status === 'loaded' ? posterReceipt.artwork.sourceUrl : undefined
+  const creditedPosterUrl = verifiedOpenTitlePoster(ref, decodedHeroUrl) ? decodedHeroUrl : decodedPosterUrl
+  const posterOnlyCandidate = ownedHeroPoster && (!effectivePoster || effectivePoster === resolvedPoster.src)
+  const decodedOwnPosterFallback = Boolean(verifiedOpenTitlePoster(ref, decodedHeroUrl)) && decodedHeroUrl === effectivePoster
+  const singlePoster = posterOnlyCandidate || decodedOwnPosterFallback
+  const creditedBackdropUrl = verifiedOpenTitleArtwork(ref, decodedHeroUrl)?.role === 'backdrop' ? decodedHeroUrl : undefined
   const artworkItems: ArtworkLightboxItem[] = []
   if (effectiveBackdrop) artworkItems.push({
     role: 'Backdrop',
     url: effectiveBackdrop,
     candidateUrls: resolvedBackdrop.candidateSrcs,
+    candidateSources: Object.fromEntries((resolvedBackdrop.candidateSrcs ?? []).map(url=>[url,artworkSourceLabel(url,resolvedBackdrop)])),
     source: artworkSourceLabel(effectiveBackdrop, resolvedBackdrop),
   })
   if (effectivePoster && effectivePoster !== effectiveBackdrop) artworkItems.push({
     role: 'Poster',
     url: effectivePoster,
     candidateUrls: resolvedPoster.candidateSrcs,
+    candidateSources: Object.fromEntries((resolvedPoster.candidateSrcs ?? []).map(url=>[url,artworkSourceLabel(url,resolvedPoster)])),
     source: artworkSourceLabel(effectivePoster, resolvedPoster),
   })
 
   return (
-    <article className="detail detail-editorial-movie">
+    <article className={'detail detail-editorial-movie' + (singlePoster ? ' is-open-title-poster-fallback' : '')}>
       <header className="detail-hero">
         <Art
-          src={effectiveBackdrop}
+          src={posterOnlyCandidate ? resolvedPoster.src || '' : effectiveBackdrop}
           contentId={ref}
-          artworkType="movie-backdrop"
-          candidateSrcs={resolvedBackdrop.candidateSrcs}
+          artworkType={posterOnlyCandidate ? 'movie-poster' : 'movie-backdrop'}
+          candidateSrcs={[
+            ...(resolvedBackdrop.candidateSrcs ?? []),
+            ...(resolvedPoster.isGenuine ? [resolvedPoster.src, ...(resolvedPoster.candidateSrcs ?? [])].filter((src): src is string => Boolean(src)) : []),
+          ]}
           focus={movie.focus}
           fitMode="backdrop"
           eager
           className="detail-backdrop"
+          onArtworkState={rememberHero}
           fallbackIcon="film"
           fallbackYear={movie.year}
         />
         <PageHeader overlay />
         <div className="detail-hero-content">
           <div className="detail-hero-layout">
-            {effectivePoster && effectivePoster !== effectiveBackdrop && (
+            {!singlePoster && effectivePoster && effectivePoster !== effectiveBackdrop && (
               <div className="detail-hero-poster-wrap">
                 <Art
                   src={effectivePoster}
@@ -286,6 +330,7 @@ function MovieDetailView({
                   candidateSrcs={resolvedPoster.candidateSrcs}
                   fitMode="poster"
                   eager
+                  onArtworkState={rememberPoster}
                   fallbackIcon="film"
                   fallbackYear={movie.year}
                 />
@@ -296,6 +341,8 @@ function MovieDetailView({
               <p className="kicker"><Icon name="film" size={16} />Film{effectiveGenres.length > 0 && ` · ${effectiveGenres.join(' · ')}`}</p>
               <h1 className="title-xl">{movie.title}</h1>
               {movie.tagline && <p className="detail-tagline">{movie.tagline}</p>}
+              <OpenTitleArtworkCredit owner={ref} sourceUrl={creditedBackdropUrl} />
+              <OpenTitleArtworkCredit owner={ref} sourceUrl={creditedPosterUrl} fitted />
               <div className="meta">
                 <span>{movie.year}</span>
                 <span>{runtimeLabel(richMeta?.runtime || movie.runtime)}</span>
@@ -308,7 +355,7 @@ function MovieDetailView({
                 }).map((b) => (
                   <TechnicalBadge key={b} format={b} compact />
                 ))}
-                {movie.certificate && <AgeRatingBadge rating={movie.certificate} />}
+                {store.prefs.showMediaRatings && <TitleClassificationBadge display={displayClassificationForTitle(movie)} />}
                 {watched && <span className="watched-mark"><Icon name="check" size={14} />Watched</span>}
               </div>
               {progress !== null && (
@@ -380,8 +427,9 @@ function MovieDetailView({
               type="button"
               className="btn btn-ghost btn-small"
               style={{ marginTop: '4px' }}
+              disabled={store.libraryAccess === 'unavailable'}
               onClick={() => {
-                store.setWatched([ref], !watched)
+                if (store.setWatched([ref], !watched) === false) { toast('Could not save viewing status.'); return }
                 toast(watched ? 'Marked as not watched' : 'Marked as watched')
               }}
             >
@@ -397,7 +445,7 @@ function MovieDetailView({
             <dl className="detail-facts">
               <div><dt>Genres</dt><dd>{movie.genres.join(', ')}</dd></div>
               <div><dt>Running time</dt><dd>{runtimeLabel(movie.runtime)}</dd></div>
-              {movie.certificate && canDisplaySourceRating(movie.certificate) && <div className="rating-classification-fact"><dt>Certificate</dt><dd><AgeRatingBadge rating={movie.certificate} /></dd></div>}
+              {store.prefs.showMediaRatings && displayClassificationForTitle(movie) && <div className="rating-classification-fact"><dt>Content rating</dt><dd><TitleClassificationBadge display={displayClassificationForTitle(movie)} /></dd></div>}
               <div><dt>Audio</dt><dd>{movie.audio.join(', ')}</dd></div>
               <div><dt>Subtitles</dt><dd>{movie.subtitles.join(', ')}</dd></div>
             </dl>
@@ -413,50 +461,13 @@ function MovieDetailView({
               Cast &amp; Crew
             </h2>
             {(() => {
-              const credits: { name: string; role: string }[] = []
-              if (richMeta?.director) {
-                credits.push({ name: richMeta.director, role: 'Director' })
-              }
-              for (const actor of richMeta?.cast ?? []) {
-                if (actor && !credits.some((c) => c.name === actor)) {
-                  credits.push({ name: actor, role: 'Cast' })
-                }
-              }
-              if (credits.length === 0) {
-                return (
-                  <p className="faint" style={{ marginTop: 8 }}>
-                    Cast and crew credits are not available for this title yet.
-                  </p>
-                )
-              }
-              return (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 16, width: '100%', marginTop: 8 }}>
-                  {credits.map((person) => (
-                    <Link
-                      key={`${person.role}-${person.name}`}
-                      to={`/search?q=${encodeURIComponent(person.name)}`}
-                      className="card"
-                      style={{
-                        background: 'var(--surface-2)',
-                        padding: '16px 18px',
-                        borderRadius: 'var(--r-m)',
-                        border: '1px solid var(--border-subtle)',
-                        textDecoration: 'none',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 4,
-                      }}
-                      title={`Search for titles involving ${person.name}`}
-                    >
-                      <strong style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-1)', fontSize: '1rem' }}>
-                        <span>{person.name}</span>
-                        <Icon name="search" size={14} style={{ opacity: 0.6 }} />
-                      </strong>
-                      <span className="faint" style={{ fontSize: '0.8125rem' }}>{person.role}</span>
-                    </Link>
-                  ))}
-                </div>
-              )
+              const creditsMeta = matchesCreditTitleOwner({title:movie.title,year:movie.year,imdbId:movie.imdbId},richMeta)
+                ? richMeta : null
+              const legacy: { name: string; role: 'Director' | 'Cast' }[] = []
+              if (creditsMeta?.director) legacy.push({name:creditsMeta.director,role:'Director'})
+              for (const name of creditsMeta?.cast ?? []) legacy.push({name,role:'Cast'})
+              if (!legacy.length && !creditsMeta?.people?.length) return <p className="faint">Cast and crew credits are not available for this title yet.</p>
+              return <PersonCreditList owner={ref} provider={creditsMeta?.provider} titleKind="movie" titleId={creditsMeta?.tmdbId} people={creditsMeta?.people} legacy={legacy}/>
             })()}
           </section>
         </div>
@@ -520,6 +531,7 @@ function MovieDetailView({
         <ArtworkLightboxModal
           onClose={() => setLightboxOpen(false)}
           items={artworkItems}
+          ownerRef={ref}
           title={movie.title}
         />
       )}
@@ -541,13 +553,18 @@ function MovieDetailView({
 function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const store = useStore()
   const toast = useToast()
+  const membership = useSavedMembershipAction()
   const isPairedServer = movie.sourceId === 'kinora-server'
   const source = store.xtreamSources.find((item) => item.id === movie.sourceId)
   const isProviderDisabled = !isPairedServer && source?.enabled === false
   const needsProviderCredentials = !isPairedServer && source?.connected === false && source.connectionUnknown !== true
-  const canTryProvider = !isProviderDisabled && !needsProviderCredentials
+  const canTryProvider = isPairedServer || Boolean(source && !isProviderDisabled && !needsProviderCredentials)
+  const [heroArtworkRole, setHeroArtworkRole] = useState<string>()
+  const [heroRetryTarget, setHeroRetryTarget] = useState<HTMLDivElement | null>(null)
   const showConnectionUnknown = !isPairedServer && canTryProvider && source?.connectionUnknown === true
-  const [details, setDetails] = useState<XtreamMovieDetails | null>(null)
+  const detailsOwner = JSON.stringify([movie.sourceId, movie.id, movie.artworkKey, movie.backdropArtworkKey, store.xtreamSourceRevisions[movie.sourceId] ?? 0, source?.lastSuccess, canTryProvider])
+  const [detailsReceipt, setDetails] = useState<{ owner: string; details: XtreamMovieDetails | null } | null>(null)
+  const details = detailsReceipt?.owner === detailsOwner && canTryProvider ? detailsReceipt.details : null
   const [detailsLoading, setDetailsLoading] = useState(!isPairedServer && canTryProvider)
   const [detailsError, setDetailsError] = useState(false)
   const [detailsRetry, setDetailsRetry] = useState(0)
@@ -560,7 +577,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
     setDetailsError(false)
     store.loadXtreamVodDetails(movie.sourceId, String(movie.id))
       .then((res) => {
-        if (active) setDetails(res)
+        if (active) setDetails({ owner: detailsOwner, details: res })
       })
       .catch(() => {
         if (active) setDetailsError(true)
@@ -569,7 +586,7 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
         if (active) setDetailsLoading(false)
       })
     return () => { active = false }
-  }, [isPairedServer, canTryProvider, movie.sourceId, movie.id, detailsRetry, store.loadXtreamVodDetails])
+  }, [isPairedServer, canTryProvider, movie.sourceId, movie.id, detailsOwner, detailsRetry, store.loadXtreamVodDetails])
 
   const ref = `movie:xt:${movie.sourceId}:${movie.id}`
   const inWatchlist = store.library.watchlist.includes(ref)
@@ -589,14 +606,16 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
   const plot = details?.plot || movie.plot
   const rating = details?.rating ?? movie.rating
   const genres = details?.genre || movie.categoryName
-  const effectiveArtwork = details?.backdrop || details?.artworkKey || movie.artworkKey
+  const backdropKey = details?.backdropArtworkKey || movie.backdropArtworkKey
+  const posterKey = details?.artworkKey || movie.artworkKey
+  const effectiveArtwork = backdropKey || posterKey
 
   const similar = useMemo(() => {
-    if (isProviderDisabled) return []
+    if (!canTryProvider) return []
     return store.xtreamCatalogue.movies
       .filter((m) => m.sourceId === movie.sourceId && m.id !== movie.id && (m.categoryId === movie.categoryId || (m.categoryName && m.categoryName === movie.categoryName)))
       .slice(0, 6)
-  }, [isProviderDisabled, store.xtreamCatalogue.movies, movie.sourceId, movie.id, movie.categoryId, movie.categoryName])
+  }, [canTryProvider, store.xtreamCatalogue.movies, movie.sourceId, movie.id, movie.categoryId, movie.categoryName])
 
   const sourceNames = useMemo(() => {
     const map: Record<string, string> = {}
@@ -615,8 +634,15 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
     <article className="detail">
       <header className="detail-hero">
         <XtreamArt
-          artworkKey={isProviderDisabled ? null : effectiveArtwork}
+          artworkKey={!canTryProvider ? null : effectiveArtwork}
+          fallbackArtworkKey={!canTryProvider ? null : backdropKey ? posterKey : undefined}
+          primaryIsPosterFallback={!backdropKey && Boolean(posterKey)}
+          contentId={ref}
+          artType="movie-backdrop"
           autoEnrich={canTryProvider}
+          allowMetadataFallback={canTryProvider}
+          onArtworkRole={setHeroArtworkRole}
+          retryControlTarget={heroRetryTarget}
           alt={movie.name}
           fallbackTitle={movie.name}
           fallbackYear={movie.year}
@@ -632,6 +658,8 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
             <Icon name="film" size={16} />Movie · {isPairedServer ? 'Kinora Server' : source?.name ?? 'Provider'}{genres ? ` · ${genres}` : ''}
           </p>
           <h1 className="title-xl">{details?.name || movie.name}</h1>
+          <TitleArtworkStatus role={heroArtworkRole} />
+          <div ref={setHeroRetryTarget} className="provider-artwork-retry-slot" />
           <div className="meta">
             {movie.year !== null && <span>{movie.year}</span>}
             {durationText && <span>{durationText}</span>}
@@ -667,20 +695,17 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
               ) : (
                 <Link to={`/watch/${encodeURIComponent(ref)}`} className="btn btn-primary">
                   <Icon name="play" size={18} />
-                  <span>{canResume ? 'Resume Movie' : 'Play Movie'}</span>
+                  <span>{canResume && store.prefs.resume === 'resume' ? 'Resume Movie' : 'Play Movie'}</span>
                 </Link>
               )}
               <button
                 type="button"
                 className="btn btn-secondary"
-                aria-pressed={inWatchlist}
-                onClick={() => {
-                  store.toggleWatchlist(ref)
-                  toast(inWatchlist ? `Removed ${movie.name} from your watchlist` : `Added ${movie.name} to your watchlist`, {
-                    label: 'Undo',
-                    run: () => store.toggleWatchlist(ref),
-                  })
-                }}
+                aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                disabled={membership.unavailable || membership.isPending('watchlist', ref)}
+                aria-busy={membership.isPending('watchlist', ref)}
+                onClick={() => membership.change('watchlist', ref, !inWatchlist,
+                  inWatchlist ? `Removed ${movie.name} from your watchlist` : `Added ${movie.name} to your watchlist`, true)}
               >
                 <Icon name={inWatchlist ? 'check' : 'plus'} size={18} />
                 <span>{inWatchlist ? 'In watchlist' : 'Add to watchlist'}</span>
@@ -693,13 +718,13 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
               <button
                 type="button"
                 className="icon-btn ringed fav-toggle"
-                aria-pressed={inFav}
+                aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inFav}
                 aria-label={inFav ? 'Remove from favourites' : 'Add to favourites'}
                 title={inFav ? 'Favourite' : 'Add to favourites'}
-                onClick={() => {
-                  store.toggleFavourite(ref)
-                  toast(inFav ? `Removed ${movie.name} from favourites` : `Added ${movie.name} to favourites`)
-                }}
+                disabled={membership.unavailable || membership.isPending('favourites', ref)}
+                aria-busy={membership.isPending('favourites', ref)}
+                onClick={() => membership.change('favourites', ref, !inFav,
+                  inFav ? `Removed ${movie.name} from favourites` : `Added ${movie.name} to favourites`)}
               >
                 <Icon name="heart" size={18} />
               </button>
@@ -773,8 +798,9 @@ function XtreamMovieDetail({ movie }: { movie: XtreamTitle }) {
             <button
               type="button"
               className="btn btn-ghost btn-small"
+              disabled={store.libraryAccess === 'unavailable'}
               onClick={() => {
-                store.setWatched([ref], !watched)
+                if (store.setWatched([ref], !watched) === false) { toast('Could not save viewing status.'); return }
                 toast(watched ? 'Marked as not watched' : 'Marked as watched')
               }}
             >
@@ -872,16 +898,25 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
 
   const toggleLibrary = () => {
     if (inLibrary) {
-      store.mediaLibrary.removeFromPersonalLibrary(resource.id)
+      if (store.mediaLibrary.removeFromPersonalLibrary(resource.id) === false) {
+        toast('Could not remove this source. Your previous setting is unchanged.')
+        return
+      }
       toast(`Removed ${resource.name} from My Sources`)
     } else {
-      store.mediaLibrary.addToPersonalLibrary(resource.id)
+      if (store.mediaLibrary.addToPersonalLibrary(resource.id) === false) {
+        toast('Could not save this source. Your previous setting is unchanged.')
+        return
+      }
       toast(`Saved ${resource.name} to My Sources`)
     }
   }
 
   const toggleFav = () => {
-    store.mediaLibrary.toggleResourceFavourite(resource.id)
+    if (store.mediaLibrary.toggleResourceFavourite(resource.id) === false) {
+      toast('Could not save this favourite. Your previous setting is unchanged.')
+      return
+    }
     toast(isFav ? `Removed ${resource.name} from favourites` : `Added ${resource.name} to favourites`)
   }
 
@@ -915,7 +950,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
             </span>
             <span className="res-status-pill" style={{ '--pill-color': statusMeta.tone } as React.CSSProperties}>
               <span className="res-status-dot" aria-hidden="true" />
-              {statusMeta.label}
+              Recorded catalogue status: {statusMeta.label}
             </span>
             {resource.country && <span>{resource.country}</span>}
             {resource.language && <span>{resource.language}</span>}
@@ -1041,11 +1076,9 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
 }
 
 function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; serverName: string }) {
-  const startDownload = useTrackedDownloadAdmission()
   const store = useStore()
-  const toast = useToast()
+  const membership = useSavedMembershipAction()
   const [collecting, setCollecting] = useState(false)
-  const [downloading, setDownloading] = useState(false)
   const ref = mediaServerMovieRef(item.serverId, item.id)
   const accessIssue = mediaServerManager.getCatalogueAccessIssue(item.serverId)
   const runtimeMins = item.durationMs ? Math.max(1, Math.round(item.durationMs / 60_000)) : null
@@ -1056,56 +1089,13 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
   const sourceBadges = deriveMediaBadges(item)
   const resBadge = resolutionFromDimensions(item.width, item.height)
 
-  const handleDownload = async () => {
-    if (downloading || mediaServerManager.getCatalogueAccessIssue(item.serverId)) return
-    setDownloading(true)
-    try {
-      let targetUrl = item.streamUrl
-      if (!targetUrl) {
-        const session = await mediaServerManager.startPlaybackSession(item.serverId, item.id, {
-          preferHlsTranscode: false,
-        })
-        targetUrl = session.streamUrl
-      }
-      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
-        toast('Download is unavailable: this media server item did not expose a direct HTTP stream.')
-        return
-      }
-      const rawPath = targetUrl.split('?')[0]?.toLowerCase() ?? ''
-      if (rawPath.endsWith('.m3u8') || rawPath.endsWith('.mpd')) {
-        toast('Offline downloads only support direct files right now, not adaptive HLS/DASH streams.')
-        return
-      }
-      const containerExt = item.container?.split(',')[0]?.trim().toLowerCase()
-      const urlExtMatch = rawPath.match(/\.([a-z0-9]{2,5})$/)
-      const ext = (containerExt && /^[a-z0-9]{2,5}$/.test(containerExt) ? containerExt : urlExtMatch?.[1]) ?? 'mp4'
-      const downloaded = await startDownload(
-        targetUrl,
-        item.title,
-        'movie',
-        ext,
-        item.posterUrl || null,
-      )
-      if (downloaded) {
-        toast(`Download started: ${item.title}`, {
-          label: 'View Downloads',
-          run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
-        })
-      } else {
-        toast('Offline downloads require the Kinora desktop app.')
-      }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not start download.')
-    } finally {
-      setDownloading(false)
-    }
-  }
 
   return (
     <article className="detail">
       <header className="detail-hero">
         <Art
           src={item.backdropUrl || ''}
+          candidateSrcs={item.posterUrl ? [item.posterUrl] : []}
           alt={item.title}
           contentId={ref}
           fitMode="backdrop"
@@ -1137,7 +1127,8 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
               <div className="detail-meta-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
                 {item.year && <span className="pill">{item.year}</span>}
                 {runtimeMins && <span className="pill">{runtimeLabel(runtimeMins)}</span>}
-                {item.rating && <AgeRatingBadge rating={item.rating} />}
+                {store.prefs.showMediaRatings && <TitleClassificationBadge display={displayClassificationForMediaServer(item.sourceClassification)} />}
+                <MediaServerCommunityScore score={item.rating} source={item.serverType} />
                 {sourceBadges.map((badge) => <TechnicalBadge key={badge} format={badge} />)}
               </div>
               {item.overview && <p className="detail-synopsis" style={{ marginTop: 14 }}>{item.overview}</p>}
@@ -1150,16 +1141,16 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
                 {accessIssue ? <Link to="/sources" className="btn btn-primary">Manage sources</Link> : (
                   <Link to={watchPath} className="btn btn-primary">
                     <Icon name="play" size={16} />
-                    <span>{progress && progress > 0 ? 'Resume' : 'Play'}</span>
+                    <span>{progress && progress > 0 && store.prefs.resume === 'resume' ? 'Resume' : 'Play'}</span>
                   </Link>
                 )}
                 <button
                   type="button"
                   className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleWatchlist(ref)
-                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                  disabled={membership.unavailable || membership.isPending('watchlist', ref)}
+                  onClick={() => membership.change('watchlist', ref, !inWatchlist,
+                    inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')}
                 >
                   <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
                   <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
@@ -1167,10 +1158,10 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
                 <button
                   type="button"
                   className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleFavourite(ref)
-                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : isFav}
+                  disabled={membership.unavailable || membership.isPending('favourites', ref)}
+                  onClick={() => membership.change('favourites', ref, !isFav,
+                    isFav ? 'Removed from favourites.' : 'Added to favourites.')}
                 >
                   <Icon name="heart" size={15} />
                   <span>{isFav ? 'Favourited' : 'Favourite'}</span>
@@ -1179,15 +1170,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
                   <Icon name="folder" size={15} />
                   <span>Collection</span>
                 </button>
-                {!accessIssue && <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={handleDownload}
-                  disabled={downloading}
-                >
-                  <Icon name="download" size={15} />
-                  <span>{downloading ? 'Starting...' : 'Download'}</span>
-                </button>}
+                {!accessIssue && <span className="muted" role="note">{mediaServerDownloadNotice(item.downloadPermission)}</span>}
               </div>
               {accessIssue && <p className="muted" role="status">{describeMediaServerCatalogueAccess(accessIssue)}</p>}
             </div>
@@ -1220,7 +1203,10 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
 
 function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
   const store = useStore()
-  const toast = useToast()
+  const { catalogueRevision, catalogueStatus } = useLocalMedia()
+  const localCatalogueKey = catalogueStatus === 'ready' ? catalogueRevision : catalogueStatus
+  const [heroArtworkRole, setHeroArtworkRole] = useState<string>()
+  const membership = useSavedMembershipAction()
   const [collecting, setCollecting] = useState(false)
   const ref = localMovieRef(movie.id)
   const runtimeMins = movie.durationSecs ? Math.max(1, Math.round(movie.durationSecs / 60)) : null
@@ -1228,8 +1214,8 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
   const isFav = store.library.favourites.includes(ref)
   const inWatchlist = store.library.watchlist.includes(ref)
   const watchPath = `/watch/${encodeURIComponent(ref)}`
-  const localBackdrop = useArtwork({ contentId: ref, title: movie.title, type: 'movie-backdrop', localMediaId: movie.id, localArt: movie.backdropPath, autoEnrich: false })
-  const localPoster = useArtwork({ contentId: ref, title: movie.title, type: 'movie-poster', localMediaId: movie.id, localArt: movie.artPath, autoEnrich: false })
+  const localBackdrop = useArtwork({ contentId: ref, title: movie.title, year: Number.isInteger(movie.year)&&movie.year!>0?movie.year:undefined, type: 'movie-backdrop', localMediaId: movie.id, localArt: movie.backdropPath, localCatalogueKey, autoEnrich: false })
+  const localPoster = useArtwork({ contentId: ref, title: movie.title, year: Number.isInteger(movie.year)&&movie.year!>0?movie.year:undefined, type: 'movie-poster', localMediaId: movie.id, localArt: movie.artPath, localCatalogueKey, autoEnrich: false })
   const sizeLabel = movie.fileSizeBytes
     ? movie.fileSizeBytes >= 1024 ** 3
       ? `${(movie.fileSizeBytes / 1024 ** 3).toFixed(2)} GB`
@@ -1245,6 +1231,11 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
           contentId={ref}
           artworkType="movie-backdrop"
           candidateSrcs={localBackdrop.candidateSrcs}
+          artworkGeneration={localCatalogueKey}
+          onArtworkRole={setHeroArtworkRole}
+          artworkChecking={localBackdrop.localArtworkChecking || localPoster.localArtworkChecking}
+          posterFallbackSources={!localBackdrop.localArtworkChecking && localPoster.isGenuine && localPoster.provider !== 'bundled'
+            ? [localPoster.src, ...(localPoster.candidateSrcs ?? [])].filter((value): value is string => Boolean(value)) : []}
           fitMode="backdrop"
           eager
           className="detail-backdrop"
@@ -1256,6 +1247,7 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
           <div className="detail-hero-layout">
             <div className="detail-hero-poster-wrap">
               <Art
+                key={JSON.stringify([ref, localCatalogueKey, localPoster.src, localPoster.candidateSrcs])}
                 src={localPoster.src ?? ''}
                 alt={`${movie.title} poster`}
                 contentId={ref}
@@ -1271,6 +1263,7 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
               <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'Movies', to: '/movies' }, { label: movie.title }]} />
               <p className="kicker"><Icon name="hardDrive" size={16} />Local Media Library</p>
               <h1 className="title-xl">{movie.title}</h1>
+              <TitleArtworkStatus role={heroArtworkRole} />
               <div className="detail-meta-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
                 {movie.year && <span className="pill">{movie.year}</span>}
                 {runtimeMins && <span className="pill">{runtimeLabel(runtimeMins)}</span>}
@@ -1286,15 +1279,15 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
               <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
                 <Link to={watchPath} className="btn btn-primary">
                   <Icon name="play" size={16} />
-                  <span>{progress && progress > 0 ? 'Resume' : 'Play'}</span>
+                  <span>{progress && progress > 0 && store.prefs.resume === 'resume' ? 'Resume' : 'Play'}</span>
                 </Link>
                 <button
                   type="button"
                   className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleWatchlist(ref)
-                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                  disabled={membership.unavailable || membership.isPending('watchlist', ref)}
+                  onClick={() => membership.change('watchlist', ref, !inWatchlist,
+                    inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')}
                 >
                   <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
                   <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
@@ -1302,10 +1295,10 @@ function LocalMovieDetail({ movie }: { movie: LocalMovie }) {
                 <button
                   type="button"
                   className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleFavourite(ref)
-                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : isFav}
+                  disabled={membership.unavailable || membership.isPending('favourites', ref)}
+                  onClick={() => membership.change('favourites', ref, !isFav,
+                    isFav ? 'Removed from favourites.' : 'Added to favourites.')}
                 >
                   <Icon name="heart" size={15} />
                   <span>{isFav ? 'Favourited' : 'Favourite'}</span>

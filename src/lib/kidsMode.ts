@@ -1,4 +1,5 @@
 import type { Channel, Movie, Programme, Series, Title, XtreamTitle } from '../data/types'
+import { readSourceClassification, type MediaServerItem, type MediaServerSourceClassification } from './mediaServer/types'
 import type { MediaResource } from '../data/personalLibrary'
 
 const ALLOWED_KIDS_CERTIFICATES: readonly string[] = ['U', 'PG', 'G', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG']
@@ -65,6 +66,7 @@ const BLOCKED_QUERY_TERMS: readonly string[] = [
 /** Checks whether a Movie or Series meets Kids Mode safety guidelines. */
 export function isTitleKidSafe(title: Title | Movie | Series): boolean {
   if (!title) return false
+  if ('kidSafetySourceUnverified' in title && title.kidSafetySourceUnverified) return false
   const cert = title.certificate ? String(title.certificate).toUpperCase().trim() : ''
   const isUnrated = !cert || cert === 'UNRATED' || cert === 'NR'
   if (cert && !isUnrated && !ALLOWED_KIDS_CERTIFICATES.includes(cert)) {
@@ -115,6 +117,30 @@ export function isExternalItemKidSafe(
     if (text.includes(term)) return false
   }
   return true
+}
+
+// Known non-child classifications can deny a title even when territory is unverified
+// or the display layer omits the code. They never provide affirmative admission.
+const NON_CHILD_SOURCE_CODES = new Set([
+  '12A', 'PG-13', 'R', 'NC-17', 'TV-Y7-FV', 'TV-14', 'TV-MA',
+  '12', '13', '14', '15', '16', '17', '18', '19', '20', '21',
+  '12+', '13+', '14+', '15+', '16+', '17+', '18+', '19+', '20+', '21+',
+])
+
+export function hasNonChildSourceClassification(source?: MediaServerSourceClassification | null): boolean {
+  if (!source || (source.sourceField !== 'OfficialRating' && source.sourceField !== 'contentRating')) return false
+  const checked = readSourceClassification(source.value, source.sourceField)
+  if (!checked) return false
+  // The final code is not an issuer claim. Denying on a recognizable mature code
+  // is intended even for an unknown prefix or a mark we may not display.
+  const code = checked.value.split(':').at(-1)?.trim().toUpperCase() ?? ''
+  return NON_CHILD_SOURCE_CODES.has(code)
+}
+
+/** Media-server catalogue policy retains prior denials; community votes never become display ratings. */
+export function isMediaServerItemKidSafe(item: Pick<MediaServerItem, 'title' | 'rating' | 'overview' | 'sourceClassification'>): boolean {
+  return !hasNonChildSourceClassification(item.sourceClassification) &&
+    isExternalItemKidSafe(item.title, item.rating, item.overview)
 }
 
 /** Checks whether a Live TV channel meets Kids Mode safety guidelines. */

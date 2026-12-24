@@ -62,6 +62,16 @@ Portable specialist protocols for any AI tool supporting `AGENTS.md`. Read and e
 
 Git hooks live in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) and are activated automatically by `npm install` or `npm run hooks:install` (`core.hooksPath=.githooks`). `scripts/repo-guard.mjs` runs both locally and in CI (`scripts/ci-local.sh`, `scripts/quality-gate.sh`, `.github/workflows/ci.yml`) to catch untracked source files, secrets, em-dashes, CSP regressions, Rust SSRF/proxy bypasses, and `lib.rs` / `build.rs` / `capabilities/default.json` IPC drift before code reaches a branch.
 
+## Changelog completion contract
+
+For every meaningful verified user or engineering change, prepare the version-bound review fragment
+specified in [changelog/README.md](changelog/README.md) and run `npm run changelog:generate` before
+committing. The reviewer confirms accurate, useful descriptions/details, platform limitations and
+actual acceptance evidence. Commit generated outputs with the implementation; do not turn raw Git
+subjects, filenames, audits or incomplete work into shipped feature claims. Keep development entries
+unreleased until owner-approved publication. CI remains read-only and checks that all fragments are
+integrated.
+
 ## Architecture rules
 
 - React owns UI, routing, theme and demo state. Rust (`src-tauri/`) owns native concerns. Never

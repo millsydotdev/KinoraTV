@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { localMovieRef, localSeriesRef, mediaServerMovieRef, mediaServerSeriesRef } from '../data/refs'
-import { isExternalItemKidSafe } from '../lib/kidsMode'
+import { isExternalItemKidSafe, isMediaServerItemKidSafe } from '../lib/kidsMode'
 import type { MediaServerConfig, MediaServerItem } from '../lib/mediaServer'
 import type { LocalMovie, LocalSeries } from '../lib/native'
 import { Icon } from './Icon'
@@ -75,7 +75,7 @@ export function pickPersonalVideoResults({
   }).sort(compare)
   const serverRows = items.flatMap(item => {
     if (item.kind !== kind || !sourceNames.has(item.serverId) || !matches(item.title, item.year)) return []
-    if (isKidsMode && !isExternalItemKidSafe(item.title, item.rating, item.overview)) return []
+    if (isKidsMode && !isMediaServerItemKidSafe(item)) return []
     const routeId = 'ms:' + item.serverId + ':' + item.id
     const ref = kind === 'movie' ? mediaServerMovieRef(item.serverId, item.id) : mediaServerSeriesRef(item.serverId, item.id)
     const isWatched = watchedRefs.has(ref)

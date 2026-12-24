@@ -35,6 +35,7 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
   const generation = useRef(0)
   const chapterHeading = useRef<HTMLHeadingElement | null>(null)
   const rootSelection = useRef<HTMLSelectElement | null>(null)
+  const feedAddress = useRef<HTMLInputElement | null>(null)
   const book = books?.find((entry) => entry.id === active)
   const offline = useAudiobookOfflineDownloads(profileId, book?.id ?? null)
   const openDownloads = () => window.dispatchEvent(new CustomEvent('kinora:open-downloads'))
@@ -102,7 +103,7 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
       <form className="audiobook-shelf-actions" onSubmit={(event) => void importBook(event)} aria-busy={pending}>
         <div>
           <label htmlFor={`${id}-url`}>Public audiobook feed address</label>
-          <input className="input" type="url" id={`${id}-url`} value={address} maxLength={2048} disabled={pending}
+          <input ref={feedAddress} className="input" type="url" id={`${id}-url`} value={address} maxLength={2048} disabled={pending}
             onChange={(event) => setAddress(event.target.value)} placeholder="https://publisher.example/book.rss" required />
         </div>
         <button type="submit" className="btn btn-secondary" disabled={pending || books.length >= MAX_FEED_BOOKS}>
@@ -141,8 +142,12 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
             {confirmRemove ? 'Cancel removal' : 'Remove from shelf'}
           </button>
           {confirmRemove && <button type="button" className="btn btn-secondary btn-small" onClick={() => {
-            if (commit(books.filter((entry) => entry.id !== book.id))) {
-              setActive(null); setConfirmRemove(false); setAnnouncement('Book removed from the shelf. Playback progress is retained.'); rootSelection.current?.focus()
+            const remaining = books.filter((entry) => entry.id !== book.id)
+            if (commit(remaining)) {
+              setError('')
+              setActive(null); setConfirmRemove(false); setAnnouncement('Book removed from the shelf. Playback progress is retained.')
+              const target = remaining.length ? rootSelection.current : feedAddress.current
+              target?.focus()
             }
           }}>Confirm remove</button>}
         </div>

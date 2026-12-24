@@ -37,4 +37,67 @@ describe('portable backup section writes', () => {
     expect(sections.map(([key, value]) => storage.getItem(key) === JSON.stringify(value))).toEqual([true, true, true])
     expect(storage.getItem('sibling')).toBe('never rewrite')
   })
+
+  it('rejects an unacknowledged no-op write and restores earlier exact bytes', () => {
+    const storage = fixture()
+    const set = storage.setItem
+    storage.setItem = (key, value) => { if (key !== 'ratings') set(key, value) }
+    expect(writePortableBackupSections(storage, sections)).toBe('rolled-back')
+    expect([...storage.bytes]).toEqual([['prefs', '{ "theme" : "light" }'], ['sibling', 'never rewrite']])
+  })
+
+  it('restores a write that changed bytes and then threw', () => {
+    const storage = fixture()
+    const set = storage.setItem
+    storage.setItem = (key, value) => {
+      set(key, value)
+      if (key === 'ratings') throw new Error('Refusal after mutation')
+    }
+    expect(writePortableBackupSections(storage, sections)).toBe('rolled-back')
+    expect([...storage.bytes]).toEqual([['prefs', '{ "theme" : "light" }'], ['sibling', 'never rewrite']])
+  })
+
+  it('detects a later external value without overwriting it on rollback', () => {
+    const storage = fixture()
+    const set = storage.setItem
+    storage.setItem = (key, value) => {
+      set(key, value)
+      if (key === 'offsets') storage.bytes.set('prefs', 'newer external bytes')
+    }
+    expect(writePortableBackupSections(storage, sections)).toBe('rollback-incomplete')
+    expect(storage.getItem('prefs')).toBe('newer external bytes')
+    expect(storage.getItem('ratings')).toBeNull()
+    expect(storage.getItem('offsets')).toBeNull()
+    expect(storage.getItem('sibling')).toBe('never rewrite')
+  })
+
+  it('reports an unacknowledged rollback removal instead of claiming recovery', () => {
+    const storage = fixture(key => key === 'offsets')
+    storage.removeItem = () => {}
+    expect(writePortableBackupSections(storage, sections)).toBe('rollback-incomplete')
+    expect(storage.getItem('ratings')).toBe('{"version":1}')
+    expect(storage.getItem('prefs')).toBe('{ "theme" : "light" }')
+  })
+
+  it('refuses a pre-admitted raw receipt changed before transaction, even before an earlier section is written',()=>{
+    const storage=fixture()
+    storage.bytes.set('offsets','newer bytes')
+    expect(writePortableBackupSections(storage,sections,{expected:new Map([['offsets','previous bytes']])})).toBe('rolled-back')
+    expect(storage.getItem('prefs')).toBe('{ "theme" : "light" }')
+    expect(storage.getItem('offsets')).toBe('newer bytes')
+  })
+  it('retires stale owner midtransaction and rolls back only its exact attempted writes',()=>{
+    const storage=fixture()
+    let admitted=true
+    const set=storage.setItem
+    storage.setItem=(key,value)=>{set(key,value);if(key==='ratings')admitted=false}
+    expect(writePortableBackupSections(storage,sections,{ownerCurrent:()=>admitted})).toBe('rolled-back')
+    expect([...storage.bytes]).toEqual([['prefs','{ "theme" : "light" }'],['sibling','never rewrite']])
+  })
+
+  it('refuses duplicate section identities before changing any bytes', () => {
+    const storage = fixture()
+    expect(writePortableBackupSections(storage, [['prefs', 1], ['prefs', 2]])).toBe('rolled-back')
+    expect(storage.getItem('prefs')).toBe('{ "theme" : "light" }')
+  })
 })

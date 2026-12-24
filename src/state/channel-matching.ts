@@ -3,7 +3,6 @@ import { extractChannelLocation, formatServerLabel } from '../data/channelCatego
 import type { PlaylistSource } from './playlists'
 import { cleanChannelTitle } from './playlists'
 import type { GuideMatch } from './guides'
-import { isImgurUrl } from '../lib/mediaUrl'
 
 export interface ChannelSourceLike {
   id: string
@@ -169,18 +168,20 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
     group.sort((a, b) => (sourceOrder.get(a.sourceId ?? '') ?? Number.MAX_SAFE_INTEGER) - (sourceOrder.get(b.sourceId ?? '') ?? Number.MAX_SAFE_INTEGER))
     const primary = group[0]!
     const matchedMember = group.find((channel) => matches.get(channel.id)?.state === 'matched') ?? primary
-    const preferredLogo =
-      group.find((channel) => channel.logoUrl && !isImgurUrl(channel.logoUrl))?.logoUrl ??
-      group.find((channel) => channel.logoUrl)?.logoUrl ??
-      null
+    // The visible combined row retains primary.id/sourceId. Matching
+    // programme/channel identifiers does not establish artwork ownership:
+    // the primary's absent or unusable logo must fall back to its own mark,
+    // never to bytes declared by another source. Variants keep their own art.
     const streamOptions: StreamVariant[] = group.map((channel, vIdx) => {
       const loc = locations.get(channel) ?? extractChannelLocation(channel)
       const is4k = QUALITY_4K_RE.test(channel.name)
       const isFhd = QUALITY_FHD_RE.test(channel.name)
       const is720p = QUALITY_720P_RE.test(channel.name)
       const isHd = channel.hd || is720p || QUALITY_HD_RE.test(channel.name)
-      const quality = is4k ? '4K' : isFhd ? 'FHD' : is720p ? '720p' : isHd ? 'HD' : 'SD'
-      const resolution = is4k ? '3840 × 2160' : isFhd ? '1920 × 1080' : isHd ? '1280 × 720' : '720 × 576'
+      const isSd = /\b(sd|480p|576p)\b/i.test(channel.name)
+      const quality = is4k ? '4K' : isFhd ? 'FHD' : is720p ? '720p' : isHd ? 'HD' : isSd ? 'SD' : null
+      // Source label is not a measured pixel dimension. No inferred resolution for unknown streams.
+      const resolution = null
       const src = channel.sourceId ? sourceById.get(channel.sourceId) : undefined
       const sourceName = src?.name ?? 'Unknown source'
       const variant: StreamVariant = {
@@ -193,8 +194,8 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
         country: loc.country ?? null,
         region: loc.region ?? null,
         language: null,
-        protocol: 'HLS',
-        format: 'HLS Stream',
+        protocol: /\.m3u8(?:[?#]|$)/i.test(channel.streamUrl ?? '') ? 'HLS' : undefined,
+        format: /\.m3u8(?:[?#]|$)/i.test(channel.streamUrl ?? '') ? 'HLS source' : 'Source stream',
         resolution,
         quality,
         tvgId: channel.tvgId,
@@ -218,7 +219,7 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
       ...primary,
       name: displayName,
       tvgId: matchedMember.tvgId ?? primary.tvgId,
-      logoUrl: preferredLogo,
+      logoUrl: primary.logoUrl,
       categories,
       group: categories.join('; '),
       memberIds: group.map((channel) => channel.id),

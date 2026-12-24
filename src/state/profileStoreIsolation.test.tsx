@@ -3,6 +3,7 @@ import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ProfileProvider, useProfiles } from './profiles'
+import { seedProfileRegistryFixture } from './profileRegistry.fixture'
 import { defaultPrefs, StoreProvider, useStore } from './store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -25,6 +26,7 @@ describe('profile store isolation', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    seedProfileRegistryFixture()
     profiles = null
     store = null
     host = document.createElement('div')

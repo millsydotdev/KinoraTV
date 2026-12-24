@@ -11,7 +11,7 @@ const { store, fetchPodcastFeed, getProgress, toast, saveSubscription, getSubscr
     activeProfile: { id: 'profile-1' },
     prefs: { demoMode: true },
     channelMode: 'demo',
-    mediaLibrary: { playAudio: vi.fn(), addToQueue: vi.fn() },
+    mediaLibrary: { playAudio: vi.fn(), addToQueue: vi.fn(), audioQueue: [], audioQueueStatus: 'idle' },
   },
   fetchPodcastFeed: vi.fn(),
   startNativeDownload: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock('../state/podcastSubscriptions', () => ({
   getPodcastSubscriptions: getSubscriptions,
   removePodcastSubscription: vi.fn(),
 }))
-vi.mock('../lib/native', () => ({ startDownload: startNativeDownload }))
+vi.mock('../lib/native', () => ({ startDownload: startNativeDownload, inNativeShell:()=>false }))
 vi.mock('./Dialog', () => ({ Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
 vi.mock('./Icon', () => ({ Icon: () => null }))
 vi.mock('./ui', () => ({ Art: () => null }))
@@ -100,6 +100,7 @@ describe('PodcastFeedModal', () => {
       episodes: [{
         id: 'wav-episode', podcastId: 'fixture-wav-feed', guid: 'wav-episode', title, description: '',
         publishedDate: '2026-12-01', duration: '', audioUrl, mimeType: 'audio/x-wav; codecs=1',
+        artworkUrl: 'https://feeds.example.test/art.jpg?token=authored-private',
       }],
     })
     startNativeDownload.mockResolvedValue({ id: 'dl-0123456789ab', status: 'queued', url: audioUrl, kind: 'audio', extension: 'wav' })
@@ -108,7 +109,31 @@ describe('PodcastFeedModal', () => {
     await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Download Owned WAV enclosure"]')?.click())
     expect(startNativeDownload).toHaveBeenCalledTimes(1)
     expect(startNativeDownload.mock.calls[0]?.slice(0, 4)).toEqual([audioUrl, title, 'audio', 'wav'])
+    expect(startNativeDownload.mock.calls[0]?.[4]).toBeNull()
+    expect(JSON.stringify(startNativeDownload.mock.calls)).not.toContain('authored-private')
     expect(store.mediaLibrary.playAudio).not.toHaveBeenCalled()
+  })
+
+  it('refuses a credential-bearing enclosure without disabling playback or sending it to the generic queue', async () => {
+    const title = 'Protected-address enclosure'
+    const audioUrl = 'https://feeds.example.test/enclosure?token=authored-private'
+    fetchPodcastFeed.mockResolvedValue({
+      podcast: { id: 'fixture-protected-feed', feedUrl: podcast.url, title: podcast.name, episodesCount: 1 },
+      episodes: [{
+        id: 'protected-episode', podcastId: 'fixture-protected-feed', guid: 'protected-episode', title, description: '',
+        publishedDate: '2026-12-01', duration: '', audioUrl, mimeType: 'audio/mpeg',
+      }],
+    })
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={podcast} />))
+    const button = (name: string) => mount.querySelector<HTMLButtonElement>(`button[aria-label="${name} ${title}"]`)!
+    await vi.waitFor(() => expect(button('Download')?.disabled).toBe(true))
+    const explanation = document.getElementById(button('Download').getAttribute('aria-describedby')!)
+    expect(explanation?.textContent).toContain('Credential-bearing')
+    expect(explanation?.textContent).not.toContain('authored-private')
+    expect(button('Play').disabled).toBe(false)
+    expect(button('Queue').disabled).toBe(false)
+    await act(async () => button('Download').click())
+    expect(startNativeDownload).not.toHaveBeenCalled()
   })
 
   it.each([

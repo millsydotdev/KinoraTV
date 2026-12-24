@@ -294,11 +294,22 @@ describe('Full-screen Player multi-server switching, preferred server persistenc
   })
 
   it('persists preferred server selection across player remounts', async () => {
-    native.openStream.mockResolvedValue({ url: KSTREAM_2, session: 10 })
+    const primaryHandle='http://kstream.localhost/'+'1'.repeat(32)
+    const backupHandle='http://kstream.localhost/'+'2'.repeat(32)
+    native.openStream.mockResolvedValueOnce({url:primaryHandle,session:9,format:'direct'})
+      .mockResolvedValue({url:backupHandle,session:10,format:'direct'})
+    const prefKey='kinora.userPreferences.v1.default'
+    const initial=JSON.stringify({version:1,preferredServers:{'unrelated-channel':'unrelated-owner'}})
+    localStorage.setItem(prefKey,initial)
 
     await mountApp(`/watch/${encodeURIComponent(`channel:${bbcCanonicalId}`)}`)
     await flush()
 
+    const video=document.querySelector<HTMLVideoElement>('video.player-video')!
+    let currentSource=primaryHandle
+    Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>currentSource})
+    Object.defineProperty(video,'readyState',{configurable:true,get:()=>4})
+    await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
     // Open server drawer and choose Server 2
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }))
@@ -310,6 +321,14 @@ describe('Full-screen Player multi-server switching, preferred server persistenc
     })
     await flush()
 
+    expect(localStorage.getItem(prefKey)).toBe(initial)
+    // Exact current decoder receipt, not merely an open_stream response.
+    currentSource=backupHandle
+    await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+    await flush()
+    const preferred=JSON.parse(localStorage.getItem(prefKey)!).preferredServers
+    expect(preferred).toEqual({'unrelated-channel':'unrelated-owner',[bbcCanonicalId]:`${sourceUkBackup.id}:${sourceUkBackup.channels[0]!.id}`})
+    expect(document.querySelector('[data-testid="player-server-feedback"]')?.textContent).toContain('Saved as preferred server.')
     // Unmount and remount Player: should immediately open Server 2 (preferred)
     await act(async () => root!.unmount())
     root = null

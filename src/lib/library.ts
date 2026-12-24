@@ -22,8 +22,8 @@ export function seriesNextUp(library: Library, s: Series): { episode: Episode; s
 export function continueWatching(
   library: Library,
   titles = true,
-  findXtreamMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; extension: string } | undefined,
-  findXtreamSeries?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null } | undefined,
+  findXtreamMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string; extension: string } | undefined,
+  findXtreamSeries?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string } | undefined,
 ): (Resolved & { progress: number; secondsLeft: number })[] {
   return Object.entries(library.progress)
     .sort(([, a], [, b]) => b.at - a.at)

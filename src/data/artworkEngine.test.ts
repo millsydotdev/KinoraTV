@@ -11,7 +11,8 @@ import {
 } from './artworkEngine'
 import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from './metadataProviders'
 import * as native from '../lib/native'
-import type { Channel, Programme } from './types'
+import type { Channel, Programme, XtreamTitle } from './types'
+import { movies as demoMovies, series as demoSeries } from './catalog'
 
 describe('Content Artwork Engine - Identity Resolution & Disambiguation', () => {
   it('normalises titles and strips resolution, feed, and quality tags', () => {
@@ -122,6 +123,86 @@ describe('Content Artwork Engine - Identity Resolution & Disambiguation', () => 
 
     expect(artworkEngine.findArtwork(title, 'movie-poster', 2024)?.sourceUrl)
       .toBe('https://images.example.test/exact-poster.jpg')
+  })
+
+  it('filters cached provider candidates before early return and year ranking', () => {
+    const title = 'Eligibility Rank Fixture'
+    const record: ArtworkRecord = {
+      id: 'eligible-rank-first', contentId: 'eligible-rank-first', artworkType: 'series-poster',
+      title, year: 2024, sourceUrl: 'https://images.example.test/disabled.jpg',
+      sourceProvider: 'tmdb', aspectRatio: '2:3', orientation: 'portrait', retrievalTime: 1,
+      verificationStatus: 'cached', confidence: 1, cacheKey: 'eligible-rank-first',
+    }
+    artworkEngine.registerArtwork(record)
+    artworkEngine.registerArtwork({ ...record, id: 'eligible-rank-offset', contentId: 'eligible-rank-offset',
+      sourceProvider: 'tvmaze', year: 2023, sourceUrl: 'https://images.example.test/offset.jpg' })
+    artworkEngine.registerArtwork({ ...record, id: 'eligible-rank-exact', contentId: 'eligible-rank-exact',
+      sourceProvider: 'tvmaze', sourceUrl: 'https://images.example.test/enabled.jpg' })
+    expect(artworkEngine.findArtwork(title, 'series-poster', 2024)).toEqual(record)
+    expect(artworkEngine.findArtwork(title, 'series-poster', 2024, undefined, item => item.sourceProvider === 'tvmaze')?.sourceUrl)
+      .toBe('https://images.example.test/enabled.jpg')
+    expect(artworkEngine.findArtwork(title, 'series-poster', 2024, undefined, () => false)).toBeNull()
+  })
+
+  it('refuses ambiguous cached remakes and requires an actual exact release year', () => {
+    const title = 'Ambiguous remake fixture'
+    const first: ArtworkRecord = {
+      id: 'remake-first', contentId: 'movie:remake-first', artworkType: 'movie-poster',
+      title, year: 1998, sourceUrl: 'https://images.example.test/old.jpg', sourceProvider: 'tmdb',
+      aspectRatio: '2:3', orientation: 'portrait', retrievalTime: 1, verificationStatus: 'verified',
+      confidence: 1, cacheKey: 'remake-first',
+    }
+    artworkEngine.registerArtwork(first)
+    artworkEngine.registerArtwork({ ...first, id: 'remake-second', contentId: 'movie:remake-second', year: 2024,
+      sourceProvider: 'tvmaze', sourceUrl: 'https://images.example.test/new.jpg' })
+    expect(artworkEngine.findArtwork(title, 'movie-poster')).toBeNull()
+    expect(artworkEngine.findArtwork(title, 'movie-poster', undefined, undefined, r => r.sourceProvider === 'tvmaze')).toBeNull()
+    expect(artworkEngine.findArtwork(title, 'movie-poster', 2024)?.sourceUrl).toContain('new.jpg')
+    expect(artworkEngine.findArtwork(title, 'movie-poster', 2023)).toBeNull()
+    expect(artworkEngine.findArtwork(title + ' (2024)', 'movie-poster')?.sourceUrl).toContain('new.jpg')
+    expect(artworkEngine.findArtwork(title + ' (2024)', 'movie-poster', 1998)).toBeNull()
+    artworkEngine.registerArtwork({ ...first, id: 'yearless-art', contentId: 'movie:yearless-art',
+      title: 'Yearless fixture', year: undefined, sourceUrl: 'https://images.example.test/yearless.jpg' })
+    expect(artworkEngine.findArtwork('Yearless fixture', 'movie-poster', 2024)).toBeNull()
+    expect(artworkEngine.findArtwork('Yearless fixture', 'movie-poster')?.sourceUrl).toContain('yearless.jpg')
+  })
+
+  it('does not manufacture an imported owner binding from a name-only enrichment', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-key' })
+    const fetch = vi.spyOn(native,'fetchMetadata').mockResolvedValue(JSON.stringify({ movie_results: [{id:75,title:'Exact fixture',poster_path:'/owned.jpg'}] }))
+    const id = 'movie:xt:strict-test:75'
+    expect(await artworkEngine.requestEnrichment({ id, title:'Same title fixture',type:'movie' })).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await artworkEngine.requestEnrichment({ id, title:'Same title fixture',type:'movie',imdbId:'tt1234567' })).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]?.[0]).toContain('/find/tt1234567')
+    expect(artworkEngine.getArtwork(id,'movie-poster')).toMatchObject({
+      contentId:id,sourceIdentifier:'tt1234567',identityBinding:{kind:'imdb',ownerId:id,value:'tt1234567'},
+    })
+    fetch.mockRestore()
+    await saveMetadataConfig(DEFAULT_METADATA_CONFIG)
+  })
+
+  it('requires exact programme channel ownership even when an unscoped record was inserted first', () => {
+    const title = 'Channel Ownership Fixture'
+    const record: ArtworkRecord = {
+      id: 'channel-owner-unscoped', contentId: 'channel-owner-unscoped', artworkType: 'epg-programme-artwork',
+      title, sourceUrl: 'https://images.example.test/unscoped-still.jpg', sourceProvider: 'xmltv',
+      aspectRatio: '16:9', orientation: 'landscape', retrievalTime: 1, verificationStatus: 'cached',
+      confidence: 1, cacheKey: 'channel-owner-unscoped',
+    }
+    artworkEngine.registerArtwork(record)
+    artworkEngine.registerArtwork({ ...record, id: 'channel-owner-a', contentId: 'channel-owner-a',
+      sourceIdentifier: 'channel-A', sourceUrl: 'https://images.example.test/a-still.jpg' })
+    artworkEngine.registerArtwork({ ...record, id: 'channel-owner-b', contentId: 'channel-owner-b',
+      sourceIdentifier: 'channel-B', sourceUrl: 'https://images.example.test/b-still.jpg' })
+    expect(artworkEngine.findArtwork(title, 'epg-programme-artwork', undefined, 'channel-A')?.sourceUrl)
+      .toBe('https://images.example.test/a-still.jpg')
+    expect(artworkEngine.findArtwork(title, 'epg-programme-artwork', undefined, 'channel-B')?.sourceUrl)
+      .toBe('https://images.example.test/b-still.jpg')
+    expect(artworkEngine.findArtwork(title, 'epg-programme-artwork', undefined, 'channel-C')).toBeNull()
+    expect(artworkEngine.findArtwork(title, 'epg-programme-artwork')).toBeNull()
+    expect(artworkEngine.findArtwork(title)).toBeNull()
   })
 
   it('detects generic category graphics and promotional cards with isGenericOrPromoGraphic', () => {
@@ -237,20 +318,21 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
     expect(artworkEngine.getArtwork('movie:northern-trace', 'movie-backdrop')).toBeNull()
   })
 
-  it('associates series posters, season artwork, and episode stills without inventing backdrops', () => {
+  it('keeps series posters and episode stills separate without inventing season art or backdrops', () => {
     const seriesPoster = artworkEngine.getArtwork('series:kingsmoor', 'series-poster')
     expect(seriesPoster).not.toBeNull()
     expect(seriesPoster?.artworkType).toBe('series-poster')
     expect(artworkEngine.getArtwork('series:kingsmoor', 'series-backdrop')).toBeNull()
 
     const season1 = artworkEngine.getArtwork('series:kingsmoor', 'season-artwork')
-    expect(season1).not.toBeNull()
+    expect(season1).toBeNull()
 
     const epStill = artworkEngine.getArtwork('episode:kingsmoor/s1e1', 'episode-still')
-    expect(epStill).not.toBeNull()
-    expect(epStill?.artworkType).toBe('episode-still')
-    expect(epStill?.aspectRatio).toBe('16:9')
-    expect(epStill?.orientation).toBe('landscape')
+    expect(epStill).toBeNull()
+    // The bundled fictional episodes have illustrations, not individual supplied stills.
+    const sample = demoSeries.find(s => s.id === 'kingsmoor')!
+    expect(sample.seasons[0]?.[0]?.sampleArtwork).toBeTruthy()
+    expect(sample.seasons.flat().every(ep => ep.still === '')).toBe(true)
   })
 
   it('generates the complete 11-category artwork audit table', () => {
@@ -318,11 +400,11 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
     }
 
     expect(audit.epgInventory).toBeDefined()
-    expect(audit.epgInventory.totalCachedRecords).toBe(414_472)
+    expect(audit.epgInventory.totalCachedRecords).toBe(0)
     expect(audit.epgInventory.activeWindowProgrammes).toBe(2)
     expect(audit.epgInventory.uniqueProgrammeIdentities).toBe(2)
     expect(audit.epgInventory.nativeIconCount).toBe(1)
-    expect(audit.epgInventory.reconciliationExplanation).toContain('414,472')
+    expect(audit.epgInventory.reconciliationExplanation).toContain('not downloaded or decoded')
 
     // Verify EPG programme artwork metrics
     const epgCat = audit.categories['epg-programme-artwork']
@@ -342,16 +424,15 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
 
     const broadcasterMetric = audit.providerMetrics.find((p) => p.providerKey === 'broadcaster')
     expect(broadcasterMetric).toBeDefined()
-    expect(broadcasterMetric?.queries).toBe(2)
+    expect(broadcasterMetric?.queries).toBe(0)
     expect(broadcasterMetric?.matches).toBe(1)
-    expect(broadcasterMetric?.imagesRetrieved).toBe(1)
+    expect(broadcasterMetric?.imagesRetrieved).toBe(0)
 
     // Verify missing items diagnosis
     expect(audit.missingItems.length).toBeGreaterThan(0)
     const missingProg = audit.missingItems.find((item) => item.contentId === 'epg:prog-2')
     expect(missingProg).toBeDefined()
-    expect(missingProg?.reason).toContain('does not provide an <icon> element')
-    expect(missingProg?.reason).toContain('TMDB and TVmaze are disabled in Settings')
+    expect(missingProg?.reason).toContain('No distinct suitable icon or exact channel-owned artwork record')
   })
 
   it('does not report artwork enrichment complete when no provider is enabled', async () => {
@@ -411,18 +492,89 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
     const audit = artworkEngine.auditCompleteness(channels, programmes, [], [], 1000)
 
     // Airing 1 has native icon
-    // Airing 2 has no icon, but resolves via cross-guide matching from Airing 1 (same clean title "Mastermind")
+    // Airing 2 has no icon and cannot borrow a title-only match from another channel.
     // Airing 3 has no icon and no cross-guide match
     expect(audit.epgInventory.activeWindowProgrammes).toBe(3)
     expect(audit.epgInventory.nativeIconCount).toBe(1)
-    expect(audit.epgInventory.crossGuideResolvedCount).toBe(1)
-    expect(audit.epgInventory.broadcastsWithArtwork).toBe(2)
-    expect(audit.epgInventory.broadcastLevelPercent).toBe(67) // 2 / 3 = 67%
+    expect(audit.epgInventory.crossGuideResolvedCount).toBe(0)
+    expect(audit.epgInventory.broadcastsWithArtwork).toBe(1)
+    expect(audit.epgInventory.broadcastLevelPercent).toBe(33) // 1 / 3
 
-    // Unique title identities: "Mastermind" and "Local News Bulletin" = 2 unique identities
-    expect(audit.epgInventory.uniqueProgrammeIdentities).toBe(2)
-    expect(audit.epgInventory.uniqueTitlesWithArtwork).toBe(1) // Only "Mastermind" has artwork
-    expect(audit.epgInventory.uniqueTitlePercent).toBe(50) // 1 / 2 = 50%
+    // Unique channel/airing identities are distinct even when titles match.
+    expect(audit.epgInventory.uniqueProgrammeIdentities).toBe(3)
+    expect(audit.epgInventory.uniqueTitlesWithArtwork).toBe(1)
+    expect(audit.epgInventory.uniqueTitlePercent).toBe(33)
+  })
+
+  it('does not count an old XMLTV icon after the same airing refresh removes or replaces its artwork', () => {
+    const channel = { id: 'artwork-audit-refresh-ch', name: 'Owned channel', logoUrl: 'https://images.example.test/channel.png' } as Channel
+    const programme: Programme = {
+      id: 'artwork-audit-refresh-ch@2000', channelId: channel.id, title: 'Owned documentary',
+      start: 2000, stop: 3000, desc: '', category: '', episode: null,
+      icon: 'https://images.example.test/old.jpg',
+    }
+    const assertInventory = (p: Programme, native: number, total: number) => {
+      const audit = artworkEngine.auditCompleteness([channel], [p])
+      expect(audit.epgInventory.nativeIconCount).toBe(native)
+      expect(audit.epgInventory.broadcastsWithArtwork).toBe(total)
+      expect(audit.epgInventory.uniqueTitlesWithArtwork).toBe(total)
+      expect(audit.categories['epg-programme-artwork'].alreadyPresent).toBe(total)
+      expect(audit.categories['epg-programme-artwork'].missing).toBe(1 - total)
+    }
+    const saved = artworkEngine.registerProgrammeIcon(programme, channel)!
+    expect(saved?.sourceProvider).toBe('xmltv')
+    assertInventory(programme, 1, 1)
+    assertInventory({ ...programme, icon: null }, 0, 0)
+    assertInventory({ ...programme, icon: channel.logoUrl }, 0, 0)
+    assertInventory({ ...programme, icon: 'https://images.example.test/new.jpg' }, 1, 1)
+    // Verified exact independent record may fill a missing landscape candidate;
+    // previous title/channel or generic title may not.
+    // Even an enabled provider's legacy title-only record carries no
+    // independently admitted current airing identity. It must not inflate
+    // inventory above the exact source candidate.
+    void saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:true})
+    for(const provider of ['tmdb','tvmaze','tvdb','xmltv','xtream','embedded','curated','tv-logo','user-custom','media-server','stalker','fallback'] as const){
+      artworkEngine.registerArtwork({ ...saved, sourceProvider: provider, sourceUrl: 'https://images.example.test/external.jpg' })
+      assertInventory({ ...programme, icon: null }, 0, 0)
+    }
+    artworkEngine.registerArtwork({...saved,sourceProvider:'local',verificationStatus:'cached',sourceUrl:'https://images.example.test/cached.jpg'})
+    assertInventory({...programme,icon:null},0,0)
+    void saveMetadataConfig(DEFAULT_METADATA_CONFIG)
+    artworkEngine.registerArtwork({ ...saved, sourceProvider: 'local', sourceUrl: 'https://images.example.test/exact.jpg' })
+    assertInventory({ ...programme, icon: null }, 0, 1)
+    assertInventory({ ...programme, title: 'Different programme', icon: null }, 0, 0)
+    artworkEngine.registerArtwork({ ...saved, title: 'News', sourceProvider: 'local', sourceUrl: 'https://images.example.test/news.jpg' })
+    assertInventory({ ...programme, title: 'News', icon: null }, 0, 0)
+  })
+
+  it('counts only distinct source artwork roles and exact bundled backdrop/season candidates', () => {
+    const baseline = artworkEngine.auditCompleteness([], [])
+    const movie = { id: 'fixture', sourceId: 'fixture-source', kind: 'movie', name: 'Fixture',
+      artworkKey: 'poster-key' } as XtreamTitle
+    const same = artworkEngine.auditCompleteness([], [], [movie, { ...movie, id: 'same', backdropArtworkKey: 'poster-key' }])
+    const distinct = artworkEngine.auditCompleteness([], [], [{ ...movie, backdropArtworkKey: 'backdrop-key' }])
+    expect(same.categories['movie-poster'].alreadyPresent - baseline.categories['movie-poster'].alreadyPresent).toBe(2)
+    expect(same.categories['movie-backdrop'].alreadyPresent).toBe(baseline.categories['movie-backdrop'].alreadyPresent)
+    expect(same.categories['movie-backdrop'].missing - baseline.categories['movie-backdrop'].missing).toBe(2)
+    expect(distinct.categories['movie-backdrop'].alreadyPresent - baseline.categories['movie-backdrop'].alreadyPresent).toBe(1)
+    expect(baseline.categories['movie-backdrop'].alreadyPresent).toBe(demoMovies.filter(m => m.backdropUrl?.startsWith('/art/') && m.backdropUrl !== (m.posterUrl || m.art)).length)
+    expect(baseline.categories['series-backdrop'].alreadyPresent).toBe(demoSeries.filter(s => s.backdropUrl?.startsWith('/art/') && s.backdropUrl !== (s.posterUrl || s.art)).length)
+    const target = demoSeries[0]
+    const firstEpisode = target?.seasons[0]?.[0]
+    if (!target || !firstEpisode) throw new Error('Expected the curated series fixture to have a season and episode')
+    const n = firstEpisode.season
+    const owner = `series:${target.id}`
+    const key = `season-artwork:${owner}:s${n}`
+    const fake = { id: key, contentId: owner, title: target.title, artworkType: 'season-artwork',
+      seasonNumber: n, sourceProvider: 'embedded', sourceUrl: firstEpisode.still,
+      aspectRatio: '2:3', orientation: 'portrait', retrievalTime: Date.now(), verificationStatus: 'verified',
+      confidence: 1, cacheKey: key } as ArtworkRecord
+    artworkEngine.registerArtwork(fake)
+    expect(artworkEngine.auditCompleteness([], []).categories['season-artwork'].alreadyPresent).toBe(baseline.categories['season-artwork'].alreadyPresent)
+    artworkEngine.registerArtwork({ ...fake, sourceUrl: '/art/fixture-independent-season.jpg' })
+    expect(artworkEngine.auditCompleteness([], []).categories['season-artwork'].alreadyPresent).toBe(baseline.categories['season-artwork'].alreadyPresent + 1)
+    // Leave the shared singleton in the same role-absence state for following tests.
+    artworkEngine.registerArtwork({ ...fake, verificationStatus: 'unresolved' })
   })
 
   it('supports pausing, resuming, and cancelling background enrichment', async () => {
@@ -527,4 +679,20 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
       localStorage.removeItem('kinora.artwork_registry.v1')
     }
   })
+  it('refuses legacy embedded sample cycle records while preserving eligible individual provider art', async () => {
+    const sampleKey='episode:still:kingsmoor:1:1'
+    const exactKey='episode:still:kingsmoor:1:2'
+    const base={artworkType:'episode-still',title:'Kingsmoor',sourceIdentifier:'s1e1',aspectRatio:'16:9',orientation:'landscape',retrievalTime:1,verificationStatus:'cached',confidence:1}
+    localStorage.setItem('kinora.artwork_registry.v1',JSON.stringify({
+      [sampleKey]:{...base,id:sampleKey,contentId:'episode:kingsmoor/s1e1',sourceProvider:'embedded',sourceUrl:'/art/kingsmoor.jpg',cacheKey:sampleKey},
+      [exactKey]:{...base,id:exactKey,contentId:'episode:kingsmoor/s1e2',sourceProvider:'tvmaze',sourceUrl:'https://example.test/individual-episode.jpg',cacheKey:exactKey}
+    }))
+    vi.resetModules()
+    try{
+      const {artworkEngine:restored}=await import('./artworkEngine')
+      expect(restored.getArtwork(sampleKey,'episode-still')).toBeNull()
+      expect(restored.getArtwork(exactKey,'episode-still')?.sourceUrl).toBe('https://example.test/individual-episode.jpg')
+    }finally{localStorage.removeItem('kinora.artwork_registry.v1')}
+  })
+
 })

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { demoLibrary, emptyLibrary, type Library } from '../state/store'
 import { isFictionalRef, realLibrary, sanitizeLibrary } from './migrate'
+import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
+import { curatedMovies, curatedSeries } from '../data/catalog'
+import { channels } from '../data/channels'
+import { channelRef, episodeRef, localMovieRef, mediaServerMovieRef, movieRef, seriesRef, stalkerVodRef } from '../data/refs'
 
 const real = 'channel:pl-abc~tvg_3a_one'
 
@@ -60,5 +64,64 @@ describe('separating sample activity from a real library', () => {
     expect(isFictionalRef('movie:harbour-lights')).toBe(true)
     expect(isFictionalRef('channel:northlight-one')).toBe(true)
     expect(isFictionalRef(real)).toBe(false)
+  })
+
+  it('keeps real open catalogue identities and source-qualified or unknown references', () => {
+    const open = [
+      ...OPEN_MOVIES.map(m => movieRef(m.id)),
+      ...OPEN_SERIES.map(s => seriesRef(s.id)),
+      ...OPEN_SERIES.flatMap(s => s.seasons.flat().map(e => episodeRef(s.id, e.id))),
+    ]
+    expect(open.length).toBeGreaterThan(0)
+    for (const ref of open) expect(isFictionalRef(ref), ref).toBe(false)
+    const imported = [
+      real, localMovieRef('harbour-lights'), mediaServerMovieRef('source-a', 'harbour-lights'),
+      stalkerVodRef('harbour-lights'), 'movie:xt:source-b:harbour-lights',
+      'movie:harbour-lights:external', 'series:ninth-ward:external',
+      'episode:ninth-ward/s1e1:external', 'episode:ninth-ward/s99e99', 'channel:northlight-one:external',
+    ]
+    for (const ref of imported) expect(isFictionalRef(ref), ref).toBe(false)
+    const authored = [
+      ...curatedMovies.map(m => movieRef(m.id)),
+      ...curatedSeries.map(s => seriesRef(s.id)),
+      ...curatedSeries.flatMap(s => s.seasons.flat().map(e => episodeRef(s.id, e.id))),
+      ...channels.map(c => channelRef(c.id)),
+    ]
+    expect(authored.length).toBeGreaterThan(0)
+    for (const ref of authored) expect(isFictionalRef(ref), ref).toBe(true)
+    expect(authored.filter(ref => open.includes(ref))).toEqual([])
+  })
+
+  it('preserves lawful open titles across every durable legacy collection and activity field', () => {
+    const open = OPEN_MOVIES.map(m => movieRef(m.id))
+    expect(open.length).toBeGreaterThan(0)
+    const allowed = [...open, real, mediaServerMovieRef('source-a', 'harbour-lights')]
+    const mix = ['movie:harbour-lights', ...allowed, 'episode:ninth-ward/s1e1', 'channel:northlight-one']
+    const progress = Object.fromEntries(mix.map((ref, index) => [ref, { pos: index + 1, dur: 90, at: index + 1 }]))
+    const history = mix.map((ref, index) => ({ ref, at: index + 1 }))
+    const legacy: Library = {
+      ...emptyLibrary, favourites: mix, watchlist: mix, watched: mix, progress, history,
+      collections: [
+        { id: 'c-rainy', name: 'Sample only', items: ['movie:harbour-lights'], createdAt: 1 },
+        { id: 'c-night', name: 'Mixed legacy', items: mix, createdAt: 2 },
+        { id: 'mine', name: 'My open movies', items: open, createdAt: 3 },
+      ],
+      reminders: ['northlight-one@100', 'pl-abc~tvg_3a_one@200'],
+      recentSearches: ['harbour', 'Nosferatu', 'news'],
+    }
+    const before = JSON.stringify(legacy)
+    const expected: Library = {
+      ...emptyLibrary, favourites: allowed, watchlist: allowed, watched: allowed,
+      progress: Object.fromEntries(allowed.map(ref => [ref, progress[ref]!])),
+      history: history.filter(h => allowed.includes(h.ref)),
+      collections: [
+        { id: 'c-night', name: 'Mixed legacy', items: allowed, createdAt: 2 },
+        { id: 'mine', name: 'My open movies', items: open, createdAt: 3 },
+      ],
+      reminders: ['pl-abc~tvg_3a_one@200'], recentSearches: legacy.recentSearches,
+    }
+    expect(realLibrary(legacy)).toEqual(expected)
+    expect(JSON.stringify(legacy)).toBe(before)
+    expect(realLibrary(expected)).toEqual(expected)
   })
 })

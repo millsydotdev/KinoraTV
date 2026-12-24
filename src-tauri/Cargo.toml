@@ -35,6 +35,8 @@ tauri-plugin-updater = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 # Already in the tree through Tauri: reads and writes the saved-sources file (sources.rs).
 serde_json = "1"
+# Existing locked dependency; strict source HLS programme-date-time chronology.
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 base64 = "0.22.1"
 minisign-verify = "0.3.0"
 # Playlist download only. No default features: no OS proxy settings, cookies, decompression or
@@ -71,3 +73,7 @@ desktop = ["dep:tauri", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:oxic
 # Lets dev builds (`tauri dev`) fetch from 127.0.0.1 so native smoke tests can play local fixtures.
 # Refuses to compile without Tauri's `dev` cfg, so it can never reach a release or bundled app.
 loopback-fixtures = []
+
+[dev-dependencies]
+# Headless native unit tests exercise JSON responses without pulling the desktop runtime.
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }

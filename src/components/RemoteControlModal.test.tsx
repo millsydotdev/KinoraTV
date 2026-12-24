@@ -58,6 +58,49 @@ describe('RemoteControlModal', () => {
     expect(host.innerHTML).toBe('')
   })
 
+  it('distinguishes pending, refused and confirmed-empty device and audit reads without suppressing the other stream', async () => {
+    const device = { id: 'owner', name: 'Fixture owner', deviceType: 'phone', capabilities: ['remoteControl'], pairedAt: 1, lastSeenAt: 2, revoked: false } as nativeModule.TrustedDevice
+    let releaseDevices!: (value: nativeModule.TrustedDevice[]) => void
+    let rejectAudit!: (reason: Error) => void
+    const devices = vi.spyOn(nativeModule, 'getTrustedDevices').mockImplementationOnce(() => new Promise((resolve) => { releaseDevices = resolve }))
+    const audits = vi.spyOn(nativeModule, 'getAuditLog').mockImplementationOnce(() => new Promise((_, reject) => { rejectAudit = reject }))
+    const button = (label: RegExp) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => label.test(b.textContent?.trim() ?? ''))!
+    try {
+      await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+      expect(devices).toHaveBeenCalledWith(true)
+      expect(audits).toHaveBeenCalledWith(true)
+      await act(async () => button(/^Trusted Devices/).click())
+      expect(button(/^Trusted Devices/).textContent).toBe('Trusted Devices')
+      expect(host.textContent).toContain('Checking trusted devices')
+      expect(host.textContent).not.toContain('No trusted devices are paired')
+      await act(async () => button(/^Audit Log$/).click())
+      expect(host.textContent).toContain('Checking audit log')
+      await act(async () => rejectAudit(new Error('private storage failure')))
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read audit log')
+      expect(host.textContent).not.toContain('private storage failure')
+      expect(host.textContent).not.toContain('No audit actions recorded')
+      await act(async () => releaseDevices([device]))
+      await act(async () => button(/^Trusted Devices/).click())
+      expect(button(/^Trusted Devices/).textContent).toBe('Trusted Devices (1)')
+      expect(host.textContent).toContain('Fixture owner')
+      devices.mockRejectedValueOnce(new Error('private read error'))
+      audits.mockResolvedValueOnce([])
+      await act(async () => button(/^Refresh$/).click())
+      expect(button(/^Trusted Devices/).textContent).toBe('Trusted Devices')
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read trusted devices')
+      expect(host.textContent).not.toContain('Fixture owner')
+      expect(host.textContent).not.toContain('No trusted devices are paired')
+      await act(async () => button(/^Audit Log$/).click())
+      expect(host.textContent).toContain('No audit actions recorded')
+      devices.mockResolvedValueOnce([])
+      audits.mockResolvedValueOnce([])
+      await act(async () => button(/^Refresh$/).click())
+      await act(async () => button(/^Trusted Devices/).click())
+      expect(button(/^Trusted Devices/).textContent).toBe('Trusted Devices (0)')
+      expect(host.textContent).toContain('No trusted devices are paired')
+    } finally { devices.mockRestore(); audits.mockRestore() }
+  })
+
   it('names the hub, moves focus inside, wraps Tab and restores the opener', async () => {
     vi.mocked(nativeModule.getRemoteServerStatus).mockResolvedValue(null)
     function Fixture() {

@@ -116,7 +116,7 @@ const opacityFloor: Record<MaterialSurface, number> = {
   broadcastHub: 0.42, miniGuide: 0.84, playerHub: 0.56, playerInfo: 0.8,
   recovery: 0.58, audioBar: 0.56, audioExpanded: 0.6, menu: 0.46,
   submenu: 0.88, contextMenu: 0.88, popover: 0.5, tourGuidance: 0.68, dialog: 0.62,
-  drawer: 0.62, bottomSheet: 0.62, notification: 0.62, task: 0.68,
+  drawer: 0.62, bottomSheet: 0.62, notification: 0.62, task: 1,
   settings: 0.86, microphone: 0.58, command: 0.64, device: 0.62,
   assistant: 0.6, controlCentre: 0.7,
 }
@@ -276,8 +276,13 @@ export function resolveMaterial(config: unknown, environment: MaterialEnvironmen
     const override = clean.surfaces[id] ?? {}
     const requestedSurface = { ...roleDefaults, ...override }
     const localTier = override.tier ?? requested.tier
-    const surfaceTier = tierRank[localTier] > tierRank[minimumTier] ? localTier : minimumTier
+    // Task receipts contain dense status/operation text above live page content.
+    // The header may create a backdrop sampling boundary, so blur cannot be
+    // relied on to hide labels underneath. Resolve only this role as solid;
+    // preserve the requested Look and optical colour/edge/elevation inputs.
+    const surfaceTier = id === 'task' ? 'solid' : tierRank[localTier] > tierRank[minimumTier] ? localTier : minimumTier
     const surfaceConstraints = [...globalConstraints]
+    if (id === 'task') surfaceConstraints.push('Background task requires opaque material without backdrop sampling for receipt legibility.')
     let resolvedOpacity = requestedSurface.opacity
     let resolvedBlur = requestedSurface.blur
     if (resolvedOpacity < opacityFloor[id]) {

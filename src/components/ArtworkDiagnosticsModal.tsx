@@ -19,7 +19,8 @@ import { useToast } from './Toast'
 import { getArtworkFailure, getArtworkFailureForItem, inNativeShell, loadCachedArtwork, retryArtworkForItem, type ArtworkFailureReason } from '../lib/native'
 import { saveCustomArtwork, deleteCustomArtwork, getCustomArtwork, type CustomArtworkType } from '../state/customArtwork'
 import { artworkEngine, type ArtworkRecord, type ArtworkType } from '../data/artworkEngine'
-import { resolveArtwork } from '../lib/artworkResolver'
+import { resolveArtwork, isArtworkRecordDisplayEligible, isSourceQualifiedArtworkIdentity } from '../lib/artworkResolver'
+import { useArtworkRegistryRevision } from '../lib/useArtwork'
 import { classifyMediaKind } from '../data/mediaAssetModel'
 import './ArtworkDiagnosticsModal.css'
 
@@ -73,6 +74,7 @@ export function ArtworkDiagnosticsModal({
     setRefreshFeedback('')
     return () => { refreshOwner.current++ }
   }, [open, itemRef, title, role])
+  useArtworkRegistryRevision()
   if (!open) return null
 
   const mediaKind = itemRef ? classifyMediaKind(itemRef) : 'programme'
@@ -108,10 +110,10 @@ export function ArtworkDiagnosticsModal({
   const candidates: ArtworkRecord[] = []
   if (itemRef) {
     const direct = artworkEngine.getArtwork(itemRef, role)
-    if (direct) candidates.push(direct)
+    if (isArtworkRecordDisplayEligible(direct) && direct.contentId === itemRef) candidates.push(direct)
   }
-  const byTitle = artworkEngine.findArtwork(title, role, year, channelId)
-  if (byTitle && !candidates.some((c) => c.sourceUrl === byTitle.sourceUrl)) {
+  const byTitle = isSourceQualifiedArtworkIdentity(itemRef) ? null : artworkEngine.findArtwork(title, role, year, channelId, isArtworkRecordDisplayEligible)
+  if (isArtworkRecordDisplayEligible(byTitle) && !candidates.some((c) => c.sourceUrl === byTitle.sourceUrl)) {
     candidates.push(byTitle)
   }
 
@@ -172,6 +174,13 @@ export function ArtworkDiagnosticsModal({
   }
 
   const handleRefreshEnrichment = async () => {
+    if (isSourceQualifiedArtworkIdentity(itemRef)) {
+      const feedback = 'No verified external ID for this imported item. Assign artwork explicitly or verify its identity first.'
+      setRefreshFeedback(feedback)
+      toast(feedback)
+      return
+    }
+
     const operation = ++refreshOwner.current
     setIsRefreshing(true)
     setRefreshFeedback('')

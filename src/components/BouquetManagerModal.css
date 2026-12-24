@@ -225,6 +225,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .bouquet-card-title {
@@ -233,6 +236,21 @@
   gap: 0.65rem;
   font-size: 0.95rem;
   color: var(--text);
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.bouquet-card-title strong {
+  flex: 1 1 6rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bouquet-card-title .bouquet-icon,
+.bouquet-card-title .bouquet-count-badge {
+  flex: 0 0 auto;
 }
 
 .bouquet-icon {
@@ -243,6 +261,16 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+
+.bouquet-card-actions > button {
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .bouquet-empty {
@@ -267,6 +295,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  min-width: 0;
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 0.5rem;
 }
@@ -275,12 +306,22 @@
   margin: 0;
   font-size: 1rem;
   color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .bouquet-editor-actions {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.bouquet-editor-actions > button,
+.bouquet-text-input {
+  min-height: 44px;
 }
 
 .bouquet-form-row {

@@ -52,7 +52,7 @@ describe('ShareModal Deep Links and Origin Verification', () => {
       title: 'Inception',
       kind: 'movie',
       year: 2010,
-      certificate: '12A',
+      classification: { rating: '15', system: 'auto', origin: 'authored-sample' },
       genres: ['Action', 'Sci-Fi'],
       imdbId: 'tt1375666',
       tmdbId: 27205,
@@ -66,6 +66,7 @@ describe('ShareModal Deep Links and Origin Verification', () => {
     )
 
     expect(html).toContain('Inception')
+    expect(html).toContain('Sample content rating: 15')
     expect(html).toContain('tt1375666')
     expect(html).toContain('TMDB')
     expect(html).toContain('https://kinora.tv/movies/inception')

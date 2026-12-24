@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePersonalMediaLibrary, type AudioTrackState, type PersonalMediaLibrary } from './mediaLibrary'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource } from '../data/personalLibrary'
+import * as native from '../lib/native'
+import { reloadPodcastProfile } from './podcastSubscriptions'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -13,15 +15,17 @@ describe('usePersonalMediaLibrary', () => {
   let host: HTMLDivElement
   let currentLib!: PersonalMediaLibrary
 let currentProfileId = 'default'
+let currentOwner:object|undefined
 
   function TestHookComponent() {
-  currentLib = usePersonalMediaLibrary(currentProfileId)
+  currentLib = usePersonalMediaLibrary(currentProfileId,undefined,currentOwner)
     return null
   }
 
   beforeEach(async () => {
     localStorage.clear()
     currentProfileId = 'default'
+    currentOwner=undefined
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -35,6 +39,205 @@ let currentProfileId = 'default'
       root.unmount()
     })
     host.remove()
+    vi.restoreAllMocks()
+  })
+
+  it('reports ordinary queue refusal and saves the same occurrence exactly once on retry', async () => {
+    const song: AudioTrackState = { id:'proof-queue',name:'Queue proof',provider:'Authored',streamUrl:'https://fixture.invalid/queue.wav',mediaType:'music' }
+    const key='kinora.audio_queue.v1'
+    const before=localStorage.getItem(key)
+    const oldSet=localStorage.setItem.bind(localStorage)
+    const refusal=vi.spyOn(localStorage,'setItem').mockImplementation((k,v) => {
+      if(k===key) throw new Error('authored refusal')
+      return oldSet(k,v)
+    })
+    await act(async()=>{currentLib.addToQueue(song)})
+    expect(currentLib.audioQueue).toEqual([song])
+    expect(currentLib.audioQueueStatus).toBe('unconfirmed')
+    expect(localStorage.getItem(key)).toBe(before)
+    expect(refusal).toHaveBeenCalledWith(key,JSON.stringify([song]))
+    refusal.mockRestore()
+    await act(async()=>currentLib.retryAudioQueue())
+    expect(currentLib.audioQueueStatus).toBe('saved')
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([song])
+    expect(currentLib.audioQueue).toEqual([song])
+  })
+
+  it('does not create plaintext browser podcast queue or replace the existing saved ordinary queue', async () => {
+    const song: AudioTrackState = { id:'queue-music',name:'Music',provider:'Authored',streamUrl:'https://fixture.invalid/music.wav',mediaType:'music' }
+    const pod: AudioTrackState = { id:'queue-podcast',name:'Podcast',provider:'Authored',streamUrl:'https://fixture.invalid/pod.wav?private=fixture',mediaType:'podcast' }
+    await act(async()=>{currentLib.addToQueue(song)})
+    const key='kinora.audio_queue.v1',before=localStorage.getItem(key)
+    await act(async()=>{currentLib.addToQueue(pod)})
+    expect(currentLib.audioQueue).toEqual([song,pod])
+    expect(currentLib.audioQueueStatus).toBe('session-only')
+    expect(localStorage.getItem(key)).toBe(before)
+    expect(localStorage.getItem(key)).not.toContain('private')
+  })
+
+  it('preserves unknown queue bytes on profile admission and refuses mutation until retry reads them', async () => {
+    currentProfileId='queue-unavailable-fixture'
+    const key='kinora.audio_queue.v1.'+currentProfileId
+    localStorage.setItem(key,'{broken')
+    await act(async()=>root.render(<TestHookComponent/>))
+    expect(currentLib.audioQueueStatus).toBe('unavailable')
+    expect(currentLib.addToQueue({id:'blocked',name:'Blocked',provider:'Authored',streamUrl:'https://fixture.invalid/a.wav'})).toBe(false)
+    expect(localStorage.getItem(key)).toBe('{broken')
+    const song={id:'recovered',name:'Recovered',provider:'Authored',streamUrl:'https://fixture.invalid/a.wav'}
+    localStorage.setItem(key,JSON.stringify([song]))
+    await act(async()=>currentLib.retryAudioQueue())
+    expect(currentLib.audioQueueStatus).toBe('idle')
+    expect(currentLib.audioQueue).toEqual([song])
+  })
+
+  it('does not claim a mixed queue saved until the native-shaped podcast receipt and exact layout both confirm', async () => {
+    const owner='queue-native-fixture',key='kinora.audio_queue.v1.'+owner,layout='kinora.audio_queue_order.v1.'+owner
+    const song: AudioTrackState={id:'queue-native-song',name:'Music',provider:'Authored',streamUrl:'https://fixture.invalid/music.wav',mediaType:'music'}
+    const pod: AudioTrackState={id:'queue-native-pod',name:'Podcast',provider:'Authored',streamUrl:'https://fixture.invalid/pod.wav?private=fixture',mediaType:'podcast'}
+    localStorage.setItem(key,JSON.stringify([song]))
+    localStorage.setItem('kinora.audio_queue.v1.peer-fixture',JSON.stringify([song]))
+    const peer=localStorage.getItem('kinora.audio_queue.v1.peer-fixture')
+    vi.spyOn(native,'isTauri').mockReturnValue(true)
+    vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    let durable=JSON.stringify({subscriptions:[],episodes:{},queue:[]})
+    vi.spyOn(native,'loadPodcastProfileVault').mockImplementation(async profile=>profile===owner?durable:null)
+    expect(await reloadPodcastProfile(owner)).toBe(true)
+    let release!: (accepted:boolean)=>void
+    const held=new Promise<boolean>(resolve=>{release=resolve})
+    const save=vi.spyOn(native,'savePodcastProfileVault').mockImplementationOnce(async (profile,data)=>{
+      expect(profile).toBe(owner);expect(JSON.parse(data).queue).toEqual([pod]);return held
+    }).mockImplementation(async(profile,data)=>{expect(profile).toBe(owner);durable=data;return true})
+    currentProfileId=owner
+    await act(async()=>root.render(<TestHookComponent/>))
+    await act(async()=>{currentLib.addToQueue(pod)})
+    expect(currentLib.audioQueueStatus).toBe('saving')
+    expect(localStorage.getItem(key)).not.toContain('private')
+    expect(localStorage.getItem(layout)).toBeNull()
+    await act(async()=>release(false))
+    expect(currentLib.audioQueueStatus).toBe('unconfirmed')
+    expect(currentLib.audioQueue).toEqual([song,pod])
+    expect(localStorage.getItem(layout)).toBeNull()
+    await act(async()=>currentLib.retryAudioQueue())
+    expect(currentLib.audioQueueStatus).toBe('saved')
+    const order=JSON.parse(localStorage.getItem(layout)!)
+    expect(order.slots).toBe('ap')
+    expect(JSON.parse(localStorage.getItem(key)!)[0]._kinoraQueueRevision).toBe(order.revision)
+    expect(save).toHaveBeenCalledTimes(2)
+    await act(async()=>currentLib.moveInQueue(currentLib.audioQueue,1,-1))
+    expect(currentLib.audioQueueStatus).toBe('saved')
+    expect(JSON.parse(localStorage.getItem(layout)!).slots).toBe('pa')
+    expect(currentLib.audioQueue).toEqual([pod,song])
+    expect(localStorage.getItem('kinora.audio_queue.v1.peer-fixture')).toBe(peer)
+    const wrong=JSON.stringify({revision:'a'.repeat(32),slots:'ap'})
+    localStorage.setItem(layout,wrong)
+    currentProfileId='queue-other-fixture'
+    await act(async()=>root.render(<TestHookComponent/>))
+    currentProfileId=owner
+    await act(async()=>root.render(<TestHookComponent/>))
+    expect(currentLib.audioQueueStatus).toBe('order-unavailable')
+    expect(localStorage.getItem(layout)).toBe(wrong)
+    expect(currentLib.audioQueue).toEqual([song,pod])
+  })
+
+  it('preserves a newer valid ordinary receipt and requires explicit reload instead of replaying stale session edits',async()=>{
+    const key='kinora.audio_queue.v1'
+    const newer={id:'newer',name:'Newer',provider:'Authored',streamUrl:'https://fixture.invalid/newer.wav'}
+    const pending={id:'pending',name:'Pending',provider:'Authored',streamUrl:'https://fixture.invalid/pending.wav'}
+    const raw='  '+JSON.stringify([newer])+'\n'
+    localStorage.setItem(key,raw)
+    await act(async()=>{currentLib.addToQueue(pending)})
+    expect(currentLib.audioQueueStatus).toBe('conflict')
+    expect(localStorage.getItem(key)).toBe(raw)
+    await act(async()=>currentLib.retryAudioQueue())
+    expect(currentLib.audioQueueStatus).toBe('idle')
+    expect(currentLib.audioQueue).toEqual([newer])
+    expect(localStorage.getItem(key)).toBe(raw)
+  })
+
+  it('re-admits same visible profile on new owner epoch and refuses retired queue closures',async()=>{
+    const key='kinora.audio_queue.v1'
+    const item={id:'epoch-old',name:'Old',provider:'Authored',streamUrl:'https://fixture.invalid/old.wav'}
+    const newer={id:'epoch-new',name:'New',provider:'Authored',streamUrl:'https://fixture.invalid/new.wav'}
+    await act(async()=>{currentLib.addToQueue(item)})
+    const oldAdd=currentLib.addToQueue
+    currentOwner={}
+    currentProfileId='epoch-peer'
+    await act(async()=>root.render(<TestHookComponent/>))
+    currentOwner={}
+    currentProfileId='default'
+    localStorage.setItem(key,JSON.stringify([newer]))
+    await act(async()=>root.render(<TestHookComponent/>))
+    expect(currentLib.audioQueue).toEqual([newer])
+    await act(async()=>{expect(oldAdd(item)).toBe(false)})
+    expect(currentLib.audioQueue).toEqual([newer])
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([newer])
+  })
+
+  it('projects ordinary rows from a confirmed retired legacy queue without reviving old podcast URLs; explicit review and later mutation are separate',async()=>{
+    const owner='queue-retired-legacy-fixture',key='kinora.audio_queue.v1.'+owner
+    const marker='kinora.podcast.confirmed_empty.v1.'+owner
+    const song:AudioTrackState={id:'legacy-music',name:'Music',provider:'Authored',streamUrl:'https://fixture.invalid/music.wav',mediaType:'music'}
+    const retired:AudioTrackState={id:'legacy-pod',name:'Retired',provider:'Authored',streamUrl:'https://fixture.invalid/retired.wav?secret=fixture',mediaType:'podcast'}
+    const next:AudioTrackState={id:'reviewed-track',name:'New',provider:'Authored',streamUrl:'https://fixture.invalid/new.wav',mediaType:'music'}
+    const raw='  '+JSON.stringify([retired,song])+'\n'
+    localStorage.setItem(key,raw)
+    vi.spyOn(native,'isTauri').mockReturnValue(true)
+    vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    let durable:string|null=null
+    vi.spyOn(native,'loadPodcastProfileVault').mockImplementation(async profile=>{expect(profile).toBe(owner);return durable})
+    const save=vi.spyOn(native,'savePodcastProfileVault').mockImplementation(async(profile,data)=>{expect(profile).toBe(owner);durable=data;return true})
+    expect(await reloadPodcastProfile(owner,null)).toBe(true)
+    expect(localStorage.getItem(marker)).toBe('1')
+    currentProfileId=owner
+    await act(async()=>root.render(<TestHookComponent/>))
+    expect(currentLib.audioQueueStatus).toBe('retired-legacy')
+    expect(currentLib.audioQueue).toEqual([song])
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(currentLib.addToQueue(next)).toBe(false)
+    expect(save).not.toHaveBeenCalled()
+    await act(async()=>currentLib.retryAudioQueue())
+    expect(currentLib.audioQueueStatus).toBe('retired-legacy-reviewed')
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(save).not.toHaveBeenCalled()
+    await act(async()=>currentLib.playNextInQueue())
+    expect(currentLib.audioQueue).toEqual([song])
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(save).not.toHaveBeenCalled()
+    // Losing the durable retirement proof cannot authorize the later rewrite.
+    localStorage.removeItem(marker)
+    await act(async()=>{currentLib.addToQueue(next)})
+    expect(currentLib.audioQueueStatus).toBe('conflict')
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(save).not.toHaveBeenCalled()
+    localStorage.setItem(marker,'1')
+    await act(async()=>currentLib.retryAudioQueue())
+    expect(currentLib.audioQueueStatus).toBe('retired-legacy')
+    expect(currentLib.audioQueue).toEqual([song])
+    await act(async()=>currentLib.retryAudioQueue())
+    expect(localStorage.getItem(key)).toBe(raw)
+    await act(async()=>{currentLib.addToQueue(next)})
+    expect(currentLib.audioQueueStatus).toBe('saved')
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([song,next])
+    expect(JSON.parse(durable??'{}').queue).toEqual([])
+    expect(durable).not.toContain('secret=fixture')
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not infer retirement of unresolved native legacy podcast rows without the confirmed-empty marker',async()=>{
+    const owner='queue-unresolved-legacy-fixture',key='kinora.audio_queue.v1.'+owner
+    const raw=JSON.stringify([{id:'old-private',name:'Old private',provider:'Authored',streamUrl:'https://fixture.invalid/private.wav',mediaType:'podcast'}])
+    localStorage.setItem(key,raw)
+    vi.spyOn(native,'isTauri').mockReturnValue(true)
+    vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native,'loadPodcastProfileVault').mockResolvedValue(JSON.stringify({subscriptions:[],episodes:{},queue:[]}))
+    const save=vi.spyOn(native,'savePodcastProfileVault').mockResolvedValue(true)
+    expect(await reloadPodcastProfile(owner)).toBe(true)
+    currentProfileId=owner
+    await act(async()=>root.render(<TestHookComponent/>))
+    expect(currentLib.audioQueueStatus).toBe('unavailable')
+    expect(currentLib.audioQueue).toEqual([])
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('loads discovered resources on initial state', () => {
@@ -42,6 +245,36 @@ let currentProfileId = 'default'
     expect(currentLib.mySources.length).toBe(0)
     expect(currentLib.isAudioPlaying).toBe(false)
     expect(currentLib.currentAudio).toBeNull()
+  })
+
+  it('projects stale external sample artwork out of every resource view without rewriting source bytes', async () => {
+    const template = DISCOVERED_RESOURCES.find(resource => resource.id === 'res-mov-prelinger-archives')!
+    const stale = { ...template, id: 'authored-external-legacy-directory', name: 'Authored legacy directory', url: 'https://directory.example.invalid/catalogue', discoveryUrl: 'https://directory.example.invalid/about', artworkUrl: '/art/copper-saints.jpg' }
+    const orphan = { ...stale, id: 'authored-external-orphan-directory', artworkUrl: '/%61rt/northbound.jpg' }
+    const positive = { ...stale, id: 'authored-external-positive-directory', artworkUrl: 'https://directory.example.invalid/owned-cover.png' }
+    const source = (resource: MediaResource) => ({ resourceId: resource.id, addedAt: 1, isFavourite: false, customResource: resource })
+    const state = { version: 1, items: { [stale.id]: source(stale), [orphan.id]: source(orphan), [positive.id]: source(positive) }, customResources: { [stale.id]: stale, [positive.id]: positive }, lastUpdated: 1 }
+    const raw = '  '+JSON.stringify(state, null, 2)+'\n'
+    const key = 'kinora.personalMediaLibrary.v1.profile-art-fixture'
+    localStorage.setItem(key, raw)
+    currentProfileId = 'profile-art-fixture'
+    await act(async () => root.render(<TestHookComponent />))
+    const view = currentLib.allResources.find(resource => resource.id === stale.id)!
+    expect(view.artworkUrl).toBeUndefined()
+    const { artworkUrl, ...unchanged } = stale
+    expect(view).toEqual(unchanged)
+    expect(currentLib.mySources.find(item => item.resourceId === stale.id)?.resource).toEqual(unchanged)
+    expect(currentLib.mySources.find(item => item.resourceId === orphan.id)?.resource.artworkUrl).toBeUndefined()
+    expect(currentLib.allResources.find(resource => resource.id === positive.id)).toEqual(positive)
+    expect(currentLib.mySources.find(item => item.resourceId === positive.id)?.resource).toEqual(positive)
+    expect(localStorage.getItem(key)).toBe(raw)
+    currentProfileId = 'default'
+    await act(async () => root.render(<TestHookComponent />))
+    expect(currentLib.allResources.some(resource => resource.id === stale.id)).toBe(false)
+    currentProfileId = 'profile-art-fixture'
+    await act(async () => root.render(<TestHookComponent />))
+    expect(currentLib.allResources.find(resource => resource.id === stale.id)?.artworkUrl).toBeUndefined()
+    expect(localStorage.getItem(key)).toBe(raw)
   })
 
   it('starts a sequence, queues its remaining songs before other media, and avoids repeats from the existing queue', async () => {
@@ -121,6 +354,51 @@ let currentProfileId = 'default'
     expect(currentLib.currentAudio).toBeNull()
   })
 
+  it('removes only the exact admitted queue occurrence and refuses stale index, invalid index and retired owner', async () => {
+    const playing:AudioTrackState={id:'playing-remove',name:'Playing',provider:'Authored',streamUrl:'https://fixture.invalid/playing.wav',mediaType:'music'}
+    const one={...playing,id:'remove-repeat',name:'Same title'}
+    const repeated={...one}
+    const other={...playing,id:'remove-other',name:'Other title'}
+    await act(async()=>{
+      currentLib.playAudio(playing)
+      currentLib.addToQueue(one);currentLib.addToQueue(other);currentLib.addToQueue(repeated)
+      currentLib.toggleAudioShuffle();currentLib.cycleAudioRepeatMode()
+    })
+    const original=currentLib.audioQueue
+    const oldRemove=currentLib.removeFromQueue
+    // Reordering retires the old selection; its old index 2 is now Other.
+    await act(async()=>currentLib.moveInQueue(original,2,-1))
+    const changed=currentLib.audioQueue,raw=localStorage.getItem('kinora.audio_queue.v1')
+    expect(changed).toEqual([one,repeated,other]);expect(changed[1]).toBe(repeated)
+    const set=vi.spyOn(localStorage,'setItem')
+    await act(async()=>{
+      oldRemove(original,2)
+      currentLib.removeFromQueue(changed,-1)
+      currentLib.removeFromQueue(changed,changed.length)
+      currentLib.removeFromQueue(changed,1.5)
+      currentLib.removeFromQueue([...changed],1)
+    })
+    expect(currentLib.audioQueue).toBe(changed)
+    expect(localStorage.getItem('kinora.audio_queue.v1')).toBe(raw)
+    expect(set.mock.calls.filter(([key])=>key==='kinora.audio_queue.v1')).toHaveLength(0)
+    await act(async()=>currentLib.removeFromQueue(changed,1))
+    expect(currentLib.audioQueue).toEqual([one,other]);expect(currentLib.audioQueue[0]).toBe(one)
+    expect(JSON.parse(localStorage.getItem('kinora.audio_queue.v1')!)).toEqual([one,other])
+    expect(currentLib.currentAudio).toBe(playing)
+    expect(currentLib.audioShuffle).toBe(true);expect(currentLib.audioRepeatMode).toBe('all')
+    expect(currentLib.queuedMusicReplay).toBeNull()
+    const retired=currentLib.audioQueue,retiredRemove=currentLib.removeFromQueue
+    currentProfileId='remove-peer-fixture'
+    const peerKey='kinora.audio_queue.v1.'+currentProfileId
+    const peerRaw=JSON.stringify([other,playing])
+    localStorage.setItem(peerKey,peerRaw)
+    await act(async()=>root.render(<TestHookComponent/>))
+    await act(async()=>{retiredRemove(retired,0);currentLib.removeFromQueue(retired,0)})
+    expect(currentLib.audioQueue).toEqual([other,playing])
+    expect(localStorage.getItem(peerKey)).toBe(peerRaw)
+    expect(JSON.parse(localStorage.getItem('kinora.audio_queue.v1')!)).toEqual([one,other])
+  })
+
   it('adds and removes a resource to/from personal library', async () => {
     const initialCount = currentLib.mySources.length
     const target = currentLib.allResources.find((r) => !currentLib.isInPersonalLibrary(r.id))!
@@ -160,6 +438,16 @@ let currentProfileId = 'default'
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1')).toBe(owner)
   })
 
+  it('does not start a disabled saved non-radio source', async () => {
+    const resource=DISCOVERED_RESOURCES.find(entry=>entry.category!=='radio'&&entry.playbackUrl)!
+    expect(resource).toBeDefined()
+    await act(async()=>currentLib.addToPersonalLibrary(resource.id))
+    await act(async()=>currentLib.toggleSourceEnabled(resource.id))
+    expect(currentLib.isSourceEnabled(resource.id)).toBe(false)
+    await act(async()=>currentLib.toggleResourcePlayback(resource))
+    expect(currentLib.currentAudio).toBeNull()
+  })
+
   it('toggles favourite status', async () => {
     const target = currentLib.allResources[1]!
     expect(currentLib.isResourceFavourite(target.id)).toBe(false)
@@ -192,9 +480,103 @@ let currentProfileId = 'default'
     expect(currentLib.getResourceNotes(target.id)).toBe('Updated review comments')
   })
 
+  it('refuses an owned notes write without publishing the draft and rejects an old profile callback', async () => {
+    const target = currentLib.allResources[2]!
+    await act(async () => { expect(currentLib.updateResourceNotes(target.id, 'Stored A')).toBe(true) })
+    const key = 'kinora.personalMediaLibrary.v1'
+    const saved = localStorage.getItem(key)
+    const oldOwnerWrite = currentLib.updateResourceNotes
+    const set = localStorage.setItem.bind(localStorage)
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+      if (k === key) throw new Error('Authored notes refusal')
+      set(k, v)
+    })
+    try {
+      await act(async () => { expect(currentLib.updateResourceNotes(target.id, 'Unsaved A')).toBe(false) })
+      expect(currentLib.getResourceNotes(target.id)).toBe('Stored A')
+      expect(localStorage.getItem(key)).toBe(saved)
+    } finally { spy.mockRestore() }
+    currentProfileId = 'notes-peer'
+    await act(async () => { root.render(<TestHookComponent />) })
+    await act(async () => { expect(oldOwnerWrite(target.id, 'Stale note')).toBe(false) })
+    expect(localStorage.getItem(key)).toBe(saved)
+    await act(async () => { expect(currentLib.updateResourceNotes(target.id, 'Stored B')).toBe(true) })
+    expect(currentLib.getResourceNotes(target.id)).toBe('Stored B')
+    expect(localStorage.getItem(key)).toBe(saved)
+    currentProfileId = 'default'
+    await act(async () => { root.render(<TestHookComponent />) })
+    expect(currentLib.getResourceNotes(target.id)).toBe('Stored A')
+  })
+
+  it('does not publish an uncommitted custom addition or save through a stale profile owner', async () => {
+    const source: Omit<MediaResource, 'id'> = {
+      name: 'Authored reference', description: '', resourceType: 'directory', category: 'radio',
+      subcategory: 'community-radio', url: 'https://owned.invalid/reference', discoveryUrl: 'https://owned.invalid/reference',
+      provider: 'Authored', dateDiscovered: '2026-12-01', lastVerified: '',
+      verificationStatus: 'discovered', provides: 'Reference only', supportedByKinora: false, tags: [],
+    }
+    const key = 'kinora.personalMediaLibrary.v1'
+    const before = localStorage.getItem(key)
+    const staleAdd = currentLib.addCustomResource
+    const set = localStorage.setItem.bind(localStorage)
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+      if (k === key) throw new Error('Authored refusal')
+      set(k, v)
+    })
+    try {
+      await act(async () => { expect(currentLib.addCustomResource(source, 'Retained draft')).toBeNull() })
+      expect(currentLib.mySources).toHaveLength(0)
+      expect(localStorage.getItem(key)).toBe(before)
+    } finally { spy.mockRestore() }
+    let id = ''
+    await act(async () => { id = currentLib.addCustomResource(source, 'Retained draft') ?? '' })
+    expect(id).toMatch(/^custom-res-/)
+    const committed = localStorage.getItem(key)!
+    const saved = JSON.parse(committed)
+    expect(saved.customResources[id].lastVerified).toBe('')
+    expect(saved.items[id].customResource).toEqual(saved.customResources[id])
+    expect(saved.items[id].notes).toBe('Retained draft')
+    currentProfileId = 'add-peer'
+    await act(async () => { root.render(<TestHookComponent />) })
+    await act(async () => { expect(staleAdd(source, 'Stale owner')).toBeNull() })
+    expect(currentLib.mySources).toHaveLength(0)
+    expect(localStorage.getItem(key)).toBe(committed)
+  })
+
+  it('keeps rejected custom source edits private and invalidates old verification on committed endpoint changes', async () => {
+    const source: Omit<MediaResource, 'id'> = {
+      name: 'Authored config', description: 'Owned fixture', resourceType: 'directory', category: 'radio',
+      subcategory: 'community-radio', url: 'https://owned.invalid/old', discoveryUrl: 'https://owned.invalid/old',
+      provider: 'Authored provider', dateDiscovered: '2026-12-01', lastVerified: '2026-12-01',
+      verificationStatus: 'verified', provides: 'Reference only', supportedByKinora: false, tags: [],
+    }
+    let id = ''
+    await act(async () => { id = currentLib.addCustomResource(source, 'Prior note') ?? '' })
+    const key = 'kinora.personalMediaLibrary.v1'
+    const before = localStorage.getItem(key)
+    const set = localStorage.setItem.bind(localStorage)
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+      if (k === key) throw new Error('Authored config refusal')
+      set(k, v)
+    })
+    try {
+      await act(async () => { expect(currentLib.updateSourceConfig(id, { name: 'Unsaved', url: 'https://owned.invalid/new' })).toBe(false) })
+      expect(localStorage.getItem(key)).toBe(before)
+      expect(currentLib.mySources.find(item => item.resourceId === id)?.resource.name).toBe(source.name)
+    } finally { spy.mockRestore() }
+    await act(async () => { expect(currentLib.updateSourceConfig(id, { name: 'Committed', url: 'https://owned.invalid/new' })).toBe(true) })
+    const item = currentLib.mySources.find(item => item.resourceId === id)!
+    expect(item.resource.id).toBe(id)
+    expect(item.resource.url).toBe('https://owned.invalid/new')
+    expect(item.resource.verificationStatus).toBe('discovered')
+    expect(item.notes).toBe('Prior note')
+    const stored = JSON.parse(localStorage.getItem(key)!)
+    expect(stored.items[id].customResource).toEqual(stored.customResources[id])
+  })
+
   it('does not claim an availability check succeeded in browser preview', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
-    const resource = currentLib.allResources[0]!
+    const resource = currentLib.allResources.find(item => item.resourceType === 'rss')!
 
     await act(async () => {
       await currentLib.verifyResourceNow(resource.id)
@@ -202,9 +584,77 @@ let currentProfileId = 'default'
 
     const updated = currentLib.allResources.find((item) => item.id === resource.id)!
     expect(fetch).not.toHaveBeenCalled()
-    expect(updated.verificationStatus).toBe('unsupported')
-    expect(updated.lastVerified).toBe('Not checked')
-    expect(updated.compatibilityNotes).toContain('no browser request was sent')
+    expect(updated).toEqual(resource)
+    expect(currentLib.getEndpointCheck(resource.id)).toEqual({ status: 'desktop-required' })
+  })
+
+  it('does not promote an endpoint response into working playback or a licensed provider', async () => {
+    vi.spyOn(native, 'isTauri').mockReturnValue(true)
+    const probe = vi.spyOn(native, 'testSourceConnection').mockResolvedValue({ ok: true, status: 200, host: 'example.invalid', roundTripMs: 1, message: 'Response', category: 'success', detectedFormat: 'hls' })
+    const reference = DISCOVERED_RESOURCES.find(item => item.id === 'res-meta-fanart-tv')!
+    const feed = DISCOVERED_RESOURCES.find(item => item.resourceType === 'rss')!
+    await act(async () => currentLib.verifyResourceNow(reference.id))
+    expect(probe).not.toHaveBeenCalled()
+    await act(async () => currentLib.verifyResourceNow(feed.id))
+    expect(probe).toHaveBeenCalledWith(feed.url)
+    expect(currentLib.getEndpointCheck(feed.id)).toEqual({ status: 'responded', checkedAt: expect.any(Number) })
+    expect(currentLib.allResources.find(item => item.id === feed.id)).toEqual(feed)
+    expect(currentLib.getEndpointCheck(reference.id)).toBeUndefined()
+  })
+
+  it('drops a late response after endpoint changes back and profile switches, even for the same ID', async () => {
+    vi.spyOn(native, 'isTauri').mockReturnValue(true)
+    let resolve!: (result: native.ConnectionTestResult) => void
+    const probe = vi.spyOn(native, 'testSourceConnection').mockImplementation(() => new Promise(done => { resolve = done }))
+    const template = DISCOVERED_RESOURCES.find(item => item.resourceType === 'rss')!
+    let id = ''
+    await act(async () => { id = currentLib.addCustomResource({ ...template, url: 'https://owners.example.invalid/a.rss', playbackUrl: undefined })! })
+    const check = () => currentLib.verifyResourceNow(id)
+    let pending!: Promise<void>
+    await act(async () => { pending = check() })
+    expect(currentLib.getEndpointCheck(id)?.status).toBe('checking')
+    await act(async () => { expect(currentLib.updateSourceConfig(id, { url: 'https://owners.example.invalid/b.rss' })).toBe(true) })
+    await act(async () => { expect(currentLib.updateSourceConfig(id, { url: 'https://owners.example.invalid/a.rss' })).toBe(true) })
+    await act(async () => { resolve({ ok: true, status: 200, host: 'owners.example.invalid', roundTripMs: 1, message: 'Response', category: 'success' }); await pending })
+    expect(currentLib.getEndpointCheck(id)).toBeUndefined()
+    expect(probe).toHaveBeenCalledTimes(1)
+    await act(async () => { pending = check() })
+    await act(async () => { currentProfileId = 'guest'; root.render(<TestHookComponent />) })
+    await act(async () => { currentProfileId = 'default'; root.render(<TestHookComponent />) })
+    await act(async () => { resolve({ ok: true, status: 200, host: 'owners.example.invalid', roundTripMs: 1, message: 'Response', category: 'success' }); await pending })
+    expect(currentLib.getEndpointCheck(id)).toBeUndefined()
+    expect(currentLib.mySources.find(item => item.resourceId === id)?.checkStatus).toBeUndefined()
+  })
+
+  it('refuses stale probe actions before any native request and preserves the latest same-owner import state', async () => {
+    vi.spyOn(native, 'isTauri').mockReturnValue(true)
+    const probe = vi.spyOn(native, 'testSourceConnection').mockResolvedValue({ ok: true, status: 200, host: 'owner.invalid', roundTripMs: 1, message: 'Response', category: 'success' })
+    const feed = DISCOVERED_RESOURCES.find(item => item.resourceType === 'rss')!
+    let id = ''
+    await act(async () => { id = currentLib.addCustomResource({ ...feed, url: 'https://owner.invalid/a.rss', playbackUrl: undefined })! })
+    const staleCheck = currentLib.verifyResourceNow
+    const pendingImport = currentLib.importPersonalLibrary
+    const backup = JSON.stringify({ app: 'Kinora', version: 1, items: {}, customResources: {} })
+    await act(async () => { expect(currentLib.updateSourceConfig(id, { url: 'https://owner.invalid/b.rss' })).toBe(true) })
+    await act(async () => staleCheck(id))
+    expect(probe).not.toHaveBeenCalled()
+    await act(async () => { expect(pendingImport(backup).success).toBe(true) })
+    expect(currentLib.mySources.find(item => item.resourceId === id)?.resource.url).toBe('https://owner.invalid/b.rss')
+    await act(async () => currentLib.verifyResourceNow(feed.id))
+    expect(probe).toHaveBeenCalledWith(feed.url)
+    const oldOwnerImport = currentLib.importPersonalLibrary
+    const oldOwnerProbe = currentLib.verifyResourceNow
+    const prior = localStorage.getItem('kinora.personalMediaLibrary.v1')
+    await act(async () => { currentProfileId = 'guest'; root.render(<TestHookComponent />) })
+    await act(async () => currentLib.verifyResourceNow(feed.id))
+    const guestReceipt = currentLib.getEndpointCheck(feed.id)
+    await act(async () => { expect(oldOwnerImport(backup).success).toBe(false); await oldOwnerProbe(feed.id) })
+    expect(localStorage.getItem('kinora.personalMediaLibrary.v1')).toBe(prior)
+    expect(currentLib.getEndpointCheck(feed.id)).toEqual(guestReceipt)
+    expect(probe).toHaveBeenCalledTimes(2)
+    await act(async () => { currentProfileId = 'default'; root.render(<TestHookComponent />) })
+    await act(async () => { await oldOwnerProbe(feed.id); expect(oldOwnerImport(backup).success).toBe(false) })
+    expect(probe).toHaveBeenCalledTimes(2)
   })
 
   it('adds a custom resource and integrates it into allResources and mySources', async () => {
@@ -229,7 +679,7 @@ let currentProfileId = 'default'
 
     let generatedId = ''
     await act(async () => {
-      generatedId = currentLib.addCustomResource(customData, 'Personal community favourite')
+      generatedId = currentLib.addCustomResource(customData, 'Personal community favourite') ?? ''
     })
 
     expect(generatedId).toMatch(/^custom-res-/)

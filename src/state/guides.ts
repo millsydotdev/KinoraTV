@@ -115,6 +115,7 @@ export async function runGuideImport(
   load: () => Promise<GuideSummary | null>,
   now: () => number = Date.now,
   isCurrent: () => boolean = () => true,
+  appliedFileLabel?: string,
 ): Promise<GuideImportOutcome> {
   if (!isCurrent()) return { kind: 'superseded' }
   update((l) => l.map((g) => (g.id === id ? { ...g, status: 'importing', op } : g)))
@@ -136,7 +137,8 @@ export async function runGuideImport(
   const { summary } = result
   const t = now()
   update((l) => l.map((g) => (g.id === id && g.op === op
-    ? { ...g, status: 'ready', summary, error: null, lastSuccess: t }
+    ? { ...g, status: 'ready', summary, error: null, lastSuccess: t,
+        ...(g.origin === 'file' && appliedFileLabel !== undefined ? { label: appliedFileLabel } : {}) }
     : g)))
   return summary.warnings.length ? { kind: 'applied', warningCount: summary.warnings.length } : { kind: 'applied' }
 }
@@ -220,7 +222,10 @@ export function programmesFor(matches: Map<string, GuideMatch>, answers: GuideAn
       id: `${channelId}@${p.start}`, channelId, start: p.start, stop: p.stop, title: p.title, desc: p.desc ?? '', category: p.category ?? '',
       episode: p.episode, art: undefined, subtitle: p.subtitle, stopEstimated: p.stopEstimated,
       icon: p.icon ?? null,
+      ...(p.artworkOrigin && p.artworkOrigin.guide===m.guide && p.artworkOrigin.channel===m.channel &&
+        p.artworkOrigin.start===p.start && p.artworkOrigin.stop===p.stop && p.icon ? {artworkOrigin:p.artworkOrigin} : {}),
       rating: p.rating ?? null,
+      ratingSystem: p.rating ? p.ratingSystem || 'unknown' : null,
       isNew: p.isNew,
       isRepeat: p.isRepeat,
       credits: p.credits ?? null,

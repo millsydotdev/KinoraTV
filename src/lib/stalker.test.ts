@@ -158,6 +158,14 @@ describe('stalker library', () => {
       ],
     }
 
+    it('does not manufacture HD from embedded letters in a channel name', () => {
+      const catalogue = { ...mockCatalogue, channels: mockCatalogue.channels.map((channel,index) => ({
+        ...channel, name: index === 0 ? 'Childhood HD' : 'Childhd Network',
+      })) }
+      const channels = mapStalkerToKinoraChannels(catalogue)
+      expect(channels.map(channel => channel.hd)).toEqual([true,false])
+    })
+
     it('maps stalker channels to Kinora channels with stalker:// stream scheme', () => {
       const channels = mapStalkerToKinoraChannels(mockCatalogue)
       expect(channels).toHaveLength(2)

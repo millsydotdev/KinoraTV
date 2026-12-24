@@ -15,6 +15,7 @@ import {
   getSubgenresForParent,
   getRelatedGenres,
 } from '../data/genreTaxonomy'
+import { genreArtworkLabel } from '../data/genreArtwork'
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import { GENRE_BROWSE_FORMATS, parseGenreBrowseFormat, withGenreBrowseFormat, type GenreBrowseFormat } from '../lib/genreBrowseFormat'
 import { genreEntryHref, useGenreCatalogue } from '../lib/useGenreCatalogue'
@@ -51,17 +52,19 @@ export function GenreBrowseScreen() {
   }, [genreId])
 
   const subgenre = useMemo(() => {
-    return subgenreId ? getGenreById(subgenreId) : undefined
-  }, [subgenreId])
+    const candidate = subgenreId ? getGenreById(subgenreId) : undefined
+    return candidate && genre && candidate.parentId === genre.id ? candidate : undefined
+  }, [subgenreId, genre])
 
   const activeGenre = subgenre || genre
-  const parentGenre = subgenre ? getParentForSubgenre(subgenre.id) : undefined
+  const parentGenre = activeGenre ? getParentForSubgenre(activeGenre.id) : undefined
   const subgenres = useMemo(() => {
     return genre ? getSubgenresForParent(genre.id) : []
   }, [genre])
 
   const effectiveName = activeGenre ? getEffectiveGenreName(activeGenre) : 'Genre'
   const resolvedArt = activeGenre ? resolveArtwork(activeGenre, 'banner') : null
+  const inheritedArtGenre = resolvedArt?.inheritedFrom ? getGenreById(resolvedArt.inheritedFrom.genreId) : undefined
 
   // Fetch real media matching this genre / subgenre
   const items = useMemo(() => {
@@ -87,7 +90,7 @@ export function GenreBrowseScreen() {
     return genre ? getRelatedGenres(genre.id) : []
   }, [genre])
 
-  if (!genre) {
+  if (!genre || (subgenreId && !subgenre)) {
     return (
       <div className="streaming-page">
         <PageHeader title="Genre Not Found" />
@@ -162,24 +165,21 @@ export function GenreBrowseScreen() {
 
               {resolvedArt && (
                 <span
+                  data-testid="genre-artwork-provenance"
                   style={{
                     fontSize: '0.6875rem',
                     padding: '2px 8px',
-                    borderRadius: 9999,
+                    borderRadius: 'min(var(--radius-sm), 8px)',
                     background: 'rgba(0, 0, 0, 0.6)',
                     border: '1px solid rgba(255, 255, 255, 0.15)',
                     color: 'var(--text-2)',
                     textTransform: 'uppercase',
                     letterSpacing: '0.04em',
+                    maxWidth: '100%',
+                    overflowWrap: 'anywhere',
                   }}
                 >
-                  {resolvedArt.provenance === 'user'
-                    ? 'Custom Artwork'
-                    : resolvedArt.provenance === 'verified'
-                      ? 'Verified Art'
-                      : resolvedArt.provenance === 'inherited'
-                        ? 'Inherited Art'
-                        : 'Stylized Fallback'}
+                  {genreArtworkLabel(resolvedArt, inheritedArtGenre ? getEffectiveGenreName(inheritedArtGenre) : undefined)}
                 </span>
               )}
             </div>

@@ -16,6 +16,7 @@ import { APP_VERSION } from '../native'
 import { mediaServerFetch, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractPlexChaptersAndMarkers,
+  readSourceClassification,
   readVideoCatalogueRecords,
   type MediaServerConnectionTest,
   type MediaServerLibrary,
@@ -116,7 +117,11 @@ export class PlexAdapter {
     requireMediaServerCatalogueAccess(res, `Failed to load Plex libraries: HTTP ${res.status}`)
 
     const data = await res.json()
-    const directories = data.MediaContainer?.Directory || []
+    const container = data?.MediaContainer
+    if (!container || typeof container !== 'object' || (!Array.isArray(container.Directory) && !(container.size === 0 && container.Directory === undefined))) {
+      throw new Error('Plex returned an invalid library catalogue.')
+    }
+    const directories = container.Directory ?? []
 
     return directories.map((dir: Record<string, unknown>) => {
       const type = String(dir.type || '').toLowerCase()
@@ -183,6 +188,7 @@ export class PlexAdapter {
         posterUrl,
         backdropUrl,
         rating: typeof it.rating === 'number' ? it.rating.toFixed(1) : null,
+        sourceClassification: readSourceClassification(it.contentRating, 'contentRating'),
         durationMs,
         streamUrl,
         playbackPositionTicks: viewOffset * 10000,
@@ -206,10 +212,20 @@ export class PlexAdapter {
     if (!res.ok) throw new Error(`Failed to load seasons for Plex series ${seriesId}: HTTP ${res.status}`)
 
     const data = await res.json()
-    const metadata = data.MediaContainer?.Metadata || []
+    const container = data?.MediaContainer
+    const items = container?.Metadata
+    if (items === undefined && container?.size === 0) return []
+    if (!Array.isArray(items)) throw new Error('Invalid season list from media server')
 
-    return metadata.map((s: Record<string, unknown>) => {
-      const id = String(s.ratingKey)
+    const seen = new Set<string>()
+    return items.map((s: Record<string, unknown> | null) => {
+      const rawId = s?.ratingKey
+      if (!s || !((typeof rawId === 'string' && rawId.trim() === rawId && rawId.length > 0) || (typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0))) {
+        throw new Error('Invalid season identity from media server')
+      }
+      const id = String(rawId)
+      if (seen.has(id)) throw new Error('Duplicate season identity from media server')
+      seen.add(id)
       const seasonNumber = typeof s.index === 'number' ? s.index : 1
       const posterUrl = s.thumb ? `${this.baseUrl}${s.thumb}?X-Plex-Token=${this.token}` : null
 
@@ -234,10 +250,20 @@ export class PlexAdapter {
     if (!res.ok) throw new Error(`Failed to load episodes for Plex season ${seasonId}: HTTP ${res.status}`)
 
     const data = await res.json()
-    const metadata = data.MediaContainer?.Metadata || []
+    const container = data?.MediaContainer
+    const items = container?.Metadata
+    if (items === undefined && container?.size === 0) return []
+    if (!Array.isArray(items)) throw new Error('Invalid episode list from media server')
 
-    return metadata.map((ep: Record<string, unknown>) => {
-      const id = String(ep.ratingKey)
+    const seen = new Set<string>()
+    return items.map((ep: Record<string, unknown> | null) => {
+      const rawId = ep?.ratingKey
+      if (!ep || !((typeof rawId === 'string' && rawId.trim() === rawId && rawId.length > 0) || (typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0))) {
+        throw new Error('Invalid episode identity from media server')
+      }
+      const id = String(rawId)
+      if (seen.has(id)) throw new Error('Duplicate episode identity from media server')
+      seen.add(id)
       const seasonNumber = typeof ep.parentIndex === 'number' ? ep.parentIndex : 1
       const episodeNumber = typeof ep.index === 'number' ? ep.index : 1
       const stillUrl = ep.thumb ? `${this.baseUrl}${ep.thumb}?X-Plex-Token=${this.token}` : null

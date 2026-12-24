@@ -188,10 +188,13 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     const videoEl = document.querySelector('video')
     expect(videoEl).not.toBeNull()
     if (videoEl) {
+      Object.defineProperty(videoEl,'currentSrc',{configurable:true,get:()=>streamHandle})
+      Object.defineProperty(videoEl,'readyState',{configurable:true,get:()=>4})
       Object.defineProperty(videoEl, 'currentTime', { configurable: true, writable: true, value: 120 })
       Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
       Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 90, end: () => 120 } })
       await act(async () => {
+        videoEl.dispatchEvent(new Event('loadedmetadata'))
         videoEl.dispatchEvent(new Event('progress'))
         videoEl.dispatchEvent(new Event('playing'))
       })

@@ -78,11 +78,18 @@ describe('lifecycle module', () => {
       artworkUrl: 'https://somafm.com/img/dronezone120.jpg',
       description: 'Atmospheric ambient space music',
       playbackType: 'audio',
+      playbackUrl: 'http://ice1.somafm.com/dronezone-128-mp3',
       verificationStatus: 'verified',
     }
     const lifecycle = getResourceLifecycle(radioRes)
-    expect(lifecycle.state).toBe('playable')
-    expect(lifecycle.badges).toContain('Direct Stream')
+    expect(lifecycle.state).toBe('indexed')
+    expect(lifecycle.metrics.isImported).toBe(false)
+    expect(lifecycle.metrics.isPlayable).toBe(false)
+    expect(lifecycle.badges).toContain('Direct Stream Configured')
+    const observed = getResourceLifecycle(radioRes, { saved: true, artworkLoaded: true, decoded: true })
+    expect(observed.state).toBe('playable')
+    expect(observed.badges).toContain('Direct Stream Decoded')
+    expect(observed.metrics.isImported).toBe(true)
 
     const archiveRes: MediaResource = {
       ...radioRes,
@@ -92,7 +99,9 @@ describe('lifecycle module', () => {
       verificationStatus: 'working',
     }
     const archiveLife = getResourceLifecycle(archiveRes)
-    expect(archiveLife.state).toBe('artwork-enriched')
+    expect(archiveLife.state).toBe('indexed')
+    expect(archiveLife.metrics.hasArtwork).toBe(false)
+    expect(archiveLife.metrics.isPlayable).toBe(false)
     expect(archiveLife.badges).toContain('Portal Reference')
   })
 

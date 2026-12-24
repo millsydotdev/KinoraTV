@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { Switch } from '../components/ui'
 import { useToast } from '../components/Toast'
-import { clearArtworkCache, getArtworkCacheStats, retryFailedArtwork, type ArtworkCacheStats } from '../lib/native'
+import { clearArtworkCache, getArtworkCacheStats, retryFailedArtwork, inNativeShell, type ArtworkCacheStats } from '../lib/native'
 import { useLocalMedia } from '../state/localMedia'
 import { useStore } from '../state/store'
 import { Group, Row } from './settings/SettingsPrimitives'
@@ -14,7 +14,10 @@ import {
   getMetadataCredentialSaveStatus,
   getProviderHealth,
   loadMetadataConfig,
+  getArtworkSourcePreference,
   saveMetadataConfig,
+  saveMetadataPublicPreference,
+  type MetadataPublicPreferences,
   saveSeriesProviderPriority,
   testProviderConnection,
   type ArtworkSourcePreference,
@@ -32,6 +35,7 @@ export function MetadataSources() {
   const [credentialSaveStatus, setCredentialSaveStatus] = useState<MetadataCredentialSaveStatus>(() => getMetadataCredentialSaveStatus())
   const credentialSaveRequest = useRef(0)
   const [seriesPrioritySave, setSeriesPrioritySave] = useState<"saved" | "failed" | null>(null)
+  const [publicPreferenceFailure, setPublicPreferenceFailure] = useState<keyof MetadataPublicPreferences | null>(null)
   const [showKey, setShowKey] = useState(false)
   const [showTvdbKey, setShowTvdbKey] = useState(false)
   const [showOpenSubsKey, setShowOpenSubsKey] = useState(false)
@@ -80,6 +84,22 @@ export function MetadataSources() {
       if (request !== null && request === credentialSaveRequest.current) setCredentialSaveStatus(status)
     })
   }
+
+  const updatePublicPreference = <K extends keyof MetadataPublicPreferences,>(
+    key: K, value: NonNullable<MetadataPublicPreferences[K]>,
+  ) => {
+    if (!saveMetadataPublicPreference(key, value)) {
+      setPublicPreferenceFailure(key)
+      return
+    }
+    setConfig(loadMetadataConfig())
+    setPublicPreferenceFailure(null)
+  }
+
+  const preferenceError = (key: keyof MetadataPublicPreferences) =>
+    publicPreferenceFailure === key && <p className="field-error" role="alert" style={{ margin: 0, maxWidth: '24ch' }}>
+      Could not save this metadata preference. Previous setting remains in use.
+    </p>
 
   const setSeriesPriority = (selection: string) => {
     const priority = selection.split(',') as NonNullable<MetadataConfig['seriesProviderPriority']>
@@ -150,6 +170,10 @@ export function MetadataSources() {
   const handleClearCache = async () => {
     const freed = await clearArtworkCache()
     refreshCacheStats()
+    if (!inNativeShell()) {
+      toast('Session artwork cleared. Offline cache is unavailable in the browser.')
+      return
+    }
     toast(freed === null
       ? 'Could not clear the offline artwork cache. In-memory artwork entries were cleared.'
       : `Cleared artwork disk cache (${(freed / (1024 * 1024)).toFixed(1)} MB freed).`)
@@ -211,11 +235,14 @@ export function MetadataSources() {
 
       <Group title="The Movie Database (TMDB)">
         <Row title="Enable TMDB Metadata" hint="Primary provider for theatrical movie posters, landscape backdrops, title logos, cast, and television metadata. Free registration API key required.">
+          <div className="metadata-pref-control">
           <Switch
             checked={config.tmdbEnabled}
-            onChange={(v) => updateConfig({ tmdbEnabled: v })}
+            onChange={(v) => updatePublicPreference('tmdbEnabled', v)}
             label="Enable TMDB"
           />
+            {preferenceError('tmdbEnabled')}
+          </div>
         </Row>
         <Row
           title="TMDB API Key or Bearer Token"
@@ -291,11 +318,14 @@ export function MetadataSources() {
 
       <Group title="TVmaze (Free Public Television Provider)">
         <Row title="Enable TVmaze Metadata" hint="Works immediately without an API key. Provides TV series posters, landscape backgrounds, season artwork, episode stills, and broadcast schedules.">
+          <div className="metadata-pref-control">
           <Switch
             checked={config.tvmazeEnabled}
-            onChange={(v) => updateConfig({ tvmazeEnabled: v })}
+            onChange={(v) => updatePublicPreference('tvmazeEnabled', v)}
             label="Enable TVmaze"
           />
+            {preferenceError('tvmazeEnabled')}
+          </div>
         </Row>
         <Row title="TVmaze API Connection" hint="Test live connectivity to api.tvmaze.com through Kinora's guarded network boundary.">
           <button
@@ -323,11 +353,14 @@ export function MetadataSources() {
 
       <Group title="TheTVDB v4 (Optional Registered Provider)">
         <Row title="Enable TheTVDB v4" hint="Optional specialist television provider. Requires a registered v4 API key (and subscriber PIN for user-supported plans).">
+          <div className="metadata-pref-control">
           <Switch
             checked={Boolean(config.tvdbEnabled)}
-            onChange={(v) => updateConfig({ tvdbEnabled: v })}
+            onChange={(v) => updatePublicPreference('tvdbEnabled', v)}
             label="Enable TheTVDB"
           />
+            {preferenceError('tvdbEnabled')}
+          </div>
         </Row>
         <Row title="TheTVDB v4 API Key" hint="Stored encrypted in Kinora's local vault.">
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', width: '100%', maxWidth: 360 }}>
@@ -400,20 +433,23 @@ export function MetadataSources() {
       </Group>
 
       <Group title="Priority, Fallback & Language Preferences">
-        <Row title="Artwork Source Preference" hint="Controls precedence between local media artwork, enriched metadata (TMDB/TVmaze/TVDB), and IPTV/Xtream source artwork. User custom artwork always takes top priority.">
-          <select
+        <Row title="Artwork Source Preference" htmlFor="metadata-artwork-preference" hint="Your custom artwork always wins. The default is exact enriched metadata from enabled providers, then local/provider artwork. You can explicitly choose a different source priority. Guide keeps current broadcast artwork unless independently admitted artwork for that exact airing is available. A title-only metadata match cannot replace it.">
+          <div className="metadata-pref-control">
+          <select id="metadata-artwork-preference"
             className="text-input"
-            style={{ padding: '6px 10px', fontSize: '0.85rem' }}
-            value={config.artworkSourcePreference || 'local-first'}
-            onChange={(e) => updateConfig({ artworkSourcePreference: e.target.value as ArtworkSourcePreference })}
+            style={{ padding: '6px 10px', fontSize: '0.85rem', width: '22rem', maxWidth: '100%' }}
+            value={getArtworkSourcePreference(config.artworkSourcePreference)}
+            onChange={(e) => updatePublicPreference('artworkSourcePreference', e.target.value as ArtworkSourcePreference)}
           >
             <option value="local-first">Local artwork first, then metadata, then provider</option>
-            <option value="metadata-first">Enriched metadata first (TMDB/TVmaze), then local/provider</option>
+            <option value="metadata-first">Enabled enriched metadata first (default), then local/provider</option>
             <option value="provider-first">Connected provider artwork first, metadata fallback</option>
           </select>
+            {preferenceError('artworkSourcePreference')}
+          </div>
         </Row>
         <Row title="TV Series Provider Priority" htmlFor="series-provider-priority" hint="Order in which enabled television metadata providers are queried with automatic fallback.">
-          <div style={{ display: 'grid', gap: 6, minWidth: 0, maxWidth: '100%' }}>
+          <div className="metadata-pref-control">
             <select
               id="series-provider-priority"
               className="text-input"
@@ -422,19 +458,23 @@ export function MetadataSources() {
               onChange={(e) => setSeriesPriority(e.currentTarget.value)}
             >
               <option value="tmdb,tvmaze,tvdb">TMDB then TVmaze then TheTVDB</option>
+              <option value="tmdb,tvdb,tvmaze">TMDB then TheTVDB then TVmaze</option>
               <option value="tvmaze,tmdb,tvdb">TVmaze then TMDB then TheTVDB</option>
+              <option value="tvmaze,tvdb,tmdb">TVmaze then TheTVDB then TMDB</option>
               <option value="tvdb,tmdb,tvmaze">TheTVDB then TMDB then TVmaze</option>
+              <option value="tvdb,tvmaze,tmdb">TheTVDB then TVmaze then TMDB</option>
             </select>
             {seriesPrioritySave === 'failed' && <p className="field-error" role="alert" style={{ margin: 0, maxWidth: '32ch' }}>Could not save the TV series provider priority. The previous order is still in use.</p>}
             {seriesPrioritySave === 'saved' && <p role="status" style={{ margin: 0 }}>TV series provider priority saved.</p>}
           </div>
         </Row>
-        <Row title="Metadata Language" hint="Preferred language for titles, descriptions, and localised posters where supported.">
-          <select
+        <Row title="Metadata Language" htmlFor="metadata-language" hint="Preferred language for titles, descriptions, and localised posters where supported.">
+          <div className="metadata-pref-control">
+          <select id="metadata-language"
             className="text-input"
-            style={{ padding: '6px 10px', fontSize: '0.85rem' }}
+            style={{ padding: '6px 10px', fontSize: '0.85rem', width: '12rem', maxWidth: '100%' }}
             value={config.language || 'en-US'}
-            onChange={(e) => updateConfig({ language: e.target.value })}
+            onChange={(e) => updatePublicPreference('language', e.target.value)}
           >
             <option value="en-US">English (US)</option>
             <option value="en-GB">English (UK)</option>
@@ -445,20 +485,28 @@ export function MetadataSources() {
             <option value="ja-JP">Japanese</option>
             <option value="ko-KR">Korean</option>
           </select>
+            {preferenceError('language')}
+          </div>
         </Row>
         <Row title="Auto-enrich missing EPG artwork" hint="Automatically search enabled metadata providers for programmes that have no broadcaster icon.">
+          <div className="metadata-pref-control">
           <Switch
             checked={config.autoEnrichEpg}
-            onChange={(v) => updateConfig({ autoEnrichEpg: v })}
+            onChange={(v) => updatePublicPreference('autoEnrichEpg', v)}
             label="Auto-enrich EPG artwork"
           />
+            {preferenceError('autoEnrichEpg')}
+          </div>
         </Row>
         <Row title="Prefer high-resolution artwork" hint="Use high-resolution posters (w500) and HD landscape backdrops (w1280) when available.">
+          <div className="metadata-pref-control">
           <Switch
             checked={config.preferHighResPosters}
-            onChange={(v) => updateConfig({ preferHighResPosters: v })}
+            onChange={(v) => updatePublicPreference('preferHighResPosters', v)}
             label="Prefer high-resolution artwork"
           />
+            {preferenceError('preferHighResPosters')}
+          </div>
         </Row>
       </Group>
 

@@ -1,6 +1,6 @@
 // Splits real library data from the sample activity older builds started every profile with.
 // `kinora.library.v1` is left in place as a safety copy; the new key holds only real data.
-import { movies, series } from '../data/catalog'
+import { curatedMovies, curatedSeries } from '../data/catalog'
 import { channels } from '../data/channels'
 import type { Library } from '../data/types'
 
@@ -39,19 +39,20 @@ export function sanitizeLibrary(value: unknown): Library {
   }
 }
 
-const fictionalMovies = new Set(movies.map((m) => m.id))
-const fictionalSeries = new Set(series.map((s) => s.id))
+// The combined catalogues also contain real open-licence titles. Only the
+// authored fictional owners can establish that legacy activity was sample data.
 const fictionalChannels = new Set(channels.map((c) => c.id))
+const fictionalRefs = new Set([
+  ...curatedMovies.map((m) => `movie:${m.id}`),
+  ...curatedSeries.map((s) => `series:${s.id}`),
+  ...curatedSeries.flatMap((s) => s.seasons.flat().map((e) => `episode:${s.id}/${e.id}`)),
+  ...channels.map((c) => `channel:${c.id}`),
+])
 const SAMPLE_COLLECTIONS = new Set(['c-rainy', 'c-night', 'c-family'])
 
-/** True for a reference to the built-in demonstration catalogue. Playlist channels have their own ids. */
+/** Discard only exact references owned by the authored demonstration catalogue. */
 export function isFictionalRef(ref: string): boolean {
-  const [kind, rest = ''] = ref.split(':')
-  if (kind === 'movie') return fictionalMovies.has(rest)
-  if (kind === 'series') return fictionalSeries.has(rest)
-  if (kind === 'episode') return fictionalSeries.has(rest.split('/')[0] ?? '')
-  if (kind === 'channel') return fictionalChannels.has(rest)
-  return false
+  return fictionalRefs.has(ref)
 }
 
 export function realLibrary(old: Library): Library {

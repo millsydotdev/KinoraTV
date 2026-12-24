@@ -28,6 +28,7 @@ function getTrapFocusables(container: HTMLElement): HTMLElement[] {
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
   active: boolean,
+  canHandleTab?: () => boolean,
 ): void {
   useEffect(() => {
     if (!active || typeof document === 'undefined') return
@@ -54,7 +55,7 @@ export function useFocusTrap(
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return
+      if (e.key !== 'Tab' || canHandleTab?.() === false) return
       const focusables = getTrapFocusables(container)
       if (focusables.length === 0) {
         e.preventDefault()
@@ -88,5 +89,5 @@ export function useFocusTrap(
         }
       }
     }
-  }, [containerRef, active])
+  }, [containerRef, active, canHandleTab])
 }

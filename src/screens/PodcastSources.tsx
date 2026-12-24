@@ -90,7 +90,7 @@ export function PodcastSources({ profileId, onboarding = false, onConnected }: {
     setNotice(null)
     try {
       if (action === 'remove') {
-        if (!await removePodcastSubscription(subscription.id, profileId)) throw new Error('The source could not be removed.')
+        if (!await removePodcastSubscription(subscription.id, profileId)) throw new Error('Could not confirm removal of this feed and its indexed episodes. Check storage and retry.')
         setToRemove(null)
         setNotice({ id: '', text: `Removed ${subscription.title} from this profile.` })
       } else {
@@ -133,7 +133,7 @@ export function PodcastSources({ profileId, onboarding = false, onConnected }: {
                 {subscription.author && <p className="muted">{subscription.author}</p>}
                 <p className="muted">{subscription.episodesCount} episodes indexed</p>
                 <p className="muted">Last indexed: {new Date(subscription.lastRefreshedAt).toLocaleString()}</p>
-                {notice?.id === subscription.id && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+                {notice?.id === subscription.id && toRemove?.id !== subscription.id && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
               </div>
               <div className="title-actions">
                 <Link to="/podcasts" className="btn btn-secondary btn-small">Open Podcasts</Link>

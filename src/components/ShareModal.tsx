@@ -1,9 +1,9 @@
+import { type TitleClassificationDisplay } from '../lib/titleClassification'
 import { playCopyOutcomeSound } from '../lib/soundEffects'
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState, useRef } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
-import { AgeRatingBadge } from './AgeRatingBadge'
-import { useToast } from './Toast'
+import { TitleClassificationBadge } from './AgeRatingBadge'
 import { writeClipboardText } from '../lib/clipboard'
 import './ShareModal.css'
 
@@ -11,13 +11,14 @@ export interface ShareItem {
   title: string
   kind: 'movie' | 'series' | 'episode' | 'channel' | 'programme' | 'resource'
   year?: number | string
-  certificate?: string
+  classification?: TitleClassificationDisplay | null
   genres?: string[]
   art?: string
   imdbId?: string
   tmdbId?: number | string
   synopsis?: string
   deepLinkPath?: string
+  linkNote?: string
 }
 
 interface ShareModalProps {
@@ -52,7 +53,7 @@ export function buildKinoraDeepLink(deepLinkPath?: string): { webUrl: string; ap
   const rawPath = deepLinkPath
     ? deepLinkPath
     : typeof window !== 'undefined'
-      ? `${window.location.pathname}${window.location.search}`
+      ? window.location.pathname
       : '/'
   const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
   const webUrl = `${origin}${normalizedPath}`
@@ -61,12 +62,31 @@ export function buildKinoraDeepLink(deepLinkPath?: string): { webUrl: string; ap
 }
 
 export function ShareModal({ open, onClose, item }: ShareModalProps) {
-  const toast = useToast()
   const dialogRef = useRef<HTMLDialogElement>(null)
-  const [copiedType, setCopiedType] = useState<'imdb' | 'kinora' | 'app' | null>(null)
+  const [copiedReceipt, setCopiedReceipt] = useState<{ kind: 'imdb' | 'kinora' | 'app'; url: string } | null>(null)
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
+  const [pending, setPending] = useState<'copy' | 'share' | null>(null)
+  const operation = useRef<symbol | null>(null)
+  const generation = useRef(0)
   const [linkFormat, setLinkFormat] = useState<'web' | 'app'>('web')
 
   const hasDialog = open && item !== null
+  const ownerKey = item ? JSON.stringify([item.kind, item.title, item.deepLinkPath, item.imdbId, item.tmdbId]) : ''
+  useLayoutEffect(() => {
+    generation.current += 1
+    setLinkFormat('web')
+    setCopiedReceipt(null)
+    setFeedback(null)
+    return () => { generation.current += 1 }
+  }, [hasDialog, ownerKey])
+
+  const changeFormat = (format: 'web' | 'app') => {
+    if (format === linkFormat) return
+    generation.current += 1
+    setLinkFormat(format)
+    setCopiedReceipt(null)
+    setFeedback(null)
+  }
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -110,63 +130,79 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
   }, [hasDialog, onClose])
 
   useEffect(() => {
-    if (!copiedType) return
-    const t = setTimeout(() => setCopiedType(null), 2500)
+    if (!copiedReceipt) return
+    const t = setTimeout(() => { setCopiedReceipt(null); setFeedback(current => current?.error ? current : null) }, 2500)
     return () => clearTimeout(t)
-  }, [copiedType])
+  }, [copiedReceipt])
 
   if (!open || !item) return null
 
   const { webUrl, appSchemeUrl } = buildKinoraDeepLink(item.deepLinkPath)
   const activeKinoraUrl = linkFormat === 'web' ? webUrl : appSchemeUrl
-  const kinoraUrl = webUrl
-  const imdbUrl = item.imdbId ? `https://www.imdb.com/title/${item.imdbId}/` : null
+  const imdbUrl = item.imdbId && /^tt\d+$/.test(item.imdbId) ? `https://www.imdb.com/title/${item.imdbId}/` : null
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+  const selectedKind = linkFormat === 'web' ? 'kinora' : 'app'
+  const copiedSelected = copiedReceipt?.kind === selectedKind && copiedReceipt.url === activeKinoraUrl
+  const copiedImdb = copiedReceipt?.kind === 'imdb' && copiedReceipt.url === imdbUrl
 
-  const copyWithFeedback = async (url: string, event: React.MouseEvent<HTMLButtonElement>) => {
-    const allowed = event.nativeEvent.isTrusted
+  const startOperation = (kind: 'copy' | 'share') => {
+    if (operation.current) return null
+    const token = Symbol(kind)
+    operation.current = token
+    setPending(kind)
+    setCopiedReceipt(null)
+    setFeedback(null)
+    return { token, epoch: generation.current, dialog: dialogRef.current }
+  }
+  const isCurrent = (attempt: { epoch: number; dialog: HTMLDialogElement | null }) =>
+    attempt.epoch === generation.current && !!attempt.dialog?.open && attempt.dialog === dialogRef.current
+  const finishOperation = (token: symbol) => {
+    if (operation.current === token) {
+      operation.current = null
+      setPending(null)
+    }
+  }
+
+  const copy = async (url: string, kind: 'imdb' | 'kinora' | 'app', event: React.MouseEvent<HTMLButtonElement>) => {
+    const attempt = startOperation('copy')
+    if (!attempt) return
+    const trusted = event.nativeEvent.isTrusted
     const control = event.currentTarget
-    const dialog = dialogRef.current
-    const copied = await writeClipboardText(url)
-    // Retain existing visual feedback; do not emit stale/offscreen or synthetic audio.
-    if (allowed && dialog?.open && dialog.contains(control)) playCopyOutcomeSound(copied)
-    return copied
-  }
-  const copyImdb = async (event: React.MouseEvent<HTMLButtonElement>) => {
-    if (!imdbUrl) return
-    const copied = await copyWithFeedback(imdbUrl, event)
-    if (!copied) return toast('Could not access clipboard')
-    setCopiedType('imdb')
-    toast('IMDb link copied to clipboard')
-  }
-
-  const copyKinora = async (event: React.MouseEvent<HTMLButtonElement>) => {
-    const copied = await copyWithFeedback(webUrl, event)
-    if (!copied) return toast('Could not access clipboard')
-    setCopiedType('kinora')
-    toast('Kinora web link copied to clipboard')
-  }
-
-  const copyAppScheme = async (event: React.MouseEvent<HTMLButtonElement>) => {
-    const copied = await copyWithFeedback(appSchemeUrl, event)
-    if (!copied) return toast('Could not access clipboard')
-    setCopiedType('app')
-    toast('Kinora app link (kinora://) copied to clipboard')
+    try {
+      const copied = await writeClipboardText(url)
+      if (!isCurrent(attempt)) return
+      if (trusted && attempt.dialog?.contains(control)) playCopyOutcomeSound(copied)
+      if (!copied) {
+        setFeedback({ error: true, text: 'Could not access clipboard' })
+        return
+      }
+      setCopiedReceipt({ kind, url })
+      setFeedback({ error: false, text: kind === 'imdb' ? 'IMDb link copied.' : kind === 'kinora' ? 'Web link copied.' : 'App link copied.' })
+    } finally {
+      finishOperation(attempt.token)
+    }
   }
 
   const handleNativeShare = async () => {
     if (!canNativeShare) return
+    const attempt = startOperation('share')
+    if (!attempt) return
+    const payload = { title: item.title, text: `Check out ${item.title} on Kinora`, url: activeKinoraUrl }
     try {
-      await navigator.share({
-        title: item.title,
-        text: `Check out ${item.title} on Kinora`,
-        url: imdbUrl || kinoraUrl,
-      })
-    } catch (err) {
-      // User cancelled or share failed
-      if ((err as Error)?.name !== 'AbortError') {
-        toast('Native sharing was cancelled')
+      let supported = true
+      try { if (typeof navigator.canShare === 'function') supported = navigator.canShare(payload) } catch { supported = false }
+      if (!supported) {
+        if (isCurrent(attempt)) setFeedback({ error: true, text: 'System sharing is unavailable for this link format. Copy Link instead.' })
+        return
       }
+      await navigator.share(payload)
+      if (isCurrent(attempt)) setFeedback({ error: false, text: 'Link handed to system sharing.' })
+    } catch (error) {
+      if (isCurrent(attempt) && (error as Error)?.name !== 'AbortError') {
+        setFeedback({ error: true, text: 'Could not share the selected link. Copy it instead.' })
+      }
+    } finally {
+      finishOperation(attempt.token)
     }
   }
 
@@ -210,7 +246,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
             <h4 className="share-media-title">{item.title}</h4>
             <div className="share-media-meta">
               {item.year && <span>{item.year}</span>}
-              {item.certificate && <AgeRatingBadge rating={item.certificate} className="share-cert-badge-mark" />}
+              <TitleClassificationBadge display={item.classification} className="share-cert-badge-mark" scope={item.kind === 'episode' ? 'series' : undefined} />
               {item.genres && item.genres.length > 0 && <span>{item.genres.slice(0, 2).join(', ')}</span>}
             </div>
             {item.synopsis && (
@@ -272,11 +308,12 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
                 </a>
                 <button
                   type="button"
-                  className={`btn btn-secondary btn-sm ${copiedType === 'imdb' ? 'is-success' : ''}`}
-                  onClick={copyImdb}
+                  className={`btn btn-secondary btn-sm ${copiedImdb ? 'is-success' : ''}`}
+                  disabled={pending !== null}
+                  onClick={(event) => copy(imdbUrl, 'imdb', event)}
                 >
-                  <Icon name={copiedType === 'imdb' ? 'check' : 'copy'} size={14} />
-                  {copiedType === 'imdb' ? 'Copied!' : 'Copy IMDb Link'}
+                  <Icon name={copiedImdb ? 'check' : 'copy'} size={14} />
+                  {copiedImdb ? 'Copied!' : 'Copy IMDb Link'}
                 </button>
               </div>
             </div>
@@ -290,22 +327,22 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
 
         {/* Kinora Link */}
         <div className="share-section">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+          <div className="share-format-heading">
             <h5 className="share-section-title" style={{ margin: 0 }}>Kinora Deep Link</h5>
             <div className="share-link-format-pills" role="group" aria-label="Link format">
               <button
                 type="button"
                 className={`share-pill-btn ${linkFormat === 'web' ? 'is-active' : ''}`}
                 aria-pressed={linkFormat === 'web'}
-                onClick={() => setLinkFormat('web')}
+                onClick={() => changeFormat('web')}
               >
-                Web (https)
+                Web ({webUrl.startsWith('https:') ? 'https' : 'http'})
               </button>
               <button
                 type="button"
                 className={`share-pill-btn ${linkFormat === 'app' ? 'is-active' : ''}`}
                 aria-pressed={linkFormat === 'app'}
-                onClick={() => setLinkFormat('app')}
+                onClick={() => changeFormat('app')}
               >
                 App (kinora://)
               </button>
@@ -321,14 +358,20 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
             />
             <button
               type="button"
-              className={`btn btn-primary btn-sm ${copiedType === 'kinora' || copiedType === 'app' ? 'is-success' : ''}`}
-              onClick={linkFormat === 'web' ? copyKinora : copyAppScheme}
+              className={`btn btn-primary btn-sm ${copiedSelected ? 'is-success' : ''}`}
+              disabled={pending !== null}
+              onClick={(event) => copy(activeKinoraUrl, selectedKind, event)}
             >
-              <Icon name={copiedType === 'kinora' || copiedType === 'app' ? 'check' : 'copy'} size={14} />
-              {copiedType === 'kinora' || copiedType === 'app' ? 'Copied!' : 'Copy Link'}
+              <Icon name={copiedSelected ? 'check' : 'copy'} size={14} />
+              {copiedSelected ? 'Copied!' : 'Copy Link'}
             </button>
           </div>
         </div>
+
+        {item.linkNote && <p className="share-operation-note">{item.linkNote}</p>}
+        {feedback && <p className="share-operation-note" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+        {pending && <p className="share-operation-note" role="status">{pending === 'share' ? 'Opening system sharing…' : 'Copy operation in progress…'}</p>}
+        {!canNativeShare && <p className="share-operation-note">System sharing is unavailable in this environment. Copy the link instead.</p>}
 
         {/* Native System Share */}
         {canNativeShare && (
@@ -337,6 +380,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={handleNativeShare}
+              disabled={pending !== null}
             >
               <Icon name="share" size={15} /> Share via System Dialog...
             </button>

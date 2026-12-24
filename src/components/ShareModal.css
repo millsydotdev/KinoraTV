@@ -290,3 +290,49 @@
     min-block-size: 44px;
   }
 }
+
+.share-format-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.share-modal-content {
+  max-block-size: calc(100dvh - 32px);
+  overflow-y: auto;
+  min-width: 0;
+  padding: clamp(12px, 4vw, 24px);
+}
+.share-imdb-actions, .share-media-meta, .share-link-format-pills {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.share-media-info, .share-imdb-info, .share-url-row {
+  min-width: 0;
+}
+.share-url-input {
+  min-width: 0;
+  max-width: 100%;
+}
+.share-modal-dialog .btn, .share-modal-close-btn, .share-pill-btn {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+.share-operation-note {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.share-operation-note[role="alert"] { color: var(--text); }
+@media (max-width: 420px) {
+  .share-url-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .share-url-row .btn { justify-content: center; }
+  .share-media-title { white-space: normal; overflow-wrap: anywhere; }
+}

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createHash, webcrypto } from 'node:crypto'
 import {
-  IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
-  loadCachedArtwork, getArtworkFailure, loadChannelLogo, loadProgrammeArtwork, loadXtreamArtwork, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, getLocalMediaCatalogue, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
+  loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
+  readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -17,6 +18,212 @@ beforeEach(() => {
   shell.invoke.mockReset()
 })
 
+it('validates exact native person receipt, sha256 and opaque request only',async()=>{
+  shell.inside=true;vi.stubGlobal('crypto',webcrypto)
+  const owner:NativePersonPortraitOwner={artworkKey:'person-art-v1:'+'a'.repeat(32),provider:'tmdb',titleKind:'movie',titleId:7,personId:8,role:'Cast',portraitUrl:'https://image.tmdb.org/t/p/w185/exact.jpg'}
+  const bytes=[137,80,78,71,13,10,26,10]
+  const sha256=createHash('sha256').update(Buffer.from(bytes)).digest('hex')
+  const raw={...owner,bytes,sha256,mimeType:'image/png'}
+  for(const invalid of [{...raw,role:'Director'},{...raw,titleId:9},{...raw,personId:9},{...raw,portraitUrl:owner.portraitUrl+'x'},{...raw,sha256:'b'.repeat(64)}]){
+    shell.invoke.mockResolvedValueOnce(invalid);expect(await loadNativePersonPortrait(owner)).toBeNull()
+  }
+  shell.invoke.mockResolvedValueOnce(raw)
+  expect(await loadNativePersonPortrait(owner)).toEqual({dataUrl:'data:image/png;base64,'+Buffer.from(bytes).toString('base64'),sha256})
+  expect(shell.invoke).toHaveBeenLastCalledWith('metadata_person_portrait',{artworkKey:owner.artworkKey})
+  shell.invoke.mockClear()
+  expect(await loadNativePersonPortrait({...owner,artworkKey:owner.portraitUrl})).toBeNull()
+  expect(shell.invoke).not.toHaveBeenCalled()
+  shell.invoke.mockResolvedValueOnce({tmdbEnabled:true,tvmazeEnabled:false})
+  expect(await setNativeMetadataPortraitConsent(false,false)).toBeNull()
+})
+
+it('admits only exact source-kind-item opaque backdrop keys for catalogue and detail (never raw source URLs)',async()=>{
+  shell.inside=true
+  const digest='0123456789abcdef01234567'
+  const backdrop=(source:string,kind:string,id:string)=>`${source}:${kind}:${id}:backdrop:${digest}`
+  const item=(id:string,kind:string,key:unknown)=>({id,name:'Fixture',categoryId:null,year:2024,plot:null,extension:'webm',artworkKey:`xt-fixture:${kind}:${id}`,backdropArtworkKey:key,backdropUrl:'https://redacted.fixture.invalid/art?secret=fixture'})
+  const movieKey=backdrop('xt-fixture','movie','7')
+  const seriesKey=backdrop('xt-fixture','series','7')
+  shell.invoke.mockResolvedValueOnce({movies:[item('7','movie',movieKey),item('8','movie',movieKey),item('9','movie','https://fixture.invalid/raw')],series:[item('7','series',seriesKey),item('8','series',backdrop('other-provider','series','8'))]})
+  const cat=await loadXtreamCatalogue('xt-fixture')
+  expect(cat?.movies[0]).toMatchObject({artworkKey:'xt-fixture:movie:7',backdropArtworkKey:movieKey})
+  expect(cat?.movies.slice(1).every(x=>x.backdropArtworkKey===undefined)).toBe(true)
+  expect(cat?.series[0]?.backdropArtworkKey).toBe(seriesKey)
+  expect(cat?.series[1]?.backdropArtworkKey).toBeUndefined()
+  expect(JSON.stringify(cat)).not.toContain('redacted.fixture.invalid')
+  shell.invoke.mockResolvedValueOnce({id:'7',name:'Fixture',backdrop:'https://fixture.invalid/raw',backdropArtworkKey:movieKey,artworkKey:'xt-fixture:movie:7'})
+  expect(await loadXtreamVodDetails('xt-fixture','7')).toMatchObject({backdrop:null,backdropArtworkKey:movieKey})
+  shell.invoke.mockResolvedValueOnce({id:'7',name:'Fixture',backdropArtworkKey:seriesKey})
+  expect((await loadXtreamVodDetails('xt-fixture','7'))?.backdropArtworkKey).toBeUndefined()
+  shell.invoke.mockResolvedValueOnce({plot:null,seasons:[],backdropArtworkKey:seriesKey})
+  expect((await loadXtreamSeries('xt-fixture','7'))?.backdropArtworkKey).toBe(seriesKey)
+  shell.invoke.mockResolvedValueOnce({plot:null,seasons:[],backdropArtworkKey:movieKey})
+  expect((await loadXtreamSeries('xt-fixture','7'))?.backdropArtworkKey).toBeUndefined()
+})
+
+it('keeps typed poster revisions source-owned and user artwork refs stable', async () => {
+  shell.inside = true
+  const a = 'xt-fixture:movie:7:poster:0123456789abcdef01234567'
+  const b = 'xt-fixture:movie:7:poster:aaaaaaaaaaaaaaaaaaaaaaaa'
+  const base = 'xt-fixture:movie:7'
+  const row = (id: string, artworkKey: string) => ({ id, name:'Fixture', categoryId:null,
+    year:2024, plot:null, extension:'webm', artworkKey })
+  shell.invoke.mockResolvedValueOnce({movies:[
+    row('7', a), row('8',a), row('9','xt-other:movie:9:poster:aaaaaaaaaaaaaaaaaaaaaaaa'),
+    row('10','xt-fixture:movie:10:backdrop:0123456789abcdef01234567'), row('11',''),
+    row('12','xt-fixture:movie:12'), row('13','xt-other:movie:13'),
+  ], series:[]})
+  expect((await loadXtreamCatalogue('xt-fixture'))?.movies.map(m=>m.artworkKey)).toEqual([a,'','','','','xt-fixture:movie:12',''])
+  shell.invoke.mockResolvedValueOnce({id:'7', name:'Fixture', artworkKey:b})
+  expect((await loadXtreamVodDetails('xt-fixture','7'))?.artworkKey).toBe(b)
+  expect(xtreamArtworkContentId(a)).toBe('xt:'+base)
+  expect(xtreamArtworkContentId(b)).toBe('xt:'+base)
+  expect(xtreamArtworkContentId(base)).toBe('xt:'+base)
+  expect(xtreamArtworkRouteContentId('/movies/'+encodeURIComponent('xt:xt-fixture:7'))).toBe('xt:'+base)
+  expect(xtreamArtworkRouteContentId('/series/'+encodeURIComponent('xt:xt-fixture:7'))).toBe('xt:xt-fixture:series:7')
+  expect(xtreamArtworkContentId('another:custom:poster:abc')).toBe('xt:another:custom:poster:abc')
+})
+
+it('scopes both typed artwork roles to the selected title, never trusting a key as owner', () => {
+  const movie = 'movie:xt:xt-one:42'
+  const paired = 'movie:xt:kinora-server:xt-one:42'
+  const digest = 'a'.repeat(24)
+  const poster = `xt-one:movie:42:poster:${digest}`
+  const backdrop = `xt-one:movie:42:backdrop:${digest}`
+  expect(xtreamArtworkContentId(backdrop)).toBe('xt:xt-one:movie:42')
+  expect(xtreamArtworkRefContentId(movie)).toBe('xt:xt-one:movie:42')
+  expect(xtreamArtworkRefContentId(paired)).toBe('xt:xt-one:movie:42')
+  expect(xtreamArtworkRefContentId('episode:xt:xt-one:series-id/ep-id')).toBe('xt:xt-one:episode:ep-id')
+  expect(xtreamArtworkRefContentId(movie + '\n')).toBeUndefined()
+  expect(ownedXtreamArtworkKeyForRef(movie, poster, 'poster')).toBe(poster)
+  expect(ownedXtreamArtworkKeyForRef(movie, backdrop, 'backdrop')).toBe(backdrop)
+  expect(ownedXtreamArtworkKeyForRef(paired, poster, 'poster')).toBe(poster)
+  expect(ownedXtreamArtworkKeyForRef(movie, 'xt-one:movie:42', 'poster')).toBe('xt-one:movie:42')
+  expect(ownedXtreamArtworkKeyForRef(paired, 'xt-one:movie:42', 'poster')).toBeUndefined()
+  expect(ownedXtreamArtworkKeyForRef(movie, 'xt-one:movie:42', 'backdrop')).toBeUndefined()
+  for (const key of [poster.replace('xt-one','xt-two'), poster.replace('movie','series'),
+    poster.replace(':42:',':43:'), backdrop, poster + '\n']) {
+    expect(ownedXtreamArtworkKeyForRef(movie, key, 'poster')).toBeUndefined()
+  }
+  expect(ownedXtreamArtworkKeyForRef(movie, poster, 'backdrop')).toBeUndefined()
+})
+
+it('verifies exact typed provider receipt key and actual bytes digest, then sends only opaque key and failed digest on explicit retry', async () => {
+  shell.inside = true
+  vi.stubGlobal('crypto',webcrypto)
+  const artworkKey='xt-fixture:movie:7:backdrop:'+'1'.repeat(24)
+  const otherKey='xt-fixture:movie:8:backdrop:'+'1'.repeat(24)
+  const oldBytes=[137,80,78,71,13,10,26,10]
+  const newBytes=[...oldBytes,1,2,3]
+  const hash=(bytes:number[])=>createHash('sha256').update(Buffer.from(bytes)).digest('hex')
+  const raw=(bytes:number[],key=artworkKey,digest=hash(bytes))=>({artworkKey:key,mimeType:'image/png',bytes,sha256:digest})
+  for(const malformed of ['xt-fixture:movie:7',artworkKey+'\n',artworkKey.replace('movie','episode'), 'https://outside.invalid/art.png']){
+    expect(isTypedXtreamArtworkHandle(malformed)).toBe(false)
+    expect(await loadXtreamArtworkReceipt(malformed)).toBeNull()
+  }
+  expect(shell.invoke).not.toHaveBeenCalled()
+  for(const invalid of [raw(oldBytes,otherKey),raw(oldBytes,artworkKey,'a'.repeat(64)),raw(oldBytes,artworkKey,hash(oldBytes)+'\n')]){
+    shell.invoke.mockResolvedValueOnce(invalid)
+    expect(await loadXtreamArtworkReceipt(artworkKey)).toBeNull()
+  }
+  shell.invoke.mockResolvedValueOnce(raw(oldBytes))
+  const original=await loadXtreamArtworkReceipt(artworkKey)
+  expect(original).toEqual({artworkKey,dataUrl:'data:image/png;base64,'+Buffer.from(oldBytes).toString('base64'),sha256:hash(oldBytes)})
+  expect(shell.invoke).toHaveBeenLastCalledWith('xtream_artwork_receipt',{artworkKey})
+  shell.invoke.mockClear()
+  expect(await retryXtreamArtwork(artworkKey,hash(oldBytes)+'\n')).toEqual({status:'refused'})
+  expect(await retryXtreamArtwork(artworkKey,hash(oldBytes).toUpperCase())).toEqual({status:'refused'})
+  expect(shell.invoke).not.toHaveBeenCalled()
+  for(const status of ['refused','missing','owner-retired','recovery-required','unavailable','same-bytes'] as const){
+    shell.invoke.mockResolvedValueOnce({status,reason:'private raw error must not be returned'})
+    expect(await retryXtreamArtwork(artworkKey,hash(oldBytes))).toEqual({status})
+    expect(shell.invoke).toHaveBeenLastCalledWith('xtream_artwork_retry',{artworkKey,failedSha256:hash(oldBytes)})
+  }
+  shell.invoke.mockResolvedValueOnce({status:'replaced',artwork:raw(newBytes,otherKey)})
+  expect(await retryXtreamArtwork(artworkKey,hash(oldBytes))).toEqual({status:'refused'})
+  shell.invoke.mockResolvedValueOnce({status:'changed',artwork:raw(oldBytes)})
+  expect(await retryXtreamArtwork(artworkKey,hash(oldBytes))).toEqual({status:'same-bytes'})
+  shell.invoke.mockResolvedValueOnce({status:'replaced',artwork:raw(newBytes)})
+  expect(await retryXtreamArtwork(artworkKey,hash(oldBytes))).toEqual({status:'replaced',artwork:{artworkKey,dataUrl:'data:image/png;base64,'+Buffer.from(newBytes).toString('base64'),sha256:hash(newBytes)}})
+})
+
+it('coalesces only simultaneous exact Guide-origin requests and verifies native receipt/digest before explicit retry',async()=>{
+  shell.inside=true;vi.stubGlobal('crypto',webcrypto)
+  const origin={guide:'gd-test',channel:'Owned.uk',start:1000,stop:2000,publication:'a'.repeat(32),role:'programme-icon' as const,urlDigest:'b'.repeat(64)}
+  const next={...origin,publication:'c'.repeat(32)}
+  const bytes=[137,80,78,71,13,10,26,10],replacement=[...bytes,1,2,3]
+  const hash=(b:number[])=>createHash('sha256').update(Buffer.from(b)).digest('hex')
+  const raw=(b:number[],o=origin,digest=hash(b))=>({origin:o,mimeType:'image/png',bytes:b,sha256:digest})
+  let release!:(x:unknown)=>void
+  shell.invoke.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}))
+  const a=loadProgrammeArtworkReceipt(origin),b=loadProgrammeArtworkReceipt(origin)
+  expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('programme_artwork_receipt',{origin})
+  release(raw(bytes))
+  expect(await a).toEqual(await b)
+  shell.invoke.mockResolvedValueOnce(raw(bytes))
+  expect(await loadProgrammeArtworkReceipt(origin)).toMatchObject({origin,sha256:hash(bytes)})
+  expect(shell.invoke).toHaveBeenCalledTimes(2)
+  shell.invoke.mockResolvedValueOnce(raw(bytes,origin))
+  expect(await loadProgrammeArtworkReceipt(next)).toBeNull()
+  shell.invoke.mockResolvedValueOnce(raw(bytes,next,'0'.repeat(64)))
+  expect(await loadProgrammeArtworkReceipt(next)).toBeNull()
+  shell.invoke.mockClear()
+  expect(await retryProgrammeArtwork(origin,hash(bytes).toUpperCase())).toEqual({status:'refused'})
+  expect(await retryProgrammeArtwork({...origin,publication:'malformed'},hash(bytes))).toEqual({status:'refused'})
+  expect(shell.invoke).not.toHaveBeenCalled()
+  shell.invoke.mockResolvedValueOnce({status:'changed',artwork:raw(replacement,next)})
+  expect(await retryProgrammeArtwork(origin,hash(bytes))).toEqual({status:'refused'})
+  shell.invoke.mockResolvedValueOnce({status:'changed',artwork:raw(bytes)})
+  expect(await retryProgrammeArtwork(origin,hash(bytes))).toEqual({status:'same-bytes'})
+  shell.invoke.mockResolvedValueOnce({status:'replaced',artwork:raw(replacement)})
+  expect(await retryProgrammeArtwork(origin,hash(bytes))).toMatchObject({status:'replaced',artwork:{origin,sha256:hash(replacement)}})
+  expect(shell.invoke).toHaveBeenLastCalledWith('programme_artwork_retry',{origin,failedSha256:hash(bytes)})
+})
+
+it('requires one actual boolean per folder and never fabricates availability', async () => {
+  const paths = ['/authored/one', '/authored/two']
+  shell.inside = false
+  await expect(checkLocalPathsExist([])).resolves.toEqual([])
+  await expect(checkLocalPathsExist(paths)).rejects.toThrow(/native app/)
+  shell.inside = true
+  for (const receipt of [[true], [true, 'true'], null]) {
+    shell.invoke.mockResolvedValueOnce(receipt)
+    await expect(checkLocalPathsExist(paths)).rejects.toThrow(/could not be verified/)
+  }
+  shell.invoke.mockRejectedValueOnce(new Error('Authored refusal'))
+  await expect(checkLocalPathsExist(paths)).rejects.toThrow(/could not be verified/)
+  shell.invoke.mockResolvedValueOnce([true, false])
+  await expect(checkLocalPathsExist(paths)).resolves.toEqual([true, false])
+  const many = Array.from({ length: 65 }, (_, i) => '/authored/folder-' + i)
+  shell.invoke.mockReset()
+  shell.invoke.mockResolvedValueOnce(Array(64).fill(true)).mockResolvedValueOnce([false])
+  await expect(checkLocalPathsExist(many)).resolves.toEqual([...Array(64).fill(true), false])
+  expect(shell.invoke).toHaveBeenNthCalledWith(1, 'check_local_paths_exist', { paths: many.slice(0, 64) })
+  expect(shell.invoke).toHaveBeenNthCalledWith(2, 'check_local_paths_exist', { paths: many.slice(64) })
+})
+
+it('requires actual typed native DVR snapshots for backup restoration, not browser mocks or malformed replies', async () => {
+  shell.inside = false
+  await expect(dvrGetConfig({ requireReceipt: true })).rejects.toThrow(/native app/)
+  await expect(dvrGetRules({ requireReceipt: true })).rejects.toThrow(/native app/)
+  shell.inside = true
+  shell.invoke.mockResolvedValueOnce({ malformed: true })
+  await expect(dvrGetRules({ requireReceipt: true })).rejects.toThrow()
+  shell.invoke.mockResolvedValueOnce([{ id: 'incomplete' }])
+  await expect(dvrGetRules({ requireReceipt: true })).rejects.toThrow()
+  shell.invoke.mockResolvedValueOnce([])
+  await expect(dvrGetRules({ requireReceipt: true })).resolves.toEqual([])
+  shell.invoke.mockResolvedValueOnce(null)
+  await expect(dvrGetConfig({ requireReceipt: true })).rejects.toThrow()
+  const configured = {
+    storagePath: '/authored/path', maxStorageBytes: 1000, minFreeDiskSpaceBytes: 100,
+    defaultPaddingStartMins: 0, defaultPaddingEndMins: 0, retentionDays: 30,
+    autoDeleteUnprotected: false, timeshiftBufferMins: 60,
+  }
+  shell.invoke.mockResolvedValueOnce(configured)
+  await expect(dvrGetConfig({ requireReceipt: true })).resolves.toEqual(configured)
+})
+
 it('admits only bounded checked local music disc numbers without dropping legacy tracks', async () => {
   shell.inside = true
   const data = [1, 2, 999, undefined, null, 0, 1000, -1, 1.5, '2', '2/2']
@@ -29,6 +236,41 @@ it('admits only bounded checked local music disc numbers without dropping legacy
     [1, 2, 999, null, null, null, null, null, null, null, null],
   )
   expect(catalogue.music?.every(track => track.trackNumber === 1 && track.format === 'flac')).toBe(true)
+})
+
+it('admits exact FLAC cover digests only and verifies native returned bytes independently', async () => {
+  shell.inside = true
+  vi.stubGlobal('crypto',webcrypto)
+  const bytes = [...Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==','base64')]
+  const digest = createHash('sha256').update(Uint8Array.from(bytes)).digest('hex')
+  const base = {id:'la_123',libraryId:'music',title:'Owned track',durationSecs:10,format:'flac'}
+  shell.invoke.mockResolvedValueOnce({movies:[],series:[],music:[{...base,embeddedCoverSha256:digest},{...base,id:'la_wav',format:'wav',embeddedCoverSha256:digest},{...base,id:'la_bad',embeddedCoverSha256:'../cover.png'}]})
+  const catalogue=await getLocalMediaCatalogue({requireReceipt:true})
+  expect(catalogue.music?.map(row=>row.embeddedCoverSha256)).toEqual([digest,undefined,undefined])
+  shell.invoke.mockResolvedValueOnce({mimeType:'image/png',bytes})
+  expect(await loadLocalEmbeddedCover('la_123',digest)).toBe(`data:image/png;base64,${Buffer.from(bytes).toString('base64')}`)
+  expect(shell.invoke).toHaveBeenLastCalledWith('load_local_media_artwork',{mediaId:'la_123',variant:'cover'})
+  shell.invoke.mockResolvedValueOnce({mimeType:'image/png',bytes:[...bytes,1]})
+  expect(await loadLocalEmbeddedCover('la_123',digest)).toBeNull()
+  shell.invoke.mockResolvedValueOnce({mimeType:'image/gif',bytes})
+  expect(await loadLocalEmbeddedCover('la_123',digest)).toBeNull()
+  shell.invoke.mockClear()
+  expect(await loadLocalEmbeddedCover('../cover.png',digest)).toBeNull()
+  expect(shell.invoke).not.toHaveBeenCalled()
+})
+
+it('uses a dedicated matching 5 MiB embedded bound and canonical native decimal u64 identity without widening generic artwork',async()=>{
+  expect(MAX_EMBEDDED_COVER_BYTES).toBe(5*1024*1024)
+  expect(isNativeEmbeddedCoverOwnerId('la_0')).toBe(true)
+  expect(isNativeEmbeddedCoverOwnerId('la_18446744073709551615')).toBe(true)
+  for(const id of ['la_00','la_18446744073709551616','la_123x','la_+1','la_-1','la_1/cover'])expect(isNativeEmbeddedCoverOwnerId(id)).toBe(false)
+  shell.inside=true
+  // Length-only oversized proxy avoids allocating a rejected 5 MiB payload.
+  const tooBig=new Proxy([],{get:(array,key)=>key==='length'?MAX_EMBEDDED_COVER_BYTES+1:Reflect.get(array,key)})
+  shell.invoke.mockResolvedValueOnce({mimeType:'image/png',bytes:tooBig})
+  expect(await loadLocalEmbeddedCover('la_1','a'.repeat(64))).toBeNull()
+  const genericTooBig=new Proxy([],{get:(array,key)=>key==='length'?4*1024*1024+1:Reflect.get(array,key)})
+  expect(()=>parseArtwork({mimeType:'image/png',bytes:genericTooBig})).toThrow()
 })
 
 const valid = { name: 'Kinora', version: '0.1.0', profile: 'release', os: 'linux', arch: 'x86_64', tauriVersion: '2.12.5' }
@@ -228,6 +470,27 @@ describe('native boundary', () => {
       url: 'https://images.example/source-b.png', channelKey, tvgId,
     })
     expect(second).not.toBe(first)
+  })
+
+  it('explicit artwork cache clear retires old logo promises, including a late old failure', async () => {
+    shell.inside = true
+    const channelKey = 'pl-clear-logo~raw'
+    const url = 'https://images.example/clear-logo.png'
+    const bytes = [137, 80, 78, 71, 13, 10, 26, 10, 2]
+    let resolveOld!: (value: unknown) => void
+    shell.invoke
+      .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValueOnce(20)
+      .mockResolvedValueOnce({ mimeType: 'image/png', bytes })
+    const old = loadChannelLogo(url, channelKey, 'shared')
+    await expect(clearArtworkCache()).resolves.toBe(20)
+    expect(shell.invoke).toHaveBeenLastCalledWith('clear_artwork_cache', {})
+    const current = await loadChannelLogo(url, channelKey, 'shared')
+    expect(current).toContain('data:image/png;base64,')
+    resolveOld(null)
+    await expect(old).resolves.toBeNull()
+    await expect(loadChannelLogo(url, channelKey, 'shared')).resolves.toBe(current)
+    expect(shell.invoke).toHaveBeenCalledTimes(3)
   })
 
   it('keeps a forced artwork refresh cached when an older request fails later', async () => {
@@ -493,6 +756,25 @@ describe('saved sources boundary', () => {
     await expect(loadSources()).rejects.toThrow()
   })
 
+  it('uses the side-effect-free receipt command and serially reserves source writes', async () => {
+    shell.inside = true
+    shell.invoke.mockResolvedValueOnce({ sources: [saved], guides: [], mappings: [], notice: null })
+    await expect(loadSources({receiptOnly:true})).resolves.toMatchObject({sources:[saved]})
+    expect(shell.invoke).toHaveBeenLastCalledWith('read_saved_sources_receipt')
+    const lease=acquireSavedSourceWriteLease()
+    expect(lease).not.toBeNull()
+    try{
+      await lease!.ready
+      await expect(saveSources(empty)).rejects.toThrow(/restoration owns the writer/)
+      expect(acquireSavedSourceWriteLease()).toBeNull()
+      shell.invoke.mockResolvedValueOnce(undefined)
+      await saveSources(empty,lease!)
+      expect(shell.invoke).toHaveBeenLastCalledWith('save_sources',{saved:empty})
+    }finally{lease!.release()}
+    shell.invoke.mockResolvedValueOnce(undefined)
+    await expect(saveSources(empty)).resolves.toBeUndefined()
+  })
+
   it('saves in order, and surfaces refusals as IngestError', async () => {
     shell.inside = true
     let finishFirst!: (v: unknown) => void
@@ -539,8 +821,10 @@ describe('guide boundary', () => {
     const answer = { guide: 'gd-a', loaded: true, matches: [{ id: 'one.uk', channel: 'One.uk' }, { id: 'x', channel: null }], programmes: [programme] }
     expect(parseGuideAnswers([answer])).toEqual([{
       ...answer,
-      programmes: [{ ...programme, credits: null, isNew: undefined, isRepeat: undefined, rating: null }],
+      programmes: [{ ...programme, credits: null, isNew: undefined, isRepeat: undefined, rating: null, ratingSystem: null }],
     }])
+    expect(parseGuideAnswers([{...answer, programmes:[{...programme,rating:'15',ratingSystem:'BBFC'}]}])[0]?.programmes[0]).toMatchObject({rating:'15',ratingSystem:'BBFC'})
+    expect(parseGuideAnswers([{...answer, programmes:[{...programme,rating:'15'}]}])[0]?.programmes[0]).toMatchObject({rating:'15',ratingSystem:'unknown'})
     for (const bad of [
       { ...answer, loaded: 'yes' }, { ...answer, matches: [{ id: '', channel: null }] }, { ...answer, programmes: [{ ...programme, stop: 1000 }] },
       { ...answer, programmes: [{ ...programme, title: '' }] }, { ...answer, programmes: [{ ...programme, stopEstimated: 1 }] },
@@ -713,6 +997,7 @@ describe('source index boundary', () => {
     expect(() => parseStoredPin(null)).toThrow()
     expect(() => parseStoredPin({ ...valid, version: 1 })).toThrow()
     expect(() => parseStoredPin({ ...valid, iterations: '100000' })).toThrow()
+    for (const malformed of [{...valid,algorithm:'sha256'},{...valid,salt:'ab'},{...valid,salt:valid.salt+'a'},{...valid,salt:valid.salt+valid.salt},{...valid,salt:valid.salt+'\n'},{...valid,hash:'zz'.repeat(32)},{...valid,hash:valid.hash+'\n'},{...valid,iterations:99999},{...valid,iterations:100001.5},{...valid,iterations:1_000_001}]) expect(()=>parseStoredPin(malformed)).toThrow()
   })
 
   it('parses PIN verification results with optional upgraded PIN', () => {
@@ -730,6 +1015,8 @@ describe('source index boundary', () => {
     expect(parseVerifyPinResult(resWithUpgrade)).toEqual(resWithUpgrade)
     expect(() => parseVerifyPinResult(null)).toThrow()
     expect(() => parseVerifyPinResult({ valid: 'true' })).toThrow()
+    expect(() => parseVerifyPinResult({valid:true})).toThrow()
+    expect(() => parseVerifyPinResult({valid:false,upgradedPin:upgraded})).toThrow(); expect(() => parseVerifyPinResult({valid:true,upgradedPin:{...upgraded,salt:upgraded.salt+'\n'}})).toThrow()
   })
 
   it('interacts with hashParentalPin and verifyParentalPin over IPC', async () => {
@@ -781,6 +1068,32 @@ describe('platform and device management boundary', () => {
     await expect(getLocalLibraries({ requireReceipt: true })).resolves.toEqual([])
     await expect(getLocalLibraries()).resolves.toEqual([])
     expect(shell.invoke.mock.calls).toEqual(Array.from({ length: 4 }, () => ['get_local_libraries']))
+  })
+
+  it('uses the dedicated native durable folder receipt for backup and refuses browser substitution', async () => {
+    const { getLocalLibraries } = await import('./native')
+    shell.inside = true
+    shell.invoke.mockRejectedValueOnce(new Error('private fixture')).mockResolvedValueOnce([])
+    await expect(getLocalLibraries({ requireDurableReceipt: true })).rejects.toThrow('Could not read local media folders.')
+    await expect(getLocalLibraries({ requireDurableReceipt: true })).resolves.toEqual([])
+    expect(shell.invoke.mock.calls).toEqual([['get_backup_local_libraries'], ['get_backup_local_libraries']])
+    shell.inside = false
+    await expect(getLocalLibraries({ requireDurableReceipt: true })).rejects.toThrow('Could not read local media folders.')
+  })
+
+  it('reads a combined durable DVR configuration without falling back to ordinary getters', async () => {
+    const { dvrGetBackupConfiguration } = await import('./native')
+    const config = { storagePath:'/authored/dvr',maxStorageBytes:100000,minFreeDiskSpaceBytes:100,defaultPaddingStartMins:2,defaultPaddingEndMins:5,retentionDays:30,autoDeleteUnprotected:true,timeshiftBufferMins:60 }
+    const rule = { id:'authored-rule',title:'Authored',channelId:null,recordType:'new_only',paddingStartMins:2,paddingEndMins:5,retentionDays:null,keepMaxEpisodes:null,isActive:true,createdAt:1 }
+    shell.inside = true
+    shell.invoke.mockRejectedValueOnce(new Error('private fixture')).mockResolvedValueOnce({config:{...config,maxStorageBytes:2**54},rules:[]}).mockResolvedValueOnce({config,rules:[rule,rule]}).mockResolvedValueOnce({config,rules:[rule]})
+    await expect(dvrGetBackupConfiguration()).rejects.toThrow('DVR configuration could not be read safely.')
+    await expect(dvrGetBackupConfiguration()).rejects.toThrow('DVR configuration could not be read safely.')
+    await expect(dvrGetBackupConfiguration()).rejects.toThrow('DVR configuration could not be read safely.')
+    await expect(dvrGetBackupConfiguration()).resolves.toEqual({config,rules:[rule]})
+    expect(shell.invoke.mock.calls).toEqual(Array.from({length:4},()=>['dvr_get_backup_configuration']))
+    shell.inside = false
+    await expect(dvrGetBackupConfiguration()).rejects.toThrow('only available in the native app')
   })
 
   it('distinguishes unreadable transfer lists from confirmed empty lists', async () => {
@@ -881,6 +1194,21 @@ describe('platform and device management boundary', () => {
     const renamed = await renameTrustedDevice('dev-1', 'Bedroom TV')
     expect(renamed).toBe(true)
     expect(shell.invoke).toHaveBeenCalledWith('rename_trusted_device', { deviceId: 'dev-1', newName: 'Bedroom TV' })
+  })
+
+  it('does not turn refused or malformed strict remote reads into confirmed empty results', async () => {
+    const { getTrustedDevices, getAuditLog } = await import('./native')
+    shell.inside = true
+    for (const read of [getTrustedDevices, getAuditLog]) {
+      shell.invoke.mockRejectedValueOnce(new Error('private storage error'))
+      await expect(read(true)).rejects.toThrow(/Could not read/)
+      shell.invoke.mockResolvedValueOnce([null])
+      await expect(read(true)).rejects.toThrow(/Could not read/)
+      shell.invoke.mockResolvedValueOnce([])
+      await expect(read(true)).resolves.toEqual([])
+      shell.invoke.mockRejectedValueOnce(new Error('private storage error'))
+      await expect(read()).resolves.toEqual([])
+    }
   })
 
   it('handles audit log and remote channels updates', async () => {

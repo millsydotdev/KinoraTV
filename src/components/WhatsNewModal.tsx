@@ -28,14 +28,14 @@ interface WhatsNewSeenState {
 
 function getKnownUpgrade(from: unknown, to: unknown): ReleaseUpgrade | undefined {
   if (typeof from !== 'string' || typeof to !== 'string') return undefined
-  const releases = getAllReleases().filter((entry) => entry.channel === 'stable')
+  const releases = getAllReleases().filter((entry) => entry.channel === 'stable' || (entry.channel === 'development' && entry.version === to))
   const start = releases.findIndex((entry) => entry.version === from)
   const end = releases.findIndex((entry) => entry.version === to)
   return end >= 0 && start > end ? { from, to } : undefined
 }
 
 function interveningReleases({ from, to }: ReleaseUpgrade) {
-  const releases = getAllReleases().filter((entry) => entry.channel === 'stable')
+  const releases = getAllReleases().filter((entry) => entry.channel === 'stable' || (entry.channel === 'development' && entry.version === to))
   return releases.slice(releases.findIndex((entry) => entry.version === to) + 1, releases.findIndex((entry) => entry.version === from))
 }
 
@@ -66,11 +66,16 @@ function storageKey(profileId: string): string {
   return `${PROFILE_STORAGE_PREFIX}${/^[a-zA-Z0-9_-]{1,80}$/.test(profileId) ? profileId : 'default'}`
 }
 
-function readSeenState(profileId = 'default'): WhatsNewSeenState {
+function readSeenState(profileId = 'default', strict = false, canonicalRaw?: string | null): WhatsNewSeenState {
   try {
-    const raw = localStorage.getItem(storageKey(profileId))
-    if (raw) {
+    const raw = canonicalRaw === undefined ? localStorage.getItem(storageKey(profileId)) : canonicalRaw
+    if (raw !== null) {
       const value = JSON.parse(raw) as Partial<WhatsNewSeenState>
+      if (strict && (!value || typeof value !== 'object' || Array.isArray(value) ||
+        ([value.versions, value.features, value.pendingVersions, value.deferredVersions, value.dismissedVersions]
+          .some((items) => items !== undefined && (!Array.isArray(items) || items.some((item) => typeof item !== 'string')))))) {
+        throw new Error('Release acknowledgement storage is unreadable.')
+      }
       return {
         upgrade: getKnownUpgrade(value.upgrade?.from, value.upgrade?.to),
         versions: Array.isArray(value.versions) ? value.versions.filter((item): item is string => typeof item === 'string') : [],
@@ -82,15 +87,56 @@ function readSeenState(profileId = 'default'): WhatsNewSeenState {
     }
     if (profileId === 'default') {
       const legacy = localStorage.getItem(STORAGE_KEY)
-      if (legacy) {
+      if (legacy !== null) {
         const versions: unknown = JSON.parse(legacy)
+        if (strict && (!Array.isArray(versions) || versions.some((item) => typeof item !== 'string'))) {
+          throw new Error('Legacy release acknowledgement storage is unreadable.')
+        }
         if (Array.isArray(versions)) return { versions: versions.filter((item): item is string => typeof item === 'string'), features: [], pendingVersions: [], deferredVersions: [] }
       }
     }
-  } catch {
-    // Treat unreadable acknowledgement state as unseen.
+  } catch (error) {
+    // Display can treat an unreadable receipt as unseen. Mutations must not
+    // replace unreadable state with the display fallback.
+    if (strict) throw error
   }
   return { versions: profileId === 'default' ? [] : getAllReleases().slice(1).map((release) => release.version), features: [], pendingVersions: [], deferredVersions: [] }
+}
+
+// IntersectionObserver exit notifications are asynchronous. Recheck actual
+// rendered geometry at the moment the reading dwell expires, not the old entry.
+export function hasVisibleFeatureCard(target: HTMLElement): boolean {
+  if (!target.isConnected || document.visibilityState === 'hidden') return false
+  const panel = target.closest<HTMLElement>('.whats-new-modal')
+  const dialog = target.closest<HTMLDialogElement>('dialog.whats-new-backdrop')
+  if (!panel || !dialog?.open) return false
+  const rect = target.getBoundingClientRect()
+  const area = rect.width * rect.height
+  if (!(area > 0)) return false
+  let left = Math.max(0, rect.left)
+  let top = Math.max(0, rect.top)
+  let right = Math.min(document.documentElement.clientWidth || window.innerWidth, rect.right)
+  let bottom = Math.min(document.documentElement.clientHeight || window.innerHeight, rect.bottom)
+  for (let node: HTMLElement | null = target; node && node !== dialog; node = node.parentElement) {
+    const style = getComputedStyle(node)
+    if (style.display === 'none' || (style.visibility === 'hidden' || style.visibility === 'collapse') || style.opacity === '0') return false
+    if (node === target) continue
+    const clipX = /^(auto|scroll|hidden|clip)$/.test(style.overflowX)
+    const clipY = /^(auto|scroll|hidden|clip)$/.test(style.overflowY)
+    if (!clipX && !clipY) continue
+    const bounds = node.getBoundingClientRect()
+    const x = bounds.left + node.clientLeft
+    const y = bounds.top + node.clientTop
+    if (clipX) {
+      left = Math.max(left, x)
+      right = Math.min(right, x + node.clientWidth)
+    }
+    if (clipY) {
+      top = Math.max(top, y)
+      bottom = Math.min(bottom, y + node.clientHeight)
+    }
+  }
+  return Math.max(0, right - left) * Math.max(0, bottom - top) >= area * 0.25
 }
 
 export interface ReleaseHighlight {
@@ -129,37 +175,74 @@ export function isWhatsNewAnnouncementResolved(version = CURRENT_RELEASE_VERSION
   return announcementResolved(readSeenState(profileId), version)
 }
 
-function dismissWhatsNew(version: string, profileId: string): void {
+function persistSeenChoice(profileId: string, update: (seen: WhatsNewSeenState) => WhatsNewSeenState, mirrorLegacy = false): boolean {
+  // Never redirect an invalid owner to the default profile when saving.
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) return false
   try {
-    const seen = readSeenState(profileId)
-    localStorage.setItem(storageKey(profileId), JSON.stringify({
-      ...seen,
-      pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
-      deferredVersions: seen.deferredVersions.filter((pending) => pending !== version),
-      dismissedVersions: [...new Set([...(seen.dismissedVersions ?? []), version])],
-    }))
-  } catch { /* A failed write must not create a dismissal receipt. */ }
+    const key = storageKey(profileId)
+    const canonicalRaw = localStorage.getItem(key)
+    const seen = readSeenState(profileId, true, canonicalRaw)
+    const next = update(seen)
+    // A fresh, readable canonical receipt already containing the choice is
+    // enough. Do not rewrite merely to normalize order/duplicates or strip
+    // future fields, especially when a prior write's readback was refused.
+    // The absence of a v2 receipt still requires a real canonical write.
+    const sameList = (a: string[] = [], b: string[] = []) => {
+      const left = new Set(a)
+      const right = new Set(b)
+      return left.size === right.size && [...left].every(value => right.has(value))
+    }
+    if (canonicalRaw !== null &&
+      sameList(seen.versions, next.versions) &&
+      sameList(seen.features, next.features) &&
+      sameList(seen.pendingVersions, next.pendingVersions) &&
+      sameList(seen.deferredVersions, next.deferredVersions) &&
+      sameList(seen.dismissedVersions, next.dismissedVersions) &&
+      JSON.stringify(seen.upgrade) === JSON.stringify(next.upgrade)) return true
+    const serialized = JSON.stringify(next)
+    localStorage.setItem(key, serialized)
+    if (localStorage.getItem(key) !== serialized) return false
+    // The current per-profile v2 record is authoritative. The old default
+    // mirror is compatibility-only and must not mask its successful receipt.
+    if (mirrorLegacy && profileId === 'default') {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next.versions)) } catch { /* Canonical receipt is already confirmed. */ }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function dismissWhatsNew(version: string, profileId: string): boolean {
+  return persistSeenChoice(profileId, (seen) => ({
+    ...seen,
+    pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
+    deferredVersions: seen.deferredVersions.filter((pending) => pending !== version),
+    dismissedVersions: [...new Set([...(seen.dismissedVersions ?? []), version])],
+  }))
 }
 
 export function hasPendingWhatsNew(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): boolean {
   return readSeenState(profileId).pendingVersions.includes(version)
 }
 
-export function deferWhatsNew(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): void {
-  try {
-    const seen = readSeenState(profileId)
-    localStorage.setItem(storageKey(profileId), JSON.stringify({
-      ...seen,
-      pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
-      deferredVersions: [...new Set([...seen.deferredVersions, version])],
-    }))
-  } catch {
-    // Keep the announcement pending if deferral cannot be saved.
-  }
+export function deferWhatsNew(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): boolean {
+  return persistSeenChoice(profileId, (seen) => ({
+    ...seen,
+    pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
+    deferredVersions: [...new Set([...seen.deferredVersions, version])],
+  }))
 }
 
 export function prepareWhatsNewForStartup(lastVersion: string | null, version = CURRENT_RELEASE_VERSION, profileId = 'default'): { open: boolean; canRecordInstalledVersion: boolean } {
-  const seen = readSeenState(profileId)
+  // Startup must not replace an unreadable record with an empty display fallback.
+  let seen: WhatsNewSeenState
+  try {
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(profileId)) throw new Error('Invalid release acknowledgement owner.')
+    seen = readSeenState(profileId, true)
+  } catch {
+    return { open: true, canRecordInstalledVersion: false }
+  }
   const pendingVersions = seen.pendingVersions.filter((pending) => !announcementResolved(seen, pending))
   const upgrade = Boolean(lastVersion && lastVersion !== version)
   const newProfile = lastVersion === version && profileId !== 'default'
@@ -185,36 +268,21 @@ export function hasSeenFeature(featureId: string, version: string, profileId = '
   return readSeenState(profileId).features.includes(featureKey(featureId, version))
 }
 
-export function markFeatureSeen(featureId: string, version: string, profileId = 'default'): void {
-  try {
-    const seen = readSeenState(profileId)
-    localStorage.setItem(storageKey(profileId), JSON.stringify({
-      ...seen,
-      features: [...new Set([...seen.features, featureKey(featureId, version)])],
-      pendingVersions: seen.pendingVersions,
-      deferredVersions: seen.deferredVersions,
-    }))
-  } catch {
-    // Ignore storage errors.
-  }
+export function markFeatureSeen(featureId: string, version: string, profileId = 'default'): boolean {
+  return persistSeenChoice(profileId, (seen) => ({
+    ...seen,
+    features: [...new Set([...seen.features, featureKey(featureId, version)])],
+  }))
 }
 
-export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): void {
-  try {
-    const seen = readSeenState(profileId)
-    const next = {
-      ...seen,
-      versions: [...new Set([...seen.versions, version])],
-      features: seen.features,
-      pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
-      deferredVersions: seen.deferredVersions.filter((deferred) => deferred !== version),
-      dismissedVersions: seen.dismissedVersions?.filter((dismissed) => dismissed !== version),
-    }
-    localStorage.setItem(storageKey(profileId), JSON.stringify(next))
-    if (profileId === 'default') localStorage.setItem(STORAGE_KEY, JSON.stringify(next.versions))
-  } catch {
-    // Ignore storage errors
-  }
+export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION, profileId = 'default'): boolean {
+  return persistSeenChoice(profileId, (seen) => ({
+    ...seen,
+    versions: [...new Set([...seen.versions, version])],
+    pendingVersions: seen.pendingVersions.filter((pending) => pending !== version),
+    deferredVersions: seen.deferredVersions.filter((deferred) => deferred !== version),
+    dismissedVersions: seen.dismissedVersions?.filter((dismissed) => dismissed !== version),
+  }), true)
 }
 
 interface WhatsNewModalProps {
@@ -248,6 +316,11 @@ export function WhatsNewModal({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
   const [seenVersions, setSeenVersions] = useState(() => new Set(readSeenState(profileId).versions))
   const [seenFeatures, setSeenFeatures] = useState(() => new Set(readSeenState(profileId).features))
+  const [choiceError, setChoiceError] = useState(false)
+  const [featureErrors, setFeatureErrors] = useState(() => new Set<string>())
+  const owner = JSON.stringify([profileId, version])
+  const currentOwner = useRef<string | null>(null)
+  currentOwner.current = open ? owner : null
   const modalRef = useRef<HTMLDialogElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
@@ -256,6 +329,8 @@ export function WhatsNewModal({
     () => releases.find((r) => r.version === selectedVersion) ?? initialRelease,
     [releases, selectedVersion, initialRelease],
   )
+  const currentView = useRef(activeRelease.version)
+  currentView.current = activeRelease.version
   const upgrade = readSeenState(profileId).upgrade
   const skippedReleases = upgrade?.to === version && upgrade ? interveningReleases(upgrade) : []
   const genreMigration = skippedReleases.find((entry) => entry.version === '0.6.0')?.entries
@@ -265,31 +340,50 @@ export function WhatsNewModal({
     onClose()
   }
 
-  const acknowledgeInstalledRelease = () => {
-    markWhatsNewSeen(version, profileId)
+  const confirmChoice = (choice: () => boolean) => {
+    if (currentOwner.current !== owner) return
+    if (!choice()) {
+      setChoiceError(true)
+      return
+    }
+    setChoiceError(false)
     onClose()
   }
-
-  const remindLater = () => {
-    deferWhatsNew(version, profileId)
-    onClose()
-  }
+  const acknowledgeInstalledRelease = () => confirmChoice(() => markWhatsNewSeen(version, profileId))
+  const remindLater = () => confirmChoice(() => deferWhatsNew(version, profileId))
+  const dismiss = () => confirmChoice(() => dismissWhatsNew(version, profileId))
 
   useEffect(() => {
     if (open) {
       setSelectedVersion(initialRelease.version)
       setSelectedCategory('All')
+      setChoiceError(false)
+      setFeatureErrors(new Set())
+      setExpandedIds({})
+      setShowTechnical(false)
       setShowPlatformHistory(false)
       setSeenVersions(new Set(readSeenState(profileId).versions))
       setSeenFeatures(new Set(readSeenState(profileId).features))
     }
   }, [open, version, initialRelease.version, profileId])
 
-  const acknowledgeFeature = (featureId: string, featureVersion: string) => {
+  const acknowledgeFeature = (featureId: string, featureVersion: string, retry = false): boolean => {
+    if (currentOwner.current !== owner) return false
     const key = featureKey(featureId, featureVersion)
-    if (seenFeatures.has(key)) return
-    markFeatureSeen(featureId, featureVersion, profileId)
-    setSeenFeatures((seen) => new Set([...seen, key]))
+    if (seenFeatures.has(key)) return true
+    if (featureErrors.has(key) && !retry) return false
+    if (!markFeatureSeen(featureId, featureVersion, profileId)) {
+      setFeatureErrors((errors) => errors.has(key) ? errors : new Set([...errors, key]))
+      return false
+    }
+    setSeenFeatures((seen) => seen.has(key) ? seen : new Set([...seen, key]))
+    setFeatureErrors((errors) => {
+      if (!errors.has(key)) return errors
+      const next = new Set(errors)
+      next.delete(key)
+      return next
+    })
+    return true
   }
 
   useEffect(() => {
@@ -364,15 +458,17 @@ export function WhatsNewModal({
           continue
         }
         const key = featureKey(featureId, activeRelease.version)
-        if (seenFeatures.has(key) || pending.has(item.target)) continue
+        if (seenFeatures.has(key) || featureErrors.has(key) || pending.has(item.target)) continue
         pending.set(item.target, window.setTimeout(() => {
           pending.delete(item.target)
-          if (!item.target.isConnected || !modalRef.current?.open || document.visibilityState === 'hidden') return
-          markFeatureSeen(featureId, activeRelease.version, profileId)
-          setSeenFeatures((seen) => seen.has(key) ? seen : new Set([...seen, key]))
+          if (currentOwner.current !== owner || currentView.current !== activeRelease.version || !item.target.isConnected || !modalRef.current?.open || document.visibilityState === 'hidden') return
+          if (item.target instanceof HTMLElement && hasVisibleFeatureCard(item.target)) acknowledgeFeature(featureId, activeRelease.version)
         }, 700))
       }
-    }, { root: listRef.current.closest('.whats-new-content'), threshold: 0.25 })
+    // The viewport root observes clipping by either the desktop content
+    // scroller or compact modal scroller. A non-scrolling compact content
+    // element itself would otherwise admit cards outside the visible panel.
+    }, { threshold: 0.25 })
     const cards = listRef.current.querySelectorAll('[data-feature-id]')
     const onVisibility = () => {
       clearAll()
@@ -386,7 +482,7 @@ export function WhatsNewModal({
       observer.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [open, entries, activeRelease.version, profileId, seenFeatures])
+  }, [open, entries, activeRelease.version, profileId, seenFeatures, featureErrors])
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -434,7 +530,11 @@ export function WhatsNewModal({
                 onClick={() => {
                   setSelectedVersion(rel.version)
                   setSelectedCategory('All')
-                  if (contentRef.current) contentRef.current.scrollTop = 0
+                  if (contentRef.current) {
+                    contentRef.current.scrollTop = 0
+                    const panel = contentRef.current.closest<HTMLElement>('.whats-new-modal')
+                    if (panel && getComputedStyle(panel).overflowY === 'auto') panel.scrollTop = 0
+                  }
                 }}
               >
                 <span>v{rel.version}</span>
@@ -452,7 +552,7 @@ export function WhatsNewModal({
                 Kinora v{activeRelease.version}
               </h2>
               <span className="whats-new-date">
-                Released {activeRelease.releaseDate} ({activeRelease.channel})
+                {activeRelease.channel === 'development' ? `Unreleased development snapshot: ${activeRelease.releaseDate}` : `Released ${activeRelease.releaseDate} (${activeRelease.channel})`}
               </span>
             </div>
             <p className="whats-new-subtitle">{activeRelease.title}</p>
@@ -520,32 +620,43 @@ export function WhatsNewModal({
               <ReleaseLink to="/help" onClose={close} label="Find guides and tours in Help" />
             </section>
           )}
+          {entries.length === 0 && (
+            <p role="status" className="whats-new-item-desc">
+              {activeRelease.channel === 'development' && !showTechnical
+                ? 'No reviewed user changes are listed in this development snapshot yet. Engineering notes may contain technical changes.'
+                : 'No changes match the selected filters.'}
+            </p>
+          )}
           <ul className="whats-new-list" ref={listRef}>
             {entries.map((item) => {
               const tone = categoryBadgeTone(item.category)
               const isExpanded = Boolean(expandedIds[item.id])
+              const isRead = seenFeatures.has(featureKey(item.id, activeRelease.version))
               const liveTvTour = canStartFeatureTours && (nativeRuntime || item.availability !== 'native-app') && (
                 (activeRelease.version === '0.6.0' && item.id === 'v060-virtualized-epg') ||
                 (activeRelease.version === '0.6.1' && item.id === 'v061-live-tv-overhaul')
               )
               return (
                 <li key={item.id} className="whats-new-item" data-feature-id={item.id} onFocusCapture={(event) => {
-                  if (event.target instanceof HTMLElement && event.target.dataset.featureTour === 'true') return
+                  if (event.target instanceof HTMLElement && (event.target.dataset.featureTour === 'true' || event.target.dataset.featureRetry === 'true')) return
                   acknowledgeFeature(item.id, activeRelease.version)
                 }}>
                   <span className={`whats-new-tag tag-${tone}`}>
                     {item.category}
                   </span>
                   <div className="whats-new-item-body">
-                    <h4 className="whats-new-item-title">{item.title}</h4>
-                    {!seenFeatures.has(featureKey(item.id, activeRelease.version)) && <span className="whats-new-new-label">New for this profile</span>}
+                    <h4 className="whats-new-item-title" tabIndex={-1}>{item.title}</h4>
+                    {/* Keep the status row mounted: focus and the dwell observer may
+                        confirm a read during a touch gesture. Removing the badge would
+                        move the intended button before the browser synthesizes click. */}
+                    <span className={`whats-new-new-label${isRead ? ' is-read' : ''}`}>{isRead ? 'Read for this profile' : 'New for this profile'}</span>
                     <p className="whats-new-item-desc">{item.description}</p>
                     {!nativeRuntime && item.availability === 'native-app'
                       ? <p className="whats-new-item-desc">This change requires the native Kinora app.</p>
                       : isReleaseDestination(item.screen) && <ReleaseLink to={item.screen} label="Open feature" onClose={close} />}
                     {liveTvTour && (
                       <button type="button" className="whats-new-details-btn" data-feature-tour="true" onClick={() => {
-                        acknowledgeFeature(item.id, activeRelease.version)
+                        if (!acknowledgeFeature(item.id, activeRelease.version, true)) return
                         close()
                         window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'live-tv', profileId } }))
                       }}>Start the Live TV tour</button>
@@ -563,6 +674,15 @@ export function WhatsNewModal({
                         {isExpanded && <p className="whats-new-item-details">{item.details}</p>}
                       </div>
                     )}
+                    {featureErrors.has(featureKey(item.id, activeRelease.version)) && (
+                      <div className="whats-new-details-wrap">
+                        <p className="whats-new-item-desc" role="status">Could not confirm saving this feature as read. Check device storage and try again.</p>
+                        <button type="button" className="whats-new-details-btn" data-feature-retry="true" onClick={(event) => {
+                          const title = event.currentTarget.closest('li')?.querySelector<HTMLElement>('h4')
+                          if (acknowledgeFeature(item.id, activeRelease.version, true)) title?.focus()
+                        }}>Retry marking read</button>
+                      </div>
+                    )}
                   </div>
                 </li>
               )
@@ -571,6 +691,9 @@ export function WhatsNewModal({
         </div>
 
         <footer className="whats-new-footer">
+          {choiceError && <p id="whats-new-choice-error" className="whats-new-choice-error" role="alert">
+            Could not confirm saving your release notes choice. Check device storage and try again. Closing release notes without confirmation may show them again.
+          </p>}
           <div className="whats-new-creator-credit">
             Installed: <strong>v{CURRENT_RELEASE_VERSION}</strong> (offline history bundled) | Created by{' '}
             <a
@@ -584,14 +707,14 @@ export function WhatsNewModal({
           </div>
           <div className="whats-new-actions">
             {returningPresentation && (
-              <button type="button" className="btn btn-secondary" onClick={() => { dismissWhatsNew(version, profileId); onClose() }}>
+              <button type="button" className="btn btn-secondary" onClick={dismiss} aria-describedby={choiceError ? 'whats-new-choice-error' : undefined}>
                 Dismiss
               </button>
             )}
-            <button type="button" className="btn btn-secondary" onClick={remindLater}>
+            <button type="button" className="btn btn-secondary" onClick={remindLater} aria-describedby={choiceError ? 'whats-new-choice-error' : undefined}>
               Remind me later
             </button>
-            <button type="button" className="btn btn-primary" onClick={acknowledgeInstalledRelease}>
+            <button type="button" className="btn btn-primary" onClick={acknowledgeInstalledRelease} aria-describedby={choiceError ? 'whats-new-choice-error' : undefined}>
               {returningPresentation ? 'Continue' : 'Got It'}
             </button>
           </div>

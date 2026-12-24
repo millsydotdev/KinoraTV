@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   cuesToVttBlobUrl,
+  detachOwnedSubtitleElement,
   formatSecondsToVttTimestamp,
   generateSubtitleCss,
   parseSubtitleText,
@@ -8,6 +9,104 @@ import {
   subtitleAppearanceSample,
   subtitleCueEdges,
 } from './subtitles'
+
+describe('exact external subtitle detachment', () => {
+  function fixture(behavior: 'normal' | 'refuse' | 'throw-after' | 'mode-refuse' = 'normal') {
+    const video = {} as HTMLVideoElement
+    const media = { mode: 'showing' }
+    const element = {
+      isConnected: true, parentElement: video as HTMLVideoElement | null, parentNode: video as HTMLVideoElement | null,
+      track: media,
+      remove() {
+        if (behavior === 'refuse') return
+        this.isConnected = false
+        this.parentElement = null
+        this.parentNode = null
+        if (behavior === 'throw-after') throw new Error('After detachment')
+      },
+    }
+    if (behavior === 'mode-refuse') Object.defineProperty(media, 'mode', { configurable: true, get: () => 'showing', set: () => {} })
+    return { video, element, track: element as unknown as HTMLTrackElement }
+  }
+  it('requires the exact video, disables only the owned track and confirms its actual detachment', () => {
+    const owned = fixture()
+    const other = fixture()
+    expect(detachOwnedSubtitleElement(owned.track, other.video)).toBe(false)
+    expect(owned.element.track.mode).toBe('showing')
+    expect(detachOwnedSubtitleElement(owned.track, owned.video)).toBe(true)
+    expect(owned.element.track.mode).toBe('disabled')
+    expect(owned.element.parentNode).toBeNull()
+    expect(other.element.isConnected).toBe(true)
+    expect(other.element.track.mode).toBe('showing')
+    expect(detachOwnedSubtitleElement(owned.track, owned.video)).toBe(false)
+  })
+  it('does not confirm a refused detach or a track whose disabling failed', () => {
+    const refused = fixture('refuse')
+    expect(detachOwnedSubtitleElement(refused.track, refused.video)).toBe(false)
+    expect(refused.element.isConnected).toBe(true)
+    expect(refused.element.track.mode).toBe('showing')
+    const modeRefused = fixture('mode-refuse')
+    expect(detachOwnedSubtitleElement(modeRefused.track, modeRefused.video)).toBe(false)
+    expect(modeRefused.element.isConnected).toBe(true)
+  })
+  it('retires the exact disabled track through its parent if element removal refuses', () => {
+    const refused = fixture('refuse')
+    const calls: unknown[] = []
+    Object.assign(refused.video, { removeChild(element: typeof refused.element) {
+      calls.push(element)
+      element.isConnected = false
+      element.parentElement = null
+      element.parentNode = null
+    } })
+    expect(detachOwnedSubtitleElement(refused.track, refused.video, true)).toBe(true)
+    expect(calls).toEqual([refused.element])
+    expect(refused.element.track.mode).toBe('disabled')
+  })
+  it('does not restore a retired owner caption on refusal', () => {
+    const refused = fixture('refuse')
+    Object.assign(refused.video, { removeChild() { throw new Error('Refused') } })
+    expect(detachOwnedSubtitleElement(refused.track, refused.video, true)).toBe(false)
+    expect(refused.element.isConnected).toBe(true)
+    expect(refused.element.track.mode).toBe('disabled')
+  })
+  it('detaches the exact retired element even when mode disabling refuses, without claiming success', () => {
+    const retired = fixture('mode-refuse')
+    const other = fixture()
+    const removeChild = (element: typeof retired.element) => {
+      expect(element).toBe(retired.element)
+      element.isConnected = false
+      element.parentElement = null
+      element.parentNode = null
+    }
+    Object.assign(retired.video, { removeChild })
+    expect(detachOwnedSubtitleElement(retired.track, retired.video, true)).toBe(false)
+    expect(retired.element.isConnected).toBe(false)
+    expect(retired.element.track.mode).toBe('showing')
+    expect(other.element.isConnected).toBe(true)
+    expect(other.element.track.mode).toBe('showing')
+    // Exact ref is retained for a later mode retry. No reattachment or
+    // second DOM detach should be necessary to complete that retry.
+    Object.defineProperty(retired.element.track, 'mode', { configurable: true, writable: true, value: 'showing' })
+    Object.assign(retired.video, { removeChild() { throw new Error('Must not detach twice') } })
+    expect(detachOwnedSubtitleElement(retired.track, retired.video, true)).toBe(true)
+    expect(retired.element.isConnected).toBe(false)
+    expect(retired.element.track.mode).toBe('disabled')
+  })
+  it('never touches a relocated element even on retirement', () => {
+    const retired = fixture()
+    const otherVideo = {} as HTMLVideoElement
+    retired.element.parentNode = otherVideo
+    retired.element.parentElement = otherVideo
+    Object.assign(retired.video, { removeChild() { throw new Error('Not its current parent') } })
+    expect(detachOwnedSubtitleElement(retired.track, retired.video, true)).toBe(false)
+    expect(retired.element.track.mode).toBe('showing')
+    expect(retired.element.parentNode).toBe(otherVideo)
+  })
+  it('accepts an operation that threw only after actual disabled detachment can be observed', () => {
+    const observed = fixture('throw-after')
+    expect(detachOwnedSubtitleElement(observed.track, observed.video)).toBe(true)
+  })
+})
 
 describe('subtitles engine', () => {
   it('previews the selected cue mode and can remove every decorative edge', () => {

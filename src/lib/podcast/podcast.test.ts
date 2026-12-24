@@ -15,6 +15,8 @@ import {
   getEpisodePlaybackProgress,
   podcastStorageKey,
   PODCAST_PROGRESS_STORAGE_KEY,
+  PODCAST_EPISODES_STORAGE_KEY,
+  PODCAST_SUBSCRIPTIONS_STORAGE_KEY,
 } from '../../state/podcastSubscriptions'
 
 describe('Podcast RSS and Atom Parser', () => {
@@ -241,6 +243,33 @@ describe('Podcast Subscription and Progress Store', () => {
     removePodcastSubscription('pod-history-test')
     expect(getPodcastSubscriptions().length).toBe(0)
     expect(getPodcastEpisodes('pod-history-test').length).toBe(0)
+  })
+
+  it('keeps the original subscription and indexed episodes on either single-key removal refusal', () => {
+    const subKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY)
+    const epKey = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY)
+    expect(savePodcastSubscription(testFeed, [testEpisode])).toBe(true)
+    const peer = { ...testFeed, id: 'peer', feedUrl: 'https://example.com/peer.xml' }
+    expect(savePodcastSubscription(peer, [{ ...testEpisode, id: 'peer-ep', podcastId: peer.id }])).toBe(true)
+    expect(saveEpisodePlaybackProgress(testEpisode.id, 1234)).toBe(true)
+    const before = [subKey, epKey, PODCAST_PROGRESS_STORAGE_KEY].map(key => localStorage.getItem(key))
+    const set = localStorage.setItem.bind(localStorage)
+    for (const rejected of [epKey, subKey]) {
+      const write = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === rejected) throw new Error('Authored removal refusal')
+        set(key, value)
+      })
+      try {
+        expect(removePodcastSubscription(testFeed.id)).toBe(false)
+        expect([subKey, epKey, PODCAST_PROGRESS_STORAGE_KEY].map(key => localStorage.getItem(key))).toEqual(before)
+      } finally { write.mockRestore() }
+    }
+    expect(removePodcastSubscription(testFeed.id)).toBe(true)
+    expect(getPodcastSubscriptions().map(item => item.id)).toEqual([peer.id])
+    expect(getPodcastEpisodes(testFeed.id)).toEqual([])
+    expect(getPodcastEpisodes(peer.id)).toHaveLength(1)
+    expect(localStorage.getItem(PODCAST_PROGRESS_STORAGE_KEY)).toBe(before[2])
+    expect(removePodcastSubscription('missing')).toBe(false)
   })
 
   it('reports when a subscription could not be persisted', () => {

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { displayClassificationForTitle, displayClassificationForMediaServer } from '../lib/titleClassification'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { series, seriesById } from '../data/catalog'
 import { episodeRef, localEpisodeRef, localSeriesRef, mediaServerEpisodeRef, mediaServerSeriesRef, registerMediaServerEpisodes } from '../data/refs'
@@ -11,12 +12,12 @@ import { EpisodeCard, PosterCard, Section, XtreamArt } from '../components/Tiles
 import { EpisodeDetailModal } from '../components/EpisodeDetailModal'
 import { TitleActions } from '../components/TitleActions'
 import { useToast } from '../components/Toast'
-import { Art, ProgressBar, StateBlock } from '../components/ui'
+import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
+import { Art, ProgressBar, StateBlock, type RenderedArtwork, TitleArtworkStatus } from '../components/ui'
 import { seriesNextUp } from '../lib/library'
 import { progressOf, useStore, type XtreamTitle } from '../state/store'
-import { isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
-import type { XtreamSeriesDetails as ProviderSeriesDetails } from '../lib/native'
-import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { hasNonChildSourceClassification, isTitleKidSafe, isXtreamTitleKidSafe } from '../lib/kidsMode'
+import { TitleClassificationBadge, MediaServerCommunityScore } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Breadcrumbs } from '../components/Breadcrumbs'
@@ -29,16 +30,25 @@ import { VERIFICATION_STATUS_META } from '../data/personalLibrary'
 import { classifyMediaResource } from '../data/provenance'
 import { OPEN_SERIES } from '../data/openCatalogue'
 import { findAlternateVodVariants, findEpisodeInSeries } from '../lib/vodAggregation'
-import { useArtwork } from '../lib/useArtwork'
-import { resolveRichSeriesDetails, type SeriesMetadataDetails } from '../data/metadataProviders'
+import { useArtwork, useArtworkRegistryRevision } from '../lib/useArtwork'
+import { matchesCreditTitleOwner } from '../components/PersonCreditList'
+import { resolveRichSeriesDetails, type SeriesMetadataDetails, loadMetadataConfig, matchesRichMetadataOwner } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
 import './Detail.css'
 
+type ProviderModalFocusReceipt = { route: string; owner: string }
+
 export function SeriesDetail() {
   const { id = '', epId } = useParams()
+  // A checked provider revision deliberately remounts the detail. Keep only the
+  // modal's focus ownership across that remount, not its data or selection.
+  const providerModalFocus = useRef<ProviderModalFocusReceipt | null>(null)
+  useLayoutEffect(() => {
+    if (providerModalFocus.current?.route !== id) providerModalFocus.current = null
+  }, [id])
   const [params] = useSearchParams()
   const store = useStore()
-  const { catalogue: localCatalogue } = useLocalMedia()
+  const { catalogue: localCatalogue, catalogueStatus: localCatalogueStatus } = useLocalMedia()
   const s = seriesById(id)
 
   if (id.startsWith('ms:')) {
@@ -46,6 +56,16 @@ export function SeriesDetail() {
     const itemId = idParts.join(':')
     const msItem = mediaServerManager.getCachedItems(serverId).find((it) => it.id === itemId && it.kind === 'series')
     if (msItem) {
+      if (store.isKidsMode && hasNonChildSourceClassification(msItem.sourceClassification)) {
+        return (
+          <div className="page" style={{ padding: '48px 24px', textAlign: 'center' }}>
+            <StateBlock icon="lock" title="Restricted in Kids Mode"
+              action={<Link to="/series" className="btn btn-primary">Browse Family Shows</Link>}>
+              This title is restricted for child profiles by the active content policy.
+            </StateBlock>
+          </div>
+        )
+      }
       const serverName = mediaServerManager.loadServers().find((srv) => srv.id === serverId)?.name ?? msItem.serverType.toUpperCase()
       return <MediaServerSeriesDetail key={mediaServerSeriesRef(serverId, itemId)} item={msItem} serverName={serverName} />
     }
@@ -59,6 +79,7 @@ export function SeriesDetail() {
       const requestedEpisodeId = epId ?? params.get('episode') ?? (id.startsWith('local-episode:') ? id.slice('local-episode:'.length) : null)
       return <LocalSeriesDetail key={localSeries.id} seriesItem={localSeries} requestedEpisodeId={requestedEpisodeId} />
     }
+    return <LocalSeriesUnavailable status={localCatalogueStatus} />
   }
 
   if (s && store.isKidsMode && !isTitleKidSafe(s)) {
@@ -69,13 +90,15 @@ export function SeriesDetail() {
           title="Restricted in Kids Mode"
           action={<Link to="/series" className="btn btn-primary">Browse Family Shows</Link>}
         >
-          {s.title} is rated {s.certificate} and is blocked for child profiles.
+          {s.title} is blocked for child profiles by the active content policy.
         </StateBlock>
       </div>
     )
   }
 
-  const imported = store.xtreamCatalogue.series.find((item) => `xt:${item.sourceId}:${item.id}` === id || String(item.id) === id)
+  const exactImported = store.xtreamCatalogue.series.find(item => `xt:${item.sourceId}:${item.id}` === id)
+  const legacyImported = id.startsWith('xt:') ? [] : store.xtreamCatalogue.series.filter(item => String(item.id) === id)
+  const imported = exactImported ?? (legacyImported.length === 1 ? legacyImported[0] : undefined)
 
   if (imported) {
     if (store.isKidsMode && !isXtreamTitleKidSafe(imported)) {
@@ -91,13 +114,13 @@ export function SeriesDetail() {
         </div>
       )
     }
-    return <XtreamSeriesDetail key={`${imported.sourceId}:${imported.id}`} show={imported} initialEpisodeId={epId || params.get('episode') || null} />
+    return <XtreamSeriesDetail key={`${imported.sourceId}:${imported.id}:${store.xtreamSourceRevisions[imported.sourceId] ?? 0}`} show={imported} initialEpisodeId={epId || params.get('episode') || null} routeId={id} modalFocusMemory={providerModalFocus} />
   }
 
   const cleanResId = id.replace(/^res:/, '')
   const publicRes = store.mediaLibrary.allResources.find((r) => r.id === cleanResId || r.id === id)
   if (publicRes && (publicRes.category === 'series' || publicRes.subcategory.includes('tv') || publicRes.subcategory.includes('series') || publicRes.subcategory.includes('broadcasting'))) {
-    return <PublicDiscoverySeriesDetail resource={publicRes} initialEpisodeId={epId || params.get('episode') || null} />
+    return <PublicDiscoverySeriesDetail key={publicRes.id} resource={publicRes} />
   }
 
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
@@ -198,18 +221,29 @@ function CatalogSeriesDetailView({
 
   const seriesContentId = `series:${s.id}`
   const firstYear = Number.parseInt(String(s.years || '').slice(0, 4), 10) || undefined
-  const [richSeriesMeta, setRichSeriesMeta] = useState<SeriesMetadataDetails | null>(() => {
+  const [cachedRichSeriesMeta, setRichSeriesMeta] = useState<SeriesMetadataDetails | null>(() => {
     const cached = artworkEngine.getMetadataDetails(seriesContentId)
     return cached && 'seasons' in cached ? cached : null
   })
+  useArtworkRegistryRevision()
+  const metadataConfig = loadMetadataConfig()
+  const detailProvider = cachedRichSeriesMeta?.provider ?? 'tmdb'
+  const richSeriesMeta = cachedRichSeriesMeta && matchesRichMetadataOwner({title:s.title,year:firstYear,imdbId:s.imdbId},cachedRichSeriesMeta) && (
+    detailProvider === 'tmdb' ? metadataConfig.tmdbEnabled && Boolean(metadataConfig.tmdbApiKey?.trim()) :
+    detailProvider === 'tvmaze' ? metadataConfig.tvmazeEnabled :
+    detailProvider === 'tvdb' ? metadataConfig.tvdbEnabled && Boolean(metadataConfig.tvdbApiKey?.trim()) : false
+  ) ? cachedRichSeriesMeta : null
 
+
+  const creditsMeta = matchesCreditTitleOwner({title:s.title,year:firstYear,imdbId:s.imdbId},richSeriesMeta)
+    ? richSeriesMeta : null
   const seriesCast = useMemo(() => {
-    if (richSeriesMeta?.cast && richSeriesMeta.cast.length > 0) return richSeriesMeta.cast
+    if (creditsMeta?.cast && creditsMeta.cast.length > 0) return creditsMeta.cast
     if (s.id === 'beverly-hillbillies') return ['Buddy Ebsen', 'Irene Ryan', 'Donna Douglas', 'Max Baer Jr.']
     if (s.id === 'dragnet-1951') return ['Jack Webb', 'Ben Alexander', 'Harry Morgan']
     if (s.id === 'one-step-beyond') return ['John Newland']
     return []
-  }, [s.id, richSeriesMeta?.cast])
+  }, [s.id, creditsMeta?.cast])
 
   const pickSeason = (n: number) => setParams({ season: String(n) }, { replace: true })
   const onTabKey = (e: KeyboardEvent) => {
@@ -229,7 +263,7 @@ function CatalogSeriesDetailView({
       imdbId: s.imdbId,
       seasonNumber: seasonNo,
     }).then((details) => {
-      if (active && details) {
+      if (active && details && matchesRichMetadataOwner({title:s.title,year:firstYear,imdbId:s.imdbId},details)) {
         artworkEngine.setMetadataDetails(seriesContentId, details)
         setRichSeriesMeta(details)
       }
@@ -243,7 +277,7 @@ function CatalogSeriesDetailView({
     contentId: seriesContentId,
     title: s.title,
     type: 'series-backdrop',
-    providerArt: richSeriesMeta?.backdropUrl || s.backdropUrl,
+    providerArt: s.backdropUrl,
     imdbId: richSeriesMeta?.imdbId || s.imdbId,
     year: firstYear,
   })
@@ -251,7 +285,7 @@ function CatalogSeriesDetailView({
     contentId: seriesContentId,
     title: s.title,
     type: 'series-poster',
-    providerArt: richSeriesMeta?.posterUrl || s.posterUrl || s.art,
+    providerArt: s.posterUrl || s.art,
     imdbId: richSeriesMeta?.imdbId || s.imdbId,
     year: firstYear,
   })
@@ -259,27 +293,47 @@ function CatalogSeriesDetailView({
     contentId: seriesContentId,
     title: `${s.title} - Season ${seasonNo}`,
     type: 'season-artwork',
+    year: firstYear,
+    imdbId: richSeriesMeta?.imdbId || s.imdbId,
     seasonNumber: seasonNo,
     autoEnrich: false,
   })
 
   const seasonBackdrop = resolvedBackdrop.src || s.backdropUrl || ''
+  const posterFallbackCandidates = resolvedPoster.isGenuine
+    ? [resolvedPoster.src, ...(resolvedPoster.candidateSrcs ?? [])].filter((src): src is string => Boolean(src))
+    : []
+  const heroArtworkCandidates = [...(resolvedBackdrop.candidateSrcs ?? []), ...posterFallbackCandidates]
+  const [loadedHeroArt, setLoadedHeroArt] = useState<string | null>(null)
+  const onHeroArtworkState = useCallback((state: RenderedArtwork) => {
+    setLoadedHeroArt(state.status === 'loaded' ? state.sourceUrl : null)
+  }, [])
+  const heroUsesPosterFallback = Boolean(
+    loadedHeroArt && posterFallbackCandidates.includes(loadedHeroArt) &&
+    loadedHeroArt !== seasonBackdrop && !resolvedBackdrop.candidateSrcs?.includes(loadedHeroArt)
+  )
   const effectiveSeriesPoster = resolvedPoster.src || s.posterUrl || s.art
   const effectiveSeriesGenres = richSeriesMeta?.genres?.length ? richSeriesMeta.genres : s.genres
   const effectiveSeriesSynopsis = richSeriesMeta?.overview || s.synopsis
   const activeMetaSeason = richSeriesMeta?.seasons?.find((sn) => sn.seasonNumber === seasonNo)
-  const effectiveSeasonPoster = activeMetaSeason?.posterUrl || resolvedSeasonPoster.src
-  const distinctSeasonPoster = effectiveSeasonPoster && effectiveSeasonPoster !== effectiveSeriesPoster ? effectiveSeasonPoster : null
+  const seriesPosterSources = new Set([effectiveSeriesPoster, ...(resolvedPoster.candidateSrcs ?? []), s.posterUrl, s.art])
+  // Keep the resolver's exact-season order when an enriched poster is missing or unreadable.
+  const seasonPosterCandidates = [...new Set([
+    resolvedSeasonPoster.src,
+    ...(resolvedSeasonPoster.candidateSrcs ?? []),
+  ])].filter((src): src is string => Boolean(src && !seriesPosterSources.has(src)))
+  const distinctSeasonPoster = seasonPosterCandidates[0]
 
   return (
-    <article className="detail detail-series">
+    <article className={`detail detail-series${heroUsesPosterFallback ? ' is-series-poster-fallback' : ''}`}>
       <header className="detail-hero">
         <Art
           src={seasonBackdrop}
           alt=""
           contentId={seriesContentId}
           artworkType="series-backdrop"
-          candidateSrcs={resolvedBackdrop.candidateSrcs}
+          candidateSrcs={heroArtworkCandidates}
+          onArtworkState={onHeroArtworkState}
           focus={s.focus}
           fitMode="backdrop"
           eager
@@ -317,7 +371,7 @@ function CatalogSeriesDetailView({
                 {deriveMediaBadges({ title: s.title }).map((b) => (
                   <TechnicalBadge key={b} format={b} compact />
                 ))}
-                {s.certificate && <AgeRatingBadge rating={s.certificate} />}
+                {store.prefs.showMediaRatings && <TitleClassificationBadge display={displayClassificationForTitle(s)} />}
               </div>
               {(episodes.length > 0 || s.trailerUrl) && (
                 <div className="series-hero-actions">
@@ -367,6 +421,7 @@ function CatalogSeriesDetailView({
                 role="tab"
                 id={`season-tab-${i + 1}`}
                 aria-selected={seasonNo === i + 1}
+                data-preserve-route-focus={seasonNo === i + 1 ? true : undefined}
                 aria-controls="season-panel"
                 tabIndex={seasonNo === i + 1 ? 0 : -1}
                 className="tab"
@@ -379,9 +434,10 @@ function CatalogSeriesDetailView({
           <button
             type="button"
             className="btn btn-ghost btn-small"
+            disabled={store.libraryAccess === 'unavailable'}
             onClick={() => {
               const before = seasonRefs.filter((r) => store.library.watched.includes(r))
-              store.setWatched(seasonRefs, !seasonWatched)
+              if (store.setWatched(seasonRefs, !seasonWatched) === false) { toast('Could not save viewing status.'); return }
               toast(seasonWatched ? `Season ${seasonNo} marked as not watched` : `Season ${seasonNo} marked as watched`, {
                 label: 'Undo',
                 run: () => {
@@ -402,6 +458,7 @@ function CatalogSeriesDetailView({
               <div className="season-poster-thumb">
                 <Art
                   src={distinctSeasonPoster}
+                  candidateSrcs={seasonPosterCandidates}
                   alt={`${s.title} Season ${seasonNo} poster`}
                   contentId={`season:${s.id}:${seasonNo}`}
                   fitMode="poster"
@@ -436,6 +493,7 @@ function CatalogSeriesDetailView({
                   seasonNumber={e.season}
                   episodeNumber={e.number}
                   stillUrl={e.still}
+                  sampleArtwork={e.sampleArtwork}
                   seriesBackdropUrl={seasonBackdrop}
                   runtimeMin={e.runtime}
                   synopsis={e.synopsis}
@@ -444,7 +502,7 @@ function CatalogSeriesDetailView({
                   watched={watched}
                   isNext={isNext}
                   itemRef={ref}
-                  onToggleWatched={() => store.setWatched([ref], !watched)}
+                  onToggleWatched={store.libraryAccess === 'unavailable' ? undefined : () => store.setWatched([ref], !watched)}
                   onOpenDetails={() => setSelectedEpisodeId(e.id)}
                 />
               </li>
@@ -466,12 +524,16 @@ function CatalogSeriesDetailView({
       <EpisodeDetailModal
         open={Boolean(selectedEpisodeId)}
         onClose={() => setSelectedEpisodeId(null)}
+        getReturnFocusFallback={() => tabs.current[seasonNo - 1] ?? null}
         seriesId={s.id}
         seriesTitle={s.title}
         seriesBackdropUrl={seasonBackdrop}
-        seriesCertificate={s.certificate}
+        seriesClassification={displayClassificationForTitle(s)}
         seriesGenres={s.genres}
         cast={seriesCast}
+        seriesPeople={creditsMeta?.people}
+        seriesPeopleProvider={creditsMeta?.provider}
+        seriesPeopleTitleId={creditsMeta?.providerId}
         seasonNumber={seasonNo}
         availableSeasonNumbers={s.seasons.map((season, index) => season[0]?.season ?? index + 1)}
         episodesInSeason={episodes.map((e) => ({
@@ -481,6 +543,7 @@ function CatalogSeriesDetailView({
           synopsis: e.synopsis,
           runtime: e.runtime,
           still: e.still,
+          sampleArtwork: e.sampleArtwork,
         }))}
         currentEpisodeId={selectedEpisodeId || episodes[0]?.id || ''}
         playable={Boolean(episodes.find((episode) => episode.id === selectedEpisodeId)?.streamUrl)}
@@ -508,43 +571,73 @@ function CatalogSeriesDetailView({
   )
 }
 
-function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; initialEpisodeId?: string | null }) {
+function XtreamSeriesDetail({ show, initialEpisodeId, routeId, modalFocusMemory }: {
+  show: XtreamTitle; initialEpisodeId?: string | null; routeId: string
+  modalFocusMemory: RefObject<ProviderModalFocusReceipt | null>
+}) {
   const store = useStore()
   const toast = useToast()
+  const membership = useSavedMembershipAction()
   const navigate = useNavigate()
   const sourceAttempt = useRef(0)
   const [sourcePending, setSourcePending] = useState(false)
   const [sourceNotice, setSourceNotice] = useState('')
   const [params, setParams] = useSearchParams()
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
-  const [details, setDetails] = useState<ProviderSeriesDetails | null>(store.xtreamSeriesDetails[`${show.sourceId}:${show.id}`] ?? null)
+  const source = store.xtreamSources.find((item) => item.id === show.sourceId)
+  const canLoad = show.sourceId === 'kinora-server' || Boolean(source && source.enabled !== false &&
+    (source.connected !== false || source.connectionUnknown))
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const modalOwner = show.sourceId + ':' + show.id
+  const retiredOnMount = useRef(false)
+  useLayoutEffect(() => {
+    const prior = modalFocusMemory.current
+    retiredOnMount.current = prior?.owner === modalOwner && prior.route === routeId
+    // Consume exactly once; never transfer across a different route/provider owner.
+    modalFocusMemory.current = null
+  }, [modalFocusMemory, modalOwner, routeId])
+  useEffect(() => {
+    if (!retiredOnMount.current) return
+    retiredOnMount.current = false
+    const restoreLostFocus = () => {
+      if (headingRef.current?.isConnected && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
+        headingRef.current.focus({ preventScroll: true })
+      }
+    }
+    // Passive mount follows old modal passive cleanup. A still-connected
+    // focused control elsewhere always wins.
+    restoreLostFocus()
+    queueMicrotask(restoreLostFocus)
+  }, [modalOwner, routeId])
+  const [heroArtworkRole, setHeroArtworkRole] = useState<string>()
+  const [heroRetryTarget, setHeroRetryTarget] = useState<HTMLDivElement | null>(null)
+  const details = canLoad ? store.xtreamSeriesDetails[`${show.sourceId}:${show.id}`] ?? null : null
   const routeEpisodeId = initialEpisodeId ?? params.get('episode') ?? null
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(routeEpisodeId)
-  const [error, setError] = useState('')
+  const [loadError, setError] = useState('')
+  const error = canLoad ? loadError : 'This provider is disabled or disconnected. Enable or reconnect it to load episodes.'
+
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     let active = true
-    if (details) return () => { active = false }
-    void store.loadXtreamSeries(show.sourceId, show.id).then((value) => {
-      if (active) setDetails(value)
-    }).catch((reason: unknown) => {
+    if (details || !canLoad) return () => { active = false }
+    void store.loadXtreamSeries(show.sourceId, show.id).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Kinora could not load this series.')
     })
     return () => { active = false }
-  }, [show.sourceId, show.id, details, retry, store.loadXtreamSeries])
+  }, [show.sourceId, show.id, canLoad, details, retry, store.loadXtreamSeries])
 
-  const source = store.xtreamSources.find((item) => item.id === show.sourceId)
   const seasons = details?.seasons ?? []
   const initialSeasonNo = seasons[0]?.number ?? 1
   const paramSeason = Number(params.get('season'))
   useEffect(() => setSelectedEpisodeId(routeEpisodeId), [routeEpisodeId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSourcePending(false)
     setSourceNotice('')
     return () => { sourceAttempt.current++ }
-  }, [selectedEpisodeId, show.id, show.sourceId])
+  }, [selectedEpisodeId, show.id, show.sourceId, canLoad])
   const selectedEpisodeSeason = seasons.find((s) => s.episodes.some((episode) => String(episode.id) === String(selectedEpisodeId)))
   const activeSeason = selectedEpisodeSeason ?? seasons.find((s) => s.number === paramSeason) ?? seasons[0]
   const seasonNo = activeSeason?.number ?? initialSeasonNo
@@ -587,7 +680,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
     ? progressOf(store.library, `episode:xt:${show.sourceId}:${show.id}/${requestedEpisode.id}`)
     : null
   const playLabel = requestedEpisode
-    ? (episodeProgress ? 'Resume Episode' : 'Play Episode')
+    ? (episodeProgress && store.prefs.resume === 'resume' ? 'Resume Episode' : 'Play Episode')
     : isStarted ? (nextUnwatchedEpisode && watchedEps < totalEps ? 'Resume' : 'Watch again') : 'Play Series'
   const playSub = requestedEpisode ? `S${requestedEpisode.seasonNumber}·E${requestedEpisode.number}`
     : nextUnwatchedEpisode && isStarted && watchedEps < totalEps ? `S${nextUnwatchedEpisode.seasonNumber}·E${nextUnwatchedEpisode.number}` : null
@@ -598,10 +691,11 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   const [collecting, setCollecting] = useState(false)
 
   const relatedSeries = useMemo(() => {
+    if (!canLoad) return []
     return store.xtreamCatalogue.series.filter((item) => (
       item.sourceId === show.sourceId && item.id !== show.id && item.categoryId === show.categoryId
     )).slice(0, 7)
-  }, [store.xtreamCatalogue.series, show.sourceId, show.id, show.categoryId])
+  }, [store.xtreamCatalogue.series, show.sourceId, show.id, show.categoryId, canLoad])
 
   const sourceNames = useMemo(() => {
     const map: Record<string, string> = {}
@@ -617,6 +711,32 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   }, [show.name, show.year, store.xtreamCatalogue.series, store.xtreamSources, sourceNames])
 
   const selectedEpisode = episodes.find((episode) => String(episode.id) === selectedEpisodeId)
+  const admittedModal = Boolean(canLoad && selectedEpisode)
+  useLayoutEffect(() => {
+    if (admittedModal) modalFocusMemory.current = { route: routeId, owner: modalOwner }
+    else if (modalFocusMemory.current?.owner === modalOwner && modalFocusMemory.current.route === routeId) modalFocusMemory.current = null
+    // A keyed unmount must retain this tiny receipt for the new owner view.
+    // An ordinary close clears it through the next committed admittedModal=false.
+  }, [admittedModal, modalFocusMemory, modalOwner, routeId])
+  useEffect(() => {
+    if (!canLoad || (details && selectedEpisodeId && !selectedEpisode)) {
+      sourceAttempt.current++
+      setSourcePending(false)
+      const retiringModal = Boolean(selectedEpisodeId)
+      setSelectedEpisodeId(null)
+      if (retiringModal) {
+        // Focus only if retirement actually lost focus; React can remove the
+        // previous card/overlay after cleanup. Never steal another surviving control.
+        const restoreLostFocus = () => {
+          if (headingRef.current?.isConnected && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
+            headingRef.current.focus({ preventScroll: true })
+          }
+        }
+        restoreLostFocus()
+        queueMicrotask(restoreLostFocus)
+      }
+    }
+  }, [canLoad, details, selectedEpisodeId, selectedEpisode])
   const episodeAlternates = selectedEpisode && details
     && findEpisodeInSeries(details, seasonNo, selectedEpisode.number)?.id === selectedEpisode.id
     ? variants.filter((variant) => variant.sourceId !== show.sourceId && variant.sourceId && variant.providerChannelId
@@ -624,7 +744,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
     : []
 
   const switchEpisodeSource = async (sourceId: string, seriesId: string) => {
-    if (!selectedEpisode || sourcePending) return
+    if (!canLoad || !selectedEpisode || sourcePending) return
     const attempt = ++sourceAttempt.current
     setSourcePending(true)
     setSourceNotice('')
@@ -649,7 +769,15 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
     <article className="detail">
       <header className="detail-hero">
         <XtreamArt
-          artworkKey={show.artworkKey}
+          artworkKey={!canLoad ? null : details?.backdropArtworkKey || show.backdropArtworkKey || show.artworkKey}
+          fallbackArtworkKey={!canLoad ? null : details?.backdropArtworkKey || show.backdropArtworkKey ? show.artworkKey : undefined}
+          primaryIsPosterFallback={!details?.backdropArtworkKey && !show.backdropArtworkKey && Boolean(show.artworkKey)}
+          autoEnrich={canLoad}
+          allowMetadataFallback={canLoad}
+          onArtworkRole={setHeroArtworkRole}
+          retryControlTarget={heroRetryTarget}
+          contentId={ref}
+          artType="series-backdrop"
           alt={show.name}
           fallbackTitle={show.name}
           fallbackYear={show.year}
@@ -664,7 +792,9 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           <p className="kicker">
             <Icon name="series" size={16} />TV Show · {source?.name ?? 'Provider'}
           </p>
-          <h1 className="title-xl">{show.name}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="title-xl">{show.name}</h1>
+          <TitleArtworkStatus role={heroArtworkRole} />
+          <div ref={setHeroRetryTarget} className="provider-artwork-retry-slot" />
           <div className="meta">
             {show.year !== null && <span>{show.year}</span>}
             {seasons.length > 0 && <span>{seasons.length} season{seasons.length > 1 ? 's' : ''}</span>}
@@ -699,14 +829,11 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
               <button
                 type="button"
                 className="btn btn-secondary"
-                aria-pressed={inWatchlist}
-                onClick={() => {
-                  store.toggleWatchlist(ref)
-                  toast(inWatchlist ? `Removed ${show.name} from your watchlist` : `Added ${show.name} to your watchlist`, {
-                    label: 'Undo',
-                    run: () => store.toggleWatchlist(ref),
-                  })
-                }}
+                aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                disabled={membership.unavailable || membership.isPending('watchlist', ref)}
+                aria-busy={membership.isPending('watchlist', ref)}
+                onClick={() => membership.change('watchlist', ref, !inWatchlist,
+                  inWatchlist ? `Removed ${show.name} from your watchlist` : `Added ${show.name} to your watchlist`, true)}
               >
                 <Icon name={inWatchlist ? 'check' : 'plus'} size={18} />
                 <span>{inWatchlist ? 'In watchlist' : 'Add to watchlist'}</span>
@@ -719,13 +846,13 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
               <button
                 type="button"
                 className="icon-btn ringed fav-toggle"
-                aria-pressed={inFav}
+                aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inFav}
                 aria-label={inFav ? 'Remove from favourites' : 'Add to favourites'}
                 title={inFav ? 'Favourite' : 'Add to favourites'}
-                onClick={() => {
-                  store.toggleFavourite(ref)
-                  toast(inFav ? `Removed ${show.name} from favourites` : `Added ${show.name} to favourites`)
-                }}
+                disabled={membership.unavailable || membership.isPending('favourites', ref)}
+                aria-busy={membership.isPending('favourites', ref)}
+                onClick={() => membership.change('favourites', ref, !inFav,
+                  inFav ? `Removed ${show.name} from favourites` : `Added ${show.name} to favourites`)}
               >
                 <Icon name="heart" size={18} />
               </button>
@@ -783,7 +910,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
           <StateBlock
             icon="warning"
             title="Could not load episodes"
-            action={
+            action={canLoad ? (
               <button
                 type="button"
                 className="btn btn-ghost btn-small"
@@ -791,7 +918,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
               >
                 Try again
               </button>
-            }
+            ) : <Link to="/sources?tab=active" className="btn btn-ghost btn-small">Manage sources</Link>}
           >
             {error}
           </StateBlock>
@@ -828,9 +955,10 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
               <button
                 type="button"
                 className="btn btn-ghost btn-small"
+                disabled={store.libraryAccess === 'unavailable'}
                 onClick={() => {
                   const before = seasonRefs.filter((r) => store.library.watched.includes(r))
-                  store.setWatched(seasonRefs, !seasonWatched)
+                  if (store.setWatched(seasonRefs, !seasonWatched) === false) { toast('Could not save viewing status.'); return }
                   toast(seasonWatched ? `Season ${seasonNo} marked as not watched` : `Season ${seasonNo} marked as watched`, {
                     label: 'Undo',
                     run: () => {
@@ -871,7 +999,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
                     playable
                     watched={isWatched}
                     itemRef={epRef}
-                    onToggleWatched={() => store.setWatched([epRef], !isWatched)}
+                    onToggleWatched={store.libraryAccess === 'unavailable' ? undefined : () => store.setWatched([epRef], !isWatched)}
                     onOpenDetails={() => setSelectedEpisodeId(String(episode.id))}
                   />
                 </li>
@@ -905,8 +1033,9 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
       )}
 
       <EpisodeDetailModal
-        open={Boolean(selectedEpisodeId)}
+        open={Boolean(canLoad && selectedEpisode)}
         onClose={() => setSelectedEpisodeId(null)}
+        getReturnFocusFallback={() => headingRef.current}
         seriesId={`xt:${show.sourceId}:${show.id}`}
         seriesTitle={show.name}
         seasonNumber={seasonNo}
@@ -945,7 +1074,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId }: { show: XtreamTitle; ini
   )
 }
 
-function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource: MediaResource; initialEpisodeId?: string | null }) {
+function PublicDiscoverySeriesDetail({ resource }: { resource: MediaResource }) {
   const store = useStore()
   const toast = useToast()
   const inLibrary = store.mediaLibrary.isInPersonalLibrary(resource.id)
@@ -953,19 +1082,9 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
   const { provenance, capability } = classifyMediaResource(resource, inLibrary)
   const statusMeta = VERIFICATION_STATUS_META[resource.verificationStatus] ?? VERIFICATION_STATUS_META.discovered
 
-  const matchingOpenSeries = useMemo(() => {
-    return OPEN_SERIES.find(
-      (s) =>
-        s.id === resource.id ||
-        resource.id.includes(s.id) ||
-        s.id.includes(resource.id.replace(/^res-tv-/, '')) ||
-        s.title.toLowerCase() === resource.name.toLowerCase(),
-    )
-  }, [resource.id, resource.name])
-  const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(initialEpisodeId || null)
+  // Archive records own only their supplied preview, not another title's episodes or playback.
   const [trailerOpen, setTrailerOpen] = useState(false)
-  const trailerUrl = resource.trailerUrl || matchingOpenSeries?.trailerUrl || null
-  const openEpisodes = matchingOpenSeries?.seasons[0] ?? []
+  const trailerUrl = resource.trailerUrl || null
 
   const similarSeries = useMemo(() => {
     return store.mediaLibrary.allResources
@@ -982,16 +1101,25 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
 
   const toggleLibrary = () => {
     if (inLibrary) {
-      store.mediaLibrary.removeFromPersonalLibrary(resource.id)
+      if (store.mediaLibrary.removeFromPersonalLibrary(resource.id) === false) {
+        toast('Could not remove this source. Your previous setting is unchanged.')
+        return
+      }
       toast(`Removed ${resource.name} from My Sources`)
     } else {
-      store.mediaLibrary.addToPersonalLibrary(resource.id)
+      if (store.mediaLibrary.addToPersonalLibrary(resource.id) === false) {
+        toast('Could not save this source. Your previous setting is unchanged.')
+        return
+      }
       toast(`Saved ${resource.name} to My Sources`)
     }
   }
 
   const toggleFav = () => {
-    store.mediaLibrary.toggleResourceFavourite(resource.id)
+    if (store.mediaLibrary.toggleResourceFavourite(resource.id) === false) {
+      toast('Could not save this favourite. Your previous setting is unchanged.')
+      return
+    }
     toast(isFav ? `Removed ${resource.name} from favourites` : `Added ${resource.name} to favourites`)
   }
 
@@ -1026,7 +1154,7 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
             </span>
             <span className="res-status-pill" style={{ '--pill-color': statusMeta.tone } as React.CSSProperties}>
               <span className="res-status-dot" aria-hidden="true" />
-              {statusMeta.label}
+              Recorded catalogue status: {statusMeta.label}
             </span>
             {resource.country && <span>{resource.country}</span>}
             {resource.language && <span>{resource.language}</span>}
@@ -1035,10 +1163,10 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={() => setTrailerOpen(true)}
-                title="Watch series trailer"
+                title="Watch source preview"
               >
                 <Icon name="play" size={14} />
-                <span>Trailer</span>
+                <span>Preview</span>
               </button>
             )}
           </div>
@@ -1062,7 +1190,7 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
                   onClick={() => setTrailerOpen(true)}
                 >
                   <Icon name="film" size={16} />
-                  <span>Preview Trailer</span>
+                  <span>Preview Source</span>
                 </button>
               )}
             </div>
@@ -1120,41 +1248,6 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
         </section>
       </div>
 
-      {openEpisodes.length > 0 && matchingOpenSeries && (
-        <section className="episodes" aria-label="Episodes" style={{ padding: '0 24px 32px' }}>
-          <h2 className="title-m" style={{ marginBottom: 16 }}>Available Episodes ({openEpisodes.length})</h2>
-          <ol className="episode-list">
-            {openEpisodes.map((e) => {
-              const ref = episodeRef(matchingOpenSeries.id, e.id)
-              const watched = store.library.watched.includes(ref)
-              const prog = progressOf(store.library, ref)
-              return (
-                <li key={e.id} className="episode-item">
-                  <EpisodeCard
-                    to={`/watch/${encodeURIComponent(ref)}`}
-                    seriesId={matchingOpenSeries.id}
-                    seriesTitle={matchingOpenSeries.title}
-                    episodeId={e.id}
-                    episodeTitle={e.title}
-                    seasonNumber={e.season}
-                    episodeNumber={e.number}
-                    stillUrl={e.still}
-                    seriesBackdropUrl={matchingOpenSeries.backdropUrl || ''}
-                    runtimeMin={e.runtime}
-                    synopsis={e.synopsis}
-                    progress={prog}
-                    watched={watched}
-                    itemRef={ref}
-                    onToggleWatched={() => store.setWatched([ref], !watched)}
-                    onOpenDetails={() => setSelectedEpisodeId(e.id)}
-                  />
-                </li>
-              )
-            })}
-          </ol>
-        </section>
-      )}
-
       {similarSeries.length > 0 && (
         <section className="detail-similar" style={{ padding: '0 24px 32px' }}>
           <Section icon="series" title="Related Television Archives & Open Series" sub={`${similarSeries.length} titles`}>
@@ -1171,31 +1264,6 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
         </section>
       )}
 
-      {matchingOpenSeries && (
-        <EpisodeDetailModal
-          open={Boolean(selectedEpisodeId)}
-          onClose={() => setSelectedEpisodeId(null)}
-          seriesId={matchingOpenSeries.id}
-          seriesTitle={matchingOpenSeries.title}
-          seriesBackdropUrl={matchingOpenSeries.backdropUrl || ''}
-          seriesCertificate={matchingOpenSeries.certificate}
-          seriesGenres={matchingOpenSeries.genres}
-          seasonNumber={1}
-          availableSeasonNumbers={matchingOpenSeries.seasons.map((season, index) => season[0]?.season ?? index + 1)}
-          episodesInSeason={openEpisodes.map((e) => ({
-            id: e.id,
-            number: e.number,
-            title: e.title,
-            synopsis: e.synopsis,
-            runtime: e.runtime,
-            still: e.still,
-          }))}
-          currentEpisodeId={selectedEpisodeId || openEpisodes[0]?.id || ''}
-          playable={Boolean(openEpisodes.find((episode) => episode.id === selectedEpisodeId)?.streamUrl)}
-          onSelectEpisode={(id) => setSelectedEpisodeId(id)}
-        />
-      )}
-
       {trailerOpen && (
         <TrailerPlayerModal
           open={trailerOpen}
@@ -1203,17 +1271,17 @@ function PublicDiscoverySeriesDetail({ resource, initialEpisodeId }: { resource:
           title={resource.name}
           trailerUrl={trailerUrl}
           posterUrl={resource.artworkUrl}
-          playFullUrl={openEpisodes[0] ? `/watch/${encodeURIComponent(episodeRef(matchingOpenSeries!.id, openEpisodes[0].id))}` : undefined}
+          sourcePreview
         />
       )}
     </article>
   )
 }
 
-function SeriesEpisodesSkeleton({ label, showSeasonTabs = false, count = 3 }: { label: string; showSeasonTabs?: boolean; count?: number }) {
+function SeriesEpisodesSkeleton({ label, showSeasonTabs = false, count = 3, labelInParent = false }: { label: string; showSeasonTabs?: boolean; count?: number; labelInParent?: boolean }) {
   return (
     <div className="episodes-skeleton" role="status" aria-live="polite" aria-busy="true">
-      <p className="episodes-skeleton-label">{label}</p>
+      <p className={labelInParent ? "episodes-skeleton-label sr-only" : "episodes-skeleton-label"}>{label}</p>
       {showSeasonTabs && (
         <div className="episodes-skeleton-tabs" aria-hidden="true">
           <div className="skeleton episodes-skeleton-tab" />
@@ -1239,7 +1307,7 @@ function SeriesEpisodesSkeleton({ label, showSeasonTabs = false, count = 3 }: { 
 
 function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; serverName: string }) {
   const store = useStore()
-  const toast = useToast()
+  const membership = useSavedMembershipAction()
   const [seasons, setSeasons] = useState<MediaServerSeason[]>([])
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('')
   const [episodePage, setEpisodePage] = useState<
@@ -1299,12 +1367,16 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   }, [item.serverId, item.id, selectedSeasonId, retryEpisodes])
 
   const firstEpRef = episodes[0] ? mediaServerEpisodeRef(item.serverId, item.id, episodes[0].id) : null
+  const serverLoadingLabel = !seasonsError && loadingSeasons
+    ? 'Loading seasons...'
+    : !seasonsError && seasons.length > 0 && !activePage ? 'Loading episodes...' : null
 
   return (
     <article className="detail">
       <header className="detail-hero">
         <Art
           src={item.backdropUrl || ''}
+          candidateSrcs={item.posterUrl ? [item.posterUrl] : []}
           alt={item.title}
           contentId={ref}
           fitMode="backdrop"
@@ -1336,7 +1408,8 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
                 {item.year && <span className="pill">{item.year}</span>}
                 {seasons.length > 0 && <span className="pill">{seasons.length} season{seasons.length === 1 ? '' : 's'}</span>}
-                {item.rating && <AgeRatingBadge rating={item.rating} />}
+                {store.prefs.showMediaRatings && <TitleClassificationBadge display={displayClassificationForMediaServer(item.sourceClassification)} />}
+                <MediaServerCommunityScore score={item.rating} source={item.serverType} />
               </div>
               {item.overview && <p className="detail-synopsis" style={{ marginTop: 14 }}>{item.overview}</p>}
               <div className="detail-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 18, alignItems: 'center' }}>
@@ -1349,10 +1422,10 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                 <button
                   type="button"
                   className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleWatchlist(ref)
-                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                  disabled={membership.unavailable || membership.isPending('watchlist', ref)}
+                  onClick={() => membership.change('watchlist', ref, !inWatchlist,
+                    inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')}
                 >
                   <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
                   <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
@@ -1360,10 +1433,10 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                 <button
                   type="button"
                   className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleFavourite(ref)
-                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : isFav}
+                  disabled={membership.unavailable || membership.isPending('favourites', ref)}
+                  onClick={() => membership.change('favourites', ref, !isFav,
+                    isFav ? 'Removed from favourites.' : 'Added to favourites.')}
                 >
                   <Icon name="heart" size={15} />
                   <span>{isFav ? 'Favourited' : 'Favourite'}</span>
@@ -1378,7 +1451,8 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
         </div>
       </header>
 
-      <section className="episodes-section" style={{ padding: '24px' }}>
+      <section className="episodes-section server-episodes-section" style={{ padding: '24px' }}>
+        <div className="server-episodes-status-slot" aria-hidden="true">{serverLoadingLabel}</div>
         {seasonsError && (
           <StateBlock icon="info" title="Unable to load seasons" action={
             <button type="button" className="btn btn-ghost btn-small" onClick={() => setRetrySeasons((count) => count + 1)}>
@@ -1387,7 +1461,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
           }>{seasonsError}</StateBlock>
         )}
         {!seasonsError && loadingSeasons && (
-          <SeriesEpisodesSkeleton label={`Loading seasons from ${serverName}...`} showSeasonTabs />
+          <SeriesEpisodesSkeleton label={`Loading seasons from ${serverName}...`} showSeasonTabs labelInParent />
         )}
         {!seasonsError && !loadingSeasons && seasons.length === 0 && (
           <StateBlock icon="series" title="No seasons found">The media server did not list seasons for this series.</StateBlock>
@@ -1416,7 +1490,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                 }}>Try again</button>
               }>{episodesError}</StateBlock>
             ) : !activePage ? (
-              <SeriesEpisodesSkeleton label="Loading episodes..." />
+              <SeriesEpisodesSkeleton label="Loading episodes..." labelInParent />
             ) : episodes.length === 0 ? (
               <StateBlock icon="series" title="No episodes found">This season does not list any playable episodes.</StateBlock>
             ) : (
@@ -1429,7 +1503,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                     <li key={ep.id} className="episode-item">
                       <EpisodeCard
                         to={`/watch/${encodeURIComponent(epRef)}`}
-                        seriesId={item.id}
+                        seriesId={ref}
                         seriesTitle={item.title}
                         episodeId={ep.id}
                         episodeTitle={ep.name}
@@ -1444,7 +1518,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
                         playable
                         watched={watched}
                         itemRef={epRef}
-                        onToggleWatched={() => store.setWatched([epRef], !watched)}
+                        onToggleWatched={store.libraryAccess === 'unavailable' ? undefined : () => store.setWatched([epRef], !watched)}
                       />
                     </li>
                   )
@@ -1459,12 +1533,29 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   )
 }
 
+function LocalSeriesUnavailable({ status }: { status: 'checking' | 'ready' | 'unavailable' }) {
+  const returnRef = useRef<HTMLAnchorElement>(null)
+  useEffect(() => { if (status !== 'checking') returnRef.current?.focus({ preventScroll: true }) }, [status])
+  return <div className="page">
+    <PageHeader title="TV Shows" />
+    <StateBlock icon="series" title={status === 'checking' ? 'Checking local TV shows' : status === 'unavailable' ? 'Local TV library unavailable' : 'TV show not found'}
+      action={<Link ref={returnRef} to="/series" className="btn btn-primary">Browse TV shows</Link>}>
+      {status === 'checking' ? 'Checking the current local library.' : status === 'unavailable' ? 'The current local index could not be verified.' : 'This TV show or episode is no longer in the current local library.'}
+    </StateBlock>
+  </div>
+}
+
 function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: LocalSeries; requestedEpisodeId: string | null }) {
   const store = useStore()
-  const toast = useToast()
+  const { catalogueRevision, catalogueStatus } = useLocalMedia()
+  const localCatalogueKey = catalogueStatus === 'ready' ? catalogueRevision : catalogueStatus
+  const [heroArtworkRole, setHeroArtworkRole] = useState<string>()
+  const membership = useSavedMembershipAction()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [collecting, setCollecting] = useState(false)
+  const [detailEpisodeId, setDetailEpisodeId] = useState<string | null>(null)
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null)
   const ref = localSeriesRef(seriesItem.id)
   const isFav = store.library.favourites.includes(ref)
   const inWatchlist = store.library.watchlist.includes(ref)
@@ -1479,6 +1570,8 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
   const episodes = activeSeason?.episodes ?? []
   const primaryEpisode = unknownEpisode ? undefined : selectedEpisode ?? episodes[0]
   const primaryRef = primaryEpisode ? localEpisodeRef(primaryEpisode.id) : null
+  const detailSeason = detailEpisodeId ? seriesItem.seasons.find((season) => season.episodes.some((ep) => ep.id === detailEpisodeId)) : undefined
+  useEffect(() => { if (detailEpisodeId && !detailSeason) setDetailEpisodeId(null) }, [detailEpisodeId, detailSeason])
 
   function selectSeason(seasonNumber: number) {
     const next = new URLSearchParams(params)
@@ -1486,17 +1579,23 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
     next.set('season', String(seasonNumber))
     navigate({ pathname: '/series/' + encodeURIComponent(ref), search: '?' + next.toString() }, { replace: true })
   }
-  const localBackdrop = useArtwork({ contentId: ref, title: seriesItem.title, type: 'series-backdrop', localMediaId: seriesItem.id, localArt: seriesItem.backdropPath, autoEnrich: false })
-  const localPoster = useArtwork({ contentId: ref, title: seriesItem.title, type: 'series-poster', localMediaId: seriesItem.id, localArt: seriesItem.artPath, autoEnrich: false })
+  const localBackdrop = useArtwork({ contentId: ref, title: seriesItem.title, year: Number.isInteger(seriesItem.year)&&seriesItem.year!>0?seriesItem.year:undefined, type: 'series-backdrop', localMediaId: seriesItem.id, localArt: seriesItem.backdropPath, localCatalogueKey, autoEnrich: false })
+  const localPoster = useArtwork({ contentId: ref, title: seriesItem.title, year: Number.isInteger(seriesItem.year)&&seriesItem.year!>0?seriesItem.year:undefined, type: 'series-poster', localMediaId: seriesItem.id, localArt: seriesItem.artPath, localCatalogueKey, autoEnrich: false })
 
   return (
     <article className="detail">
       <header className="detail-hero">
         <Art
           src={localBackdrop.src ?? ''}
+          alt={seriesItem.title}
           contentId={ref}
           artworkType="series-backdrop"
           candidateSrcs={localBackdrop.candidateSrcs}
+          artworkGeneration={localCatalogueKey}
+          onArtworkRole={setHeroArtworkRole}
+          artworkChecking={localBackdrop.localArtworkChecking || localPoster.localArtworkChecking}
+          posterFallbackSources={!localBackdrop.localArtworkChecking && localPoster.isGenuine && localPoster.provider !== 'bundled'
+            ? [localPoster.src, ...(localPoster.candidateSrcs ?? [])].filter((value): value is string => Boolean(value)) : []}
           fitMode="backdrop"
           eager
           className="detail-backdrop detail-local-series-backdrop"
@@ -1508,6 +1607,7 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
           <div className="detail-hero-layout">
             <div className="detail-hero-poster-wrap">
               <Art
+                key={JSON.stringify([ref, localCatalogueKey, localPoster.src, localPoster.candidateSrcs])}
                 src={localPoster.src ?? ''}
                 alt={`${seriesItem.title} poster`}
                 contentId={ref}
@@ -1522,7 +1622,8 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
             <div className="detail-hero-meta-col">
               <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'TV Shows', to: '/series' }, { label: seriesItem.title }]} />
               <p className="kicker"><Icon name="hardDrive" size={16} />Local Media Library</p>
-              <h1 className="title-xl">{seriesItem.title}</h1>
+              <h1 ref={detailHeadingRef} tabIndex={-1} className="title-xl">{seriesItem.title}</h1>
+              <TitleArtworkStatus role={heroArtworkRole} />
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
                 {seriesItem.year && <span className="pill">{seriesItem.year}</span>}
                 <span className="pill">{seriesItem.seasons.length} season{seriesItem.seasons.length === 1 ? '' : 's'}</span>
@@ -1532,16 +1633,16 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
                 {primaryRef && primaryEpisode && (
                   <Link to={`/watch/${encodeURIComponent(primaryRef)}`} className="btn btn-primary">
                     <Icon name="play" size={16} />
-                    <span>{progressOf(store.library, primaryRef) ? 'Resume' : 'Play'} S{primaryEpisode.seasonNumber} E{primaryEpisode.episodeNumber}</span>
+                    <span>{progressOf(store.library, primaryRef) && store.prefs.resume === 'resume' ? 'Resume' : 'Play'} S{primaryEpisode.seasonNumber} E{primaryEpisode.episodeNumber}</span>
                   </Link>
                 )}
                 <button
                   type="button"
                   className={`btn btn-secondary${inWatchlist ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleWatchlist(ref)
-                    toast(inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                  disabled={membership.unavailable || membership.isPending('watchlist', ref)}
+                  onClick={() => membership.change('watchlist', ref, !inWatchlist,
+                    inWatchlist ? 'Removed from watchlist.' : 'Added to watchlist.')}
                 >
                   <Icon name={inWatchlist ? 'check' : 'plus'} size={15} />
                   <span>{inWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
@@ -1549,10 +1650,10 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
                 <button
                   type="button"
                   className={`btn btn-ghost${isFav ? ' is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleFavourite(ref)
-                    toast(isFav ? 'Removed from favourites.' : 'Added to favourites.')
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : isFav}
+                  disabled={membership.unavailable || membership.isPending('favourites', ref)}
+                  onClick={() => membership.change('favourites', ref, !isFav,
+                    isFav ? 'Removed from favourites.' : 'Added to favourites.')}
                 >
                   <Icon name="heart" size={15} />
                   <span>{isFav ? 'Favourited' : 'Favourite'}</span>
@@ -1597,27 +1698,54 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
                 {selectedEpisode?.id === ep.id && <span className="faint">Selected episode</span>}
                 <EpisodeCard
                   to={`/watch/${encodeURIComponent(epRef)}`}
-                  seriesId={seriesItem.id}
+                  seriesId={ref}
                   seriesTitle={seriesItem.title}
                   episodeId={ep.id}
                   episodeTitle={ep.title || `Episode ${ep.episodeNumber}`}
                   seasonNumber={ep.seasonNumber}
                   episodeNumber={ep.episodeNumber}
-                  stillUrl={ep.artPath ? `kstream://localhost/local-art/${ep.id}` : ''}
+                  localArtworkPath={ep.artPath ?? null}
+                  localCatalogueKey={localCatalogueKey}
                   seriesBackdropUrl={localBackdrop.src ?? ''}
+                  seriesPosterUrl={localPoster.isGenuine && localPoster.provider !== 'bundled' ? localPoster.src ?? undefined : undefined}
                   runtimeMin={ep.durationSecs != null && Number.isFinite(ep.durationSecs) && ep.durationSecs > 0 ? Math.max(1, Math.round(ep.durationSecs / 60)) : undefined}
                   synopsis={[ep.resolution, ep.container?.toUpperCase()].filter(Boolean).join(' · ') || 'Local episode file'}
                   progress={prog}
                   playable
                   watched={watched}
                   itemRef={epRef}
-                  onToggleWatched={() => store.setWatched([epRef], !watched)}
+                  onOpenDetails={() => setDetailEpisodeId(ep.id)}
+                  onToggleWatched={store.libraryAccess === 'unavailable' ? undefined : () => store.setWatched([epRef], !watched)}
                 />
               </li>
             )
           })}
         </ol>
       </section>
+      {detailEpisodeId && detailSeason && <EpisodeDetailModal
+        open
+        onClose={() => setDetailEpisodeId(null)}
+        getReturnFocusFallback={() => detailHeadingRef.current}
+        seriesId={ref}
+        seriesTitle={seriesItem.title}
+        seriesBackdropUrl={localBackdrop.src ?? ''}
+        seriesPosterUrl={localPoster.isGenuine && localPoster.provider !== 'bundled' ? localPoster.src ?? undefined : undefined}
+        seasonNumber={detailSeason.seasonNumber}
+        availableSeasonNumbers={seriesItem.seasons.filter((season) => season.episodes.length > 0).map((season) => season.seasonNumber)}
+        episodesInSeason={detailSeason.episodes.map((ep) => ({
+          id: ep.id, number: ep.episodeNumber, title: ep.title || 'Episode ' + ep.episodeNumber,
+          runtime: ep.durationSecs != null && Number.isFinite(ep.durationSecs) && ep.durationSecs > 0 ? Math.max(1, Math.round(ep.durationSecs / 60)) : null,
+          localArtworkPath: ep.artPath ?? null, localCatalogueKey,
+          synopsis: [ep.resolution, ep.container?.toUpperCase()].filter(Boolean).join(' · ') || 'Local episode file',
+        }))}
+        currentEpisodeId={detailEpisodeId}
+        onSelectEpisode={(id) => { if (detailSeason.episodes.some((ep) => ep.id === id)) setDetailEpisodeId(id) }}
+        onSelectSeason={(number) => {
+          const next = seriesItem.seasons.find((season) => season.seasonNumber === number)?.episodes[0]
+          if (next) setDetailEpisodeId(next.id)
+        }}
+        playable
+      />}
       <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={seriesItem.title} />
     </article>
   )

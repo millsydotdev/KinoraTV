@@ -156,7 +156,6 @@ describe('Personal Artwork Library and Share Dialog', () => {
             title: 'Night of the Living Dead',
             kind: 'movie',
             year: 1968,
-            certificate: '15',
             genres: ['Horror', 'Mystery'],
             imdbId: 'tt0063350',
             deepLinkPath: '/movies/night-of-the-living-dead',
@@ -166,6 +165,7 @@ describe('Personal Artwork Library and Share Dialog', () => {
     )
 
     expect(html).toContain('Night of the Living Dead')
+    expect(html).not.toContain('Source rating')
     expect(html).toContain('tt0063350')
     expect(html).toContain('https://www.imdb.com/title/tt0063350/')
     expect(html).toContain('Verified')
@@ -183,7 +183,7 @@ describe('Personal Artwork Library and Share Dialog', () => {
             title: 'Harbour Lights',
             kind: 'movie',
             year: 2024,
-            certificate: '18',
+            classification: { rating:'18', system:'auto', origin:'authored-sample' },
             deepLinkPath: '/movies/harbour-lights',
           }}
         />
@@ -191,6 +191,7 @@ describe('Personal Artwork Library and Share Dialog', () => {
     )
 
     expect(html).toContain('Harbour Lights')
+    expect(html).toContain('Sample content rating: 18')
     expect(html).toContain('No verified IMDb identifier associated with this item.')
     expect(html).not.toContain('https://www.imdb.com/title/')
     expect(html).toContain('Kinora Deep Link')
@@ -257,7 +258,7 @@ describe('Personal Artwork Library and Share Dialog', () => {
     expect(html).toContain('trailer-volume-slider')
   })
 
-  it('TRAILER-02: formats YouTube watch URL into privacy-enhanced embed iframe', () => {
+  it('TRAILER-02: offers a verified YouTube browser handoff without embedding or automatic external traffic', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <TrailerPlayerModal
@@ -270,8 +271,10 @@ describe('Personal Artwork Library and Share Dialog', () => {
       </MemoryRouter>,
     )
 
-    expect(html).toContain('trailer-iframe-player')
-    expect(html).toContain('https://www.youtube-nocookie.com/embed/5gUKZco3hKA?autoplay=1&amp;rel=0&amp;modestbranding=1')
+    expect(html).toContain('Open Preview in Browser')
+    expect(html).toContain('Kinora cannot confirm playback here.')
+    expect(html).not.toContain('<iframe')
+    expect(html).not.toContain('youtube-nocookie.com')
   })
 
   it('TRAILER-03: displays honest fallback stage with Watch Full Feature when trailer unavailable', () => {
@@ -288,7 +291,7 @@ describe('Personal Artwork Library and Share Dialog', () => {
     )
 
     expect(html).toContain('Trailer Preview Unavailable')
-    expect(html).toContain('An official promotional video trailer is not available in the metadata catalogue for Silent Tide.')
+    expect(html).toContain('No preview address was supplied for this title.')
     expect(html).toContain('Watch Full Feature')
     expect(html).toContain('/watch/movie:silent-tide')
   })

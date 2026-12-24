@@ -1,16 +1,20 @@
+import { type TitleClassificationDisplay } from '../lib/titleClassification'
+import { isPairedArtworkContentId } from '../lib/pairedXtreamArtwork'
 import { uiScrollBehavior } from '../lib/motion'
 import { useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon, type IconName } from './Icon'
 import { useStore } from '../state/store'
-import { useToast } from './Toast'
-import { useCardContextMenu, XtreamArt } from './Tiles'
+import { useSavedMembershipAction } from './useSavedMembershipAction'
+import { useCardContextMenu, artworkRefFromDetailRoute, XtreamArt } from './Tiles'
 import { Art } from './ui'
-import { AgeRatingBadge } from './AgeRatingBadge'
+import { TitleClassificationBadge } from './AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from './TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { useArtwork } from '../lib/useArtwork'
 import { toCustomArtworkType } from '../lib/artworkResolver'
+import { bundledEditorialStill } from '../lib/bundledEditorialStill'
+import { useLocalMedia } from '../state/localMedia'
 import { useGenreCustomizations } from '../state/genreCustomizations'
 import type { ArtworkType } from '../data/artworkEngine'
 import '../screens/MediaStreaming.css'
@@ -81,12 +85,14 @@ export interface HeroSlideData {
   title: string
   synopsis: string
   art?: string
+  posterUrl?: string
   backdropUrl?: string
   artworkKey?: string | null
+  backdropArtworkKey?: string | null
   year: number | string
   genre: string
   runtime?: string
-  ageRating?: string
+  classification?: TitleClassificationDisplay | null
   badges?: string[]
   playUrl: string
   canPlay?: boolean
@@ -114,18 +120,36 @@ export function StreamingHero({
   onPlayTrailer?: (slide: HeroSlideData, watchUrl?: string) => void
 }) {
   const store = useStore()
-  const toast = useToast()
+  const membership = useSavedMembershipAction()
 
   const current = slides.length > 0 ? slides[activeIndex % slides.length] : undefined
   const heroArtType: ArtworkType = isTv ? 'series-backdrop' : 'movie-backdrop'
+  const pairedHero=isPairedArtworkContentId(current?.itemRef)
   const resolvedHero = useArtwork({
-    contentId: current?.itemRef,
-    title: current?.title || '',
+    contentId: pairedHero?undefined:current?.itemRef,
+    title: pairedHero?'':current?.title || '',
     type: heroArtType,
-    providerArt: current?.backdropUrl,
+    providerArt: pairedHero?undefined:current?.backdropUrl,
     year: current && typeof current.year === 'number' ? current.year : Number(current?.year) || null,
-    autoEnrich: Boolean(current),
+    autoEnrich: !pairedHero && Boolean(current),
   })
+
+  const posterType: ArtworkType = isTv ? 'series-poster' : 'movie-poster'
+  // Directory previews are not title posters. Paired source art remains on its native-key path.
+  const ownsPoster = !pairedHero && Boolean(current && !current.itemRef.startsWith('res:'))
+  const resolvedPoster = useArtwork({
+    contentId: ownsPoster ? current?.itemRef : undefined,
+    title: ownsPoster ? current?.title || '' : '',
+    type: posterType,
+    providerArt: ownsPoster ? current?.posterUrl || current?.art : undefined,
+    year: current && typeof current.year === 'number' ? current.year : Number(current?.year) || null,
+    autoEnrich: false,
+  })
+  const heroCandidates = pairedHero ? [] : [...new Set([
+    ...(resolvedHero.isGenuine ? [resolvedHero.src, ...(resolvedHero.candidateSrcs ?? [])] : []),
+    store.demoTitles && ownsPoster ? bundledEditorialStill(current?.art) : undefined,
+    ...(ownsPoster && resolvedPoster.isGenuine ? [resolvedPoster.src, ...(resolvedPoster.candidateSrcs ?? [])] : []),
+  ].filter((src): src is string => Boolean(src)))]
 
   if (slides.length === 0 || !current) return null
 
@@ -138,9 +162,10 @@ export function StreamingHero({
   return (
     <section className="streaming-hero" aria-label={`Featured ${isTv ? 'TV Show' : 'Movie'}`}>
       <div className="streaming-hero-art">
-        {current.artworkKey ? (
+        {pairedHero || current.backdropArtworkKey || current.artworkKey ? (
           <XtreamArt
-            artworkKey={current.artworkKey}
+            artworkKey={current.backdropArtworkKey || current.artworkKey}
+            fallbackArtworkKey={current.backdropArtworkKey ? current.artworkKey : undefined}
             contentId={current.itemRef}
             artType={heroArtType}
             alt={current.title}
@@ -152,11 +177,12 @@ export function StreamingHero({
           />
         ) : (
           <Art
-            src={resolvedHero.src || current.backdropUrl || ''}
+            src={heroCandidates[0] || ''}
+            fitMode="backdrop"
             alt={current.title}
             contentId={current.itemRef}
             artworkType={toCustomArtworkType(heroArtType)}
-            candidateSrcs={resolvedHero.candidateSrcs}
+            candidateSrcs={heroCandidates.slice(1)}
             eager
             className="hero-art"
             fallbackIcon={isTv ? 'series' : 'film'}
@@ -178,9 +204,7 @@ export function StreamingHero({
         <p className="streaming-hero-synopsis">{current.synopsis}</p>
 
         <div className="streaming-hero-meta force-dark">
-          {current.ageRating && (
-            <AgeRatingBadge rating={current.ageRating} />
-          )}
+          {store.prefs.showMediaRatings && <TitleClassificationBadge display={current.classification} />}
           {current.badges?.map((b) => (
             <TechnicalBadge key={b} format={b as TechnicalFormat} />
           ))}
@@ -226,16 +250,13 @@ export function StreamingHero({
             type="button"
             className="streaming-btn-pill"
             aria-pressed={inWatchlist}
-            onClick={() => {
-              store.toggleWatchlist(current.itemRef)
-              toast(inWatchlist ? `Removed ${current.title} from your list` : `Added ${current.title} to your list`, {
-                label: 'Undo',
-                run: () => store.toggleWatchlist(current.itemRef),
-              })
-            }}
+            disabled={membership.isPending('watchlist', current.itemRef)}
+            aria-busy={membership.isPending('watchlist', current.itemRef)}
+            onClick={() => membership.change('watchlist', current.itemRef, !inWatchlist,
+              inWatchlist ? `Removed ${current.title} from your list` : `Added ${current.title} to your list`, true)}
           >
             <Icon name={inWatchlist ? 'check' : 'plus'} size={17} />
-            <span>{inWatchlist ? 'In My List' : 'Add to My List'}</span>
+            <span>{membership.isPending('watchlist', current.itemRef) ? 'Requesting…' : inWatchlist ? 'In My List' : 'Add to My List'}</span>
           </button>
           {onPlayTrailer && current.trailerUrl?.trim() && (
             <button
@@ -512,29 +533,44 @@ export function StreamingCard({
 }) {
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const isPoster = layout === 'poster'
-  const isEpisode = Boolean(episodeBadge) || Boolean(itemRef?.startsWith('episode:'))
-  const isSeries = isEpisode || to.startsWith('/series') || Boolean(itemRef?.startsWith('series:'))
-  const cardArtType: ArtworkType = isPoster
-    ? isSeries
-      ? 'series-poster'
-      : 'movie-poster'
-    : isEpisode
-      ? 'episode-still'
-      : isSeries
-        ? 'series-backdrop'
-        : 'movie-backdrop'
-  const resolvedId = itemRef || (to.startsWith('/movies/') ? `movie:${to.slice(8)}` : to.startsWith('/series/') ? `series:${to.slice(8)}` : undefined)
+  const routeOwner=artworkRefFromDetailRoute(to)
+  const resolvedId = isPairedArtworkContentId(routeOwner)?routeOwner:itemRef || routeOwner
+  const paired=isPairedArtworkContentId(resolvedId)
+  const localOwner = resolvedId?.match(/^local-(?:movie|series|episode):(.+)$/)?.[1]
+  const isEpisode = localOwner ? resolvedId?.startsWith('local-episode:') : Boolean(episodeBadge) || Boolean(itemRef?.startsWith('episode:'))
+  const isSeries = localOwner ? resolvedId?.startsWith('local-series:') || isEpisode : isEpisode || to.startsWith('/series') || Boolean(itemRef?.startsWith('series:'))
+  const cardArtType: ArtworkType = localOwner && isEpisode ? 'episode-still' : isPoster
+    ? isSeries ? 'series-poster' : 'movie-poster'
+    : isEpisode ? 'episode-still' : isSeries ? 'series-backdrop' : 'movie-backdrop'
+  const { catalogueRevision, catalogueStatus } = useLocalMedia()
+  const localCatalogueKey = catalogueStatus === 'ready' ? catalogueRevision : catalogueStatus
   const resolvedCard = useArtwork({
-    contentId: resolvedId,
-    title,
+    contentId: paired?undefined:resolvedId,
+    title:paired?'':title,
+    autoEnrich:!paired && !localOwner,
     type: cardArtType,
-    providerArt: art,
+    providerArt: paired || localOwner ? undefined : art,
+    localMediaId: localOwner,
+    localCatalogueKey: localOwner ? localCatalogueKey : undefined,
+    localArt: localOwner && (cardArtType.endsWith('poster') || cardArtType === 'episode-still') ? art : undefined,
     seasonNumber,
     episodeNumber,
   })
-  const effectiveArt = resolvedCard.src || art || ''
+  const localPoster = useArtwork({
+    contentId: localOwner && !isEpisode ? resolvedId : undefined,
+    title: localOwner && !isEpisode ? title : '',
+    type: isSeries ? 'series-poster' : 'movie-poster',
+    localMediaId: localOwner && !isEpisode && !isPoster ? localOwner : undefined,
+    localCatalogueKey: localOwner && !isEpisode && !isPoster ? localCatalogueKey : undefined,
+    localArt: localOwner && !isEpisode && !isPoster ? art : undefined,
+    autoEnrich: false,
+  })
+  const localFallbackPoster = localOwner && !isEpisode && !isPoster && !resolvedCard.localArtworkChecking &&
+    localPoster.isGenuine && localPoster.provider !== 'bundled'
+    ? [localPoster.src, ...(localPoster.candidateSrcs ?? [])].filter((value): value is string => Boolean(value)) : []
+  const effectiveArt = resolvedCard.src || (!localOwner ? art : '') || ''
 
-  const mediaElement = artworkKey ? (
+  const mediaElement = !localOwner && (artworkKey || paired) ? (
     <XtreamArt
       artworkKey={artworkKey}
       contentId={resolvedId}
@@ -551,7 +587,11 @@ export function StreamingCard({
       contentId={resolvedId || to}
       artworkType={toCustomArtworkType(cardArtType)}
       candidateSrcs={resolvedCard.candidateSrcs}
-      fitMode={isPoster ? 'poster' : 'cover'}
+      requireLandscapeStill={cardArtType==='episode-still'}
+      posterFallbackSources={localOwner ? localFallbackPoster : undefined}
+      artworkGeneration={localOwner ? localCatalogueKey : undefined}
+      artworkChecking={localOwner ? resolvedCard.localArtworkChecking || (!isEpisode && !isPoster && localPoster.localArtworkChecking) : undefined}
+      fitMode={cardArtType==='episode-still' ? 'backdrop' : localOwner ? (!isPoster ? 'backdrop' : 'poster') : isPoster ? 'poster' : 'cover'}
       className="streaming-card-art"
       fallbackIcon={isSeries ? 'series' : isPoster ? 'film' : 'tv'}
     />

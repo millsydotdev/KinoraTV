@@ -8,6 +8,7 @@ import { Icon } from './Icon'
 import { Art, ChannelMark } from './ui'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useStore } from '../state/store'
+import { useSubtitleAppearance } from '../state/useSubtitleAppearance'
 import {
   nextWidgetCorner,
   snapCornerFromPoint,
@@ -24,7 +25,7 @@ import {
   updateMediaSessionPlaybackState,
   updateMediaSessionPositionState,
 } from '../lib/mediaSession'
-import { isChannelKidSafe, isTitleKidSafe } from '../lib/kidsMode'
+import { isResolvedPlaybackRestrictedForKids } from '../lib/resolvedKidsMode'
 import { EDUCATION_LESSON_REF, resolveEducationLesson } from '../lib/educationLessons'
 import { computeVideoStyle, DEFAULT_PICTURE_SETTINGS } from '../lib/videoGeometry'
 import './PersistentPlayerDock.css'
@@ -74,6 +75,8 @@ export function PersistentPlayerDock() {
     seekDelta,
     pipMode,
     muted,
+    audioDelayMs,
+    appliedAudioDelayMs,
     videoRef,
     aspectRatio,
     pictureSettings,
@@ -97,6 +100,17 @@ export function PersistentPlayerDock() {
 
   const store = useStore()
   const prefs = store?.prefs
+  const {appearance:subtitleAppearance} = useSubtitleAppearance(store?.activeProfile?.id ?? '')
+  // This persistent owner remains mounted when Settings replaces Player.
+  // Publish the current admitted pair; Player's sample route does not own it.
+  useLayoutEffect(() => {
+    const root=document.documentElement.style
+    const values={'--cue-color':subtitleAppearance.color,'--cue-bg':`rgba(0, 0, 0, ${subtitleAppearance.backgroundOpacity.toFixed(2)})`}
+    for(const [key,value] of Object.entries(values))root.setProperty(key,value)
+    return () => {
+      for(const [key,value] of Object.entries(values))if(root.getPropertyValue(key)===value)root.removeProperty(key)
+    }
+  }, [subtitleAppearance.color,subtitleAppearance.backgroundOpacity])
   const corner: WidgetCorner = uiState?.layout.pipCorner ?? localCorner
   const size: WidgetSize = uiState?.layout.pipSize ?? localSize
 
@@ -165,19 +179,7 @@ export function PersistentPlayerDock() {
     if (!resolved) {
       watchRouteInvalidOrRestricted = true
     } else {
-      const restricted = Boolean(
-        store?.isKidsMode &&
-          (resolved.kind === 'channel'
-            ? !isChannelKidSafe(resolved.item)
-            : resolved.kind === 'movie' && 'certificate' in resolved.item
-              ? !isTitleKidSafe(resolved.item)
-              : resolved.kind === 'episode' &&
-                  'series' in resolved &&
-                  resolved.series &&
-                  'certificate' in resolved.series
-                ? !isTitleKidSafe(resolved.series)
-                : false),
-      )
+      const restricted = Boolean(store?.isKidsMode && isResolvedPlaybackRestrictedForKids(resolved))
       if (restricted) {
         watchRouteInvalidOrRestricted = true
       } else if (resolved.kind === 'channel' && resolved.item.streamUrl) {
@@ -192,6 +194,9 @@ export function PersistentPlayerDock() {
   const isEnded = playbackState.status === 'ended'
   const isError = playbackState.status === 'error' || playbackState.status === 'unsupported'
   const isLoading = playbackState.status === 'loading' || playbackState.status === 'buffering'
+  const transportLabel = isError
+    ? playbackState.canRetry ? 'Retry stream' : 'Playback unavailable'
+    : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'
 
   const handleExpand = () => {
     setTouchControlsOpen(false)
@@ -473,17 +478,26 @@ export function PersistentPlayerDock() {
             </div>
           </div>
 
+          {audioDelayMs > 0 && (
+            <div role="status" aria-live="polite" data-testid="dock-calibration-status" className="pip-calibration-status">
+              {appliedAudioDelayMs === null ? `Delay ${audioDelayMs} ms configured; graph unconfirmed`
+                : `Delay ${audioDelayMs} ms configured; graph ${appliedAudioDelayMs} ms`}
+            </div>
+          )}
+
           <div className="pip-dock-bottom-bar">
             <div className="pip-dock-transport">
               <button
                 type="button"
                 className="pip-btn pip-btn-primary"
-                title={isError ? 'Retry stream' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
-                aria-label={isError ? 'Retry stream' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
+                title={transportLabel}
+                aria-label={transportLabel}
+                disabled={isError && !playbackState.canRetry}
                 onClick={(e) => {
                   e.stopPropagation()
-                  if (isError) retry()
-                  else togglePlay()
+                  if (isError) {
+                    if (playbackState.canRetry) retry()
+                  } else togglePlay()
                 }}
               >
                 <Icon name={isError ? 'refresh' : isPlaying ? 'pause' : 'play'} size={15} />
@@ -570,8 +584,8 @@ export function PersistentPlayerDock() {
             <button
               type="button"
               className="pip-btn"
-              title={isError ? playbackState.canRetry ? 'Retry stream' : 'Playback unavailable' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
-              aria-label={isError ? playbackState.canRetry ? 'Retry stream' : 'Playback unavailable' : isEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
+              title={transportLabel}
+              aria-label={transportLabel}
               disabled={isError ? !playbackState.canRetry : !ready}
               onClick={isError ? retry : togglePlay}
             >

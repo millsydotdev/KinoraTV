@@ -1,0 +1,76 @@
+// Exact full-inventory partition and reporter verification. No timeout/retry changes.
+import path from 'node:path'
+
+export const SERIAL_FILES = Object.freeze([
+  'src/screens/Setup.test.tsx',
+  'src/screens/GuideFlows.test.tsx',
+  'src/screens/XtreamMoviesSeries.test.tsx',
+  'src/components/DownloadsModal.test.tsx',
+  'src/screens/SettingsHonesty.test.tsx',
+  'src/screens/HomeRedesignLayout.test.tsx',
+  'src/screens/BooksOpdsFlow.test.tsx',
+  'src/screens/HomeXtreamVisibility.test.tsx',
+  'src/screens/MediaCategoryScreens.test.tsx',
+  'src/screens/SearchMusicQueue.test.tsx',
+  'src/components/GenreArtworkSettings.reset.test.tsx',
+  'src/lib/release-pipeline.test.ts',
+])
+
+export function normalizeFile(root, file) {
+  if (typeof file !== 'string' || !file) throw new Error('Missing test file path')
+  const relative = path.relative(root, path.resolve(root, file)).split(path.sep).join('/')
+  if (!relative || relative.startsWith('../') || path.isAbsolute(relative)) {
+    throw new Error('Test file escapes project root')
+  }
+  return relative
+}
+
+function unique(files, label) {
+  if (new Set(files).size !== files.length) throw new Error(`Duplicate files in ${label}`)
+  if (!files.length) throw new Error(`No files in ${label}`)
+  return [...files].sort()
+}
+
+export function plan(root, listing, workers = 2) {
+  if (!Number.isInteger(workers) || workers < 1 || workers > 2) {
+    throw new Error('Frontend test workers must be 1 or 2')
+  }
+  const files = unique(listing.map((item) => normalizeFile(root, item.file)), 'Vitest discovery')
+  const critical = new Set(SERIAL_FILES)
+  const serial = files.filter((file) => critical.has(file))
+  const regular = files.filter((file) => !critical.has(file))
+  const groups = [
+    ...(serial.length ? [{ name: 'timing-sensitive', workers: 1, files: serial }] : []),
+    ...(regular.length ? [{ name: 'remaining', workers, files: regular }] : []),
+  ]
+  const union = unique(groups.flatMap((group) => group.files), 'test partition')
+  if (JSON.stringify(union) !== JSON.stringify(files)) throw new Error('Test partition is incomplete')
+  return { files, groups }
+}
+
+export function verifyReport(root, expected, report) {
+  if (!Array.isArray(report.testResults)) throw new Error('Vitest JSON result missing testResults')
+  const files = unique(report.testResults.map((result) => normalizeFile(root, result.name)), 'Vitest report')
+  if (JSON.stringify(files) !== JSON.stringify([...expected].sort())) {
+    throw new Error('Vitest report does not match the exact planned file inventory')
+  }
+  const counts = { passed: 0, failed: 0, skipped: 0, todo: 0, pending: 0 }
+  for (const result of report.testResults) {
+    if (!Array.isArray(result.assertionResults) || result.assertionResults.length === 0) {
+      throw new Error(`No executed assertions reported for ${normalizeFile(root, result.name)}`)
+    }
+    for (const assertion of result.assertionResults) {
+      if (!Object.hasOwn(counts, assertion.status)) throw new Error('Unknown assertion status')
+      counts[assertion.status] += 1
+    }
+    if (result.status !== 'passed' && result.status !== 'failed') throw new Error('Unknown file status')
+  }
+  if (Object.values(counts).reduce((sum, count) => sum + count, 0) !== report.numTotalTests) {
+    throw new Error('Vitest assertion inventory disagrees with reported total')
+  }
+  return {
+    counts,
+    accepted: report.success === true && report.testResults.every((result) => result.status === 'passed')
+      && counts.failed === 0 && counts.skipped === 0 && counts.todo === 0 && counts.pending === 0,
+  }
+}

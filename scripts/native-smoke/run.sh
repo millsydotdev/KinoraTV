@@ -32,7 +32,8 @@ done
 mkdir -p "$E/data" "$E/cache" "$E/config"
 echo "running before: $(ps -eo comm | grep -cE '^(kinora|tauri-driver|WebKitWebDrive)$')"
 if [ -n "${DISPLAY:-}" ]; then unset WAYLAND_DISPLAY; else export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}; fi
-export XDG_RUNTIME_DIR=/run/user/$(id -u) DISPLAY=${DISPLAY:-:0} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} DISPLAY=${DISPLAY:-:0}
+export DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}
 export XDG_DATA_HOME=$E/data XDG_CACHE_HOME=$E/cache XDG_CONFIG_HOME=$E/config
 [ -n "$TZV" ] && export TZ=$TZV
 wait_for_http() {

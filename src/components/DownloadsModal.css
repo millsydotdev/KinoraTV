@@ -173,6 +173,25 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   gap: 12px;
 }
 
+.downloads-page-count {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.downloads-show-more {
+  align-self: center;
+  max-width: 100%;
+  min-height: 44px;
+  white-space: normal;
+}
+
+.download-title:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--focus, var(--accent)));
+  outline-offset: 2px;
+}
+
 .download-row {
   display: flex;
   align-items: center;

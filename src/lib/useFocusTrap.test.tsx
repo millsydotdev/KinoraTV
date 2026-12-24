@@ -4,10 +4,10 @@ import { act, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useFocusTrap } from './useFocusTrap'
 
-function TrapHarness() {
+function TrapHarness({ canHandleTab }: { canHandleTab?: () => boolean }) {
   const [open, setOpen] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
-  useFocusTrap(dialogRef, open)
+  useFocusTrap(dialogRef, open, canHandleTab)
 
   return (
     <div>
@@ -65,6 +65,40 @@ describe('useFocusTrap', () => {
       await act(async () => {
         root.unmount()
       })
+      host.remove()
+    }
+  })
+
+  it('yields Tab to a child without restoring the saved opener early', async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const controls = (key: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${key}"]`)!
+    let childOwnsFocus = false
+    const canHandleTab = () => !childOwnsFocus
+    try {
+      await act(async () => root.render(<TrapHarness canHandleTab={canHandleTab} />))
+      const opener = controls('trigger')
+      await act(async () => { opener.focus(); opener.click() })
+      expect(document.activeElement).toBe(controls('first'))
+      const child = host.appendChild(document.createElement('button'))
+      childOwnsFocus = true
+      child.focus()
+
+      const tabInChild = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true, bubbles: true })
+      await act(async () => document.dispatchEvent(tabInChild))
+      expect(tabInChild.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(child)
+
+      childOwnsFocus = false
+      const tabAfterChild = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true, bubbles: true })
+      await act(async () => document.dispatchEvent(tabAfterChild))
+      expect(tabAfterChild.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(controls('first'))
+      await act(async () => controls('last').click())
+      expect(document.activeElement).toBe(opener)
+      child.remove()
+    } finally {
+      await act(async () => root.unmount())
       host.remove()
     }
   })

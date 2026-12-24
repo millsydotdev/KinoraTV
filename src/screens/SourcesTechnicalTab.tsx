@@ -8,6 +8,7 @@ import type { MediaResource } from '../data/personalLibrary'
 import type { Programme } from '../data/types'
 import { auditCatalogueHealth } from '../data/lifecycle'
 import { artworkEngine, type ArtworkCategoryMetrics } from '../data/artworkEngine'
+import { useArtworkRegistryRevision } from '../lib/useArtwork'
 import { addDays, startOfDay } from '../data/channels'
 import { METADATA_ATTRIBUTIONS, loadMetadataConfig, testProviderConnection } from '../data/metadataProviders'
 import type { GuideMatch } from '../state/guides'
@@ -66,6 +67,7 @@ export function SourcesTechnicalTab() {
     return progs
   }, [store.channels, store.schedule, store.programmeAt])
 
+  const artworkRevision = useArtworkRegistryRevision()
   const artworkAudit = useMemo(() => {
     return artworkEngine.auditCompleteness(
       store.channels,
@@ -74,7 +76,7 @@ export function SourcesTechnicalTab() {
       store.xtreamCatalogue.series,
       totalProgrammes,
     )
-  }, [store.channels, activeProgrammes, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, totalProgrammes])
+  }, [store.channels, activeProgrammes, store.xtreamCatalogue.movies, store.xtreamCatalogue.series, totalProgrammes, artworkRevision])
 
   const sourceBreakdowns = useMemo(() => {
     return store.playlists.map((source) => {
@@ -174,9 +176,9 @@ export function SourcesTechnicalTab() {
             </div>
 
             <div className="audit-kpi-card">
-              <span className="audit-kpi-lbl">Genuine Artwork Found</span>
+              <span className="audit-kpi-lbl">Declared Artwork Candidates</span>
               <span className="audit-kpi-val">{artworkAudit.overallCoverage.totalGenuine.toLocaleString()}</span>
-              <span className="audit-kpi-sub">{artworkAudit.overallCoverage.genuinePercent}% verified visual coverage</span>
+              <span className="audit-kpi-sub">{artworkAudit.overallCoverage.genuinePercent}% declared candidate coverage</span>
             </div>
 
             <div className="audit-kpi-card">
@@ -187,8 +189,8 @@ export function SourcesTechnicalTab() {
 
             <div className="audit-kpi-card">
               <span className="audit-kpi-lbl">Match Confidence</span>
-              <span className="audit-kpi-val">{Math.round(artworkAudit.overallCoverage.averageConfidence * 100)}%</span>
-              <span className="audit-kpi-sub">Zero guesswork on remakes/ambiguities</span>
+              <span className="audit-kpi-val">Not measured</span>
+              <span className="audit-kpi-sub">Candidate declarations do not establish a measured match confidence.</span>
             </div>
           </div>
 
@@ -350,17 +352,17 @@ export function SourcesTechnicalTab() {
                     <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent)' }}>
                       {artworkAudit.epgInventory.broadcastsWithArtwork.toLocaleString()} ({artworkAudit.epgInventory.broadcastLevelPercent}%)
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>Individual Airings with Visual Art</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>Individual airings with declared candidates</div>
                   </div>
                   <div style={{ background: 'var(--surface-2)', padding: '12px 14px', borderRadius: 'var(--r-m)' }}>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-3)' }}>Unique Programme Titles</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-3)' }}>Unique Programme Airing Identities</div>
                     <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text)' }}>
                       {artworkAudit.epgInventory.uniqueProgrammeIdentities.toLocaleString()}
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>Deduplicated Content Entities</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>Exact channel, programme and start</div>
                   </div>
                   <div style={{ background: 'var(--surface-2)', padding: '12px 14px', borderRadius: 'var(--r-m)' }}>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-3)' }}>Unique Titles with Artwork</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-3)' }}>Unique Airings with Artwork Candidates</div>
                     <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent)' }}>
                       {artworkAudit.epgInventory.uniqueTitlesWithArtwork.toLocaleString()} ({artworkAudit.epgInventory.uniqueTitlePercent}%)
                     </div>
@@ -374,11 +376,11 @@ export function SourcesTechnicalTab() {
                     <div style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>XMLTV Broadcaster Provided</div>
                   </div>
                   <div style={{ background: 'var(--surface-2)', padding: '12px 14px', borderRadius: 'var(--r-m)' }}>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-3)' }}>Cross-Guide Resolved Airings</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-3)' }}>Title-only Cross-Guide Matches</div>
                     <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent)' }}>
                       {artworkAudit.epgInventory.crossGuideResolvedCount.toLocaleString()}
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>Cross-Channel Broadcaster Match</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>Not admitted without exact owner evidence</div>
                   </div>
                   <div style={{ background: 'var(--surface-2)', padding: '12px 14px', borderRadius: 'var(--r-m)' }}>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-3)' }}>Eligible for Enrichment</div>
@@ -396,7 +398,7 @@ export function SourcesTechnicalTab() {
                   <span>Distinct Artwork Categories & Completeness Breakdown</span>
                 </h4>
                 <p className="section-sub" style={{ margin: '0 0 10px', fontSize: '0.84rem' }}>
-                  Truthful metrics separating channel logos from genuine movie posters, backdrops, episode stills, and broadcast EPG artwork.
+                  Declared, role-specific artwork candidates; not proof that assets downloaded or decoded. Channel logos are separate from programme art.
                 </p>
                 <div style={{ overflowX: 'auto' }}>
                   <table className="audit-table">
@@ -407,7 +409,7 @@ export function SourcesTechnicalTab() {
                         <th>Total Eligible</th>
                         <th>Already Present</th>
                         <th>Newly Retrieved</th>
-                        <th>Total Genuine Found</th>
+                        <th>Declared Candidates</th>
                         <th>Missing</th>
                         <th>Failed</th>
                         <th>Ambiguous</th>
@@ -465,7 +467,7 @@ export function SourcesTechnicalTab() {
                   <span>Metadata Provider & Source Results</span>
                 </h4>
                 <p className="section-sub" style={{ margin: '0 0 10px', fontSize: '0.84rem' }}>
-                  Transparent accounting of external metadata queries, matches, and images retrieved per provider.
+                  Declared candidate counts by provider. Queries and image retrieval are not measured by this audit.
                 </p>
                 <div style={{ overflowX: 'auto' }}>
                   <table className="audit-table">
@@ -484,12 +486,12 @@ export function SourcesTechnicalTab() {
                       {artworkAudit.providerMetrics.map((p) => (
                         <tr key={p.providerKey}>
                           <td style={{ fontWeight: 600, color: 'var(--text)' }}>{p.providerName}</td>
-                          <td>{p.queries.toLocaleString()}</td>
+                          <td>Not measured</td>
                           <td style={{ color: p.matches > 0 ? 'var(--text)' : 'var(--text-3)' }}>
                             {p.matches.toLocaleString()}
                           </td>
                           <td style={{ color: p.imagesRetrieved > 0 ? 'var(--text)' : 'var(--text-3)' }}>
-                            {p.imagesRetrieved.toLocaleString()}
+                            Not measured
                           </td>
                           <td>{p.failed}</td>
                           <td>{p.rejected}</td>
@@ -520,7 +522,7 @@ export function SourcesTechnicalTab() {
                       <th>Source Name</th>
                       <th>Primary Artwork Type</th>
                       <th>Total Eligible</th>
-                      <th>Genuine Found</th>
+                      <th>Declared Candidates</th>
                       <th>Missing</th>
                       <th>Coverage</th>
                     </tr>
@@ -630,7 +632,7 @@ export function SourcesTechnicalTab() {
               </p>
               {artworkAudit.ambiguousMatches.length === 0 ? (
                 <p style={{ color: 'var(--text-3)', fontSize: '0.86rem', padding: '16px 0' }}>
-                  Zero ambiguous matches pending. All catalogue titles resolved with high confidence.
+                  No ambiguous matches recorded in this audit. Unmeasured identities may still need review.
                 </p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -789,9 +791,9 @@ export function SourcesTechnicalTab() {
             </div>
 
             <div className="audit-kpi-card">
-              <span className="audit-kpi-lbl">Genuine Content Artwork</span>
+              <span className="audit-kpi-lbl">Declared Content Artwork</span>
               <span className="audit-kpi-val">{artworkAudit.overallCoverage.genuinePercent}%</span>
-              <span className="audit-kpi-sub">{artworkAudit.overallCoverage.totalGenuine.toLocaleString()} verified content assets</span>
+              <span className="audit-kpi-sub">{artworkAudit.overallCoverage.totalGenuine.toLocaleString()} declared content artwork candidates</span>
             </div>
           </div>
 
@@ -968,6 +970,7 @@ export function SourcesTechnicalTab() {
                 key={res.id}
                 resource={res}
                 inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
+                isEnabled={store.mediaLibrary.isSourceEnabled(res.id)}
                 isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
                 onToggleLibrary={() => store.mediaLibrary.isInPersonalLibrary(res.id) ? store.mediaLibrary.removeFromPersonalLibrary(res.id) : store.mediaLibrary.addToPersonalLibrary(res.id)}
                 onToggleFavourite={() => store.mediaLibrary.toggleResourceFavourite(res.id)}
@@ -979,7 +982,10 @@ export function SourcesTechnicalTab() {
           {/* Detail Modal */}
           {detailResource && (
             <ResourceDetailModal
+              key={`${store.activeProfile.id}:${detailResource.id}`}
               resource={detailResource}
+          endpointCheck={store.mediaLibrary.getEndpointCheck?.(detailResource.id)}
+              isEnabled={store.mediaLibrary.isSourceEnabled(detailResource.id)}
               inLibrary={store.mediaLibrary.isInPersonalLibrary(detailResource.id)}
               isFavourite={store.mediaLibrary.isResourceFavourite(detailResource.id)}
               userNotes={store.mediaLibrary.getResourceNotes(detailResource.id)}

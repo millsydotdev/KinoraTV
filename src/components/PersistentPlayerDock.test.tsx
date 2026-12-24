@@ -5,6 +5,7 @@ import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider, useStore } from '../state/store'
 import { EDUCATION_LESSON_TAG, educationLessonRef } from '../lib/educationLessons'
+import * as native from '../lib/native'
 import { AudioPlayerBar } from './AudioPlayerBar'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 
@@ -54,6 +55,61 @@ describe('PersistentPlayerDock', () => {
     expect(host.querySelector('video')).toBe(video)
   })
 
+  it.each([
+    ['unsupported-stream', false, 'Playback unavailable'],
+    ['busy', true, 'Retry stream'],
+  ] as const)('matches the docked Retry action to a real %s playback receipt', async (code, canRetry, label) => {
+    const streamUrl = 'https://authored-widget.example.invalid/fixture.webm'
+    const message = 'Authored media admission result'
+    const open = vi.spyOn(native, 'openStream')
+      .mockRejectedValueOnce(new native.IngestError(code, message))
+      .mockImplementation(() => new Promise<Awaited<ReturnType<typeof native.openStream>>>(() => {}))
+    const captured: { current: UniversalPlaybackContextValue | null } = { current: null }
+    function Witness() {
+      const context = useUniversalPlayback()
+      useEffect(() => { captured.current = context })
+      return null
+    }
+    // A Busy receipt can arm automatic retry; separate it from the explicit action below.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await act(async () => root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <StoreProvider><Witness /></StoreProvider>
+        </MemoryRouter>,
+      ))
+      expect(captured.current).not.toBeNull()
+      await act(async () => {
+        captured.current!.playStream({ ref: 'channel:authored-widget', streamUrl, title: 'Authored widget', isLive: true })
+      })
+      await vi.waitFor(() => expect(captured.current?.playbackState).toMatchObject({
+        status: canRetry ? 'error' : 'unsupported', message, canRetry,
+      }), { interval: 10, timeout: 300 })
+      const dock = host.querySelector<HTMLElement>('.pip-dock-container.is-docked')!
+      expect(dock.querySelector('.pip-status-text')?.textContent).toBe(message)
+      expect(dock.querySelector('.pip-retry-pill') !== null).toBe(canRetry)
+      expect(open).toHaveBeenCalledExactlyOnceWith(streamUrl)
+      const video = dock.querySelector('video')
+
+      if (!canRetry) {
+        await act(async () => dock.querySelector<HTMLButtonElement>('button[aria-label="Minimize player"]')!.click())
+        const minimized = dock.querySelector<HTMLButtonElement>('button[aria-label="Playback unavailable"]')!
+        expect(minimized.disabled).toBe(true)
+        await act(async () => dock.querySelector<HTMLButtonElement>('button[aria-label="Expand player"]')!.click())
+        expect(dock.querySelector('video')).toBe(video)
+      }
+
+      const primary = dock.querySelector<HTMLButtonElement>('.pip-dock-transport .pip-btn-primary')!
+      expect.soft(primary.getAttribute('aria-label')).toBe(label)
+      expect.soft(primary.disabled).toBe(!canRetry)
+      await act(async () => primary.click())
+      expect(open.mock.calls).toEqual(canRetry ? [[streamUrl], [streamUrl]] : [[streamUrl]])
+    } finally {
+      await act(async () => root.render(null))
+      vi.useRealTimers()
+    }
+  })
+
   it('does not crash on malformed percent-encoded /watch/ URLs and hides dock on invalid routes', async () => {
     await act(async () => {
       root.render(
@@ -85,7 +141,7 @@ describe('PersistentPlayerDock', () => {
           discoveryUrl: address, provider: '', dateDiscovered: '', lastVerified: '',
           verificationStatus: 'verified', provides: 'Lesson video', supportedByKinora: true,
           tags: [EDUCATION_LESSON_TAG],
-        }))}>Add lesson</button>
+        }) ?? '')}>Add lesson</button>
         <button onClick={() => {
           playback.playStream({ ref: educationLessonRef(id), title, streamUrl: address, isLive: false })
           navigate('/watch/' + encodeURIComponent(educationLessonRef(id)))
@@ -196,7 +252,7 @@ describe('PersistentPlayerDock', () => {
       await act(async () => {
         ctx.current?.playStream({
           ref: 'movie:local-proof',
-          streamUrl: 'https://cdn.example.com/test.webm',
+          streamUrl: 'http://kstream.localhost/stream-local-proof.webm',
           title: 'Local Proof',
           isLive: false,
         })
@@ -204,7 +260,10 @@ describe('PersistentPlayerDock', () => {
       expect(handlers.size).toBe(0)
       await click('Use dock')
       const video = host.querySelector('video')!
-      await act(async () => { video.dispatchEvent(new Event('playing')) })
+      expect(video.getAttribute('src')).toBe('http://kstream.localhost/stream-local-proof.webm')
+      Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>video.getAttribute('src')??''})
+      Object.defineProperty(video,'readyState',{configurable:true,get:()=>4})
+      await act(async () => { video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
       expect(session.metadata?.title).toBe('Local Proof')
       expect(session.playbackState).toBe('playing')
       expect(handlers.has('play')).toBe(true)

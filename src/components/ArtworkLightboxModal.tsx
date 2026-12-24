@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Art, type RenderedArtwork } from './ui'
+import { OpenTitleArtworkCredit } from './OpenTitleArtworkCredit'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import type { ArtworkResolution } from '../lib/artworkResolver'
 import './ArtworkLightboxModal.css'
@@ -9,30 +10,37 @@ export interface ArtworkLightboxItem {
   role: 'Backdrop' | 'Poster'
   url: string
   candidateUrls?: string[]
+  candidateSources?: Record<string,string>
   source: string
 }
 
 export function artworkSourceLabel(url: string, resolution: ArtworkResolution): string {
-  if (url === resolution.src && resolution.provider === 'custom') return 'Your upload'
-  if (url.startsWith('/art/')) return 'Bundled artwork'
-  if (url === resolution.src && resolution.provider === 'local') return 'Local artwork'
-  if (url === resolution.src && resolution.provider === 'metadata') return resolution.attribution || 'Metadata artwork'
-  return 'Supplied artwork'
+  const candidate=resolution.candidateDetails?.find(item=>item.src===url) ??
+    (url===resolution.src?{provider:resolution.provider,attribution:resolution.attribution}:undefined)
+  if(candidate?.provider==='custom')return 'Your upload'
+  if(candidate?.provider==='local')return 'Local artwork'
+  if(candidate?.provider==='metadata')return candidate.attribution||'Metadata artwork'
+  if(candidate?.provider==='bundled')return 'Bundled artwork'
+  if(candidate?.provider==='provider')return 'Supplied artwork'
+  // An unknown alternate is not upgraded to bundled provenance by path alone.
+  return 'Alternate artwork'
 }
 
 export function ArtworkLightboxModal({
   items,
   onClose,
   title,
+  ownerRef,
 }: {
   items: ArtworkLightboxItem[]
   onClose: () => void
   title: string
+  ownerRef?: string
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const [preferredRole, setPreferredRole] = useState<ArtworkLightboxItem['role'] | undefined>(items[0]?.role)
   const active = items.find((item) => item.role === preferredRole) ?? items[0]
-  const imageKey = JSON.stringify([active?.role, active?.url, active?.candidateUrls])
+  const imageKey = JSON.stringify([active?.role, active?.url, active?.candidateUrls, active?.candidateSources])
   const [result, setResult] = useState<{ key: string; artwork: RenderedArtwork }>()
   const [zoomKey, setZoomKey] = useState<string>()
   const updateArtwork = useCallback((artwork: RenderedArtwork) => setResult({ key: imageKey, artwork }), [imageKey])
@@ -43,7 +51,7 @@ export function ArtworkLightboxModal({
   const loaded = artwork.status === 'loaded'
   const zoomed = loaded && zoomKey === imageKey
   const source = artwork.status === 'loaded' && artwork.sourceUrl !== active.url
-    ? artwork.sourceUrl.startsWith('/art/') ? 'Bundled artwork' : 'Alternate artwork'
+    ? active.candidateSources?.[artwork.sourceUrl] || 'Alternate artwork'
     : active.source
 
   return (
@@ -71,6 +79,7 @@ export function ArtworkLightboxModal({
               ? `${source} · ${artwork.width} × ${artwork.height} px`
               : artwork.status === 'unavailable' ? `${active.role} unavailable` : `Loading ${active.role.toLowerCase()}…`}
           </div>
+          <OpenTitleArtworkCredit owner={ownerRef} sourceUrl={artwork.status === 'loaded' ? artwork.sourceUrl : undefined} fitted />
         </div>
         <div className="lightbox-actions">
           <button

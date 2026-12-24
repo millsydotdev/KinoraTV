@@ -163,6 +163,14 @@
 .header-history-nav .header-history-btn { min-height: 40px; min-width: 36px; }
 .header-system-controls { flex-wrap: nowrap; }
 
+/* The material group is a stacking context. Lift it above the later page
+   action/tab siblings only while its task popup is open; the header keeps
+   its existing application-wide layer and the popup stays anchored. */
+.header-system-controls:has(.ds-task-center.is-open) {
+  position: relative;
+  z-index: 1;
+}
+
 /* Universal Search Pill & Interactive Search */
 .header-search-container {
   position: relative;
@@ -178,7 +186,6 @@
   width: clamp(160px, 16vw, 260px);
   padding: 0 14px;
   border-radius: 999px;
-  --glass-tint: color-mix(in srgb, var(--surface-2) 92%, var(--text));
 
   border: 1px solid color-mix(in srgb, var(--text) calc(var(--material-edge-effective, var(--material-edge-strength, .38)) * 32%), var(--line-strong));
   color: var(--text-2, #b4b7bd);
@@ -192,12 +199,6 @@
   border-color: var(--accent);
   background: var(--surface-2, #14141a);
   box-shadow: 0 0 0 2px var(--focus, #ff6b73);
-}
-
-/* Upstream removes the host's shadow once WebGL paints; keep native focus independently visible. */
-.search-pill-form[data-glass-ready]:focus-within {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .search-pill-input {
@@ -723,4 +724,51 @@
   .page-header-right .search-pill-form { width: 100%; min-width: 0; }
   .page-header .header-help-btn { display: inline-grid; }
   .page-header-right .header-system-controls { flex: 0 1 auto; flex-wrap: wrap; }
+}
+
+/* Header profile protection: existing portal, bounded to the visible viewport. */
+.header-profile-pin-overlay {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+}
+.header-profile-pin-panel {
+  box-sizing: border-box;
+  width: min(100%, 360px);
+  min-width: 0;
+  max-width: 100%;
+  padding: clamp(16px, 4vw, 24px);
+  overflow-wrap: anywhere;
+}
+.header-profile-pin-panel form,
+.header-profile-pin-panel input {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.header-profile-pin-panel input { min-height: 44px; }
+.header-profile-pin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.header-profile-pin-actions .btn {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.header-profile-pin-actions .btn svg { flex: none; }
+[data-mode='tv'] .header-profile-pin-panel input,
+[data-mode='tv'] .header-profile-pin-actions .btn { min-height: 52px; }
+@media (max-width: 480px) {
+  .header-profile-pin-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .header-profile-pin-actions .btn[type='submit'] { grid-column: 1 / -1; }
 }

@@ -7,13 +7,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5rem;
+  box-sizing: border-box;
+  padding: 24px;
   animation: fadeIn 0.15s ease-out;
 }
 
 .remote-modal-card {
   width: 100%;
   max-width: 540px;
+  max-height: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background-color: var(--card-bg, #12141a);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
   border-radius: 16px;
@@ -28,28 +32,42 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1.25rem 1.5rem;
+  flex: none;
+  min-width: 0;
+  gap: 12px;
+  padding: 20px 24px;
   border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
 }
 
 .remote-modal-title {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 1.125rem;
+  line-height: 1.3;
   font-weight: 600;
   color: var(--text-primary, #ffffff);
 }
 
 .remote-tab-bar {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  min-width: 0;
   border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   background: rgba(255, 255, 255, 0.02);
 }
 
 .remote-tab-btn {
-  flex: 1;
-  padding: 10px 0;
+  flex: 1 1 5.5rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
@@ -67,19 +85,26 @@
 }
 
 .remote-modal-body {
-  padding: 1.25rem 1.5rem;
+  padding: 20px 24px;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 16px;
+  min-width: 0;
+  min-height: 0;
   max-height: 480px;
-  overflow-y: auto;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .remote-status-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.75rem 1rem;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 16px;
   background: var(--bg-hover, rgba(255, 255, 255, 0.04));
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   border-radius: 10px;
@@ -88,7 +113,9 @@
 .remote-status-indicator {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
   font-size: 0.875rem;
   font-weight: 500;
 }
@@ -96,6 +123,7 @@
 .status-dot {
   width: 8px;
   height: 8px;
+  flex: none;
   border-radius: 50%;
   background-color: #64748b;
 }
@@ -112,14 +140,15 @@
 
 .remote-pairing-section {
   display: flex;
-  gap: 1.5rem;
+  gap: 16px;
+  min-width: 0;
   align-items: center;
   justify-content: center;
 }
 
 .remote-qr-container {
-  width: 150px;
-  height: 150px;
+  width: min(150px, 100%);
+  aspect-ratio: 1;
   background: #ffffff;
   padding: 10px;
   border-radius: 12px;
@@ -137,7 +166,8 @@
 .remote-details-column {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 16px;
+  min-width: 0;
   flex: 1;
 }
 
@@ -165,6 +195,9 @@
   border-radius: 8px;
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
   display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .remote-url-block {
@@ -175,13 +208,18 @@
 
 .remote-url-input-wrap {
   display: flex;
-  gap: 0.5rem;
+  gap: 8px;
+  min-width: 0;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .remote-url-input {
-  flex: 1;
-  padding: 0.4rem 0.6rem;
+  flex: 1 1 8rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
   font-size: 0.85rem;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
@@ -209,7 +247,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.75rem 1rem;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 16px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   border-radius: 8px;
@@ -219,13 +259,17 @@
 .device-info-left {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
 }
 
 .device-name-row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
   font-weight: 600;
   font-size: 0.9rem;
   color: var(--text-primary, #ffffff);
@@ -248,7 +292,9 @@
 .audit-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
 }
 
 .audit-table th {
@@ -269,7 +315,97 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 1.5rem;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 24px;
   border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   background: rgba(0, 0, 0, 0.2);
+}
+
+
+/* Failed and pending reads use one readable feedback block, not an empty list. */
+.remote-read-feedback {
+  margin: 0;
+  min-width: 0;
+  padding: 12px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
+  overflow-wrap: anywhere;
+}
+
+
+/* All modal controls remain real controls; fit instead of clipping the
+ * underlying focus/hit area. Use the existing Appearance focus and roles. */
+.remote-modal-card button {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 8px;
+}
+.remote-modal-card button:focus-visible, .remote-modal-card input:focus-visible { outline-offset: -3px; }
+.remote-modal-header > button { flex: none; }
+.remote-modal-title > svg, .remote-modal-card .btn > svg { flex: none; }
+.remote-device-actions, .remote-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.remote-device-name-input { flex: 1 1 8rem; max-width: 100%; }
+.remote-details-column, .remote-pin-block, .remote-url-block,
+.remote-devices-list, .device-meta-row, .remote-audit-container,
+.audit-cell-value { min-width: 0; overflow-wrap: anywhere; }
+.audit-cell-label { display: none; }
+
+:root[data-mode='tv'] .remote-modal-card button { min-width: 52px; min-height: 52px; }
+@media (max-width: 640px), (max-height: 640px) {
+  .remote-modal-backdrop {
+    padding: max(8px, var(--safe-top, 0px)) max(8px, var(--safe-right, 0px))
+      max(8px, var(--safe-bottom, 0px)) max(8px, var(--safe-left, 0px));
+  }
+  /* One authoritative vertical scroller: the header, tabs, status,
+   * body and footer remain reachable with touch, wheel and keyboard. */
+  .remote-modal-card { max-height: 100%; overflow: auto; scroll-padding-block: 8px; }
+  .remote-modal-header { padding: 12px; gap: 8px; align-items: flex-start; }
+  .remote-modal-title { gap: 8px; align-items: flex-start; }
+  .remote-modal-body { flex: none; max-height: none; overflow: visible; padding: 12px; gap: 12px; }
+  .remote-status-banner { padding: 10px 12px; }
+  .remote-pairing-section { flex-direction: column; align-items: stretch; }
+  .remote-qr-container { align-self: center; }
+  .remote-details-column { flex: none; width: 100%; }
+  .remote-url-input-wrap > .remote-url-input { flex: 1 1 100%; }
+  .device-item-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .remote-device-actions, .remote-footer-actions { width: 100%; }
+  .remote-device-actions > button, .remote-footer-actions > button { flex: 1 1 auto; }
+  .remote-modal-footer { padding: 12px; }
+  .remote-modal-footer > button { flex: 1 1 100%; }
+  /* Keep semantic table headers in the accessibility tree. Compact visual
+   * rows show each actual field label beside its full wrapping value. */
+  .audit-table, .audit-table tbody, .audit-table tbody tr { display: grid; min-width: 0; }
+  .audit-table { position: relative; grid-template-columns: minmax(0, 1fr); }
+  .audit-table thead {
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .audit-table tbody { gap: 8px; }
+  .audit-table tbody tr {
+    gap: 4px; padding: 10px; border: 1px solid var(--line);
+    border-radius: var(--r-m); background: var(--surface-2);
+  }
+  .audit-table td {
+    display: grid; grid-template-columns: minmax(0, 4.2em) minmax(0, 1fr);
+    align-items: start; column-gap: 8px; min-width: 0; padding: 2px 0; border-bottom: 0;
+    overflow-wrap: anywhere;
+  }
+  .audit-cell-label { display: block; color: var(--text-2); font-weight: 600; }
+}
+@media (max-width: 360px) {
+  .remote-modal-title > svg { display: none; }
 }

@@ -90,6 +90,33 @@ describe('AudioEnhancer', () => {
     expect(mockSource.connect).toHaveBeenCalledWith(mockDelay)
   })
 
+  it('reports only the same actually attached running decoder delay and denies another video or suspended context',()=>{
+    const enhancer=new AudioEnhancer(),video=document.createElement('video'),other=document.createElement('video')
+    expect(enhancer.readAppliedDelay(video)).toBeNull()
+    expect(enhancer.attach(video)).toBe(true)
+    enhancer.apply({...DEFAULT_AUDIO_SETTINGS,audioDelayMs:350})
+    expect(enhancer.readAppliedDelay(video)).toBe(350)
+    expect(enhancer.readAppliedDelay(other)).toBeNull()
+    mockAudioContext.state='suspended'
+    expect(enhancer.readAppliedDelay(video)).toBeNull()
+    mockAudioContext.state='running'
+    expect(enhancer.readAppliedDelay(video)).toBe(350)
+    enhancer.detach()
+    expect(enhancer.readAppliedDelay(video)).toBeNull()
+  })
+
+  it('does not mistake a previously attached element for the current decoder',()=>{
+    const enhancer=new AudioEnhancer(),first=document.createElement('video'),next=document.createElement('video')
+    expect(enhancer.attach(first)).toBe(true)
+    expect(enhancer.isAttachedTo(first)).toBe(true)
+    expect(enhancer.isAttachedTo(next)).toBe(false)
+    expect(enhancer.attach(next)).toBe(true)
+    expect(enhancer.isAttachedTo(first)).toBe(false)
+    expect(enhancer.isAttachedTo(next)).toBe(true)
+    enhancer.detach()
+    expect(enhancer.isAttachedTo(next)).toBe(false)
+  })
+
   it('keeps all five requested EQ gains aligned with the applied filter at the real frequency', () => {
     const enhancer = new AudioEnhancer()
     expect(enhancer.attach(document.createElement('video'))).toBe(true)

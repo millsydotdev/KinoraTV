@@ -62,7 +62,7 @@ import { channelRef, downloadRef } from './data/refs'
 import { offlineAudioTrack } from './lib/downloadPlayback'
 import { claimAutomaticSetupOpen } from './lib/onboarding'
 import { useFeatureFlag } from './lib/featureFlags'
-import { hydrateTraktConfig, performTraktSync } from './lib/trakt'
+import { hydrateTraktConfig, performTraktSync, collectTraktLocalWatched } from './lib/trakt'
 import { registerCommandHandler } from './lib/commands'
 import { kinoraCapabilities, type LiveProgrammeHit, type MediaSearchHit } from './lib/capabilities'
 import { getAllReleases } from './lib/changelog'
@@ -87,6 +87,7 @@ import { APP_VERSION } from './lib/native'
 import { ProfileProvider } from './state/profiles'
 import { UIStateProvider, useOptionalUIState } from './state/uiState'
 import { StoreProvider, useStore } from './state/store'
+import { LibraryAccessNotice } from './components/LibraryAccessNotice'
 import { useUniversalPlayback } from './state/playbackContext'
 import { LocalMediaProvider } from './state/localMedia'
 import { UpdaterProvider, useUpdater } from './state/updater'
@@ -110,6 +111,8 @@ function routeScrollTo(pathname: string, top: number) {
 
 function Shell() {
   const store = useStore()
+  const currentTraktStore = useRef(store)
+  currentTraktStore.current = store
   const playbackCtx = useUniversalPlayback()
   const updater = useUpdater()
   const { prefs, setViewMode, setupDone, mediaLibrary } = store
@@ -218,12 +221,14 @@ function Shell() {
         return { ref: recent.ref, title: recent.ref }
       },
       toggleFavourite: (itemRef, action = 'toggle') => {
-        store.toggleFavourite(itemRef, action)
-        return true
+        const result = store.setSavedMembershipChecked('favourites', itemRef, action === 'toggle' ? 'toggle' : action === 'add')
+        if (result.status === 'paired-pending') void result.completion.catch(() => {})
+        return result.status === 'saved' || result.status === 'unchanged' || result.status === 'paired-pending'
       },
       toggleWatchlist: (itemRef, action = 'toggle') => {
-        store.toggleWatchlist(itemRef, action)
-        return true
+        const result = store.setSavedMembershipChecked('watchlist', itemRef, action === 'toggle' ? 'toggle' : action === 'add')
+        if (result.status === 'paired-pending') void result.completion.catch(() => {})
+        return result.status === 'saved' || result.status === 'unchanged' || result.status === 'paired-pending'
       },
       getSourcesSummary: () =>
         store.playlists.map((p) => ({
@@ -390,14 +395,22 @@ function Shell() {
 
   useEffect(() => {
     const profileId = store.activeProfile.id
+    let current = true
     void hydrateTraktConfig(profileId).then((traktCfg) => {
-      if (traktCfg.enabled && traktCfg.syncOnStartup && traktCfg.accessToken) {
-        return performTraktSync((ref) => {
-          store.setWatched([ref], true)
-          store.recordView(ref)
-        }, [], profileId)
+      const latest = currentTraktStore.current
+      if (current && latest.activeProfile.id === profileId && store.importTraktWatchedChecked([], profileId)
+        && traktCfg.enabled && traktCfg.syncOnStartup && traktCfg.accessToken) {
+        const {items, unmatchedLocal} = collectTraktLocalWatched(latest.library.watched, latest.library.history)
+        return performTraktSync(() => {}, items, profileId, {
+          unmatchedLocal,
+          isCurrent: () => current && store.importTraktWatchedChecked([], profileId),
+          commitImports: (rows) => store.importTraktWatchedChecked(rows, profileId),
+        })
       }
+    }).catch(() => {
+      // A refused or incomplete provider sync must not prevent app startup.
     })
+    return () => { current = false }
   }, [store.activeProfile.id])
 
   useEffect(() => {
@@ -1000,6 +1013,7 @@ function Shell() {
             <button type="button" className="btn btn-secondary" onClick={openWhatsNew}>Review what’s new</button>
           </aside>
         )}
+        {!inPlayer && !isSetupRoute && pathname !== '/library' && <LibraryAccessNotice />}
         <ErrorBoundary key={pathname}>
           <Suspense fallback={<RouteSkeleton pathname={pathname} />}>
             <Routes>
@@ -1076,6 +1090,8 @@ function Shell() {
           onStop={mediaLibrary.stopAudio}
           onVolumeChange={mediaLibrary.setAudioVolume}
           queue={mediaLibrary.audioQueue}
+          queueSaveStatus={mediaLibrary.audioQueueStatus}
+          onRetryQueueSave={mediaLibrary.retryAudioQueue}
           canPlayPrevious={mediaLibrary.audioHistory.length > 0}
           onPlayPrevious={mediaLibrary.playPreviousTrack}
           onPlayNext={mediaLibrary.playNextInQueue}

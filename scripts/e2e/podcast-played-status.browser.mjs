@@ -300,6 +300,10 @@ try{
  await refuse(false)
  await hit(markInbox)
  await markInbox.waitFor({state:'hidden'})
+ const markedFocus=p.getByRole('heading',{name:'Podcasts & Audio Series',exact:true})
+ const focusPreserved=await markedFocus.evaluate(el=>el===document.activeElement)
+ const expectedFocus=process.env.KINORA_274_PODCAST_FOCUS
+ if(expectedFocus)assert.equal(focusPreserved,expectedFocus==='candidate','Successful last-row removal should focus the stable heading without opening the mobile keyboard')
  const played=await saved()
  assert.equal(played.guest,initial.guest)
  const parsed=JSON.parse(played.owner)
@@ -340,7 +344,7 @@ try{
  assert.deepEqual(await p.evaluate(()=>window.__083vault.unexpected),[],'No native media admission or download')
  assert.deepEqual(errors,[])
  await snapshot('after-confirmed-reload')
- const result={...build,width,old,episodeId,refusedInbox:true,refusedModal:true,receiptPreserved:true,confirmedReload:true,guestUnchanged:true,audioRequests:mediaRequests.length}
+ const result={...build,width,old,episodeId,focusPreserved,refusedInbox:true,refusedModal:true,receiptPreserved:true,confirmedReload:true,guestUnchanged:true,audioRequests:mediaRequests.length}
  if(evidence)await writeFile(path.join(evidence,width+'-podcast-played-status.json'),JSON.stringify(result,null,2)+'\n')
  console.log(JSON.stringify(result))
  }

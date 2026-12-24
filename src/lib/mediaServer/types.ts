@@ -21,6 +21,10 @@ export interface MediaServerConfig {
   name: string
   url: string
   authToken: string
+  /** A restored address must not use any inherited credential or cached media. */
+  requiresReauthentication?: boolean
+  /** The previous connection stored credentials only in its running session. */
+  sessionOnlyConnection?: boolean
   userId?: string
   username?: string
   clientIdentifier?: string
@@ -55,6 +59,53 @@ export interface MediaServerChapter {
   endSec?: number
 }
 
+export interface MediaServerSourceClassification {
+  value: string
+  sourceField: 'OfficialRating' | 'contentRating'
+}
+export function readSourceClassification(raw: unknown, sourceField: MediaServerSourceClassification['sourceField']): MediaServerSourceClassification | null {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim()
+  return /^[A-Za-z0-9][A-Za-z0-9 ._:+()/-]{0,63}$/.test(value) && !value.includes('://')
+    ? { value, sourceField } : null
+}
+
+/**
+ * Jellyfin/Emby report owned Primary and Backdrop image revisions in their item DTO.
+ * Explicit empty tags mean that role is absent. An older server omitting the field
+ * entirely may still answer its stable image endpoint; decoding remains authoritative.
+ */
+export function ticksServerArtworkUrl(
+  baseUrl: string,
+  itemId: string,
+  row: Record<string, unknown>,
+  role: 'primary' | 'backdrop',
+): string | null {
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(itemId)) return null
+  const validTag = (value: unknown): value is string =>
+    typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
+  let tag: string | undefined
+  let backdropIndex = 0
+  if (role === 'primary' && Object.hasOwn(row, 'ImageTags')) {
+    const tags = row.ImageTags
+    if (!tags || typeof tags !== 'object' || Array.isArray(tags)) return null
+    const primary = (tags as Record<string, unknown>).Primary
+    if (!validTag(primary)) return null
+    tag = primary
+  } else if (role === 'backdrop' && Object.hasOwn(row, 'BackdropImageTags')) {
+    const tags = row.BackdropImageTags
+    if (!Array.isArray(tags)) return null
+    // The index belongs to the provider's ordered backdrop list, not its filtered copy.
+    backdropIndex = tags.slice(0, 64).findIndex(validTag)
+    if (backdropIndex < 0) return null
+    tag = tags[backdropIndex]
+  }
+  const suffix = role === 'primary' ? 'Primary' : `Backdrop/${backdropIndex}`
+  const query = new URLSearchParams({ quality: '90' })
+  if (tag) query.set('tag', tag)
+  return `${baseUrl}/Items/${encodeURIComponent(itemId)}/Images/${suffix}?${query}`
+}
+
 export interface MediaServerItem {
   id: string
   serverId: string
@@ -66,7 +117,11 @@ export interface MediaServerItem {
   overview?: string
   posterUrl?: string | null
   backdropUrl?: string | null
+  /** Last provider item DTO indication; not live entitlement or a download URL. */
+  downloadPermission?: 'allowed' | 'denied'
+  /** Community vote score, never an age/content classification. */
   rating?: string | null
+  sourceClassification?: MediaServerSourceClassification | null
   durationMs?: number | null
   streamUrl: string
   seriesId?: string
@@ -143,6 +198,8 @@ export interface MediaServerEpisode {
 
 export interface MediaServerConnectionTest {
   success: boolean
+  /** Fresh credentials were accepted by an authenticated catalogue endpoint. */
+  authenticated?: boolean
   serverName: string
   version: string
   userId?: string

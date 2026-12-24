@@ -5,34 +5,41 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EpisodeDetailModal } from './EpisodeDetailModal'
 import { artworkEngine } from '../data/artworkEngine'
+import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from '../data/metadataProviders'
 import { clearCustomArtworksForTesting, saveCustomArtwork } from '../state/customArtwork'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { store } = vi.hoisted(() => ({
+const { store, toast } = vi.hoisted(() => ({
+  toast: vi.fn(),
   store: {
     demoTitles: true,
+    prefs: { showMediaRatings: true },
+    activeProfile: { id: 'default' },
     library: { watched: [] as string[], watchlist: [] as string[] },
     setWatched: () => {},
     toggleWatchlist: () => {},
+    setSavedMembershipChecked: vi.fn(() => ({ status: 'storage' })),
   },
 }))
 
 vi.mock('../state/store', () => ({ useStore: () => store, progressOf: () => null }))
-vi.mock('./Toast', () => ({ useToast: () => () => {} }))
+vi.mock('./Toast', () => ({ useToast: () => toast }))
 
 describe('EpisodeDetailModal focus lifecycle', () => {
   let root: Root
   let mount: HTMLDivElement
   let opener: HTMLButtonElement
 
-  const renderModal = (open: boolean) => (
+  const renderModal = (open: boolean, getReturnFocusFallback?: () => HTMLElement | null) => (
     <MemoryRouter>
       <EpisodeDetailModal
         open={open}
         onClose={() => {}}
+        getReturnFocusFallback={getReturnFocusFallback}
         seriesId="series-1"
         seriesTitle="Example Series"
+        seriesClassification={{ rating: '15', system: 'auto', origin: 'authored-sample' }}
         seasonNumber={1}
         episodesInSeason={[{ id: 'episode-1', number: 1, title: 'Pilot' }]}
         currentEpisodeId="episode-1"
@@ -55,6 +62,9 @@ describe('EpisodeDetailModal focus lifecycle', () => {
 
   beforeEach(() => {
     clearCustomArtworksForTesting()
+    store.prefs.showMediaRatings = true
+    toast.mockClear()
+    store.setSavedMembershipChecked.mockClear()
     const host = document.createElement('div')
     opener = document.createElement('button')
     opener.textContent = 'Open episode details'
@@ -65,9 +75,34 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     root = createRoot(mount)
   })
 
-  afterEach(() => {
-    act(() => root.unmount())
+  afterEach(async () => {
+    await act(async () => root.unmount())
     mount.parentElement?.remove()
+    await saveMetadataConfig(DEFAULT_METADATA_CONFIG)
+  })
+
+  it('labels the series rating only when the profile enables media ratings', async () => {
+    await act(async () => root.render(renderModal(true)))
+    const rating = () => mount.querySelector('[aria-label="Series sample content rating: 15"]')
+    expect(rating()).not.toBeNull()
+    expect(mount.querySelector('[aria-label="Sample content rating: 15"]')).toBeNull()
+    store.prefs.showMediaRatings = false
+    await act(async () => root.render(renderModal(true)))
+    expect(rating()).toBeNull()
+    store.prefs.showMediaRatings = true
+    await act(async () => root.render(renderModal(true)))
+    expect(rating()).not.toBeNull()
+  })
+
+  it('does not claim an episode watchlist change when its owner refuses storage', async () => {
+    await act(async () => root.render(renderModal(true)))
+    const button = [...mount.querySelectorAll<HTMLButtonElement>('button')].find((el) => el.textContent?.includes('Add to Watchlist'))
+    expect(button).toBeDefined()
+    expect(button?.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => button!.click())
+    expect(store.setSavedMembershipChecked).toHaveBeenCalledWith('watchlist','episode:series-1/episode-1',true)
+    expect(button?.getAttribute('aria-pressed')).toBe('false')
+    expect(toast).toHaveBeenCalledWith('Could not update your watchlist. Your previous selection is unchanged.')
   })
 
   it('moves focus into the dialog, traps Tab, and restores focus after closing', async () => {
@@ -98,6 +133,18 @@ describe('EpisodeDetailModal focus lifecycle', () => {
 
     await act(async () => root.render(renderModal(false)))
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('uses the latest owner fallback only if the opener was removed', async () => {
+    const stale = document.createElement('button')
+    const active = document.createElement('button')
+    opener.after(stale, active)
+    opener.focus()
+    await act(async () => root.render(renderModal(true, () => stale)))
+    await act(async () => root.render(renderModal(true, () => active)))
+    opener.remove()
+    await act(async () => root.render(renderModal(false, () => active)))
+    expect(document.activeElement).toBe(active)
   })
 
   it('keeps focused episode navigation inside the dialog at both season boundaries', async () => {
@@ -182,6 +229,7 @@ describe('EpisodeDetailModal focus lifecycle', () => {
   })
 
   it('uses the series backdrop instead of same-title artwork from another series identity', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true })
     artworkEngine.registerRecord({
       id: 'episode:still:unrelated-series:1:1',
       contentId: 'episode:still:unrelated-series:1:1',
@@ -232,7 +280,81 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     expect(mount.querySelector('[aria-label="Artwork source"]')).toBeNull()
   })
 
+  it('refuses exact-key aliases with wrong coordinate or owner and imported alias records', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true })
+    const backdrop = 'https://images.example.test/decoy-backdrop.jpg'
+    for (const [seriesId, owner, number] of [['modal-owner', 'episode:wrong-owner/pilot', 1], ['modal-owner', 'episode:still:modal-owner:1:1', 2], ['xt:source:42', 'episode:still:xt:source:42:1:1', 1]] as const) {
+      const key = `episode:still:${seriesId}:1:1`
+      artworkEngine.registerRecord({
+        id: key, contentId: owner, artworkType: 'episode-still', title: 'Pilot',
+        seasonNumber: 1, episodeNumber: number, sourceUrl: 'https://images.example.test/decoy-still.jpg',
+        sourceProvider: 'tvmaze', aspectRatio: '16:9', orientation: 'landscape',
+        retrievalTime: Date.now(), verificationStatus: 'verified', confidence: 1, cacheKey: key,
+      })
+      await act(async () => root.render(<MemoryRouter>
+        <EpisodeDetailModal open onClose={() => {}} seriesId={seriesId} seriesTitle="Owner"
+          seriesBackdropUrl={backdrop} seasonNumber={1} episodesInSeason={[{id:'pilot',number:1,title:'Pilot'}]}
+          currentEpisodeId="pilot" onSelectEpisode={() => {}} />
+      </MemoryRouter>))
+      expect(currentStill().getAttribute('src')).toBe(backdrop)
+      await loadStill()
+      expect(mount.textContent).not.toContain('Artwork from TVmaze')
+    }
+  })
+
+  it('refuses decoded wrong-aspect episode art and labels the actual owner fallback',async()=>{
+    const portrait='/fixture/portrait.png',backdrop='/fixture/series-backdrop.png'
+    await act(async()=>root.render(<MemoryRouter>
+      <EpisodeDetailModal open onClose={()=>{}} seriesId="aspect-owner" seriesTitle="Aspect owner"
+        seriesBackdropUrl={backdrop} seasonNumber={1} episodesInSeason={[{id:'pilot',number:1,title:'Pilot',still:portrait}]}
+        currentEpisodeId="pilot" onSelectEpisode={()=>{}}/>
+    </MemoryRouter>))
+    expect(currentStill().getAttribute('src')).toBe(portrait)
+    Object.defineProperties(currentStill(),{naturalWidth:{value:6,configurable:true},naturalHeight:{value:9,configurable:true}})
+    await act(async()=>currentStill().dispatchEvent(new Event('load')))
+    expect(currentStill().getAttribute('src')).toBe(backdrop)
+    await loadStill()
+    expect(mount.textContent).toContain('Episode-specific still unavailable (series backdrop shown)')
+    expect(mount.querySelector('[aria-label="Artwork source"]')).toBeNull()
+  })
+
+  it('obeys explicit metadata-first versus source-first exact still precedence and decoded fallback provenance',async()=>{
+    const id='precedence-fixture',key=`episode:still:${id}:1:1`
+    const metadata='https://images.example.test/metadata-still.jpg',supplied='/fixture/source-still.png'
+    await saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:true,artworkSourcePreference:'metadata-first'})
+    artworkEngine.registerRecord({id:key,contentId:`episode:${id}/pilot`,artworkType:'episode-still',title:'Pilot',seasonNumber:1,episodeNumber:1,
+      sourceUrl:metadata,sourceProvider:'tvmaze',aspectRatio:'16:9',orientation:'landscape',retrievalTime:Date.now(),
+      verificationStatus:'verified',confidence:1,cacheKey:key,attribution:'TVmaze fixture'})
+    const render=()=>act(async()=>root.render(<MemoryRouter>
+      <EpisodeDetailModal open onClose={()=>{}} seriesId={id} seriesTitle="Precedence fixture" seasonNumber={1}
+        episodesInSeason={[{id:'pilot',number:1,title:'Pilot',still:supplied}]} currentEpisodeId="pilot" onSelectEpisode={()=>{}}/>
+    </MemoryRouter>))
+    await render();expect(currentStill().getAttribute('src')).toBe(metadata)
+    await loadStill();expect(mount.textContent).toContain('Artwork from TVmaze')
+    await failStill();expect(currentStill().getAttribute('src')).toBe(supplied)
+    await loadStill();expect(mount.textContent).toContain('Source episode still');expect(mount.textContent).not.toContain('Artwork from TVmaze')
+    // Nonlocal local-first has the same effective candidate order as metadata-first.
+    // Changing the preference without a new source/admission must not silently
+    // retry the exact failed decoder candidate or take away the valid fallback.
+    await act(async()=>{await saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:true,artworkSourcePreference:'local-first'})})
+    expect(currentStill().getAttribute('src')).toBe(supplied)
+    expect(mount.textContent).toContain('Source episode still')
+    // A genuinely different source priority invalidates the candidate order.
+    await act(async()=>{await saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:true,artworkSourcePreference:'provider-first'})})
+    expect(currentStill().getAttribute('src')).toBe(supplied)
+    await loadStill();expect(mount.textContent).toContain('Source episode still')
+    // Changing provider-first to local-first now starts a fresh exact ordered
+    // candidate generation in the same mounted component, proving reactivity.
+    await act(async()=>{await saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:true,artworkSourcePreference:'local-first'})})
+    expect(currentStill().getAttribute('src')).toBe(metadata)
+    await loadStill();expect(mount.textContent).toContain('Artwork from TVmaze')
+    await act(async()=>{await saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:false,artworkSourcePreference:'metadata-first'})})
+    expect(currentStill().getAttribute('src')).toBe(supplied)
+    expect(mount.textContent).not.toContain('Artwork from TVmaze')
+  })
+
   it('credits a verified metadata provider only after decoding its still and not its fallback', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true })
     artworkEngine.registerRecord({
       id: 'episode:still:target-series:1:1',
       contentId: 'episode:still:target-series:1:1',
@@ -299,6 +421,35 @@ describe('EpisodeDetailModal focus lifecycle', () => {
     await show('different-series')
     expect(currentStill().getAttribute('src')).toBe('/fixture/episode-still.jpg')
     expect(mount.textContent).not.toContain('Your episode still')
+  })
+
+  it('does not carry the previous decoded fallback receipt into a changed candidate for the same episode', async () => {
+    const render=(still?:string)=>act(async()=>root.render(<MemoryRouter><EpisodeDetailModal
+      open onClose={()=>{}} seriesId="fixture-series" seriesTitle="Example Series" seasonNumber={1}
+      seriesBackdropUrl="/fixture/series-backdrop.jpg"
+      episodesInSeason={[{id:'episode-1',number:1,title:'Pilot',still}]}
+      currentEpisodeId="episode-1" onSelectEpisode={()=>{}}/></MemoryRouter>))
+    await render()
+    const retired=currentStill()
+    expect(retired.getAttribute('src')).toBe('/fixture/series-backdrop.jpg')
+    await loadStill()
+    expect(mount.textContent).toContain('Episode-specific still unavailable (series backdrop shown)')
+    await render('/fixture/actual-episode.jpg')
+    expect(currentStill()).not.toBe(retired)
+    expect(currentStill().getAttribute('src')).toBe('/fixture/actual-episode.jpg')
+    expect(mount.textContent).not.toContain('series backdrop shown')
+    await act(async()=>retired.dispatchEvent(new Event('load')))
+    expect(mount.textContent).not.toContain('series backdrop shown')
+    await loadStill()
+    expect(mount.textContent).not.toContain('Episode-specific still unavailable')
+  })
+
+  it('labels a decoded fictional sample illustration without attributing it as an episode still',async()=>{
+    await act(async()=>root.render(<MemoryRouter><EpisodeDetailModal open onClose={()=>{}} seriesId="sample-series" seriesTitle="Sample" seasonNumber={1} episodesInSeason={[{id:'sample-ep',number:1,title:'Pilot',sampleArtwork:'/art/kingsmoor.jpg'}]} currentEpisodeId="sample-ep" onSelectEpisode={()=>{}}/></MemoryRouter>))
+    expect(currentStill().getAttribute('src')).toBe('/art/kingsmoor.jpg')
+    await loadStill()
+    expect(mount.textContent).toContain('Episode-specific still unavailable (sample artwork shown)')
+    expect(mount.querySelector('[aria-label="Artwork source"]')).toBeNull()
   })
 
 })

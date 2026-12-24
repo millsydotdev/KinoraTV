@@ -65,6 +65,30 @@ describe('material configuration', () => {
     expect(result.surfaces.sidebar.effective.opacity).toBe(0.55)
   })
 
+  it('keeps dense task receipts opaque without discarding requested Look values or changing other surfaces', () => {
+    const before = resolveMaterial(defaultSpatialMaterial)
+    const config = {
+      ...defaultSpatialMaterial,
+      surfaces: { task: { opacity: 0.35, blur: 24, tint: 0.3, edge: 0.6, tier: 'full' as const } },
+    }
+    const result = resolveMaterial(config)
+    expect(result.surfaces.task.requested).toMatchObject({ opacity: 0.35, blur: 24, tint: 0.3, edge: 0.6, tier: 'full' })
+    expect(result.surfaces.task.effective).toMatchObject({ opacity: 1, blur: 0, tint: 0.3, edge: 0.6, tier: 'solid' })
+    expect(result.tokens['--material-task-opacity-effective']).toBe('100%')
+    expect(result.tokens['--material-task-filter-effective']).toBe('none')
+    expect(result.surfaces.task.renderingCapabilities.backdropSampling).toBe(false)
+    expect(result.surfaces.task.constraints.some(c => c.includes('receipt legibility'))).toBe(true)
+    expect(result.surfaces.sidebar).toEqual(before.surfaces.sidebar)
+    expect(result.surfaces.notification).toEqual(before.surfaces.notification)
+    expect(result.surfaces.contextMenu).toEqual(before.surfaces.contextMenu)
+    expect(config.surfaces.task.opacity).toBe(0.35)
+    for (const tier of ['balanced', 'lightweight', 'solid'] as const) {
+      const resolved = resolveMaterial({ ...defaultSpatialMaterial, values: { ...defaultSpatialMaterial.values, tier } })
+      expect(resolved.surfaces.task.effective.opacity).toBe(1)
+      expect(resolved.tokens['--material-task-filter-effective']).toBe('none')
+    }
+  })
+
   it('resolves non-opacity surface controls independently', () => {
     const result = resolveMaterial({ ...defaultMaterial, surfaces: { sidebar: { tint: 0.4, edge: 0.8, highlight: 0.7, reflection: 0.6, shadow: 0.9, elevation: 0.8, depth: 0.7, ambient: 0.5, saturation: 1.2 } } })
     expect(result.tokens['--material-sidebar-tint']).toBe('40%')

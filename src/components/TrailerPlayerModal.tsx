@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
+import { Dialog } from './Dialog'
+import { inNativeShell } from '../lib/native'
 import './TrailerPlayerModal.css'
 
 export interface TrailerPlayerModalProps {
@@ -13,57 +15,59 @@ export interface TrailerPlayerModalProps {
   sourcePreview?: boolean
 }
 
-function parseEmbedUrl(url: string): string | null {
-  if (!url) return null
-  const trimmed = url.trim()
+type PreviewAddress =
+  | { kind: 'direct'; url: string }
+  | { kind: 'external'; url: string }
+  | { kind: 'unavailable'; reason: 'missing' | 'unsupported' | 'desktop' }
 
-  // YouTube detection and conversion to privacy-enhanced embed
-  const ytMatch = trimmed.match(
-    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i,
+/** An external provider URL is never embedded. Only exact known video paths
+ * can offer a separately confirmed browser handoff. Drop unneeded parameters. */
+export function classifyPreviewAddress(raw: string, native: boolean, origin: string): PreviewAddress {
+  const trimmed = raw.trim()
+  if (!trimmed) return { kind: 'unavailable', reason: 'missing' }
+  // Backslashes and protocol-relative input can hide a different authority.
+  if (/[\\\x00-\x20\x7f]/.test(trimmed) || trimmed.startsWith('//')) return { kind: 'unavailable', reason: 'unsupported' }
+  let url: URL
+  try { url = new URL(trimmed) } catch {
+    try { url = new URL(trimmed, origin) } catch { return { kind: 'unavailable', reason: 'unsupported' } }
+  }
+  if (url.username || url.password) return { kind: 'unavailable', reason: 'unsupported' }
+
+  if (url.protocol === 'https:' && !url.port) {
+    const host = url.hostname
+    let youTubeId: string | null = null
+    if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
+      if (url.pathname === '/watch' && url.searchParams.getAll('v').length === 1) youTubeId = url.searchParams.get('v')
+      else youTubeId = url.pathname.match(/^\/(?:embed|v|shorts)\/([A-Za-z0-9_-]{11})\/?$/)?.[1] ?? null
+    } else if (host === 'youtu.be') {
+      youTubeId = url.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/)?.[1] ?? null
+    } else if (['youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(host)) {
+      youTubeId = url.pathname.match(/^\/embed\/([A-Za-z0-9_-]{11})\/?$/)?.[1] ?? null
+    }
+    if (youTubeId && /^[A-Za-z0-9_-]{11}$/.test(youTubeId)) {
+      return { kind: 'external', url: 'https://www.youtube.com/watch?v=' + youTubeId }
+    }
+    const vimeoId = ['vimeo.com', 'www.vimeo.com'].includes(host)
+      ? url.pathname.match(/^\/(\d+)\/?$/)?.[1]
+      : host === 'player.vimeo.com' ? url.pathname.match(/^\/video\/(\d+)\/?$/)?.[1] : undefined
+    if (vimeoId) return { kind: 'external', url: 'https://vimeo.com/' + vimeoId }
+    if (['archive.org', 'www.archive.org'].includes(host)) {
+      const id = url.pathname.match(/^\/(?:details|embed)\/([A-Za-z0-9_-][A-Za-z0-9_.-]*)\/?$/)?.[1]
+      if (id) return { kind: 'external', url: 'https://archive.org/details/' + id }
+    }
+  }
+
+  // Native media CSP intentionally admits only the app-owned transport and blobs.
+  const localTransport = !url.port && (
+    (url.protocol === 'kstream:' && url.hostname === 'localhost') ||
+    (url.protocol === 'http:' && url.hostname === 'kstream.localhost')
   )
-  if (ytMatch && ytMatch[1]) {
-    return `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?autoplay=1&rel=0&modestbranding=1`
-  }
-
-  // Vimeo detection
-  const vimeoMatch = trimmed.match(
-    /vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/([^\/]*)\/videos\/|album\/(\d+)\/video\/|)(\d+)/,
-  )
-  if (vimeoMatch && vimeoMatch[3]) {
-    return `https://player.vimeo.com/video/${vimeoMatch[3]}?autoplay=1`
-  }
-
-  // Internet Archive detection
-  if (trimmed.includes('archive.org/details/')) {
-    return trimmed.replace('/details/', '/embed/')
-  }
-  if (trimmed.includes('archive.org/embed/')) {
-    return trimmed
-  }
-
-  // If already an embed iframe URL
-  if (trimmed.includes('/embed/') || trimmed.includes('player.')) {
-    return trimmed
-  }
-
-  return null
-}
-
-function isDirectVideo(url: string): boolean {
-  if (!url) return false
-  const lower = url.toLowerCase()
-  if (
-    lower.endsWith('.mp4') ||
-    lower.endsWith('.webm') ||
-    lower.endsWith('.mkv') ||
-    lower.endsWith('.ogv') ||
-    lower.startsWith('kstream://') ||
-    lower.includes('.mp4?') ||
-    lower.includes('.webm?')
-  ) {
-    return true
-  }
-  return false
+  const ownBlob = url.protocol === 'blob:' && url.origin === origin && origin !== 'null'
+  if (localTransport || ownBlob) return { kind: 'direct', url: url.href }
+  const directWebVideo = (url.protocol === 'https:' || url.protocol === 'http:') &&
+    /\.(mp4|webm|mkv|ogv)$/i.test(url.pathname)
+  if (directWebVideo && !native) return { kind: 'direct', url: url.href }
+  return { kind: 'unavailable', reason: native && directWebVideo ? 'desktop' : 'unsupported' }
 }
 
 function formatTime(seconds: number): string {
@@ -84,8 +88,13 @@ export function TrailerPlayerModal({
 }: TrailerPlayerModalProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const externalOpener = useRef<HTMLButtonElement>(null)
+  const closeConfirmation = () => {
+    setConfirmExternalFor(null)
+    window.requestAnimationFrame(() => externalOpener.current?.focus({ preventScroll: true }))
+  }
 
-  const [isPlaying, setIsPlaying] = useState(true)
+  const [isPlaying, setIsPlaying] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
   const [volume, setVolume] = useState(1)
   const [currentTime, setCurrentTime] = useState(0)
@@ -93,9 +102,14 @@ export function TrailerPlayerModal({
   const [playbackError, setPlaybackError] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
 
+  const [confirmExternalFor, setConfirmExternalFor] = useState<string | null>(null)
+  const [playBlocked, setPlayBlocked] = useState(false)
   const rawUrl = trailerUrl?.trim() || ''
-  const embedUrl = parseEmbedUrl(rawUrl)
-  const isDirect = !embedUrl && Boolean(rawUrl) && (isDirectVideo(rawUrl) || !rawUrl.includes('://') || rawUrl.startsWith('http'))
+  const native = inNativeShell()
+  const address = classifyPreviewAddress(rawUrl, native, typeof window === 'undefined' ? '' : window.location.origin)
+  const isDirect = address.kind === 'direct'
+  const externalUrl = address.kind === 'external' ? address.url : null
+  const confirmExternal = externalUrl !== null && confirmExternalFor === externalUrl
 
   // Reset state on open or URL change
   useEffect(() => {
@@ -103,7 +117,9 @@ export function TrailerPlayerModal({
     setPlaybackError(false)
     setCurrentTime(0)
     setDuration(0)
-    setIsPlaying(true)
+    setIsPlaying(false)
+    setPlayBlocked(false)
+    setConfirmExternalFor(null)
   }, [open, rawUrl])
 
   // Cleanup direct video element on close or unmount
@@ -119,7 +135,7 @@ export function TrailerPlayerModal({
 
   // Keyboard shortcut listener: Escape, Space, M, F, Arrow keys
   useEffect(() => {
-    if (!open) return
+    if (!open || confirmExternal) return
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -132,8 +148,7 @@ export function TrailerPlayerModal({
       } else if (e.key === ' ' && isDirect && videoRef.current) {
         e.preventDefault()
         if (videoRef.current.paused) {
-          void videoRef.current.play()
-          setIsPlaying(true)
+          void videoRef.current.play().catch(() => setPlayBlocked(true))
         } else {
           videoRef.current.pause()
           setIsPlaying(false)
@@ -166,15 +181,14 @@ export function TrailerPlayerModal({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, onClose, isDirect])
+  }, [open, onClose, isDirect, confirmExternal])
 
   if (!open) return null
 
   const togglePlay = () => {
     if (!videoRef.current) return
     if (videoRef.current.paused) {
-      void videoRef.current.play()
-      setIsPlaying(true)
+      void videoRef.current.play().catch(() => setPlayBlocked(true))
     } else {
       videoRef.current.pause()
       setIsPlaying(false)
@@ -219,9 +233,16 @@ export function TrailerPlayerModal({
 
   const previewKind = sourcePreview ? 'Source preview' : 'Official Trailer'
   const mediaLabel = sourcePreview ? 'preview' : 'trailer'
-  const hasPlayableSource = Boolean(rawUrl) && !playbackError
+  const hasPlayableSource = address.kind === 'direct' && !playbackError
+  const fallbackText = externalUrl
+    ? 'This preview is provided by an external service. Open it in your browser; Kinora cannot confirm playback here.'
+    : playbackError ? 'The supplied preview could not be played. The address may be unavailable or the video format unsupported.'
+      : address.kind === 'unavailable' && address.reason === 'desktop' ? 'This preview address is not available through the desktop player transport.'
+        : address.kind === 'unavailable' && address.reason === 'missing' ? 'No preview address was supplied for this title.'
+          : 'The supplied preview address is not a supported video or recognised provider link.'
 
   return (
+    <>
     <div
       className="trailer-modal-backdrop"
       role="dialog"
@@ -263,21 +284,12 @@ export function TrailerPlayerModal({
         </div>
 
         {/* Video Canvas Stage */}
-        <div className="trailer-video-canvas">
-          {hasPlayableSource ? (
-            embedUrl ? (
-              <iframe
-                src={embedUrl}
-                title={`${title} ${previewKind}`}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-                className="trailer-iframe-player"
-              />
-            ) : isDirect ? (
+        <div className={`trailer-video-canvas${hasPlayableSource ? '' : ' trailer-video-canvas-fallback'}`}>
+          {hasPlayableSource && address.kind === 'direct' ? (
               <div className="trailer-direct-wrap">
                 <video
                   ref={videoRef}
-                  src={rawUrl}
+                  src={address.url}
                   poster={posterUrl}
                   autoPlay
                   playsInline
@@ -293,10 +305,13 @@ export function TrailerPlayerModal({
                       setDuration(videoRef.current.duration)
                     }
                   }}
+                  onPlaying={() => { setIsPlaying(true); setPlayBlocked(false) }}
+                  onPause={() => setIsPlaying(false)}
                   onEnded={() => setIsPlaying(false)}
-                  onError={() => setPlaybackError(true)}
+                  onError={() => { setPlaybackError(true); setIsPlaying(false) }}
                 />
 
+                {playBlocked && <p className="trailer-playback-notice" role="status">Playback did not start. Press Play to retry.</p>}
                 {/* Direct Transport Bar */}
                 <div className="trailer-transport-bar">
                   <button
@@ -354,40 +369,16 @@ export function TrailerPlayerModal({
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="trailer-fallback-stage">
-                <span className="trailer-fallback-icon">
-                  <Icon name="film" size={48} />
-                </span>
-                <h4 className="trailer-fallback-title">{sourcePreview ? 'Source Preview Unavailable' : 'Trailer Stream Unavailable'}</h4>
-                <p className="trailer-fallback-text">
-                  The preview address configured for {title} could not be resolved directly.
-                </p>
-                {playFullUrl && (
-                  <Link
-                    to={playFullUrl}
-                    className="btn btn-primary trailer-watch-full-btn"
-                    onClick={onClose}
-                  >
-                    <Icon name="play" size={16} />
-                    <span>Watch Full Feature</span>
-                  </Link>
-                )}
-              </div>
-            )
           ) : (
             <div className="trailer-fallback-stage">
               <span className="trailer-fallback-icon">
-                <Icon name="film" size={48} />
+                <Icon name="film" size={36} />
               </span>
-              <h4 className="trailer-fallback-title">{sourcePreview ? 'Source Preview Unavailable' : 'Trailer Preview Unavailable'}</h4>
-              <p className="trailer-fallback-text">
-                {sourcePreview
-                  ? `The preview supplied by the source for ${title} could not be played.`
-                  : `An official promotional video trailer is not available in the metadata catalogue for ${title}.`}
-              </p>
+              <h4 className="trailer-fallback-title">{externalUrl ? 'External Preview' : sourcePreview ? 'Source Preview Unavailable' : 'Trailer Preview Unavailable'}</h4>
+              <p className="trailer-fallback-text" role="status">{fallbackText}</p>
               <div className="trailer-fallback-actions">
-                {playFullUrl && (
+                {externalUrl && <button type="button" className="btn btn-primary" ref={externalOpener} onClick={() => setConfirmExternalFor(externalUrl)}>Open Preview in Browser</button>}
+                {playFullUrl && !sourcePreview && (
                   <Link
                     to={playFullUrl}
                     className="btn btn-primary trailer-watch-full-btn"
@@ -410,5 +401,15 @@ export function TrailerPlayerModal({
         </div>
       </div>
     </div>
+    {confirmExternal && externalUrl && <Dialog open onClose={closeConfirmation} title="Open External Preview?" footer={<>
+      <button type="button" className="btn btn-secondary" data-dialog-initial-focus onClick={closeConfirmation}>Cancel</button>
+      <button type="button" className="btn btn-primary" onClick={() => {
+        window.open(externalUrl, '_blank', 'noopener,noreferrer')
+        closeConfirmation()
+      }}>Open in Browser</button>
+    </>}>
+      <p>This opens the preview outside Kinora at <strong>{new URL(externalUrl).hostname}</strong>. The provider controls playback and access.</p>
+    </Dialog>}
+    </>
   )
 }

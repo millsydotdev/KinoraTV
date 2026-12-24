@@ -78,3 +78,9 @@ export function orderAlbumTracks(tracks: readonly LocalMusicTrack[]) {
     (a.trackNumber ?? Infinity) - (b.trackNumber ?? Infinity) || compare(a.title, b.title),
   )
 }
+
+/** Persist artwork against the exact, library-bound key from groupLocalMusic. */
+export const localAlbumArtworkRef = (key: string) => 'album:' + key
+
+/** A portrait belongs to one local artist tag group, never an individual release. */
+export const localArtistArtworkRef = (key: string) => 'local-artist:' + key

@@ -343,6 +343,8 @@ struct ServerInner {
     library: RemoteLibrarySummary,
     epg: Vec<RemoteEpgProgramme>,
     media: Vec<RemoteMediaItem>,
+    // Invalidates in-flight reads on any media or local-art publication.
+    artwork_publication: Arc<()>,
     local_media_roots: Vec<PathBuf>,
     local_media_files: HashMap<String, PathBuf>,
     local_artwork_files: HashMap<String, PathBuf>,
@@ -364,7 +366,77 @@ pub struct RemoteServerManager {
     lifecycle: Arc<Mutex<()>>,
     stream_proxy: crate::lan_proxy::LanStreamProxy,
     artwork_store: Arc<crate::artwork::ArtworkStore>,
+    #[cfg(any(feature = "desktop", test))]
+    xtream_providers: Option<crate::xtream::Providers>,
     updater_cache: Arc<crate::updater::UpdaterCache>,
+}
+
+enum PairedArtworkKind {
+    Cached,
+    Local {
+        path: PathBuf,
+        roots: Vec<PathBuf>,
+    },
+    #[cfg(any(feature = "desktop", test))]
+    Xtream(crate::xtream::OwnedArtworkReceipt),
+}
+
+struct PairedArtworkAdmission {
+    publication: Arc<()>,
+    kind: PairedArtworkKind,
+}
+
+// Match the exact ID and role published by the current native media list.
+// An Xtream-looking key must never fall through to generic or local cache.
+fn published_xtream_artwork(state: &ServerInner, key: &str) -> bool {
+    let mut found = false;
+    for item in &state.media {
+        let roles = [
+            ("poster", item.artwork_key.as_deref()),
+            ("backdrop", item.backdrop_key.as_deref()),
+        ];
+        for (role, published) in roles {
+            if published != Some(key) {
+                continue;
+            }
+            let Some(source) = item
+                .source_id
+                .as_deref()
+                .filter(|source| source.starts_with("xt-"))
+            else {
+                return false;
+            };
+            let Some(raw_id) = item.id.strip_prefix(&format!("{source}:")) else {
+                return false;
+            };
+            if !matches!(item.kind.as_str(), "movie" | "series")
+                || raw_id.is_empty()
+                || raw_id.contains(':')
+                || !key.starts_with(&format!("{source}:{}:{raw_id}:{role}:", item.kind))
+            {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
+fn published_generic_artwork(state: &ServerInner, key: &str) -> bool {
+    let mut found = false;
+    for item in &state.media {
+        if item.artwork_key.as_deref() == Some(key) || item.backdrop_key.as_deref() == Some(key) {
+            if item
+                .source_id
+                .as_deref()
+                .is_some_and(|source| source.starts_with("xt-"))
+            {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
 }
 
 impl Default for RemoteServerManager {
@@ -391,7 +463,14 @@ impl RemoteServerManager {
     }
 
     pub fn with_stream_policy(data_dir: Option<PathBuf>, policy: crate::fetch::Policy) -> Self {
-        let ip = detect_local_ip();
+        Self::with_stream_policy_at_ip(data_dir, policy, detect_local_ip())
+    }
+
+    fn with_stream_policy_at_ip(
+        data_dir: Option<PathBuf>,
+        policy: crate::fetch::Policy,
+        ip: String,
+    ) -> Self {
         let (loaded_devices, loaded_cfg, loaded_library) = if let Some(ref dir) = data_dir {
             (
                 load_trusted_devices_from_disk(dir),
@@ -438,6 +517,7 @@ impl RemoteServerManager {
                 library: loaded_library,
                 epg: Vec::new(),
                 media: Vec::new(),
+                artwork_publication: Arc::new(()),
                 local_media_roots: Vec::new(),
                 local_media_files: HashMap::new(),
                 local_artwork_files: HashMap::new(),
@@ -455,8 +535,147 @@ impl RemoteServerManager {
             lifecycle: Arc::new(Mutex::new(())),
             stream_proxy: crate::lan_proxy::LanStreamProxy::new(policy),
             artwork_store: Arc::new(crate::artwork::ArtworkStore::new(artwork_dir)),
+            #[cfg(any(feature = "desktop", test))]
+            xtream_providers: None,
             updater_cache: Arc::new(crate::updater::UpdaterCache::default()),
         }
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn with_xtream_providers(mut self, providers: crate::xtream::Providers) -> Self {
+        self.xtream_providers = Some(providers);
+        self
+    }
+
+    async fn admit_paired_artwork(&self, key: &str) -> Option<PairedArtworkAdmission> {
+        if key.is_empty() || key.len() > 256 || key.chars().any(char::is_control)
+            || crate::artwork::is_internal_source_owned_artwork_cache_key(key)
+            || crate::artwork::is_reserved_person_artwork_key(key)
+        {
+            return None;
+        }
+        let state = self.inner.lock().await;
+        let kind = if key.starts_with("xt-") {
+            if !published_xtream_artwork(&state, key) {
+                return None;
+            }
+            #[cfg(any(feature = "desktop", test))]
+            {
+                PairedArtworkKind::Xtream(
+                    self.xtream_providers.as_ref()?.owned_artwork_receipt(key)?,
+                )
+            }
+            #[cfg(not(any(feature = "desktop", test)))]
+            {
+                return None;
+            }
+        } else if let Some(path) = state.local_artwork_files.get(key) {
+            // Server-internal local indexing explicitly registers current artwork
+            // and roots, including items beyond the truncated media publication.
+            // Registration is the local authority; the read still checks containment.
+            PairedArtworkKind::Local {
+                path: path.clone(),
+                roots: state.local_media_roots.clone(),
+            }
+        } else if !key.starts_with("local:") && published_generic_artwork(&state, key) {
+            PairedArtworkKind::Cached
+        } else {
+            return None;
+        };
+        Some(PairedArtworkAdmission {
+            publication: state.artwork_publication.clone(),
+            kind,
+        })
+    }
+
+    async fn read_paired_artwork(
+        &self,
+        key: &str,
+    ) -> Option<(crate::artwork::Artwork, PairedArtworkAdmission)> {
+        let admission = self.admit_paired_artwork(key).await?;
+        // No manager or provider mutex is held while reading disk/cache.
+        // The local path remains contained by the registered, canonical roots.
+        let local = match &admission.kind {
+            PairedArtworkKind::Local { path, roots } => Some((path.clone(), roots.clone())),
+            _ => None,
+        };
+        let store = self.artwork_store.clone();
+        let cache_key = key.to_owned();
+        #[cfg(any(feature = "desktop", test))]
+        let cache_key = if matches!(&admission.kind, PairedArtworkKind::Xtream(_)) {
+            crate::artwork::owned_artwork_cache_key(key)
+        } else { cache_key };
+        let artwork = tokio::task::spawn_blocking(move || {
+            if let Some((path, roots)) = local {
+                use std::io::Read;
+                let safe_path =
+                    crate::lan_proxy::canonicalize_contained_path(&path, &roots).ok()?;
+                let meta = fs::metadata(&safe_path).ok()?;
+                const MAX_LOCAL_ART: u64 = 5 * 1024 * 1024;
+                if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_LOCAL_ART {
+                    return None;
+                }
+                let mut bytes = Vec::new();
+                fs::File::open(safe_path)
+                    .ok()?
+                    .take(MAX_LOCAL_ART + 1)
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                if bytes.len() as u64 > MAX_LOCAL_ART {
+                    return None;
+                }
+                let mime_type = crate::artwork::detect_raster_mime(&bytes)?;
+                Some(crate::artwork::Artwork { mime_type, bytes })
+            } else {
+                // Exact key only; no URL alias lookup and no network fetch.
+                store.read_cached(&cache_key)
+            }
+        })
+        .await
+        .ok()
+        .flatten()?;
+        Some((artwork, admission))
+    }
+
+    fn paired_artwork_current_in_state(
+        &self,
+        state: &ServerInner,
+        admission: &PairedArtworkAdmission,
+    ) -> bool {
+        if !Arc::ptr_eq(&state.artwork_publication, &admission.publication) {
+            return false;
+        }
+        match &admission.kind {
+            #[cfg(any(feature = "desktop", test))]
+            PairedArtworkKind::Xtream(receipt) => self
+                .xtream_providers
+                .as_ref()
+                .is_some_and(|providers| providers.owned_artwork_receipt_current(receipt)),
+            _ => true,
+        }
+    }
+
+    #[cfg(test)]
+    async fn paired_artwork_current(&self, admission: &PairedArtworkAdmission) -> bool {
+        let state = self.inner.lock().await;
+        self.paired_artwork_current_in_state(&state, admission)
+    }
+
+    // Final response admission: authenticate capability and validate the exact
+    // publication/owner under one server-state lock. This linearizes the reply
+    // before releasing the lock; no network write or disk I/O holds it.
+    // None = unauthorized, Some(false) = unavailable/stale, Some(true) = admitted.
+    async fn paired_artwork_reply_admission(
+        &self,
+        token: Option<&str>,
+        required_caps: &[DeviceCapability],
+        admission: Option<&PairedArtworkAdmission>,
+    ) -> Option<bool> {
+        let mut state = self.inner.lock().await;
+        if !validate_token_in_state(&mut state, token, required_caps) {
+            return None;
+        }
+        Some(admission.is_some_and(|receipt| self.paired_artwork_current_in_state(&state, receipt)))
     }
 
     pub async fn set_update_status(&self, res: &crate::updater::UpdateCheckResult) {
@@ -654,6 +873,7 @@ impl RemoteServerManager {
         }
         let mut state = self.inner.lock().await;
         state.media = items;
+        state.artwork_publication = Arc::new(());
     }
 
     #[allow(dead_code)]
@@ -673,6 +893,7 @@ impl RemoteServerManager {
         state.local_media_roots = roots;
         state.local_media_files = media_files;
         state.local_artwork_files = artwork_files;
+        state.artwork_publication = Arc::new(());
     }
 
     pub async fn update_playback_state(&self, new_state: RemotePlaybackState) {
@@ -1754,47 +1975,33 @@ async fn handle_connection<S, F>(
                 }
             }
 
-            let mut cached = art_key
-                .as_deref()
-                .filter(|k| !k.is_empty() && k.len() <= 256)
-                .and_then(|k| manager.artwork_store.read_cached(k));
-
-            if cached.is_none() {
-                if let Some(ref k) = art_key {
-                    let local_lookup = {
-                        let state = manager.inner.lock().await;
-                        state
-                            .local_artwork_files
-                            .get(k)
-                            .cloned()
-                            .map(|p| (p, state.local_media_roots.clone()))
-                    };
-                    if let Some((art_path, roots)) = local_lookup {
-                        cached = tokio::task::spawn_blocking(move || {
-                            let safe_path =
-                                crate::lan_proxy::canonicalize_contained_path(&art_path, &roots)
-                                    .ok()?;
-                            let meta = std::fs::metadata(&safe_path).ok()?;
-                            if !meta.is_file() || meta.len() == 0 || meta.len() > 5 * 1024 * 1024 {
-                                return None;
-                            }
-                            let bytes = std::fs::read(&safe_path).ok()?;
-                            let mime = crate::artwork::detect_raster_mime(&bytes)?;
-                            Some(crate::artwork::Artwork {
-                                mime_type: mime,
-                                bytes,
-                            })
-                        })
-                        .await
-                        .ok()
-                        .flatten();
-                    }
+            let prepared = match art_key.as_deref() {
+                Some(key) => manager.read_paired_artwork(key).await,
+                None => None,
+            };
+            let allowed = manager
+                .paired_artwork_reply_admission(
+                    auth_token.as_deref(),
+                    &[
+                        DeviceCapability::MediaBrowse,
+                        DeviceCapability::RemoteControl,
+                        DeviceCapability::ClientSync,
+                        DeviceCapability::AiAgent,
+                    ],
+                    prepared.as_ref().map(|(_, receipt)| receipt),
+                )
+                .await;
+            let cached = match allowed {
+                None => {
+                    send_unauthorized(&mut stream).await;
+                    return;
                 }
-            }
-
+                Some(true) => prepared.map(|(art, _)| art),
+                Some(false) => None,
+            };
             if let Some(art) = cached {
                 let hdr = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: private, max-age=3600\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: private, no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
                     art.mime_type,
                     art.bytes.len()
                 );
@@ -1803,7 +2010,7 @@ async fn handle_connection<S, F>(
             } else {
                 let err = r#"{"ok":false,"error":"Artwork not cached"}"#;
                 let resp = format!(
-                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{}",
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: private, no-store\r\nConnection: close\r\n\r\n{}",
                     err.len(),
                     err
                 );
@@ -3000,11 +3207,19 @@ async fn validate_token(
     token: Option<&str>,
     required_caps: &[DeviceCapability],
 ) -> bool {
+    let mut state = manager.inner.lock().await;
+    validate_token_in_state(&mut state, token, required_caps)
+}
+
+fn validate_token_in_state(
+    state: &mut ServerInner,
+    token: Option<&str>,
+    required_caps: &[DeviceCapability],
+) -> bool {
     let tok = match token {
         Some(t) => t,
         None => return false,
     };
-    let mut state = manager.inner.lock().await;
     for dev in &mut state.trusted_devices {
         if dev.auth_token == tok && !dev.revoked {
             dev.last_seen_at = now_unix_secs();
@@ -5366,6 +5581,272 @@ pub fn get_embedded_remote_html() -> &'static str {
 mod tests {
     use super::*;
 
+    struct PairedArtTempDir(PathBuf);
+    impl PairedArtTempDir {
+        fn new() -> Self {
+            let mut bytes = [0u8; 12];
+            getrandom::fill(&mut bytes).unwrap();
+            let name = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            let path = std::env::temp_dir().join(format!("kinora-paired-art-{name}"));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for PairedArtTempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const PAIRED_ART_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
+
+    fn paired_fixture_item(
+        id: &str,
+        source: Option<&str>,
+        poster: &str,
+        backdrop: Option<&str>,
+    ) -> RemoteMediaItem {
+        RemoteMediaItem {
+            id: id.to_owned(),
+            kind: "movie".to_owned(),
+            title: "Authored fixture".to_owned(),
+            year: None,
+            overview: None,
+            genres: Vec::new(),
+            rating: None,
+            duration_secs: None,
+            artwork_key: Some(poster.to_owned()),
+            backdrop_key: backdrop.map(str::to_owned),
+            source_id: source.map(str::to_owned),
+            stream_url: None,
+        }
+    }
+
+    fn paired_fixture_manager() -> RemoteServerManager {
+        RemoteServerManager::with_stream_policy_at_ip(
+            None,
+            crate::fetch::Policy::default(),
+            "127.0.0.1".to_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn paired_artwork_requires_current_publication_or_contained_local_registration() {
+        let mgr = paired_fixture_manager();
+        mgr.artwork_store
+            .write_cached("poster:current", PAIRED_ART_PNG);
+        mgr.artwork_store
+            .write_cached("poster:unpublished", PAIRED_ART_PNG);
+        assert!(mgr.read_paired_artwork("poster:current").await.is_none()); // cold publication
+        mgr.update_media(vec![paired_fixture_item(
+            "one",
+            None,
+            "poster:current",
+            None,
+        )])
+        .await;
+        let (art, admission) = mgr.read_paired_artwork("poster:current").await.unwrap();
+        assert_eq!(art.bytes, PAIRED_ART_PNG);
+        assert!(mgr.paired_artwork_current(&admission).await);
+        let caps = [DeviceCapability::MediaBrowse];
+        assert_eq!(
+            mgr.paired_artwork_reply_admission(None, &caps, Some(&admission))
+                .await,
+            None
+        );
+        {
+            let mut state = mgr.inner.lock().await;
+            state.trusted_devices.push(TrustedDevice {
+                id: "authored-device".to_owned(),
+                name: "Fixture".to_owned(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: caps.to_vec(),
+                auth_token: "authored-token".to_owned(),
+                paired_at: 0,
+                last_seen_at: 0,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
+            });
+        }
+        let token = Some("authored-token");
+        assert_eq!(
+            mgr.paired_artwork_reply_admission(token, &caps, Some(&admission))
+                .await,
+            Some(true)
+        );
+        assert_eq!(
+            mgr.paired_artwork_reply_admission(token, &caps, None).await,
+            Some(false)
+        );
+        assert_eq!(
+            mgr.paired_artwork_reply_admission(
+                token,
+                &[DeviceCapability::ClientSync],
+                Some(&admission)
+            )
+            .await,
+            None
+        );
+        mgr.inner.lock().await.trusted_devices[0].revoked = true;
+        assert_eq!(
+            mgr.paired_artwork_reply_admission(token, &caps, Some(&admission))
+                .await,
+            None
+        );
+        mgr.inner.lock().await.trusted_devices[0].revoked = false;
+        assert!(mgr
+            .read_paired_artwork("poster:unpublished")
+            .await
+            .is_none());
+        mgr.update_media(Vec::new()).await;
+        assert!(!mgr.paired_artwork_current(&admission).await);
+        assert_eq!(
+            mgr.paired_artwork_reply_admission(token, &caps, Some(&admission))
+                .await,
+            Some(false)
+        );
+        assert!(mgr.read_paired_artwork("poster:current").await.is_none());
+
+        let folder = PairedArtTempDir::new();
+        let roots = folder.path().join("authorized");
+        fs::create_dir(&roots).unwrap();
+        let image = roots.join("poster.png");
+        let outside = folder.path().join("outside.png");
+        fs::write(&image, PAIRED_ART_PNG).unwrap();
+        fs::write(&outside, PAIRED_ART_PNG).unwrap();
+        mgr.update_local_media_paths(
+            vec![roots.clone()],
+            HashMap::new(),
+            HashMap::from([
+                ("local:one".to_owned(), image),
+                ("local:outside".to_owned(), outside),
+            ]),
+        )
+        .await;
+        let (local, receipt) = mgr.read_paired_artwork("local:one").await.unwrap();
+        assert_eq!(local.bytes, PAIRED_ART_PNG);
+        assert!(mgr.paired_artwork_current(&receipt).await);
+        assert!(mgr.read_paired_artwork("local:outside").await.is_none());
+        mgr.artwork_store.write_cached("local:one", PAIRED_ART_PNG);
+        mgr.update_local_media_paths(vec![roots], HashMap::new(), HashMap::new())
+            .await;
+        mgr.update_media(vec![paired_fixture_item("one", None, "local:one", None)])
+            .await;
+        assert!(!mgr.paired_artwork_current(&receipt).await);
+        assert!(mgr.read_paired_artwork("local:one").await.is_none());
+        // A generic-looking key from an Xtream publication is NOT generic.
+        mgr.update_media(vec![paired_fixture_item(
+            "xt-owner:25",
+            Some("xt-owner"),
+            "poster:current",
+            None,
+        )])
+        .await;
+        assert!(mgr.read_paired_artwork("poster:current").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn paired_artwork_checks_exact_native_revision_and_retires_stale_receipts() {
+        let folder = PairedArtTempDir::new();
+        let provider = crate::xtream::Providers::new(Some(folder.path().to_path_buf()));
+        let source = "xt-owner";
+        crate::xtream::tests::bind_fixture(&provider, source, "first", "Account A").unwrap();
+        let catalogue = provider.frontend_catalogue(source, provider.load_cache(source).unwrap());
+        let poster = catalogue.movies[0].artwork_key.clone();
+        let published = serde_json::to_value(&catalogue).unwrap();
+        let wide = published["movies"][0]["backdropArtworkKey"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mgr = paired_fixture_manager().with_xtream_providers(provider.clone());
+        for key in [&poster, &wide] {
+            mgr.artwork_store.write_cached(key, b"GIF89a-legacy-decoy");
+            mgr.artwork_store.write_cached(&crate::artwork::owned_artwork_cache_key(key), PAIRED_ART_PNG);
+        }
+        mgr.artwork_store.write_cached("xt-owner:movie:25", PAIRED_ART_PNG);
+        let current = paired_fixture_item("xt-owner:25", Some(source), &poster, Some(&wide));
+        mgr.update_media(vec![current.clone()]).await;
+        let (art, receipt) = mgr.read_paired_artwork(&poster).await.unwrap();
+        assert_eq!(art.bytes, PAIRED_ART_PNG);
+        assert!(mgr.paired_artwork_current(&receipt).await);
+        assert_eq!(mgr.read_paired_artwork(&wide).await.unwrap().0.bytes, PAIRED_ART_PNG);
+        let private_key=crate::artwork::owned_artwork_cache_key(&poster);
+        mgr.update_media(vec![paired_fixture_item("generic",None,&private_key,None)]).await;
+        assert!(mgr.read_paired_artwork(&private_key).await.is_none());
+        mgr.update_media(vec![paired_fixture_item(
+            "xt-owner:26",
+            Some(source),
+            &poster,
+            Some(&wide),
+        )])
+        .await;
+        assert!(mgr.read_paired_artwork(&poster).await.is_none());
+        mgr.update_media(vec![paired_fixture_item(
+            "xt-peer:25",
+            Some("xt-peer"),
+            &poster,
+            None,
+        )])
+        .await;
+        assert!(mgr.read_paired_artwork(&poster).await.is_none());
+        mgr.update_media(vec![paired_fixture_item(
+            "xt-owner:25",
+            Some(source),
+            &wide,
+            Some(&poster),
+        )])
+        .await;
+        assert!(mgr.read_paired_artwork(&poster).await.is_none());
+        mgr.update_media(vec![paired_fixture_item(
+            "xt-owner:25",
+            Some(source),
+            "xt-owner:movie:25",
+            None,
+        )])
+        .await;
+        assert!(mgr.read_paired_artwork("xt-owner:movie:25").await.is_none());
+        mgr.update_media(vec![current.clone()]).await;
+
+        let without_authority = paired_fixture_manager();
+        without_authority
+            .artwork_store
+            .write_cached(&poster, PAIRED_ART_PNG);
+        without_authority.update_media(vec![current]).await;
+        assert!(without_authority
+            .read_paired_artwork(&poster)
+            .await
+            .is_none());
+
+        let (_, before_reconnect) = mgr.read_paired_artwork(&poster).await.unwrap();
+        // Keep stale server publication and old warm cache bytes while changing
+        // the actual provider owner. Only the shared native authority retires it.
+        crate::xtream::tests::bind_fixture(&provider, source, "second", "Account B").unwrap();
+        assert!(!mgr.paired_artwork_current(&before_reconnect).await);
+        assert!(mgr.read_paired_artwork(&poster).await.is_none());
+        assert!(mgr.read_paired_artwork(&wide).await.is_none());
+        let next = provider.frontend_catalogue(source, provider.load_cache(source).unwrap());
+        let next_key = next.movies[0].artwork_key.clone();
+        assert_ne!(next_key, poster);
+        mgr.update_media(vec![paired_fixture_item(
+            "xt-owner:25",
+            Some(source),
+            &next_key,
+            None,
+        )])
+        .await;
+        // No warm bytes: a valid admitted key still returns None, never fetches.
+        assert!(mgr.read_paired_artwork(&next_key).await.is_none());
+        mgr.artwork_store.write_cached(&crate::artwork::owned_artwork_cache_key(&next_key), PAIRED_ART_PNG);
+        let (_, before_disconnect) = mgr.read_paired_artwork(&next_key).await.unwrap();
+        provider.disconnect(source).unwrap();
+        assert!(!mgr.paired_artwork_current(&before_disconnect).await);
+        assert!(mgr.read_paired_artwork(&next_key).await.is_none());
+    }
+
     #[test]
     fn api_rate_limit_map_stays_capped_for_recent_unique_addresses() {
         let now = Instant::now();
@@ -6319,6 +6800,7 @@ mod tests {
         // Seed a valid PNG into the server's ArtworkStore cache.
         let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
         mgr.artwork_store.write_cached("poster:mov-42", png_bytes);
+        mgr.artwork_store.write_cached("poster:local-42", png_bytes);
 
         let now_ms = (now_unix_secs() as i64) * 1000;
         mgr.update_channels(vec![RemoteChannelSummary {
@@ -6371,6 +6853,7 @@ mod tests {
                 source_id: Some("xt-1".to_string()),
                 stream_url: Some("https://provider.example/user/pass/42.mp4".to_string()),
             },
+            paired_fixture_item("local-42", Some("local-library"), "poster:local-42", None),
             RemoteMediaItem {
                 id: "ser-9".to_string(),
                 kind: "series".to_string(),
@@ -6449,6 +6932,7 @@ mod tests {
             .unwrap();
         assert_eq!(media.as_array().unwrap().len(), 1);
         assert_eq!(media[0]["title"], "Blade Runner");
+        assert_eq!(media[0]["sourceId"], "xt-1");
         assert!(media[0].get("streamUrl").is_none());
         assert!(!media.to_string().contains("provider.example"));
 
@@ -6457,13 +6941,23 @@ mod tests {
             &base,
             &status.tls_fingerprint,
             &token,
-            "poster:mov-42",
+            "poster:local-42",
         )
         .await
         .unwrap()
         .expect("cached PNG returned");
         assert_eq!(art.mime_type, "image/png");
         assert_eq!(art.bytes, png_bytes);
+
+        let retired_legacy = crate::lan_proxy::fetch_server_artwork(
+            &base,
+            &status.tls_fingerprint,
+            &token,
+            "poster:mov-42",
+        )
+        .await
+        .unwrap();
+        assert!(retired_legacy.is_none());
 
         let missing = crate::lan_proxy::fetch_server_artwork(
             &base,

@@ -231,6 +231,22 @@
   pointer-events: auto;
 }
 
+/* Scoped feedback only while normal dock controls are visible; does not cover
+   the actual video during passive viewing or change any transport hit target. */
+.pip-calibration-status {
+  align-self: center;
+  max-inline-size: 100%;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, .72);
+  color: #fff;
+  font-size: var(--text-xs, .75rem);
+  text-align: center;
+  line-height: 1.2;
+  overflow-wrap: normal;
+  pointer-events: none;
+}
+
 .pip-dock-top-bar {
   display: flex;
   align-items: center;

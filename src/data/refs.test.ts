@@ -15,6 +15,22 @@ describe('refs resolution', () => {
     })
   })
 
+
+  it('retains the complete paired series ID and never calls local provider episode lookup',()=>{
+    const seen:string[][]=[]
+    const findSeries=(source:string,id:string)=>{
+      seen.push([source,id])
+      return source==='kinora-server'&&id==='xt-a:42'?{name:'Owned show',year:2024,artworkKey:'xt-a:series:42:poster:'+'a'.repeat(24)}:undefined
+    }
+    const ref='series:xt:kinora-server:xt-a:42'
+    const resolved=resolve(ref,Date.now(),undefined,undefined,false,undefined,findSeries)
+    expect(seen).toEqual([['kinora-server','xt-a:42']])
+    expect(resolved).toMatchObject({title:'Owned show',ref,href:'/series/'+encodeURIComponent('xt:kinora-server:xt-a:42')})
+    let fakeEpisodeCalls=0
+    expect(resolve('episode:xt:kinora-server:xt-a:42/1',Date.now(),undefined,undefined,false,undefined,findSeries,()=>{fakeEpisodeCalls++;return undefined})).toBeUndefined()
+    expect(fakeEpisodeCalls).toBe(0)
+  })
+
   it('resolves local movie with registered catalogue metadata and direct stream URL', () => {
     const mockMovie: LocalMovie = {
       id: 'lm_test_123',

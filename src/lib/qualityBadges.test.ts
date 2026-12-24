@@ -5,6 +5,7 @@ import {
   deriveAudioBadges,
   deriveChannelBadges,
   deriveLiveStreamBadges,
+  deriveStreamBadgeEvidence,
   deriveMediaBadges,
   formatBitrate,
   framerateFromNumber,
@@ -107,6 +108,7 @@ describe('qualityBadges', () => {
           { id: 1, label: 'French', lang: 'fr', audioCodec: 'mp4a.40.2', audioChannels: '2' },
         ],
         audioId: 0,
+        activeAudioId: 0,
         subtitles: [{ id: 0, label: 'English CC', lang: 'en' }],
         subtitleId: -1,
         levels: [
@@ -134,9 +136,12 @@ describe('qualityBadges', () => {
       })
 
       expect(badges).toEqual(['4K', 'HLG', '50fps', 'HEVC', 'E-AC-3', '6 channels', 'Multi-Audio', 'Subtitles'])
+      // User selection changes immediately; stream evidence changes only after the observed switch.
       expect(deriveLiveStreamBadges({ tracks: { ...tracks, audioId: 1 }, hasRealStream: true }))
+        .toEqual(badges)
+      expect(deriveLiveStreamBadges({ tracks: { ...tracks, audioId: 1, activeAudioId: 1 }, hasRealStream: true }))
         .toEqual(['4K', 'HLG', '50fps', 'HEVC', 'AAC', 'Stereo', 'Multi-Audio', 'Subtitles'])
-      expect(deriveLiveStreamBadges({ tracks: { ...tracks, audioId: -1 }, hasRealStream: true }))
+      expect(deriveLiveStreamBadges({ tracks: { ...tracks, activeAudioId: -1 }, hasRealStream: true }))
         .toEqual(['4K', 'HLG', '50fps', 'HEVC', 'Multi-Audio', 'Subtitles'])
     })
 
@@ -145,6 +150,7 @@ describe('qualityBadges', () => {
         ...EMPTY_TRACKS,
         audio: [{ id: 1, label: 'English', lang: 'en', audioCodec: 'ec-3', audioChannels: '16/JOC' }],
         audioId: 1,
+        activeAudioId: 1,
         levels: [{ id: 0, height: 1080, width: 1920 }, { id: 1, height: 4320, width: 7680 }],
         levelId: 1,
         activeLevelId: 0,
@@ -181,6 +187,18 @@ describe('qualityBadges', () => {
       })
       expect(badges).toEqual([])
     })
+  })
+
+  it('labels decoded pixels separately from advertised codec and track metadata', () => {
+    const tracks: Tracks = { ...EMPTY_TRACKS, activeLevelId: 0, levels: [
+      { height:2160,width:3840,bitrate:1000000,videoCodec:'hvc1',audioCodec:'ac-3' } as Tracks['levels'][number],
+    ] }
+    const decoded = deriveStreamBadgeEvidence({ hasRealStream:true, videoWidth:640,videoHeight:360,tracks })
+    expect(decoded).toContainEqual({format:'SD',evidence:'decoded'})
+    expect(decoded).not.toContainEqual({format:'4K',evidence:'decoded'})
+    expect(decoded).toContainEqual({format:'HEVC',evidence:'advertised'})
+    expect(deriveStreamBadgeEvidence({hasRealStream:true,tracks})).toContainEqual({format:'4K',evidence:'advertised'})
+    expect(deriveStreamBadgeEvidence({hasRealStream:false,tracks})).toEqual([])
   })
 
   describe('deriveChannelBadges', () => {
@@ -228,20 +246,20 @@ describe('qualityBadges', () => {
   })
 
   describe('deriveAudioBadges & formatBitrate', () => {
-    it('derives real format and sample rate without inventing fake 320 kbps or Low Latency', () => {
-      const badges = deriveAudioBadges(
-        {
-          id: 'r1',
-          name: 'Radio Paradise FLAC',
-          provider: 'Radio Paradise',
-          streamUrl: 'https://stream.example/rp.flac',
-          mediaType: 'radio',
-        },
-        { sampleRate: 48000 },
-      )
-      expect(badges).toEqual(['FLAC', '48 kHz', 'Live Radio'])
-      expect(badges).not.toContain('320 kbps')
-      expect(badges).not.toContain('Low Latency')
+    it('does not present title/provider/URL hints as decoded or source format evidence', () => {
+      const track = {
+        id: 'r1',
+        name: 'Radio Paradise FLAC Lossless 320 kbps',
+        provider: 'AAC 128k',
+        streamUrl: 'https://stream.example/rp.mp3?format=.flac',
+        mediaType: 'radio' as const,
+      }
+      expect(deriveAudioBadges(track)).toEqual(['Live Radio'])
+      expect(deriveAudioBadges(track, { mixerSampleRate: 48000 })).toEqual(['Browser mixer: 48 kHz', 'Live Radio'])
+      expect(deriveAudioBadges(track, { mixerSampleRate: 44100 })).toEqual(['Browser mixer: 44.1 kHz', 'Live Radio'])
+      for (const rate of [NaN, Infinity, -1, 0, 44100.5]) {
+        expect(deriveAudioBadges(track, { mixerSampleRate: rate })).toEqual(['Live Radio'])
+      }
     })
 
     it('formats bitrates cleanly', () => {

@@ -5,7 +5,7 @@
 }
 
 .ds-task-btn.is-active {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ds-task-spin {
@@ -22,12 +22,15 @@
   top: 2px;
   right: 2px;
   background: var(--accent);
-  color: #fff;
-  font-size: 10px;
+  color: var(--accent-ink);
+  font-size: .625rem;
   font-weight: 700;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
+  min-inline-size: max(15px, 1.2em);
+  min-block-size: max(15px, 1.5em);
+  padding: 0 2px;
+  box-sizing: border-box;
+  line-height: 1;
+  border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -60,13 +63,12 @@
   gap: 8px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  font-size: .8125rem;
 }
 
-.ds-task-clear-btn { flex: none; }
-@media (max-width: 760px) {
-  .ds-task-clear-btn { min-height: 44px; }
-}
+.ds-task-pop-header strong { min-width: 0; overflow-wrap: anywhere; }
+
+.ds-task-clear-btn { flex: none; min-height: 44px; }
 
 .ds-task-list {
   list-style: none;
@@ -85,55 +87,38 @@
   gap: 4px;
   padding: 8px 10px;
   border-radius: var(--radius-sm, 6px);
-  background: rgb(255 255 255 / 0.03);
-  border: 1px solid rgb(255 255 255 / 0.05);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
 }
 
 .ds-task-item-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .ds-task-item-name {
-  font-size: 12px;
+  min-width: 0;
+  font-size: .8125rem;
   font-weight: 600;
-  color: var(--text, #f0f2f5);
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .ds-task-status-pill {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 4px;
-  text-transform: uppercase;
+  flex: none;
+  max-width: 50%;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
-.ds-task-pill-running {
-  background: rgb(59 130 246 / 0.15);
-  color: #60a5fa;
-}
-.ds-task-pill-completed {
-  background: rgb(16 185 129 / 0.15);
-  color: #34d399;
-}
-.ds-task-pill-warning,
-.ds-task-pill-unconfirmed {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-.ds-task-pill-failed {
-  background: rgb(239 68 68 / 0.15);
-  color: #f87171;
-}
-.ds-task-pill-cancelled {
-  background: rgb(148 163 184 / 0.15);
-  color: var(--text-muted, #94a3b8);
-}
+.ds-task-status-pill .ds-badge-text { min-width: 0; white-space: normal; }
 
 .ds-task-item-stage {
-  font-size: 11px;
-  color: var(--text-muted, #94a3b8);
+  font-size: .75rem;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .ds-task-progress {

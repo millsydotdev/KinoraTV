@@ -36,3 +36,56 @@ export function readPortableLibraryBackup(value: unknown): Library | null {
   const checked = mergeLibraryBackup(raw, sanitizeLibrary(null))
   return checked.ok ? checked.library : null
 }
+
+
+/** Encrypted restore is explicit: merge keeps current records on key conflicts;
+ * replace only changes sections actually present in the validated backup. */
+/** Only represented, valid library sections are actionable. Explicit empty values remain valid for Replace. */
+export function hasRestorableEncryptedLibraryBackup(value: unknown): boolean {
+  try {
+    const result = prepareEncryptedLibraryBackup(value, sanitizeLibrary(null), 'replace')
+    return result.ok && result.library !== null
+  } catch {
+    return false
+  }
+}
+
+export type EncryptedLibraryRestoreMode = 'merge' | 'replace'
+
+export function prepareEncryptedLibraryBackup(value: unknown, current: Library, mode: EncryptedLibraryRestoreMode):
+  { ok: true; library: Library | null } | { ok: false } {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !['merge', 'replace'].includes(mode)) return { ok: false }
+  const raw = value as Record<string, unknown>
+  const validated = mergeLibraryBackup(raw, current)
+  if (!validated.ok || !validated.library || mode === 'replace') return validated
+  const incoming = validated.library
+  const next = { ...current }
+  const union = <T,>(existing: T[], added: T[]): T[] => [...new Set([...existing, ...added])]
+  for (const field of ['favourites', 'watchlist', 'watched', 'reminders'] as const) {
+    if (Object.hasOwn(raw, field)) next[field] = union(current[field], incoming[field])
+  }
+  if (Object.hasOwn(raw, 'progress')) next.progress = { ...incoming.progress, ...current.progress }
+  if (Object.hasOwn(raw, 'history')) {
+    const byRef = new Map<string, Library['history'][number]>()
+    for (const item of [...current.history, ...incoming.history]) {
+      const existing = byRef.get(item.ref)
+      if (!existing || item.at > existing.at) byRef.set(item.ref, item)
+    }
+    next.history = [...byRef.values()].sort((a, b) => b.at - a.at).slice(0, 100)
+  }
+  if (Object.hasOwn(raw, 'collections')) {
+    const byId = new Map(current.collections.map(item => [item.id, item]))
+    for (const item of incoming.collections) if (!byId.has(item.id)) byId.set(item.id, item)
+    next.collections = [...byId.values()]
+  }
+  if (Object.hasOwn(raw, 'recentSearches')) {
+    const seen = new Set<string>()
+    next.recentSearches = [...current.recentSearches, ...incoming.recentSearches].filter(value => {
+      const normalized = value.trim().toLowerCase()
+      if (!normalized || seen.has(normalized)) return false
+      seen.add(normalized)
+      return true
+    }).slice(0, 8)
+  }
+  return { ok: true, library: next }
+}

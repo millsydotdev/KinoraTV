@@ -1,16 +1,21 @@
 import { useCallback } from 'react'
 import { startDownload } from '../lib/native'
+import { downloadAdmissionNotice, downloadArtworkForStorage, type DownloadAuthority } from '../lib/downloadAdmission'
 import { useBackgroundTasks } from './BackgroundTaskCenter'
 
 /** Only the request belongs to this profile. The device's transfer inventory remains in Downloads. */
 export function useTrackedDownloadAdmission() {
   const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
 
-  return useCallback(async (...args: Parameters<typeof startDownload>) => {
+  return useCallback(async (authority: DownloadAuthority, ...args: Parameters<typeof startDownload>) => {
+    const refused = downloadAdmissionNotice(args[0], authority)
+    if (refused) throw new Error(refused)
     const task = startTask('Start download', 'Waiting for the downloads service…', undefined, 'profile')
     let item: Awaited<ReturnType<typeof startDownload>>
     try {
-      item = await startDownload(...args)
+      const admittedArgs = [...args] as Parameters<typeof startDownload>
+      if (admittedArgs.length > 4) admittedArgs[4] = downloadArtworkForStorage(admittedArgs[4])
+      item = await startDownload(...admittedArgs)
     } catch (error) {
       failTask(task, 'Could not start the download.')
       throw error

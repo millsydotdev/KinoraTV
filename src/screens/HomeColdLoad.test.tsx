@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { ToastProvider } from '../components/Toast'
 import { Home } from './Home'
 
@@ -49,6 +50,7 @@ describe('Home cold-load regression', () => {
   })
 
   it('does not present fictional sample ratings as official classification marks', async () => {
+    seedProfileRegistryFixture()
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ demoMode: true }))
     await act(async () => {
       root.render(

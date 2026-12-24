@@ -12,6 +12,7 @@ const path = require('path');
 
 const rootDir = path.resolve(__dirname, '..');
 const packageJsonPath = path.join(rootDir, 'package.json');
+const cargoLockPath = path.join(rootDir, 'src-tauri', 'Cargo.lock');
 const cargoTomlPath = path.join(rootDir, 'src-tauri', 'Cargo.toml');
 const tauriConfPath = path.join(rootDir, 'src-tauri', 'tauri.conf.json');
 const packageLockPath = path.join(rootDir, 'package-lock.json');
@@ -59,6 +60,21 @@ if (cargoVersion !== authVersion) {
   );
 }
 
+// The local package entry in the generated Rust lockfile must also match.
+if (!fs.existsSync(cargoLockPath)) {
+  fail('Missing src-tauri/Cargo.lock.');
+}
+const cargoLock = fs.readFileSync(cargoLockPath, 'utf8');
+const kinoraEntries = cargoLock.split(/^\[\[package\]\]\s*$/m)
+  .filter((entry) => /^name = "kinora"\r?$/m.test(entry));
+if (kinoraEntries.length !== 1) {
+  fail('Cargo.lock must contain exactly one Kinora package entry.');
+}
+const cargoLockVersion = kinoraEntries[0].match(/^version = "([^"]+)"\r?$/m)?.[1];
+if (cargoLockVersion !== authVersion) {
+  fail(`Cargo.lock Kinora version mismatch: expected "${authVersion}", found "${cargoLockVersion}". Run npm run version:sync.`);
+}
+
 // 3. Tauri configuration check
 if (!fs.existsSync(tauriConfPath)) {
   fail(`Missing tauri.conf.json at ${tauriConfPath}`);
@@ -71,14 +87,18 @@ if (tauriConf.version !== '../package.json') {
   );
 }
 
-// 4. package-lock.json check (if present)
-if (fs.existsSync(packageLockPath)) {
+// 4. package-lock.json must identify the authoritative root package in both locations
+if (!fs.existsSync(packageLockPath)) fail('Missing package-lock.json.');
+{
   const lock = JSON.parse(fs.readFileSync(packageLockPath, 'utf8'));
-  if (lock.version && lock.version !== authVersion) {
+  if (lock.version !== authVersion) {
     fail(
       `package-lock.json version mismatch! package.json has "${authVersion}" but package-lock.json has "${lock.version}".\n` +
       'Run "npm run version:sync" or "npm install" to synchronize.'
     );
+  }
+  if (lock.packages?.['']?.version !== authVersion) {
+    fail(`package-lock.json root package version mismatch: expected "${authVersion}". Run npm run version:sync.`);
   }
 }
 

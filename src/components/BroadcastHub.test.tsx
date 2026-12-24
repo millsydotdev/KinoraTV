@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { channels as demoChannels, scheduleFor } from '../data/channels'
 import { BroadcastHub } from './BroadcastHub'
+import * as custom from '../state/customArtwork'
 import type { Channel, Programme } from '../data/types'
 import type { BroadcastHubLevel } from '../lib/playerOverlayController'
 
@@ -59,6 +60,68 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     } finally {
       vi.useRealTimers()
     }
+  })
+
+
+  it('provides custom-only exact programme art in the hub when enabled, independently of extras', () => {
+    const active = demoChannels[0]!, now = Date.now()
+    const programme: Programme = {id:'owned-hub-art',channelId:active.id,title:'Authored programme',category:'Fixture',episode:null,desc:'Owned details',start:now-1000,stop:now+60000}
+    const dataUrl='data:image/png;base64,AUTHORED'
+    const customArt=vi.spyOn(custom,'getCustomArtwork').mockImplementation((id,type)=>id===programme.id&&type==='epg-programme-artwork'?{
+      id:'owned-art',contentId:id,title:programme.title,artworkType:type,aspectRatio:'16:9',dataUrl,fileName:'owned.png',fileSize:10,width:32,height:18,mimeType:'image/png',assignedAt:1,updatedAt:1,
+    }:undefined)
+    const render=(level:'now-next'|'synopsis',showProgrammeArt:boolean,showExtras:boolean,owner=programme)=>act(()=>root.render(
+      <BroadcastHub level={level} activeChannel={active} channels={[active]} recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" showProgrammeArt={showProgrammeArt} showExtras={showExtras}
+        programmeAt={()=>owner} nextProgramme={()=>undefined} scheduleFor={()=>[owner]} onTuneChannel={()=>{}} onOpenFullGuide={()=>{}} onOpenSources={()=>{}} onSetLevel={()=>{}} onClose={()=>{}}/>
+    ))
+    try {
+      render('now-next',true,true)
+      expect(host.querySelector('.bh-slot-thumb .programme-art img')?.getAttribute('src')).toBe(dataUrl)
+      render('now-next',true,false)
+      expect(host.querySelector('.bh-slot-thumb')).toBeNull()
+      render('synopsis',true,false)
+      expect(host.querySelector('.bh-synopsis-art .programme-art img')?.getAttribute('src')).toBe(dataUrl)
+      expect(host.querySelector('.bh-synopsis-layout.has-art')).not.toBeNull()
+      render('synopsis',false,true)
+      expect(host.querySelector('.bh-synopsis-art')).toBeNull()
+      expect(host.querySelector('.bh-synopsis-layout.has-art')).toBeNull()
+      render('now-next',false,true)
+      expect(host.querySelector('.bh-slot-thumb')).toBeNull()
+      render('now-next',true,true,{...programme,channelId:'different-owner'})
+      expect(host.querySelector('.bh-slot-thumb')).toBeNull()
+    } finally { customArt.mockRestore() }
+  })
+
+  it('only displays owned, neutral source ratings in Now & Next and synopsis',()=>{
+    const active=demoChannels[0]!, now=Date.now()
+    const programme:Programme={id:'rating-owner',channelId:active.id,title:'Same title',category:'Fixture',episode:null,desc:'Owner detail',start:now-1000,stop:now+60_000,rating:'15',ratingSystem:'BBFC'}
+    const render=(ratingSystem:string|null, showMediaRatings=true)=>{
+      function Fixture(){
+        const [level,setLevel]=useState<Exclude<BroadcastHubLevel,'hidden'>>('now-next')
+        const current={...programme,ratingSystem}
+        return <BroadcastHub level={level} activeChannel={active} channels={[active]} recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h" showMediaRatings={showMediaRatings} programmeAt={()=>current} nextProgramme={()=>undefined} scheduleFor={()=>[current]} onTuneChannel={()=>{}} onOpenFullGuide={()=>{}} onOpenSources={()=>{}} onSetLevel={setLevel} onClose={()=>{}}/>
+      }
+      act(()=>root.render(<Fixture/>))
+    }
+    render('BBFC')
+    expect(host.querySelector('.age-rating-badge')).toBeNull()
+    act(()=>host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-synopsis"]')!.click())
+    expect(host.querySelector('.age-rating-badge')).toBeNull()
+    render(null)
+    expect(host.querySelector('.age-rating-badge')?.textContent).toBe('Source rating (territory/authority not reported): 15')
+    act(()=>host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-synopsis"]')!.click())
+    expect(host.querySelector('.age-rating-badge')?.textContent).toBe('Source rating (territory/authority not reported): 15')
+
+    render(null, false)
+    expect(host.querySelector('.age-rating-badge')).toBeNull()
+    expect(host.textContent).toContain('Same title')
+    act(()=>host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-synopsis"]')!.click())
+    expect(host.querySelector('.age-rating-badge')).toBeNull()
+    expect(host.textContent).toContain('Owner detail')
+    render(null, true)
+    expect(host.querySelector('.age-rating-badge')?.textContent).toBe('Source rating (territory/authority not reported): 15')
+    act(()=>host.querySelector<HTMLButtonElement>('[data-testid="bh-mode-synopsis"]')!.click())
+    expect(host.querySelector('.age-rating-badge')?.textContent).toBe('Source rating (territory/authority not reported): 15')
   })
 
   it('hides at-a-glance extras without hiding the selected route or explicit programme detail', () => {
@@ -214,7 +277,7 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
       const [level, setLevel] = useState<Exclude<BroadcastHubLevel, 'hidden'>>('now-next')
       return <BroadcastHub level={level} activeChannel={active} channels={[active]}
         recentChannelIds={[]} favouriteIds={[]} now={now} timeFormat="24h"
-        programmeAt={() => current} nextProgramme={() => upcoming} scheduleFor={() => [current]}
+        programmeAt={() => current} nextProgramme={() => upcoming} scheduleFor={(_, day) => day === new Date(upcoming.start).setHours(0,0,0,0) ? [current, upcoming] : [current]}
         onTuneChannel={tune} onOpenFullGuide={openGuide} onOpenSources={vi.fn()}
         onSetLevel={setLevel} onClose={vi.fn()} />
     }
@@ -718,6 +781,50 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     await act(async () => rows[1]!.click())
     await act(async () => tab('bh-tune-btn').click())
     expect(tune).toHaveBeenCalledExactlyOnceWith(second)
+  })
+
+  it('refreshes the exact selected airing and retires a removed selection without substituting a neighbour', async () => {
+    const now = Date.UTC(2026, 0, 1, 12, 20)
+    const channel = demoChannels[0]!
+    const current: Programme = { id:'current-owner', channelId:channel.id, title:'Current neighbour', start:now-60_000, stop:now+60_000, desc:'Different details', category:'', episode:null }
+    const next: Programme = { ...current, id:'selected-owner', title:'Original selected', start:now+60_000, stop:now+120_000, desc:'Original description', art:'/art/original-selected.jpg' }
+    const openGuide = vi.fn()
+    let update!: (rows:Programme[])=>void
+    const Hub = () => {
+      const [level, setLevel] = useState<Exclude<BroadcastHubLevel,'hidden'>>('now-next')
+      const [rows,setRows] = useState<Programme[]>([current,next])
+      update=setRows
+      return <BroadcastHub level={level} activeChannel={channel} channels={[channel]} recentChannelIds={[]} favouriteIds={[]}
+        now={now} timeFormat="24h" programmeAt={()=>current} nextProgramme={()=>rows[1]} scheduleFor={()=>rows}
+        onTuneChannel={()=>{}} onOpenFullGuide={openGuide} onOpenSources={()=>{}} onSetLevel={setLevel} onClose={()=>{}}/>
+    }
+    await act(async()=>root.render(<Hub/>))
+    await act(async()=>host.querySelector<HTMLButtonElement>('.bh-next-details')!.click())
+    expect(host.querySelector('.bh-synopsis-title')?.textContent).toBe(next.title)
+    expect(document.activeElement).toBe(host.querySelector('.bh-synopsis-title'))
+    const corrected={...next,title:'Corrected same airing',desc:'Current guide details',art:'/art/corrected-selected.jpg',stop:next.stop+5000}
+    await act(async()=>update([current,corrected]))
+    expect(host.querySelector('.bh-synopsis-title')?.textContent).toBe(corrected.title)
+    expect(host.querySelector('.bh-synopsis-copy')?.textContent).toBe(corrected.desc)
+    expect(host.querySelector('.bh-synopsis-art img')?.getAttribute('src')).toBe(corrected.art)
+    const fullGuide=()=>[...host.querySelectorAll<HTMLButtonElement>('.bh-footer button')].find(b=>b.textContent?.trim()==='Full Guide')!
+    await act(async()=>fullGuide().click())
+    expect(openGuide).toHaveBeenLastCalledWith(channel,corrected,'')
+    await act(async()=>host.querySelector<HTMLElement>('.bh-synopsis-title')!.focus())
+    const wrong={...corrected,start:corrected.start+1,title:'Reused ID different airing'}
+    await act(async()=>update([current,wrong]))
+    const unavailable=host.querySelector('.bh-synopsis-title')
+    expect(unavailable?.textContent).toBe('Selected programme unavailable')
+    expect(document.activeElement).toBe(unavailable)
+    expect(host.querySelector('.bh-synopsis-art')).toBeNull()
+    expect(host.querySelector('.bh-synopsis-layout')?.textContent).not.toContain(current.title)
+    expect(host.querySelector('.bh-synopsis-layout')?.textContent).not.toContain(wrong.title)
+    await act(async()=>fullGuide().click())
+    expect(openGuide).toHaveBeenLastCalledWith(channel,undefined,'')
+    const back=[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Return to Now & Next')!
+    await act(async()=>back.click())
+    expect(host.querySelector('[data-testid="bh-level-now-next"]')).not.toBeNull()
+    expect(host.querySelector('.bh-slot-now')?.textContent).toContain(current.title)
   })
 
   it('keeps the clicked Mini Guide programme when opening its synopsis', async () => {

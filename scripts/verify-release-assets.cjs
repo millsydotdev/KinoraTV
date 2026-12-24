@@ -82,6 +82,12 @@ check(cargoMatch && cargoMatch[1] === authVersion, `Cargo.toml version (${cargoM
 const changelogDb = JSON.parse(fs.readFileSync(path.join(rootDir, 'src', 'data', 'changelog.json'), 'utf8'));
 const hasChangelogEntry = Array.isArray(changelogDb.releases) && changelogDb.releases.some((r) => r.version === authVersion);
 check(hasChangelogEntry, `src/data/changelog.json has no entry for version ${authVersion}.`);
+let reviewedNotes;
+try {
+  reviewedNotes = require('./updater-release-notes.cjs').renderUpdaterReleaseNotes(changelogDb, authVersion);
+} catch {
+  errors.push('Updater verification requires an exact reviewed non-development release.');
+}
 
 const releaseNotesPath = path.join(rootDir, 'docs', 'release', `release-notes-${tag}.md`);
 check(fs.existsSync(releaseNotesPath), `Missing release notes file: ${releaseNotesPath}`);
@@ -122,6 +128,7 @@ if (errors.length === 0) {
       }
       check(typeof manifest.notes === 'string' && manifest.notes.trim().length > 10, 'latest.json notes are missing or empty.');
       check(typeof manifest.notes === 'string' && !manifest.notes.includes('\u2014'), 'latest.json notes contain a prohibited em-dash character.');
+      check(manifest.notes === reviewedNotes, 'latest.json notes do not match the reviewed structured changelog.');
       check(manifest.platforms && typeof manifest.platforms === 'object', 'latest.json platforms object is missing.');
 
       const expectedPrefix = `https://github.com/${repoSlug}/releases/download/${tag}/`;

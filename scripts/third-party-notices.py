@@ -22,7 +22,7 @@ def npm_packages():
             yield key.split('node_modules/')[-1], p['version'], p.get('license', 'UNKNOWN'), os.path.join(ROOT, key)
 
 def vendored_packages():
-    yield ('Liquid Glass UI', '81a9f3aa2233', 'MIT', os.path.join(ROOT, 'src', 'vendor', 'liquid-glass'))
+    return ()
 
 def cargo_packages():
     meta = json.loads(subprocess.check_output(

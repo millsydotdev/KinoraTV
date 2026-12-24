@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import { findPairedArtworkRow,type PairedArtworkIdentity } from './pairedXtreamArtwork'
 import {
   clientServerRequest,
   connectClientServerSse,
@@ -18,6 +19,13 @@ import {
   type RemoteSourceSummary,
   type RemoteLibrarySummary,
 } from './native'
+
+export interface RemoteMembershipBatchOutcome {
+  accepted: string[]
+  unchanged: string[]
+  unconfirmed: string[]
+  stale: boolean
+}
 
 export type ClientSyncStatus = 'disconnected' | 'connecting' | 'connected' | 'syncing' | 'error'
 
@@ -208,6 +216,9 @@ class ClientSyncManager {
   private unlistenNativeSse: (() => void) | null = null
   private sseConnectionSeq = 0
   private connectionGeneration = 0
+  private mediaArtworkRevision = 0
+  private pendingMembershipRequests = new Map<string, object>()
+  private pendingMembershipBatches = new Map<string, object>()
   private nativeSseQueue: Promise<void> = Promise.resolve()
 
   private queueNativeSse(operation: () => Promise<unknown>): Promise<void> {
@@ -457,6 +468,8 @@ class ClientSyncManager {
 
   public disconnect(): void {
     this.connectionGeneration++
+    this.pendingMembershipRequests.clear()
+    this.pendingMembershipBatches.clear()
     this.sseConnectionSeq += 1
     if (this.eventSource) {
       this.eventSource.close()
@@ -512,7 +525,7 @@ class ClientSyncManager {
       if (sourcesValid) this.state.sources = sources
       if (libraryValid) this.state.library = library
       if (epgRes?.ok && isRemoteEpg(epg)) this.state.epg = epg
-      if (mediaRes?.ok && isRemoteMedia(media)) this.state.media = media
+      if (mediaRes?.ok && isRemoteMedia(media)) { this.state.media = media; this.mediaArtworkRevision++ }
 
       if (failed) {
         this.state.error = 'Server synchronization was incomplete. Check the connection and retry.'
@@ -588,6 +601,83 @@ class ClientSyncManager {
     }
   }
 
+  public isMembershipRequestPending(list: 'favourites' | 'watchlist', id: string): boolean {
+    return this.pendingMembershipBatches.has(JSON.stringify([this.connectionGeneration, list])) ||
+      this.pendingMembershipRequests.has(JSON.stringify([this.connectionGeneration, list, id]))
+  }
+  public isMembershipBatchPending(list: 'favourites' | 'watchlist'): boolean {
+    const key = JSON.stringify([this.connectionGeneration, list])
+    return this.pendingMembershipBatches.has(key) ||
+      [...this.pendingMembershipRequests.keys()].some(request => request.startsWith(key.slice(0,-1) + ','))
+  }
+
+  /** Request an explicit server-owned membership change. An HTTP receipt is not durable-save proof. */
+  public async requestLibraryMembership(
+    list: 'favourites' | 'watchlist', id: string, include: boolean, batchToken?: object,
+  ): Promise<'accepted' | 'failed' | 'stale' | 'unchanged' | 'busy'> {
+    const { status, serverUrl, authToken, tlsFingerprint, library } = this.state
+    if (status !== 'connected' || !serverUrl || !authToken || !library || !isStringArray(library[list])) return 'failed'
+    const generation = this.connectionGeneration
+    const batch = this.pendingMembershipBatches.get(JSON.stringify([generation, list]))
+    if (batch && batch !== batchToken) return 'busy'
+    const key = JSON.stringify([generation, list, id])
+    if (this.pendingMembershipRequests.has(key)) return 'busy'
+    if (library[list].includes(id) === include) return 'unchanged'
+    const pending = {}
+    this.pendingMembershipRequests.set(key, pending)
+    const action = list === 'favourites'
+      ? include ? 'add_favourite' : 'remove_favourite'
+      : include ? 'add_watchlist' : 'remove_watchlist'
+    try {
+      const accepted = await this.toggleLibraryItem(action, id)
+      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl ||
+        authToken !== this.state.authToken || tlsFingerprint !== this.state.tlsFingerprint) return 'stale'
+      return accepted ? 'accepted' : 'failed'
+    } finally {
+      if (this.pendingMembershipRequests.get(key) === pending) this.pendingMembershipRequests.delete(key)
+    }
+  }
+
+  /** One bounded sequential server-owned batch. Stop when either owner changes. */
+  public async requestLibraryMembershipBatch(
+    list: 'watchlist' | 'favourites', refs: readonly string[], include: boolean,
+    ownerCurrent: () => boolean,
+  ): Promise<RemoteMembershipBatchOutcome> {
+    const ids = [...new Set(refs)]
+    const result: RemoteMembershipBatchOutcome = { accepted: [], unchanged: [], unconfirmed: [], stale: false }
+    const { serverUrl, authToken, tlsFingerprint } = this.state
+    const generation = this.connectionGeneration
+    if (ids.length > 100 || this.isMembershipBatchPending(list)) {
+      result.unconfirmed = ids
+      return result
+    }
+    const current = () => ownerCurrent() && generation === this.connectionGeneration &&
+      serverUrl === this.state.serverUrl && authToken === this.state.authToken && tlsFingerprint === this.state.tlsFingerprint
+    const key = JSON.stringify([generation, list]), token = {}
+    this.pendingMembershipBatches.set(key, token)
+    try {
+      for (const [i, id] of ids.entries()) {
+        if (!current()) {
+          result.stale = true
+          result.unconfirmed.push(...ids.slice(i))
+          break
+        }
+        const receipt = await this.requestLibraryMembership(list, id, include, token)
+        if (!current() || receipt === 'stale') {
+          result.stale = true
+          result.unconfirmed.push(...ids.slice(i))
+          break
+        }
+        if (receipt === 'accepted') result.accepted.push(id)
+        else if (receipt === 'unchanged') result.unchanged.push(id)
+        else result.unconfirmed.push(id)
+      }
+      return result
+    } finally {
+      if (this.pendingMembershipBatches.get(key) === token) this.pendingMembershipBatches.delete(key)
+    }
+  }
+
   public async castMedia(
     targetUrl: string,
     media: {
@@ -613,37 +703,40 @@ class ClientSyncManager {
   }
 
   private handleSsePayload(payload: unknown): void {
-    if (!payload || typeof payload !== 'object') return
-    const record = payload as { type?: string; data?: Record<string, unknown> }
-    if (record.type === 'sync_progress' && record.data) {
-      const raw = record.data as unknown as RemoteLibrarySummary['watchProgress'][number] & { remove?: boolean }
-      if (this.state.library) {
-        const list = [...this.state.library.watchProgress]
-        const idx = list.findIndex((p) => p.itemRef === raw.itemRef)
-        if (raw.remove) {
-          if (idx >= 0) list.splice(idx, 1)
-        } else if (idx >= 0) {
-          const existing = list[idx]
-          const existingTs = existing?.updatedAt ?? 0
-          const incomingTs = raw.updatedAt ?? 0
-          if (incomingTs === 0 || incomingTs >= existingTs) {
-            list[idx] = raw
-          }
+    if (!isRecord(payload) || !isRecord(payload.data) || !this.state.library) return
+    const data = payload.data
+    const library = this.state.library
+    if (payload.type === 'sync_progress') {
+      if (typeof data.itemRef !== 'string' || !data.itemRef.trim() ||
+          typeof data.title !== 'string' || !isFiniteNumber(data.position) || data.position < 0 ||
+          !isFiniteNumber(data.duration) || data.duration < 0 ||
+          !isFiniteNumber(data.updatedAt) || data.updatedAt < 0 ||
+          (data.remove !== undefined && typeof data.remove !== 'boolean')) return
+      const list = [...library.watchProgress]
+      const idx = list.findIndex((p) => p.itemRef === data.itemRef)
+      if (data.remove === true) {
+        if (idx < 0) return
+        list.splice(idx, 1)
+      } else {
+        const progress = {
+          itemRef: data.itemRef, title: data.title, position: data.position,
+          duration: data.duration, updatedAt: data.updatedAt,
+        }
+        if (idx >= 0) {
+          if (progress.updatedAt < list[idx]!.updatedAt) return
+          list[idx] = progress
         } else {
-          list.push(raw)
+          list.push(progress)
         }
-        this.state.library = { ...this.state.library, watchProgress: list }
-        this.notify()
       }
-    } else if (record.type === 'sync_library' && record.data) {
-      if (this.state.library) {
-        this.state.library = {
-          ...this.state.library,
-          ...(Array.isArray(record.data.favourites) ? { favourites: record.data.favourites as string[] } : {}),
-          ...(Array.isArray(record.data.watchlist) ? { watchlist: record.data.watchlist as string[] } : {}),
-        }
-        this.notify()
-      }
+      this.state.library = { ...library, watchProgress: list }
+      this.notify()
+    } else if (payload.type === 'sync_library') {
+      // The server broadcasts both full membership arrays. Reject the entire
+      // snapshot when either field is missing or malformed; no partial overwrite.
+      if (!isStringArray(data.favourites) || !isStringArray(data.watchlist)) return
+      this.state.library = { ...library, favourites: [...data.favourites], watchlist: [...data.watchlist] }
+      this.notify()
     }
   }
 
@@ -658,29 +751,38 @@ class ClientSyncManager {
       this.unlistenNativeSse = null
     }
 
-    const { serverUrl, authToken } = this.state
+    const { serverUrl, authToken, tlsFingerprint } = this.state
     if (!serverUrl || !authToken) return
+    const generation = this.connectionGeneration
+    const current = () => seq === this.sseConnectionSeq && generation === this.connectionGeneration &&
+      serverUrl === this.state.serverUrl && authToken === this.state.authToken &&
+      tlsFingerprint === this.state.tlsFingerprint
 
     if (inNativeShell()) {
       void (async () => {
         try {
+          const streamId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
           const { listen } = await import('@tauri-apps/api/event')
           const unlisten = await listen<unknown>('kinora:client_sync_event', (ev) => {
-            this.handleSsePayload(ev.payload)
+            // Native events share an application-wide bus. Only the bridge
+            // instance for this connection may publish to its library.
+            if (current() && isRecord(ev.payload) && ev.payload.streamId === streamId) {
+              this.handleSsePayload(ev.payload.payload)
+            }
           })
-          if (this.sseConnectionSeq !== seq) {
+          if (!current()) {
             unlisten()
             return
           }
           this.unlistenNativeSse = unlisten
           await this.queueNativeSse(async () => {
-            if (this.sseConnectionSeq !== seq) return
+            if (!current()) return
             await disconnectClientServerSse()
-            if (this.sseConnectionSeq !== seq) return
-            await connectClientServerSse(serverUrl, this.state.tlsFingerprint ?? '', authToken)
+            if (!current()) return
+            if (!await connectClientServerSse(serverUrl, tlsFingerprint ?? '', authToken, streamId)) throw new Error('SSE connection refused')
           })
         } catch {
-          if (this.sseConnectionSeq === seq) {
+          if (current()) {
             this.unlistenNativeSse?.()
             this.unlistenNativeSse = null
             this.state.error = 'Could not connect the native server event stream.'
@@ -694,18 +796,20 @@ class ClientSyncManager {
     if (typeof EventSource === 'undefined') return
 
     const sseUrl = `${serverUrl}/api/events?token=${encodeURIComponent(authToken)}`
-    this.eventSource = new EventSource(sseUrl)
+    const stream = new EventSource(sseUrl)
+    this.eventSource = stream
 
-    this.eventSource.onmessage = (event) => {
+    stream.onmessage = (event) => {
+      if (!current() || this.eventSource !== stream) return
       try {
         const payload = JSON.parse(event.data)
         this.handleSsePayload(payload)
       } catch {
-        console.debug('Received SSE message:', event.data)
+        // Malformed transport events are ignored without logging source data.
       }
     }
 
-    this.eventSource.onerror = () => {
+    stream.onerror = () => {
       // EventSource reconnects automatically on network hiccups
     }
   }
@@ -761,15 +865,27 @@ class ClientSyncManager {
     }
   }
 
+  /** Opaque revision to invalidate image components on reconnect and catalogue replacement. */
+  public getPairedArtworkRevision(): string {
+    return `${this.connectionGeneration}:${this.mediaArtworkRevision}:${this.state.status}`
+  }
+
+  public async fetchPairedMediaArtwork(identity:PairedArtworkIdentity,artworkKey:string):Promise<string|null>{
+    const {serverUrl,authToken,tlsFingerprint,status,media}=this.state
+    if(status!=='connected'||!serverUrl||!authToken||!inNativeShell())return null
+    const row=findPairedArtworkRow(media,identity,artworkKey)
+    if(!row)return null
+    const revision=this.getPairedArtworkRevision()
+    const image=await fetchClientServerArtwork(serverUrl,tlsFingerprint??'',authToken,artworkKey)
+    // A completed IPC from a replaced server or media snapshot is not current art.
+    return revision===this.getPairedArtworkRevision() && findPairedArtworkRow(this.state.media,identity,artworkKey)===row?image:null
+  }
+
+  /** Legacy generic native client helper. Browser URLs must never embed the bearer token. */
   public async fetchServerArtwork(artworkKey: string): Promise<string | null> {
     const { serverUrl, authToken } = this.state
-    if (!serverUrl || !authToken || !artworkKey.trim()) return null
-
-    if (inNativeShell()) {
-      return fetchClientServerArtwork(serverUrl, this.state.tlsFingerprint ?? '', authToken, artworkKey)
-    }
-
-    return `${serverUrl}/api/artwork?key=${encodeURIComponent(artworkKey)}&token=${encodeURIComponent(authToken)}`
+    if (!serverUrl || !authToken || !artworkKey.trim() || !inNativeShell()) return null
+    return fetchClientServerArtwork(serverUrl,this.state.tlsFingerprint??'',authToken,artworkKey)
   }
 
   public async closeServerStream(sessionKey: string): Promise<void> {

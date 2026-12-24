@@ -565,6 +565,9 @@ jobs:
         run: |
           node scripts/validate-version.cjs
           node scripts/generate-changelog.cjs --check
+          # A production manifest (even a publication dry run) requires reviewed release metadata.
+          # Ordinary CI/build jobs do not change the development channel.
+          node -e "require('./scripts/updater-release-notes.cjs').renderUpdaterReleaseNotes(require('./src/data/changelog.json'), require('./package.json').version)"
           VERSION=$(node -p "require('./package.json').version")
           SHORT_SHA=$(git rev-parse --short=8 HEAD)
           NOTES_FILE="docs/release/release-notes-v${VERSION}.md"

@@ -140,6 +140,16 @@
   animation: streamingHeroFade 400ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* A title's own portrait is a deliberate fallback, not a stretched landscape. */
+.streaming-hero-art > .art.is-portrait-art img:not(.art-ambient-blur) {
+  object-position: right center !important;
+}
+@media (max-width: 640px) {
+  .streaming-hero-art > .art.is-portrait-art img:not(.art-ambient-blur) {
+    object-position: center !important;
+  }
+}
+
 .streaming-hero-scrim {
   position: absolute;
   inset: 0;

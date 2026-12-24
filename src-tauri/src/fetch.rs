@@ -234,13 +234,22 @@ impl Policy {
     pub fn trakt() -> Self {
         Self {
             max_bytes: 2 * 1024 * 1024,
-            max_redirects: 3,
+            max_redirects: 0,
             connect_timeout: Duration::from_secs(5),
             total_timeout: Duration::from_secs(12),
             noun: "trakt",
             only_hosts: &["api.trakt.tv"],
             https_only: true,
             ..Self::default()
+        }
+    }
+
+    /// Device OAuth is isolated from bearer-authenticated Trakt data requests.
+    pub fn trakt_auth() -> Self {
+        Self {
+            noun: "trakt authentication",
+            only_hosts: &["auth.trakt.tv"],
+            ..Self::trakt()
         }
     }
 
@@ -603,13 +612,22 @@ pub async fn fetch_metadata(
     raw_url: &str,
     auth_header: Option<&str>,
 ) -> Result<String, IngestError> {
+    fetch_metadata_attested(raw_url,auth_header).await.map(|(body,_)|body)
+}
+
+/// Preserve the existing guarded metadata transport and report whether its
+/// actual final URL is the same canonical request. Redirected responses can
+/// still be useful metadata but cannot authorize a person portrait.
+pub(crate) async fn fetch_metadata_attested(
+    raw_url:&str,auth_header:Option<&str>,
+)->Result<(String,bool),IngestError>{
     let policy = Policy::metadata();
     let url = check_url(raw_url, &policy)?;
     let host = url.host_str().unwrap_or_default().to_owned();
     let client = guarded_client(&policy)?;
     let noun = policy.noun;
 
-    let mut req = client.get(url).header(ACCEPT, "application/json");
+    let mut req = client.get(url.clone()).header(ACCEPT, "application/json");
 
     if let Some(auth) = auth_header {
         req = req.header(reqwest::header::AUTHORIZATION, auth);
@@ -625,6 +643,7 @@ pub async fn fetch_metadata(
             return Err(blocked(&host, noun));
         }
     }
+    let exact=response.url()==&url;
     let status = response.status();
     if !status.is_success() {
         let code = status.as_u16();
@@ -653,7 +672,7 @@ pub async fn fetch_metadata(
         body.extend_from_slice(&chunk);
     }
 
-    Ok(String::from_utf8_lossy(&body).into_owned())
+    Ok((String::from_utf8_lossy(&body).into_owned(),exact))
 }
 
 /// Sends a small bounded JSON POST request to an approved metadata provider API (e.g. TVDB v4 login).
@@ -935,6 +954,51 @@ pub async fn download_opensubtitles_file(
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
+/// Validate the credential destination before creating any HTTP request.
+fn check_trakt_request(
+    raw: &str,
+    method: &str,
+    access_token: Option<&str>,
+) -> Result<(Url, Policy), IngestError> {
+    let denied = || {
+        IngestError::new(
+            ErrorCode::Blocked,
+            "Trakt request destination or method is not supported.",
+        )
+    };
+    let url = Url::parse(raw.trim()).map_err(|_| denied())?;
+    if url.host_str() == Some("auth.trakt.tv") {
+        if !matches!(
+            raw.trim(),
+            "https://auth.trakt.tv/oauth/device/code"
+                | "https://auth.trakt.tv/oauth/device/token"
+                | "https://auth.trakt.tv:443/oauth/device/code"
+                | "https://auth.trakt.tv:443/oauth/device/token"
+        ) || !method.eq_ignore_ascii_case("POST")
+            || access_token.is_some()
+        {
+            return Err(denied());
+        }
+        let policy = Policy::trakt_auth();
+        return Ok((check_url(raw, &policy)?, policy));
+    }
+
+    if url.host_str() != Some("api.trakt.tv")
+        || url.port().is_some()
+        || url.fragment().is_some()
+        || url.path().contains('%')
+        || url
+            .path()
+            .split('/')
+            .any(|part| part.eq_ignore_ascii_case("oauth"))
+        || !matches!(method.to_uppercase().as_str(), "GET" | "POST" | "DELETE")
+    {
+        return Err(denied());
+    }
+    let policy = Policy::trakt();
+    Ok((check_url(raw, &policy)?, policy))
+}
+
 /// Sends an authenticated or public request to Trakt.tv REST API.
 pub async fn fetch_trakt_api(
     raw_url: &str,
@@ -943,8 +1007,7 @@ pub async fn fetch_trakt_api(
     access_token: Option<&str>,
     body_json: Option<&str>,
 ) -> Result<String, IngestError> {
-    let policy = Policy::trakt();
-    let url = check_url(raw_url, &policy)?;
+    let (url, policy) = check_trakt_request(raw_url, method, access_token)?;
     let host = url.host_str().unwrap_or_default().to_owned();
     let client = guarded_client(&policy)?;
     let noun = policy.noun;
@@ -1828,7 +1891,18 @@ pub(crate) mod test_support {
     use std::time::Duration;
 
     pub fn run<T>(f: impl std::future::Future<Output = T>) -> T {
-        tauri::async_runtime::block_on(f)
+        #[cfg(feature = "desktop")]
+        {
+            tauri::async_runtime::block_on(f)
+        }
+        #[cfg(not(feature = "desktop"))]
+        {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("test runtime")
+                .block_on(f)
+        }
     }
 
     pub fn http(status: &str, headers: &str, body: &str) -> Vec<u8> {
@@ -2672,6 +2746,40 @@ mod tests {
         // Loopback / private rejected
         assert!(check_url("https://127.0.0.1:8080/scrobble", &policy).is_err());
         assert!(check_url("https://192.168.1.50/scrobble", &policy).is_err());
+    }
+
+    #[test]
+    fn trakt_request_isolates_device_oauth_from_data_credentials() {
+        for endpoint in ["code", "token"] {
+            let raw = format!("https://auth.trakt.tv/oauth/device/{endpoint}");
+            let (_, policy) = check_trakt_request(&raw, "POST", None).unwrap();
+            assert_eq!(policy.only_hosts, &["auth.trakt.tv"]);
+            assert_eq!(policy.max_redirects, 0);
+            assert!(check_trakt_request(&raw, "GET", None).is_err());
+            assert!(check_trakt_request(&raw, "POST", Some("fixture-bearer")).is_err());
+        }
+        let (_, policy) = check_trakt_request(
+            "https://api.trakt.tv/users/me?extended=full",
+            "GET",
+            Some("fixture-bearer"),
+        )
+        .unwrap();
+        assert_eq!(policy.only_hosts, &["api.trakt.tv"]);
+        assert_eq!(policy.max_redirects, 0);
+        for raw in [
+            "http://auth.trakt.tv/oauth/device/code",
+            "https://auth.trakt.tv:8443/oauth/device/token",
+            "https://auth.trakt.tv/oauth/device/code?redirect=other",
+            "https://auth.trakt.tv/oauth/device/token#fragment",
+            "https://user@auth.trakt.tv/oauth/device/token",
+            "https://auth.trakt.tv./oauth/device/token",
+            "https://auth.trakt.tv/oauth/device/other",
+            "https://api.trakt.tv/oauth/device/token",
+            "https://api.trakt.tv/%6fauth/device/token",
+            "https://api.trakt.tv//OAUTH/device/token",
+        ] {
+            assert!(check_trakt_request(raw, "POST", None).is_err(), "{raw}");
+        }
     }
 
     #[test]

@@ -136,8 +136,22 @@
   border-color: var(--line-strong);
 }
 .result-thumb { flex: none; }
-.result-thumb .art { width: 112px; aspect-ratio: 16 / 9; border-radius: 6px; }
-.results-films .result-thumb .art, .results-series .result-thumb .art { width: 52px; aspect-ratio: 2 / 3; }
+.result-thumb .art,
+.result-thumb > .xtream-art { width: 112px; aspect-ratio: 16 / 9; border-radius: 6px; }
+.results-films .result-thumb .art,
+.results-series .result-thumb .art,
+.results-films .result-thumb > .xtream-art,
+.results-series .result-thumb > .xtream-art,
+.results-audiobooks .result-thumb .search-feed-audiobook-cover { width: 52px; aspect-ratio: 2 / 3; }
+.search-feed-audiobook-cover .art-fallback { padding: 0; gap: 0; }
+.search-feed-audiobook-cover .fallback-title { display: none; }
+/* Xtream artwork has absolute children: reserve the thumbnail on its outer owner. */
+.result-thumb > .xtream-art > .art { width: 100%; height: 100%; aspect-ratio: auto; border-radius: inherit; }
+.result-thumb > .xtream-art > .xtream-art-fallback { justify-content: center; align-items: center; padding: 0; border-radius: inherit; }
+.result-thumb > .xtream-art .xtream-fallback-content { place-items: center; }
+.result-thumb > .xtream-art .xtream-fallback-icon { margin: 0; }
+.result-thumb > .xtream-art .xtream-fallback-title,
+.result-thumb > .xtream-art .xtream-fallback-year { display: none; }
 .result-text { display: grid; min-width: 0; gap: 2px; }
 .result-text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .result-text > span { color: var(--text-3); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -165,6 +179,9 @@ mark { background: var(--accent-soft); color: var(--text); border-radius: 2px; p
 .search-sort-options { margin-inline-start: auto; }
 .search-scope-notice { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--text-2); font-size: .8125rem; }
 .search-scope-notice svg { flex: none; }
+.search-audiobook-index-notice { flex-wrap: wrap; }
+.search-audiobook-index-notice > span { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.search-audiobook-index-notice > .btn { min-height: 44px; }
 .search-scope-bar .chip, .search-filters .chip, .search-filters .btn, .search-scope-bar .btn { min-height: 44px; }
 .search-filters .search-save-btn { margin-inline-start: auto; }
 .search-filters .chip[aria-pressed='true'] {
@@ -194,3 +211,6 @@ mark { background: var(--accent-soft); color: var(--text); border-radius: 2px; p
   .search-scope-options .chip { white-space: normal; justify-content: center; text-align: center; }
   .search-sort-options { margin-inline-start: 0; }
 }
+
+.result-thumb > .sample-episode-thumb { width: 112px; max-width: 100%; }
+.result-thumb > .sample-episode-thumb .art { width: 100%; }

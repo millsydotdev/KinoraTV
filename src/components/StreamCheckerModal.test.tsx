@@ -185,6 +185,9 @@ describe('StreamCheckerModal', () => {
       category: 'success',
     })
 
+    vi.mocked(bouquetManager.createBouquet).mockReturnValueOnce(null).mockReturnValue({
+      id: 'authored-verified', name: 'Verified Channels', channelIds: ['ch-1','ch-2'], createdAt: 1, updatedAt: 1,
+    })
     const handleBouquetCreated = vi.fn()
 
     await act(async () => {
@@ -219,6 +222,10 @@ describe('StreamCheckerModal', () => {
     })
 
     expect(bouquetManager.createBouquet).toHaveBeenCalled()
-    expect(handleBouquetCreated).toHaveBeenCalled()
+    expect(handleBouquetCreated).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not save the verified bouquet')
+    await act(async () => { createBouquetBtn.click() })
+    expect(handleBouquetCreated).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Created bouquet')
   })
 })

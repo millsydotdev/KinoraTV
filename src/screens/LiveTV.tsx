@@ -3,19 +3,19 @@ import { useTrackedRecordingChange } from '../components/useTrackedRecordingChan
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CHANNEL_GROUPS, GUIDE_DAYS, MIN, addDays, startOfDay } from '../data/channels'
-import { movies, series } from '../data/catalog'
 import { channelRef, recordingRef } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
 import { DropdownSelect } from '../components/design-system/DropdownSelect'
 import { Icon } from '../components/Icon'
-import { AgeRatingBadge } from '../components/AgeRatingBadge'
+import { AgeRatingBadge, ratingSystemFromSource } from '../components/AgeRatingBadge'
 import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveChannelBadges } from '../lib/qualityBadges'
 import { useToast } from '../components/Toast'
+import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
 import { PageHeader } from '../components/PageHeader'
 import { ChannelCard } from '../components/Tiles'
-import { ChannelMark, ProgressBar, ProgrammeArt, StateBlock } from '../components/ui'
+import { ChannelMark, ProgressBar, ProgrammeArt, ProgrammeBackdropIfAvailable, StateBlock } from '../components/ui'
 import { filterKidSafeChannels, filterKidSafeProgrammes, isChannelKidSafe } from '../lib/kidsMode'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { clock, dayLabel, findLocalClockFold, guideClockInFold, guideDetailClock, localTimeOnDay, useNow } from '../lib/time'
@@ -248,6 +248,7 @@ export function LiveTV() {
   const channels = useMemo(() => filterKidSafeChannels(rawChannels, isKidsMode), [rawChannels, isKidsMode])
   const { prefs, library, findChannel, channelMode, requestGuideDay, orderGuideChannelsBySource } = store
   const toast = useToast()
+  const membership = useSavedMembershipAction()
   const [params, setParams] = useSearchParams()
   const compactCol = useMedia('(max-width: 640px)')
 
@@ -385,6 +386,7 @@ export function LiveTV() {
   const [filterQuery, setFilterQuery] = useState(() => params.get('q') ?? '')
   const [manageMode, setManageMode] = useState(false)
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
+  useEffect(() => setSelectedChannels([]), [store.activeProfile.id, store.demoTitles])
   const [contextChannel, setContextChannel] = useState<{ channel: Channel; x: number; y: number; anchor: HTMLButtonElement | null } | null>(null)
   const channelContextOpen = contextChannel !== null
   useEffect(() => {
@@ -578,6 +580,8 @@ export function LiveTV() {
   const pageSize = view === 'guide' ? GUIDE_PAGE : CARD_PAGE
   const shownCount = paged.key === pageKey ? paged.count : pageSize
   const shown = visible.slice(0, shownCount)
+  const shownChannelIds = new Set(shown.map(channel => channel.id))
+  const visibleSelectedChannels = selectedChannels.filter(id => shownChannelIds.has(id))
   const more = visible.length - shown.length
 
   useEffect(() => {
@@ -1410,7 +1414,7 @@ export function LiveTV() {
     if (dialog && (focused === dialog || !dialog.contains(focused))) {
       dialog.querySelector<HTMLElement>('.panel-title')?.focus({ preventScroll: true })
     }
-  }, [confirmedProgramme?.id])
+  }, [confirmedProgramme?.id, confirmedProgramme?.artworkOrigin?.publication])
 
   const panel = selection && (confirmedProgramme ? (
     <ProgrammePanel
@@ -1716,7 +1720,11 @@ export function LiveTV() {
   )
 
   const visibleFavouritesExist = (categoryCounts.get('Favourites') ?? 0) > 0
-  const emptyGroupView = group === 'Favourites' ? (
+  const emptyGroupView = store.libraryAccess === 'unavailable' && ['Favourites', 'Reminders'].includes(group) ? (
+    <StateBlock icon="warning" title="Saved channel activity unavailable" action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
+      Retry library access before viewing or changing saved channels and reminders.
+    </StateBlock>
+  ) : group === 'Favourites' ? (
     <StateBlock icon="heart"
       title={visibleFavouritesExist ? 'No favourites match these filters' : favIdSet.size > 0 ? 'Saved favourite channels unavailable' : 'No favourite channels set yet'}
       action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
@@ -2129,7 +2137,7 @@ export function LiveTV() {
             <input
               type="checkbox"
               className="live-bulk-check"
-              checked={selectedChannels.length === shown.length && shown.length > 0}
+              checked={visibleSelectedChannels.length === shown.length && shown.length > 0}
               onChange={(e) => {
                 if (e.target.checked) setSelectedChannels(shown.map((c) => c.id))
                 else setSelectedChannels([])
@@ -2137,19 +2145,18 @@ export function LiveTV() {
               aria-label="Select all visible channels"
             />
             <span className="tnum">
-              <strong>{selectedChannels.length}</strong> of {shown.length} selected
+              <strong>{visibleSelectedChannels.length}</strong> of {shown.length} selected
             </span>
-            {selectedChannels.length > 0 && (
+            {visibleSelectedChannels.length > 0 && (
               <>
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
+                  disabled={membership.unavailable || membership.isBatchPending('favourites')}
                   onClick={() => {
-                    selectedChannels.forEach((id) => {
-                      if (!favIdSet.has(id)) store.toggleFavourite(channelRef(id))
-                    })
-                    toast(`Added ${selectedChannels.length} channels to favourites`)
-                    setSelectedChannels([])
+                    const { confirmed } = membership.changeBatch('favourites', visibleSelectedChannels.map(channelRef), true)
+                    const done = new Set(confirmed)
+                    setSelectedChannels(current => current.filter(id => !done.has(channelRef(id))))
                   }}
                 >
                   <Icon name="heart" size={14} />
@@ -2159,10 +2166,10 @@ export function LiveTV() {
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={() => {
-                    selectedChannels.forEach((id) => {
+                    visibleSelectedChannels.forEach((id) => {
                       userPreferences?.hideItem(channelRef(id))
                     })
-                    toast(`Hidden ${selectedChannels.length} channels`)
+                    toast(`Hidden ${visibleSelectedChannels.length} channels`)
                     setSelectedChannels([])
                   }}
                 >
@@ -2209,7 +2216,7 @@ export function LiveTV() {
                 </button>
               )
               if (g !== 'Favourites') return chip
-              const canEdit = group === g && notHidden.length > 0
+              const canEdit = group === g && notHidden.length > 0 && !membership.unavailable
               return (
                 <div key={g} className={canEdit ? 'live-favourites-cluster' : undefined}>
                   {chip}
@@ -2468,10 +2475,10 @@ export function LiveTV() {
                           {!compactCol && <span className="guide-channel-no tnum">{c.number}</span>}
                         </button>
                         {!compactCol && (
-                          <button type="button" className={`icon-btn fav-btn${fav ? ' is-fav' : ''}`} aria-pressed={fav} aria-label={fav ? `Remove ${c.name} from favourites` : `Add ${c.name} to favourites`} onClick={(event) => {
-                            store.toggleFavourite(channelRef(c.id))
-                            // This cue belongs to a direct add, not restore, sync, or removal.
-                            if (!fav && event.nativeEvent.isTrusted) playFavoriteSound()
+                          <button type="button" className={`icon-btn fav-btn${fav ? ' is-fav' : ''}`} aria-pressed={store.libraryAccess === 'unavailable' ? undefined : fav} aria-label={fav ? `Remove ${c.name} from favourites` : `Add ${c.name} to favourites`} disabled={membership.unavailable || membership.isPending('favourites', channelRef(c.id))} onClick={(event) => {
+                            const result = membership.change('favourites', channelRef(c.id), !fav)
+                            // The cue belongs to an admitted direct local add, not a failed write or pending server request.
+                            if (result === 'saved' && !fav && event.nativeEvent.isTrusted) playFavoriteSound()
                           }}>
                             <Icon name="heart" size={14} />
                           </button>
@@ -2592,8 +2599,8 @@ export function LiveTV() {
                                   aria-label={`${p.title}, ${c.name}, ${gridClock(p.start)} to ${gridClock(p.stop)}${onNow ? ', scheduled now' : ''}${nowAtLiveEdge ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${hasReminder ? ', reminder set' : ''}`}
                                 >
                                   <span className="prog-label">
-                                    {prefs.guideArt && p.icon && w >= 180 && (
-                                      <ProgrammeArt programme={p} channel={c} alt="" backdropOnly className="prog-thumb-art" />
+                                    {prefs.guideArt && w >= 180 && (
+                                      <ProgrammeBackdropIfAvailable programme={p} channel={c} className="prog-thumb-art" />
                                     )}
                                     <span className="prog-title-line">
                                     <span className="prog-title">
@@ -2702,6 +2709,7 @@ export function LiveTV() {
         )}
 
         <StreamCheckerModal
+          key={`stream-checker:${profileId}`}
           open={streamCheckerOpen}
           onClose={() => setStreamCheckerOpen(false)}
           channels={channels}
@@ -2800,13 +2808,14 @@ export function LiveTV() {
           channels={channels}
           onTune={(ch) => tune(ch, true)}
         />
-        <BouquetManagerModal
-          open={bouquetModalOpen}
+        {bouquetModalOpen && <BouquetManagerModal
+          key={`bouquet-manager:${profileId}`}
+          open={true}
           onClose={() => setBouquetModalOpen(false)}
           categories={activeCategories}
           channels={notHidden}
           onConfigChange={refreshBouquetConfig}
-        />
+        />}
         {group === 'Favourites' && favouriteEditorActor === favouriteEditorProfile && notHidden.length > 0 && (
           <ChannelFavouritesDialog
             channels={notHidden}
@@ -2941,6 +2950,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
 }) {
   const store = useStore()
   const toast = useToast()
+  const membership = useSavedMembershipAction()
   const { prefs } = store
   const runRecording = useTrackedRecordingChange(store.activeProfile.id)
   const dvrIdentity = JSON.stringify([p.channelId, p.id, p.start])
@@ -3041,14 +3051,8 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     })
   }
 
-  const rating = useMemo(() => {
-    if (p.rating) return p.rating
-    const matchM = movies.find((m) => m.title.toLowerCase() === p.title.toLowerCase())
-    if (matchM?.certificate) return matchM.certificate
-    const matchS = series.find((s) => s.title.toLowerCase() === p.title.toLowerCase())
-    if (matchS?.certificate) return matchS.certificate
-    return null
-  }, [p.rating, p.title])
+  const rating = p.rating
+
 
   const panelBadges = deriveChannelBadges(channel, p, { canCatchup })
   const panelFormats = panelBadges.filter((badge) => badge !== 'Catch-up')
@@ -3085,6 +3089,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     }
   }, [channelScope, followingLaterDay, followingLaterState, needsFollowingDay, primaryLaterDay, primaryLaterState, requestGuideDay])
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const [programmeRetryTarget,setProgrammeRetryTarget]=useState<HTMLDivElement|null>(null)
   const nextTitleRequest = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (nextTitleRequest.current !== p.id) return
@@ -3103,10 +3108,11 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
 
       {prefs.guideArt && (
         <div className="panel-art-frame">
-          <ProgrammeArt programme={p} channel={channel} className="panel-art" />
+          <ProgrammeArt programme={p} channel={channel} className="panel-art" retryControlTarget={programmeRetryTarget} />
         </div>
       )}
 
+      {prefs.guideArt && <div className="programme-art-retry-slot" ref={setProgrammeRetryTarget} />}
       {channel && (
         <p className="panel-channel">
           <ChannelMark channel={channel} size={28} />
@@ -3118,7 +3124,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
       {p.subtitle && <p className="panel-subtitle">{p.subtitle}</p>}
 
       <div className="panel-badges">
-        {rating && <AgeRatingBadge rating={rating} />}
+        {prefs.showMediaRatings && rating && <AgeRatingBadge rating={rating} system={ratingSystemFromSource(p.ratingSystem)} showSourceLabel />}
         {p.isNew && <span className="pill badge-new">NEW</span>}
         {p.isRepeat && <span className="pill">Repeat</span>}
         {panelFormats.length > 0 && <span className="panel-badge-provenance">Source labels</span>}
@@ -3163,8 +3169,8 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
                   type="button"
                   className={`panel-server-btn${preferred ? ' is-preferred' : ''}`}
                   onClick={() => {
-                    store.setPreferredServer(channel.id, opt.id)
-                    toast(`Preferred server set to ${opt.name || opt.sourceName}`)
+                    const saved=store.setPreferredServer(channel.id, opt.id)
+                    toast(saved?`Preferred server set to ${opt.name || opt.sourceName}`:'Preferred server could not be saved. Last confirmed default retained.',{level:saved?'info':'error'})
                   }}
                 >
                   <div className="panel-server-info">
@@ -3345,10 +3351,11 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
           <button
             type="button"
             className="btn btn-ghost"
-            aria-pressed={reminded}
+            aria-pressed={store.libraryAccess === 'unavailable' ? undefined : reminded}
+            disabled={store.libraryAccess === 'unavailable'}
             onClick={(event) => {
               if (!reminded && store.prefs.reminderAlerts && event.nativeEvent.isTrusted) primeProgrammeReminderSound()
-              store.toggleReminder(p.id)
+              if (store.toggleReminder(p.id) === false) { toast('Could not save the reminder.'); return }
               toast(reminded ? 'Reminder removed' : `Reminder saved for ${p.title}. Alerts arrive with the playback service.`)
             }}
           >
@@ -3360,11 +3367,10 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
           <button
             type="button"
             className="btn btn-ghost"
-            aria-pressed={isFav}
-            onClick={() => {
-              store.toggleFavourite(channelRef(channel.id))
-              toast(isFav ? `Removed ${channel.name} from favourites` : `Added ${channel.name} to favourites`)
-            }}
+            aria-pressed={store.libraryAccess === 'unavailable' ? undefined : isFav}
+            disabled={membership.unavailable || membership.isPending('favourites', channelRef(channel.id))}
+            onClick={() => membership.change('favourites', channelRef(channel.id), !isFav,
+              isFav ? `Removed ${channel.name} from favourites` : `Added ${channel.name} to favourites`)}
           >
             <Icon name={isFav ? 'check' : 'heart'} size={16} />
             {isFav ? 'Favourited' : 'Add Favourite'}

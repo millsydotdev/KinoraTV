@@ -1,5 +1,6 @@
 import type { Channel, XtreamTitle } from './types'
-import type { MediaResource } from './personalLibrary'
+import type { MediaResource, ResourceEndpointCheck } from './personalLibrary'
+import { hasDirectResourcePlayback } from './provenance'
 import type { GuideMatch } from '../state/guides'
 
 export type ItemLifecycleState =
@@ -159,52 +160,42 @@ export function getXtreamLifecycle(
 /**
  * Derives lifecycle state for a media resource (Radio, Podcast, Audiobook, Archive).
  */
-export function getResourceLifecycle(resource: MediaResource): ItemLifecycleDetails {
-  const isImported = resource.verificationStatus === 'verified' || resource.verificationStatus === 'working'
+export function getResourceLifecycle(
+  resource: MediaResource,
+  evidence: { saved?: boolean; artworkLoaded?: boolean; decoded?: boolean; endpoint?: ResourceEndpointCheck } = {},
+): ItemLifecycleDetails {
+  const isImported = evidence.saved === true
   const isIndexed = true
   const hasMetadata = Boolean(resource.name && resource.description && resource.category)
-  const hasArtwork = Boolean(resource.artworkUrl || resource.artworkFallbackIcon)
-  const isPlayable = isImported && (resource.playbackType === 'audio' || resource.playbackType === 'hls')
-
+  const hasArtwork = evidence.artworkLoaded === true
+  const hasDirectAddress = hasDirectResourcePlayback(resource)
+  const isPlayable = hasDirectAddress && evidence.decoded === true
   const badges: string[] = ['Curated Resource', 'Indexed']
-  if (isImported) badges.push('Active')
-  if (hasMetadata) badges.push('Enriched')
-  if (hasArtwork) badges.push('Artwork Enriched')
-  if (isPlayable) badges.push('Direct Stream')
+  if (isImported) badges.push('Saved')
+  if (hasMetadata) badges.push('Recorded Metadata')
+  if (hasArtwork) badges.push('Artwork Loaded')
+  if (isPlayable) badges.push('Direct Stream Decoded')
+  else if (hasDirectAddress) badges.push('Direct Stream Configured')
   else badges.push('Portal Reference')
+  if (evidence.endpoint?.status === 'responded') badges.push('Endpoint Responded')
 
   let state: ItemLifecycleState = 'indexed'
   let label = 'Indexed Resource'
-  let description = 'Resource is catalogued and searchable.'
-
-  if (resource.verificationStatus === 'unavailable') {
+  let description = 'Resource is catalogued and searchable; current consumption is not established.'
+  if (evidence.endpoint?.status === 'failed' && !isPlayable) {
     state = 'unavailable'
-    label = 'Resource Unavailable'
-    description = 'External source endpoint is temporarily unreachable.'
+    label = 'Endpoint Check Failed'
+    description = 'The current endpoint check did not succeed. Playback and rights are separate.'
   } else if (isPlayable) {
     state = 'playable'
-    label = 'Playable Audio Stream'
-    description = 'Direct audio stream ready for desktop playback.'
+    label = 'Direct Media Decoded'
+    description = 'Direct media was decoded in the observed session.'
   } else if (hasArtwork) {
     state = 'artwork-enriched'
     label = 'Catalogued Reference'
-    description = 'Digital media archive with verified metadata and artwork.'
+    description = 'Image loaded in the observed session; underlying content rights are separate.'
   }
-
-  return {
-    state,
-    label,
-    description,
-    badges,
-    metrics: {
-      isImported,
-      isIndexed,
-      hasMetadata,
-      hasArtwork,
-      hasGuide: false,
-      isPlayable,
-    },
-  }
+  return { state, label, description, badges, metrics: { isImported, isIndexed, hasMetadata, hasArtwork, hasGuide: false, isPlayable } }
 }
 
 export interface CatalogueAuditSummary {

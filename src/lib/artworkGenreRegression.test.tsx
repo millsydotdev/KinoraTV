@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Art } from '../components/ui'
-import { StreamingCard, StreamingGenreRow } from '../components/StreamingComponents'
+import { StreamingCard, StreamingGenreRow, StreamingHero } from '../components/StreamingComponents'
 import { GenreCard } from '../components/GenreCard'
 import { StoreProvider } from '../state/store'
 import { ToastProvider } from '../components/Toast'
@@ -107,6 +107,34 @@ describe('Series artwork framing and Art loading stability', () => {
       img.dispatchEvent(new Event('load'))
     })
     expect(img.parentElement?.className).toContain('is-portrait-art')
+  })
+
+  it('falls from a title-owned failed backdrop to its own poster without stretching or borrowing the next hero', async () => {
+    const slide = (id: string, backdropUrl?: string, posterUrl?: string) => ({
+      id, title: id, synopsis: '', kicker: 'FEATURED', backdropUrl, posterUrl, year: 2025,
+      genre: 'Film', itemRef: 'movie:' + id, playUrl: '/watch/movie:' + id, detailUrl: '/movies/' + id,
+    })
+    const slides = [
+      slide('owner-a', 'https://example.test/a/backdrop.jpg', 'https://example.test/a/poster.jpg'),
+      slide('owner-b'),
+    ]
+    const hero = (index: number) => (
+      <MemoryRouter><StoreProvider><ToastProvider>
+        <StreamingHero slides={slides} activeIndex={index} onPrev={()=>{}} onNext={()=>{}} onSelectIndex={()=>{}} />
+      </ToastProvider></StoreProvider></MemoryRouter>
+    )
+    await mount(hero(0))
+    const img = () => host!.querySelector<HTMLImageElement>('.streaming-hero-art img:not(.art-ambient-blur)')
+    expect(img()?.getAttribute('src')).toContain('/a/backdrop.jpg')
+    await act(async () => { img()!.dispatchEvent(new Event('error')) })
+    expect(img()?.getAttribute('src')).toContain('/a/poster.jpg')
+    Object.defineProperty(img()!, 'naturalWidth', { configurable: true, value: 280 })
+    Object.defineProperty(img()!, 'naturalHeight', { configurable: true, value: 420 })
+    await act(async () => { img()!.dispatchEvent(new Event('load')) })
+    expect(img()?.parentElement?.classList.contains('is-portrait-art')).toBe(true)
+    await act(async () => { root!.render(hero(1)) })
+    expect(img()).toBeNull()
+    expect(host!.querySelector('.streaming-hero-art .art-fallback-branded')).not.toBeNull()
   })
 
   it('renders StreamingCard poster layout with unobstructed media frame separate from caption', async () => {

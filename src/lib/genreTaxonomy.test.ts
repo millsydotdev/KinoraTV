@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   CANONICAL_GENRES,
@@ -13,6 +15,7 @@ import {
 import {
   resolveGenreArtwork,
   generateGenreFallbackSvg,
+  genreArtworkLabel,
 } from '../data/genreArtwork'
 import {
   classifyGenre,
@@ -104,9 +107,62 @@ describe('Genre Artwork Engine & Strict Fallback Priority', () => {
     const subgenreId = 'scifi-dystopian'
     const resolved = resolveGenreArtwork(subgenreId, 'landscape')
 
-    expect(resolved.provenance).toBe('verified')
+    expect(resolved.provenance).toBe('inherited')
+    expect(resolved.inheritedFrom).toEqual({ genreId: 'science-fiction', source: 'verified' })
     expect(resolved.url).toBe('/art/genres/science-fiction.jpg')
-    expect(resolved.ambient.primaryHue).toBe(210)
+    const parent = getParentForSubgenre(subgenreId)!
+    expect(resolved.ambient).toEqual(parent.artwork.ambient)
+    // Existing inherited policy returns parent ambient but uses the child's gradient.
+    expect(resolved.cssGradient).toBe(resolveGenreArtwork(subgenreId, 'landscape', {
+      [subgenreId]: { landscape: '/art/genres/science-fiction.jpg' },
+    }).cssGradient)
+  })
+
+  it('resolves every bundled parent-child alias by exact actual asset bytes, not filename alone', () => {
+    const file = (url: string) => {
+      expect(url).toMatch(/^\/art\/genres\/[a-z0-9-]+\.jpg$/)
+      return readFileSync(resolve(process.cwd(), 'public', url.slice(1)))
+    }
+    const variants = ['landscape', 'portrait', 'banner'] as const
+    for (const child of SUBGENRES) {
+      const parent = getParentForSubgenre(child.id)!
+      for (const variant of variants) {
+        const childUrl = child.artwork[variant] || child.artwork.landscape
+        const parentUrl = parent.artwork[variant] || parent.artwork.landscape
+        const sameBytes = file(childUrl).equals(file(parentUrl))
+        const resolved = resolveGenreArtwork(child, variant)
+        expect(resolved.provenance, `${child.id} ${variant}`).toBe(sameBytes ? 'inherited' : 'verified')
+        expect(resolved.url).toBe(sameBytes ? parentUrl : childUrl)
+        if (sameBytes) expect(resolved.inheritedFrom).toEqual({ genreId: parent.id, source: 'verified' })
+        else expect(resolved.inheritedFrom).toBeUndefined()
+        expect(resolved.ambient).toEqual(sameBytes ? parent.artwork.ambient : child.artwork.ambient)
+      }
+    }
+  })
+
+  it('labels parent built-in and custom inheritance, and preserves exact dedicated or custom child choices', () => {
+    const parentCustom = 'data:image/png;base64,fixture-parent'
+    const childCustom = 'data:image/png;base64,fixture-child'
+    for (const variant of ['landscape', 'portrait', 'banner'] as const) {
+      const shared = resolveGenreArtwork('action-martial-arts', variant)
+      expect(genreArtworkLabel(shared)).toBe('Inherited from Action')
+      const inherited = resolveGenreArtwork('action-martial-arts', variant, {action: {landscape: parentCustom}})
+      expect(inherited.url).toBe(parentCustom)
+      expect(inherited.inheritedFrom).toEqual({genreId: 'action', source: 'user'})
+      expect(genreArtworkLabel(inherited)).toBe('Inherited custom art from Action')
+      const portraitOnly = resolveGenreArtwork('action-martial-arts', variant, {action: {portrait: parentCustom}})
+      expect(portraitOnly.url).toBe(parentCustom)
+      expect(portraitOnly.inheritedFrom).toEqual({genreId: 'action', source: 'user'})
+      const direct = resolveGenreArtwork('action-martial-arts', variant, {
+        action: {landscape: parentCustom},
+        'action-martial-arts': {landscape: childCustom},
+      })
+      expect(direct.url).toBe(childCustom)
+      expect(genreArtworkLabel(direct)).toBe('Custom Artwork')
+      const dedicated = resolveGenreArtwork('scifi-cyberpunk', variant, {'science-fiction': {landscape: parentCustom}})
+      expect(dedicated.url).toBe('/art/genres/cyberpunk.jpg')
+      expect(genreArtworkLabel(dedicated)).toBe('Built-in Art')
+    }
   })
 
   it('resolves dedicated unique artwork for premier subgenres', () => {

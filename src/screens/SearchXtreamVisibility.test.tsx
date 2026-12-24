@@ -7,6 +7,7 @@ import { ToastProvider } from '../components/Toast'
 import { QuickSearchModal } from '../components/QuickSearchModal'
 import { StoreProvider, useStore } from '../state/store'
 import { Search } from './Search'
+import { clientSyncManager } from '../lib/clientSync'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 const source = { id: 'xt-search-main', name: 'Local fixture', addedAt: 1, lastSuccess: 1, movies: 1, series: 1, connected: true, server: null, enabled: true }
@@ -60,6 +61,41 @@ it.each(['Search', 'Quick Search'])('%s excludes a disabled provider and reads i
     await act(async () => root.unmount())
     host.remove()
     consoleError.mockRestore()
+    localStorage.clear()
+  }
+})
+
+
+it('uses the same paired source item ID with distinct movie and series poster roles and accessible missing artwork', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const sync = vi.spyOn(clientSyncManager, 'getState').mockReturnValue({
+    ...clientSyncManager.getState(), status:'connected',
+    media:[
+      {kind:'movie', id:'xt-search-remote:900', sourceId:'xt-search-remote', title:'Paired Search Film', genres:[], artworkKey:null},
+      {kind:'series', id:'xt-search-remote:900', sourceId:'xt-search-remote', title:'Paired Search Series', genres:[], artworkKey:null},
+    ],
+  })
+  try {
+    await act(async () => {
+      root.render(<MemoryRouter initialEntries={['/search?q=Paired%20Search']}>
+        <ToastProvider><StoreProvider>
+          <Routes><Route path="/search" element={<Search />} /></Routes>
+        </StoreProvider></ToastProvider>
+      </MemoryRouter>)
+    })
+    for (const [path, role, name] of [['movies','movie-poster','Paired Search Film'],['series','series-poster','Paired Search Series']] as const) {
+      const result = host.querySelector(`a.card.result[href="/${path}/xt%3Akinora-server%3Axt-search-remote%3A900"]`)
+      expect(result).not.toBeNull()
+      expect(result?.querySelector('.xtream-art')?.getAttribute('data-artwork-request-role')).toBe(role)
+      expect(result?.querySelector('.xtream-art')?.getAttribute('data-artwork-role')).toBe('artwork-unavailable')
+      expect(result?.querySelector('.xtream-art-fallback')?.getAttribute('aria-label')).toBe(`${name}, artwork unavailable`)
+      expect(result?.querySelector('img')).toBeNull()
+    }
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    sync.mockRestore()
     localStorage.clear()
   }
 })

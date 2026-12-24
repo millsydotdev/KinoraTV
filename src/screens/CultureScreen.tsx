@@ -8,8 +8,7 @@ export function CultureScreen() {
         <span className="media-hero-kicker">MUSEUMS, THEATRE & CULTURAL HERITAGE</span>
         <h2 className="media-hero-title">Art, Culture & Performance</h2>
         <p className="media-hero-subtitle">
-          High-definition museum collections, classical art masterworks, operatic performances,
-          and open cultural heritage repositories from the Met, Rijksmuseum, and Smithsonian.
+          Find museum collections and performance references. Source listings are not playable items; check each item’s rights before reuse.
         </p>
 
         <div className="media-hero-stats">
@@ -22,7 +21,7 @@ export function CultureScreen() {
           </span>
           <span className="media-stat-separator" aria-hidden="true">·</span>
           <span className="media-stat-item">
-            <Icon name="check" size={14} /> <strong>CC0 Public Domain</strong>
+            <Icon name="info" size={14} /> <strong>Rights vary by item</strong>
           </span>
         </div>
       </div>

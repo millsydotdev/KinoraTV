@@ -79,10 +79,20 @@ describe('with a real playlist, no fictional films or series anywhere', () => {
   })
 
   it('Home renders a live channel hero with watch action and guide button in real mode', () => {
-    const t = text(render('/', '/', <Home />))
+    const html = render('/', '/', <Home />)
+    const t = text(html)
     expect(t).toContain('Now on Real Channel 1')
     expect(t).toContain('Watch Live')
     expect(t).toContain('TV Guide')
+    const primary = html.match(/<a[^>]*class="home-btn-watch"[^>]*>.*?<\/a>/g)
+    const secondary = html.match(/<a[^>]*class="home-btn-info [^"]*"[^>]*>.*?<\/a>/g)
+    const id = encodeURIComponent(real.channels[0]!.id)
+    expect(primary).toHaveLength(1)
+    expect(primary?.[0]).toContain(`href="/live?channel=${id}"`)
+    expect(primary?.[0]).toContain('Watch Live')
+    expect(secondary).toHaveLength(1)
+    expect(secondary?.[0]).toContain(`href="/live?focusChannel=${id}"`)
+    expect(secondary?.[0]).toContain('View schedule')
   })
 
   it('Home and Search display genuine provider movies and series when Xtream catalogue is present', () => {
@@ -131,7 +141,12 @@ describe('with a real playlist, no fictional films or series anywhere', () => {
     expect(t).toContain('Featured movie')
     expect(t).toContain('Real Indie Documentary')
     expect(t).toContain('A true story filmed in the Scottish Highlands.')
-    expect(t).toContain('View Details')
+    const primary = html.match(/<a[^>]*class="home-btn-watch"[^>]*>.*?<\/a>/g)
+    expect(primary).toHaveLength(1)
+    expect(primary?.[0]).toContain('href="/movies/xt%3Asrc-1%3A101"')
+    expect(primary?.[0]).toContain('View title')
+    expect(primary?.[0]).not.toContain('Watch Now')
+    expect(html).not.toContain('class="home-btn-info ')
     expect(t).toContain('Add to Library')
     // Real provider sections
     expect(t).toContain('Movies')

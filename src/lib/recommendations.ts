@@ -8,6 +8,7 @@ export interface RecommendedItem {
   kind: 'movie' | 'series' | 'channel'
   art: string
   artworkKey?: string | null
+  sourceKind?: 'media-server'
   focus?: number
   to: string
   meta: string
@@ -396,6 +397,7 @@ export function computeRecommendations({
       title: ms.title,
       kind: ms.type,
       art: ms.posterUrl || '',
+      sourceKind: 'media-server',
       to: ms.type === 'series' ? `/series/${encodeURIComponent(routeId)}` : `/movies/${encodeURIComponent(routeId)}`,
       meta: [ms.year, ms.genres?.[0] || ms.serverName || 'Media Server'].filter(Boolean).join(' · '),
       score,

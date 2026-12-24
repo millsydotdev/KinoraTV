@@ -257,6 +257,44 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(stored.bookmarks).toHaveLength(1)
   })
 
+  it.each(['paged','continuous'] as const)('keeps the new chapter heading at the reading start in %s mode', async (mode) => {
+    localStorage.setItem('kinora.reader_prefs.v1.default', JSON.stringify({readingMode:mode}))
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    try {
+      await act(async () => root.render(<BookReaderModal isOpen onClose={() => {}} title="Fresh chapter" initialBook={{id:'txt:fresh-chapter',title:'Fresh chapter',author:'Reader',format:'txt',chapters}} />))
+      const content=container.querySelector<HTMLElement>('[aria-label="Reading content"]')!
+      expect(content.classList.contains('is-continuous')).toBe(mode==='continuous')
+      expect(content.scrollTop).toBe(0)
+      expect(content.querySelector('h2')?.textContent).toBe('First chapter')
+      expect(scrollIntoView).not.toHaveBeenCalled()
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
+  })
+
+  it('restores a later continuous chapter at its heading without skipping paragraph zero', async () => {
+    localStorage.setItem('kinora.reader_prefs.v1.default', JSON.stringify({readingMode:'continuous'}))
+    localStorage.setItem('kinora.reading_progress.v1',JSON.stringify({
+      'txt:chapter-start':{bookKey:'txt:chapter-start',title:'Chapter start',chapterIndex:1,paragraphIndex:0,totalChapters:2,percent:100,bookmarks:[],updatedAt:'2026-12-22T00:00:00Z'},
+    }))
+    const descriptor=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'scrollIntoView')
+    const scrolled:HTMLElement[]=[]
+    Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:vi.fn(function(this:HTMLElement){scrolled.push(this)})})
+    try{
+      await act(async()=>root.render(<BookReaderModal isOpen onClose={()=>{}} title="Chapter start" initialBook={{id:'txt:chapter-start',title:'Chapter start',author:'Reader',format:'txt',chapters}}/>))
+      expect(container.querySelector('[aria-label="Reading content"]')?.classList.contains('is-continuous')).toBe(true)
+      expect(scrolled.some(node=>node.matches('.book-reader-page')&&node.querySelector('h2')?.textContent==='Second chapter')).toBe(true)
+      expect(scrolled.some(node=>node.hasAttribute('data-reader-paragraph-index'))).toBe(false)
+      expect(JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')['txt:chapter-start']).toMatchObject({chapterIndex:1,paragraphIndex:0})
+    }finally{
+      if(descriptor)Object.defineProperty(HTMLElement.prototype,'scrollIntoView',descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype,'scrollIntoView')
+    }
+  })
+
   it('restores and persists the paragraph position inside a long chapter', async () => {
     localStorage.setItem('kinora.reading_progress.v1', JSON.stringify({
       'epub:long': {

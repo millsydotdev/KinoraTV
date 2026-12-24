@@ -15,6 +15,7 @@ import {
   METADATA_PROVIDERS_REGISTRY,
   loadMetadataConfig,
   resolveRichMovieDetails,
+  matchesRichMetadataOwner,
   resolveRichSeriesDetails,
   saveMetadataConfig,
   searchMovieMetadata,
@@ -24,11 +25,12 @@ import {
   tvdbProvider,
   tvmazeProvider,
 } from '../data/metadataProviders'
-import { artworkEngine } from '../data/artworkEngine'
-import { resolveArtwork } from './artworkResolver'
+import { artworkEngine, type ArtworkRecord } from '../data/artworkEngine'
+import { isArtworkRecordDisplayEligible, resolveArtwork } from './artworkResolver'
 import { clearCustomArtworksForTesting, saveCustomArtwork } from '../state/customArtwork'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { LocalMediaProvider } from '../state/localMedia'
 import { NotificationProvider } from '../components/Notifications'
 import { ToastProvider } from '../components/Toast'
@@ -226,7 +228,7 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
 
     const spy = vi.spyOn(native, 'fetchMetadata').mockImplementation(async (url) => {
       if (url.includes('/lookup/shows')) {
-        return JSON.stringify({ id: 2139, name: 'The Beverly Hillbillies', premiered: '1962-09-26', image: { original: 'https://static.tvmaze.com/poster.jpg' } })
+        return JSON.stringify({ id: 2139, name: 'The Beverly Hillbillies', premiered: '1962-09-26', externals:{imdb:'tt0055662'}, image: { original: 'https://static.tvmaze.com/poster.jpg' } })
       }
       if (url.includes('/shows/2139/images')) {
         return JSON.stringify([{ type: 'background', resolutions: { original: { url: 'https://static.tvmaze.com/bg.jpg' } } }])
@@ -248,6 +250,7 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
           id: 2139,
           name: 'The Beverly Hillbillies',
           premiered: '1962-09-26',
+          externals:{imdb:'tt0055662'},
           genres: ['Comedy'],
           network: { name: 'CBS' },
           image: { original: 'https://static.tvmaze.com/poster.jpg' },
@@ -314,11 +317,195 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
       episodeNumber: 1,
     })
     expect(wrongSeriesEpArt).toMatchObject({ src: null, provider: 'fallback', isGenuine: false })
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: false })
+    expect(resolveArtwork({ contentId: 'series:beverly-hillbillies', title: 'The Beverly Hillbillies - Season 1',
+      type: 'season-artwork', seasonNumber: 1 })).toMatchObject({ src: null, provider: 'fallback', candidateSrcs: [] })
+    expect(resolveArtwork({ contentId: 'series:beverly-hillbillies', title: 'The Beverly Hillbillies S1E1',
+      type: 'episode-still', seasonNumber: 1, episodeNumber: 1 })).toMatchObject({ src: null, provider: 'fallback', candidateSrcs: [] })
     spy.mockRestore()
   })
 
+  it('refuses cached artwork from disabled or uncredentialed providers before any image candidate is offered', async () => {
+    const options = { contentId: 'movie:consent-test', title: 'Consent test artwork', type: 'movie-poster' as const,
+      year: 2026, localArt: 'data:image/jpeg;base64,LOCAL', providerArt: 'https://provider.example/poster.jpg' }
+    const record: ArtworkRecord = {
+      id: 'movie-poster:movie:consent-test', contentId: options.contentId, artworkType: 'movie-poster',
+      title: options.title, year: 2026, sourceUrl: 'https://image.tmdb.org/t/p/w500/consent-test.jpg',
+      sourceProvider: 'tmdb', aspectRatio: '2:3', orientation: 'portrait', retrievalTime: Date.now(),
+      verificationStatus: 'cached', confidence: 1, cacheKey: 'consent-test',
+    }
+    artworkEngine.registerArtwork(record)
+    const assertNoExternal = () => {
+      const exact = resolveArtwork(options)
+      expect(exact.provider).toBe('local')
+      expect(exact.candidateSrcs).not.toContain(record.sourceUrl)
+      const byTitle = resolveArtwork({ ...options, contentId: undefined })
+      expect(byTitle.candidateSrcs).not.toContain(record.sourceUrl)
+    }
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, artworkSourcePreference: 'metadata-first' })
+    assertNoExternal()
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, artworkSourcePreference: 'metadata-first' })
+    assertNoExternal()
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-only', artworkSourcePreference: 'metadata-first' })
+    expect(resolveArtwork(options)).toMatchObject({ src: record.sourceUrl, provider: 'metadata' })
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbApiKey: 'fixture-only', artworkSourcePreference: 'metadata-first' })
+    assertNoExternal()
+    // Display admission does not erase evidence or force a fresh metadata lookup.
+    expect(artworkEngine.getArtwork(options.contentId, 'movie-poster')).toEqual(record)
+  })
+
+  it('never borrows same-title artwork across independently imported owners', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-only', artworkSourcePreference: 'metadata-first' })
+    const record: ArtworkRecord = {
+      id: 'movie-poster:movie:xt:one:1', contentId: 'movie:xt:one:1', artworkType: 'movie-poster',
+      title: 'Imported same name', year: 2026, sourceUrl: 'https://image.tmdb.org/t/p/w500/owner-one.jpg',
+      sourceProvider: 'tmdb', aspectRatio: '2:3', orientation: 'portrait', retrievalTime: Date.now(),
+      verificationStatus: 'verified', confidence: 1, cacheKey: 'owner-one',
+      sourceIdentifier: 'tt1234567', identityBinding: { kind: 'imdb', ownerId: 'movie:xt:one:1', value: 'tt1234567' },
+    }
+    const options = { title: record.title, year: record.year, type: 'movie-poster' as const }
+    artworkEngine.registerArtwork({ ...record, identityBinding: undefined })
+    expect(resolveArtwork({ ...options, contentId: record.contentId }).src).toBeNull()
+    artworkEngine.registerArtwork(record)
+    expect(resolveArtwork({ ...options, contentId: record.contentId }).src).toBe(record.sourceUrl)
+    expect(resolveArtwork({ ...options, contentId: record.contentId, imdbId: 'tt1234567' }).src).toBe(record.sourceUrl)
+    expect(resolveArtwork({ ...options, contentId: record.contentId, imdbId: 'tt7654321' }).src).toBeNull()
+    for (const contentId of ['movie:xt:two:1', 'movie:ms:one:1', 'movie:stalker:1', 'local-movie:1', 'xt:two:1']) {
+      const result = resolveArtwork({ ...options, contentId, providerArt: 'https://provider.example/own.jpg' })
+      expect(result.src).toBe('https://provider.example/own.jpg')
+      expect(result.candidateSrcs).not.toContain(record.sourceUrl)
+    }
+  })
+
+  it('refuses wrong-owner, wrong-coordinate and imported aliases while retaining exact season/episode metadata', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true, artworkSourcePreference: 'metadata-first' })
+    const series = 'kinora-exact-metadata-owner'
+    const seasonKey = `season-artwork:series:${series}:s1`
+    const episodeKey = `episode:still:${series}:1:2`
+    const common = {
+      title: 'Owner fixture', sourceProvider: 'tvmaze' as const, retrievalTime: 1,
+      verificationStatus: 'verified' as const, confidence: 1, seasonNumber: 1,
+    }
+    const season: ArtworkRecord = { ...common, id: seasonKey, contentId: `series:${series}`,
+      artworkType: 'season-artwork', sourceUrl: 'https://static.tvmaze.com/season.jpg',
+      aspectRatio: '2:3', orientation: 'portrait', cacheKey: seasonKey }
+    const episode: ArtworkRecord = { ...common, id: episodeKey, contentId: episodeKey,
+      artworkType: 'episode-still', episodeNumber: 2, sourceUrl: 'https://static.tvmaze.com/episode.jpg',
+      aspectRatio: '16:9', orientation: 'landscape', cacheKey: episodeKey }
+    const seasonOptions = { title: common.title, contentId: `series:${series}`, type: 'season-artwork' as const, seasonNumber: 1 }
+    const episodeOptions = { title: common.title, contentId: `episode:${series}/episode-2`, type: 'episode-still' as const, seasonNumber: 1, episodeNumber: 2 }
+    artworkEngine.registerArtwork(season); artworkEngine.registerArtwork(episode)
+    expect(resolveArtwork(seasonOptions).src).toBe(season.sourceUrl)
+    expect(resolveArtwork(episodeOptions).src).toBe(episode.sourceUrl)
+    for (const bad of [{...season,contentId:'series:decoy'}, {...season,seasonNumber:2}]) {
+      artworkEngine.registerArtwork(bad)
+      expect(resolveArtwork(seasonOptions).candidateSrcs).not.toContain(season.sourceUrl)
+    }
+    for (const bad of [{...episode,contentId:'episode:decoy/episode-2'}, {...episode,seasonNumber:2}, {...episode,episodeNumber:3}]) {
+      artworkEngine.registerArtwork(bad)
+      expect(resolveArtwork(episodeOptions).candidateSrcs).not.toContain(episode.sourceUrl)
+    }
+    artworkEngine.registerArtwork({...episode,contentId:episodeOptions.contentId})
+    expect(resolveArtwork(episodeOptions).src).toBe(episode.sourceUrl)
+    const importedOwner = 'episode:xt:source:42/episode-2'
+    const importedKey = 'episode:still:xt:source:42:1:2'
+    artworkEngine.registerArtwork({...episode,id:importedKey,contentId:importedKey,cacheKey:importedKey})
+    const imported = resolveArtwork({...episodeOptions,contentId:importedOwner,providerArt:'https://provider.example/exact-still.jpg'})
+    expect(imported.src).toBe('https://provider.example/exact-still.jpg')
+    expect(imported.candidateSrcs).not.toContain(episode.sourceUrl)
+    const curatedKey='episode:still:ninth-ward:1:2'
+    artworkEngine.registerArtwork({...episode,id:curatedKey,contentId:curatedKey,cacheKey:curatedKey})
+    expect(resolveArtwork({...episodeOptions,contentId:'episode:ninth-ward/s1e1'}).candidateSrcs).not.toContain(episode.sourceUrl)
+    await saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:false})
+    artworkEngine.registerArtwork(season);artworkEngine.registerArtwork(episode)
+    expect(resolveArtwork(seasonOptions).src).toBeNull()
+    expect(resolveArtwork(episodeOptions).src).toBeNull()
+  })
+
+  it('keeps exact embedded season and episode art below real configured source/local candidates for every preference', async () => {
+    const title = 'Bundled priority fixture'
+    const series = 'bundled-priority-fixture'
+    const episodeRef = `episode:${series}/episode-1`
+    const roles = [
+      { type: 'season-artwork', contentId: `series:${series}`, id: `season-artwork:series:${series}:s1`,
+        seasonNumber: 1, sourceUrl: '/art/bundled-priority-season.jpg', aspectRatio: '2:3', orientation: 'portrait' },
+      { type: 'episode-still', contentId: episodeRef, id: `episode:still:${series}:1:1`,
+        seasonNumber: 1, episodeNumber: 1, sourceUrl: '/art/bundled-priority-episode.jpg', aspectRatio: '16:9', orientation: 'landscape' },
+    ] as const
+    const localArt = 'data:image/jpeg;base64,LOCAL'
+    const providerArt = 'https://provider.example/own-art.jpg'
+    for (const role of roles) {
+      artworkEngine.registerArtwork({ ...role, artworkType: role.type, title, sourceProvider: 'embedded',
+        retrievalTime: Date.now(), verificationStatus: 'verified', confidence: 1, cacheKey: role.id })
+      const options = { contentId: role.contentId, title, type: role.type, seasonNumber: role.seasonNumber,
+        episodeNumber: 'episodeNumber' in role ? role.episodeNumber : undefined }
+      for (const preference of ['local-first', 'metadata-first', 'provider-first'] as const) {
+        await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, artworkSourcePreference: preference })
+        const expected = preference === 'provider-first' ? [providerArt, localArt, role.sourceUrl] : [localArt, providerArt, role.sourceUrl]
+        const resolved = resolveArtwork({ ...options, localArt, providerArt })
+        expect(resolved.src).toBe(expected[0])
+        expect(resolved.candidateSrcs).toEqual(expected)
+        expect(resolveArtwork({ ...options, providerArt }).candidateSrcs).toEqual([providerArt, role.sourceUrl])
+        expect(resolveArtwork(options)).toMatchObject({ src: role.sourceUrl, provider: 'bundled', candidateSrcs: [role.sourceUrl] })
+      }
+      expect(resolveArtwork({ ...options, seasonNumber: 2 })).toMatchObject({ src: null, provider: 'fallback' })
+    }
+    saveCustomArtwork({ contentId: episodeRef, title, artworkType: 'episode-still', aspectRatio: '16:9',
+      dataUrl: 'data:image/png;base64,EPISODE_CUSTOM', fileName: 'custom.png', fileSize: 1024,
+      width: 640, height: 360, mimeType: 'image/png' })
+    for (const preference of ['local-first', 'metadata-first', 'provider-first'] as const) {
+      await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, artworkSourcePreference: preference })
+      const resolved = resolveArtwork({ contentId: episodeRef, title, type: 'episode-still',
+        seasonNumber: 1, episodeNumber: 1, localArt, providerArt })
+      expect(resolved).toMatchObject({ src: 'data:image/png;base64,EPISODE_CUSTOM', provider: 'custom' })
+      expect(resolved.candidateSrcs?.at(-1)).toBe(roles[1].sourceUrl)
+    }
+  })
+
+  it('requires verified/cached status and enabled provider credentials for registry display, keeping non-metadata sources separate', () => {
+    const record: ArtworkRecord = {
+      id: 'movie-poster:fixture', contentId: 'movie:fixture', artworkType: 'movie-poster', title: 'Fixture',
+      sourceUrl: 'https://image.tmdb.org/t/p/w500/fixture.jpg', sourceProvider: 'tmdb', aspectRatio: '2:3',
+      orientation: 'portrait', retrievalTime: Date.now(), verificationStatus: 'verified', confidence: 1, cacheKey: 'fixture',
+    }
+    const config = { ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture', tvmazeEnabled: true, tvdbEnabled: true, tvdbApiKey: 'fixture' }
+    for (const sourceProvider of ['tmdb', 'tvmaze', 'tvdb'] as const) {
+      expect(isArtworkRecordDisplayEligible({ ...record, sourceProvider }, config)).toBe(true)
+      expect(isArtworkRecordDisplayEligible({ ...record, sourceProvider }, DEFAULT_METADATA_CONFIG)).toBe(false)
+      for (const verificationStatus of ['pending', 'failed', 'unresolved', 'ambiguous'] as const) {
+        expect(isArtworkRecordDisplayEligible({ ...record, sourceProvider, verificationStatus }, config)).toBe(false)
+      }
+    }
+    expect(isArtworkRecordDisplayEligible({ ...record, sourceProvider: 'tvdb' }, { ...config, tvdbApiKey: '' })).toBe(false)
+    expect(isArtworkRecordDisplayEligible({ ...record, sourceProvider: 'fallback' }, config)).toBe(false)
+    expect(isArtworkRecordDisplayEligible({ ...record, sourceProvider: 'embedded', sourceUrl: '/art/local.jpg' }, DEFAULT_METADATA_CONFIG)).toBe(true)
+    expect(isArtworkRecordDisplayEligible({ ...record, sourceProvider: 'xtream' }, DEFAULT_METADATA_CONFIG)).toBe(true)
+  })
+
+  it('defaults exact owned metadata ahead of source, tracks alternate provenance, rejects wrong-title and disabled registry records', () => {
+    saveMetadataConfig({...DEFAULT_METADATA_CONFIG, tmdbEnabled:true, tmdbApiKey:'fixture-key'})
+    const options={contentId:'local-movie:precedence-fixture',title:'Distinct Film',year:2024,type:'movie-poster' as const,localArt:'data:image/jpeg;base64,LOCAL',providerArt:'https://provider.example/owned.jpg'}
+    const record={id:'movie-poster:'+options.contentId,contentId:options.contentId,artworkType:'movie-poster' as const,title:options.title,year:options.year,sourceUrl:'https://image.tmdb.org/t/p/w500/exact.jpg',sourceProvider:'tmdb' as const,aspectRatio:'2:3' as const,orientation:'portrait' as const,retrievalTime:Date.now(),verificationStatus:'verified' as const,confidence:0.95,cacheKey:'movie-poster:'+options.contentId,sourceIdentifier:'tt2345678', identityBinding:{kind:'imdb' as const,ownerId:options.contentId,value:'tt2345678'}}
+    artworkEngine.registerArtwork(record)
+    expect(resolveArtwork(options).candidateDetails?.map(({provider,src})=>[provider,src])).toEqual([['metadata',record.sourceUrl],['local',options.localArt],['provider',options.providerArt]])
+    // Known edition year is mandatory without independently verified exact
+    // IMDb binding, even if a stale registry entry reused the same owner ID.
+    for(const year of [undefined,2023]){
+      artworkEngine.registerArtwork({...record,year})
+      expect(resolveArtwork(options).candidateSrcs).not.toContain(record.sourceUrl)
+      expect(resolveArtwork({...options,imdbId:'tt2345678'}).candidateSrcs).toContain(record.sourceUrl)
+      expect(resolveArtwork({...options,imdbId:'tt9999999'}).candidateSrcs).not.toContain(record.sourceUrl)
+    }
+    artworkEngine.registerArtwork(record)
+    expect(resolveArtwork({...options,title:'Wrong title'}).candidateSrcs).not.toContain(record.sourceUrl)
+    saveMetadataConfig({...DEFAULT_METADATA_CONFIG, tmdbEnabled:false,tmdbApiKey:'fixture-key'})
+    expect(resolveArtwork(options).candidateSrcs).not.toContain(record.sourceUrl)
+    artworkEngine.registerArtwork({...record,sourceProvider:'local',sourceUrl:'https://provider.example/stale.jpg'})
+    expect(resolveArtwork(options).candidateSrcs).not.toContain('https://provider.example/stale.jpg')
+  })
+
   it('enforces local-first, metadata-first, provider-first, and preserves custom user overrides', () => {
-    // 1. Local artwork wins under default local-first
+    // 1. Local artwork wins under explicit local-first
     saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, artworkSourcePreference: 'local-first' })
     const localRes = resolveArtwork({
       contentId: 'local-movie:1',
@@ -344,6 +531,7 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
       verificationStatus: 'verified',
       confidence: 0.95,
       cacheKey: 'movie-poster:local-movie:1',
+      sourceIdentifier: 'tt2345678', identityBinding: { kind: 'imdb', ownerId: 'local-movie:1', value: 'tt2345678' },
     })
 
     // Under local-first, local still beats external metadata
@@ -356,7 +544,7 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     expect(stillLocal.provider).toBe('local')
 
     // Under metadata-first, TMDB beats local & provider
-    saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, artworkSourcePreference: 'metadata-first' })
+    saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-key', artworkSourcePreference: 'metadata-first' })
     const metaFirst = resolveArtwork({
       contentId: 'local-movie:1',
       title: 'My Home Film',
@@ -367,7 +555,7 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     expect(metaFirst.provider).toBe('metadata')
     expect(metaFirst.src).toBe('https://image.tmdb.org/t/p/w500/enriched.jpg')
 
-    saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, artworkSourcePreference: 'provider-first' })
+    saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-key', artworkSourcePreference: 'provider-first' })
     const providerFirst = resolveArtwork({
       contentId: 'local-movie:1',
       title: 'My Home Film',
@@ -484,6 +672,24 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     expect(artworkEngine.isPlaybackActive()).toBe(false)
   })
 
+  it('rejects a correct numeric TVmaze detail ID for the wrong title or edition before rich art requests', async()=>{
+    await saveMetadataConfig({...DEFAULT_METADATA_CONFIG,tvmazeEnabled:true})
+    let detailTitle='Other Title',detailYear='2024-01-01'
+    const spy=vi.spyOn(native,'fetchMetadata').mockImplementation(async url=>{
+      if(url.includes('/search/shows'))return JSON.stringify([{score:1,show:{id:24681,name:'Exact title',premiered:'2024-01-01',image:{original:'https://static.tvmaze.com/owner.jpg'}}}])
+      if(url.includes('/shows/24681?embed=cast'))return JSON.stringify({id:24681,name:detailTitle,premiered:detailYear,image:{original:'https://static.tvmaze.com/decoy.jpg'}})
+      return JSON.stringify([])
+    })
+    try{
+      expect(await resolveRichSeriesDetails({title:'Exact title',year:2024})).toBeNull()
+      detailTitle='Exact title';detailYear='2025-01-01'
+      expect(await resolveRichSeriesDetails({title:'Exact title',year:2024})).toBeNull()
+      expect(spy.mock.calls.some(([url])=>url.includes('/episodes')||url.includes('/images')||url.includes('/seasons'))).toBe(false)
+      expect(matchesRichMetadataOwner({title:'Exact title',imdbId:'tt123'},{title:'Exact title',imdbId:'tt456'})).toBe(false)
+      expect(matchesRichMetadataOwner({title:'Exact title',year:2024},{title:'Exact title',year:2024})).toBe(true)
+    }finally{spy.mockRestore()}
+  })
+
   it('verifies tmdbProvider and tvdbProvider and tvmazeProvider stay quiet when disabled', async () => {
     saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG })
     expect(loadMetadataConfig().tvdbEnabled).toBe(false)
@@ -498,6 +704,7 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
 describe('Artwork Screen Integration Across Application Routes', () => {
   beforeEach(() => {
     localStorage.clear()
+    seedProfileRegistryFixture()
     clearCustomArtworksForTesting()
   })
 
@@ -535,10 +742,13 @@ describe('Artwork Screen Integration Across Application Routes', () => {
     )
     expect(seriesDetailHtml).toContain('detail-backdrop')
     expect(seriesDetailHtml).toContain('detail-hero-poster-wrap')
-    expect(seriesDetailHtml).toContain('season-poster-strip')
+    // The built-in demo has episode stills, not independent season posters.
+    expect(seriesDetailHtml).not.toContain('season-poster-strip')
+    expect(seriesDetailHtml).toContain('episode-card-art')
     const seriesDetailDoc = document.createElement('div')
     seriesDetailDoc.innerHTML = seriesDetailHtml
-    expect(seriesDetailDoc.querySelector('.detail-backdrop img')).toBeNull()
+    expect(seriesDetailDoc.querySelector('.detail-backdrop img')?.getAttribute('src')).toBe('/art/ninth-ward.jpg')
+    expect(seriesDetailDoc.querySelector('.detail-hero-poster-wrap img')?.getAttribute('src')).toBe('/art/ninth-ward.jpg')
 
     const searchHtml = wrap(<Search />, '/search?q=Harbour')
     expect(searchHtml).toContain('Harbour Lights')

@@ -9,7 +9,62 @@ import {
   MEDIA_SERVERS_STORAGE_KEY,
   MEDIA_SERVER_ITEMS_STORAGE_KEY,
 } from './manager'
-import type { MediaServerConfig } from './types'
+import { readSourceClassification, ticksServerArtworkUrl, type MediaServerConfig } from './types'
+
+describe('Source classification parser',()=>{
+  it('refuses invented or malformed source classifications',()=>{
+    for(const v of [15,{},'https://example.invalid','', 'P\nG', 'A'.repeat(65)]) expect(readSourceClassification(v,'OfficialRating')).toBeNull()
+    expect(readSourceClassification('BBFC:15','OfficialRating')).toEqual({value:'BBFC:15',sourceField:'OfficialRating'})
+  })
+})
+
+describe('owned media-server image role and revision metadata', () => {
+  const base = 'https://media.example.invalid'
+  it('distinguishes missing DTO fields from reported absence, with no role substitution', () => {
+    const row = { ImageTags: { Primary: 'owned-poster-v1' }, BackdropImageTags: [] }
+    expect(ticksServerArtworkUrl(base, 'movie-1', row, 'backdrop')).toBeNull()
+    expect(ticksServerArtworkUrl(base, 'movie-1', row, 'primary')).toBe(
+      base + '/Items/movie-1/Images/Primary?quality=90&tag=owned-poster-v1')
+    expect(ticksServerArtworkUrl(base, 'legacy', {}, 'backdrop')).toBe(
+      base + '/Items/legacy/Images/Backdrop/0?quality=90')
+    expect(ticksServerArtworkUrl(base, 'film', { ImageTags: { Thumb: 'not-primary' } }, 'primary')).toBeNull()
+    expect(ticksServerArtworkUrl(base, '..', row, 'primary')).toBeNull()
+    expect(ticksServerArtworkUrl(base, 'other/owner', row, 'primary')).toBeNull()
+  })
+
+  it.each(['Jellyfin', 'Emby'] as const)('%s keeps exact artwork revisions through catalogue, season and episode responses', async adapterName => {
+    const adapter = adapterName === 'Jellyfin'
+      ? new JellyfinAdapter({ url: base, authToken: 'synthetic', userId: 'test' })
+      : new EmbyAdapter({ url: base, authToken: 'synthetic', userId: 'test' })
+    const response = (Items: unknown[]) => ({ ok: true, json: async () => ({ Items }) } as Response)
+    const entry = { Id: 'movie-1', Name: 'Authored sample', Type: 'Movie', ImageTags: { Primary: 'poster-v1' } }
+    const mocked = vi.fn()
+      .mockResolvedValueOnce(response([{ ...entry, BackdropImageTags: [null, 'wide-v1'] }]))
+      .mockResolvedValueOnce(response([{ ...entry, ImageTags: { Primary: 'poster-v2' }, BackdropImageTags: ['wide-v2'] }]))
+      .mockResolvedValueOnce(response([{ ...entry, ImageTags: {}, BackdropImageTags: [] }]))
+      .mockResolvedValueOnce(response([{ Id: 'season-1', Name: 'Season', IndexNumber: 1, ImageTags: { Primary: 'season-poster' } }]))
+      .mockResolvedValueOnce(response([{ Id: 'episode-1', Name: 'Episode', IndexNumber: 1, ParentIndexNumber: 1, ImageTags: {} }]))
+    const originalFetch = global.fetch
+    global.fetch = mocked
+    try {
+      const [first] = await adapter.getItems('library', 'server')
+      expect(first?.posterUrl).toBe(base + '/Items/movie-1/Images/Primary?quality=90&tag=poster-v1')
+      expect(first?.backdropUrl).toBe(base + '/Items/movie-1/Images/Backdrop/1?quality=90&tag=wide-v1')
+      const [changed] = await adapter.getItems('library', 'server')
+      expect(changed?.posterUrl).toBe(base + '/Items/movie-1/Images/Primary?quality=90&tag=poster-v2')
+      expect(changed?.backdropUrl).toBe(base + '/Items/movie-1/Images/Backdrop/0?quality=90&tag=wide-v2')
+      const [removed] = await adapter.getItems('library', 'server')
+      expect(removed?.posterUrl).toBeNull()
+      expect(removed?.backdropUrl).toBeNull()
+      const [season] = await adapter.getSeasons('series-1')
+      expect(season?.posterUrl).toBe(base + '/Items/season-1/Images/Primary?quality=90&tag=season-poster')
+      const [episode] = await adapter.getEpisodes('series-1', 'season-1')
+      expect(episode?.stillUrl).toBeNull()
+    } finally {
+      global.fetch = originalFetch
+    }
+  })
+})
 
 describe('Jellyfin Media Server Integration', () => {
   const baseUrl = 'http://192.168.1.100:8096'
@@ -96,6 +151,7 @@ describe('Jellyfin Media Server Integration', () => {
             ProductionYear: 2010,
             Overview: 'A thief who steals corporate secrets...',
             CommunityRating: 8.8,
+            OfficialRating: 'PG-13',
             RunTimeTicks: 88800000000,
             UserData: { PlaybackPositionTicks: 1200000000, Played: false },
           },
@@ -107,6 +163,8 @@ describe('Jellyfin Media Server Integration', () => {
     expect(items.length).toBe(1)
     const movie = items[0]!
     expect(movie.title).toBe('Inception')
+    expect(movie.rating).toBe('8.8')
+    expect(movie.sourceClassification).toEqual({value:'PG-13',sourceField:'OfficialRating'})
     expect(movie.year).toBe(2010)
     expect(movie.posterUrl).toContain('/Items/item-101/Images/Primary')
     expect(movie.backdropUrl).toContain('/Items/item-101/Images/Backdrop/0')
@@ -228,6 +286,7 @@ describe('Emby Media Server Integration', () => {
               Id: 'emby-item-1',
               Name: 'Interstellar',
               Type: 'Movie',
+              CommunityRating: 8.5,
               ProductionYear: 2014,
             },
           ],
@@ -240,6 +299,8 @@ describe('Emby Media Server Integration', () => {
     const items = await adapter.getItems(libs[0]!.id, 'emby-srv')
     expect(items.length).toBe(1)
     expect(items[0]!.title).toBe('Interstellar')
+    expect(items[0]!.rating).toBe('8.5')
+    expect(items[0]!.sourceClassification).toBeNull()
     expect(items[0]!.serverType).toBe('emby')
     expect(items[0]!.streamUrl).toContain('api_key=emby-token-123')
   })
@@ -312,6 +373,7 @@ describe('Plex Media Server Integration', () => {
               ratingKey: '5001',
               type: 'movie',
               title: 'The Dark Knight',
+              rating: 9.1, contentRating: 'PG-13',
               year: 2008,
               summary: 'Batman raises the stakes in his war on crime.',
               thumb: '/library/metadata/5001/thumb/123456',
@@ -333,6 +395,8 @@ describe('Plex Media Server Integration', () => {
     expect(items.length).toBe(1)
     const movie = items[0]!
     expect(movie.title).toBe('The Dark Knight')
+    expect(movie.rating).toBe('9.1')
+    expect(movie.sourceClassification).toEqual({value:'PG-13',sourceField:'contentRating'})
     expect(movie.year).toBe(2008)
     expect(movie.posterUrl).toContain('/library/metadata/5001/thumb/123456?X-Plex-Token=plex-secret-token')
     expect(movie.backdropUrl).toContain('/library/metadata/5001/art/123456?X-Plex-Token=plex-secret-token')
@@ -413,6 +477,35 @@ describe('MediaServerManager', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('never hydrates reserved backup placeholders or attaches a token/cache to restored disconnected addresses', async () => {
+    const manager = new MediaServerManager()
+    const native = await import('../native')
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native, 'loadMediaServerTokensVault').mockResolvedValue({ restored: 'authored-orphan-token', peer: 'authored-peer-token' })
+    const vaultWrite = vi.spyOn(native, 'saveMediaServerTokensVault').mockResolvedValue(true)
+    const restored = { ...testConfig, id: 'restored', authToken: '[PROTECTED]', requiresReauthentication: true as const }
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify([restored]))
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify({
+      restored: [{ id: 'old-movie', serverId: 'restored', serverType: 'jellyfin', libraryId: 'old',
+        kind: 'movie', title: 'Old', streamUrl: 'https://owned.invalid/stream' }],
+    }))
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    try {
+      await manager.hydrateCredentials()
+      expect(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)).not.toContain('[PROTECTED]')
+      expect(manager.getCachedItems('restored')).toEqual([])
+      await expect(manager.discoverLibraries('restored')).rejects.toThrow(/fresh sign-in/)
+      await expect(manager.syncServer('restored')).rejects.toThrow(/fresh sign-in/)
+      expect(fetchSpy).not.toHaveBeenCalled()
+      await manager.updateServerSettings('restored', { transcodeQuality: '720p' })
+      expect(manager.loadServers()[0]).toMatchObject({ requiresReauthentication: true, authToken: '', transcodeQuality: '720p' })
+      expect(vaultWrite).not.toHaveBeenCalled()
+      await manager.removeServer('restored')
+      expect(vaultWrite).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('migrates legacy server tokens and tokenized media URLs out of persistent browser storage', async () => {
@@ -1069,4 +1162,156 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
       { title: 'Credits', startSec: 2400, endSec: 2520 },
     ])
   })
+})
+
+describe('Fresh media-server connection receipts', () => {
+  const reply = (json: unknown, ok = true, status = ok ? 200 : 401) => ({ ok, status, json: async () => json }) as Response
+  beforeEach(() => { vi.restoreAllMocks(); localStorage.clear() })
+  it('reports public discovery without authorizing a save', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(reply({ ServerName: 'Authored', Version: '1' }))
+    const result = await mediaServerManager.testConnection('jellyfin', 'https://authored.invalid')
+    expect(result).toMatchObject({ success: true, authenticated: false, userId: undefined, accessToken: undefined })
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+  it.each(['jellyfin', 'emby'] as const)('binds %s credential receipt to authenticated library access', async (kind) => {
+    const spy = vi.fn().mockResolvedValueOnce(reply({ ServerName: 'Authored', Version: '1' }))
+      .mockResolvedValueOnce(reply({ User: { Id: 'authored-user' }, AccessToken: 'authored-token' }))
+      .mockResolvedValueOnce(reply({ Items: [] }))
+    global.fetch = spy
+    const result = await mediaServerManager.testConnection(kind, 'https://authored.invalid', undefined, 'authored-user', 'fake-password')
+    expect(result).toMatchObject({ success: true, authenticated: true, userId: 'authored-user', accessToken: 'authored-token' })
+    expect(spy.mock.calls[2]?.[0]).toBe('https://authored.invalid/Users/authored-user/Views')
+    expect(spy.mock.calls[2]?.[1]).toMatchObject({ redirect: 'error', credentials: 'omit' })
+  })
+  it('rejects a successful sign-in whose catalogue rejects credentials', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(reply({ ServerName: 'Authored' }))
+      .mockResolvedValueOnce(reply({ User: { Id: 'authored-user' }, AccessToken: 'authored-token' }))
+      .mockResolvedValueOnce(reply({}, false))
+    const result = await mediaServerManager.testConnection('jellyfin', 'https://authored.invalid', undefined, 'authored-user', 'fake-password')
+    expect(result).toMatchObject({ success: false, authenticated: false })
+    expect(result.accessToken).toBeUndefined()
+  })
+  it('verifies token-only current user before library access', async () => {
+    const spy = vi.fn().mockResolvedValueOnce(reply({ ServerName: 'Authored' }))
+      .mockResolvedValueOnce(reply({ Id: 'verified-user' })).mockResolvedValueOnce(reply({ Items: [] }))
+    global.fetch = spy
+    expect(await mediaServerManager.testConnection('jellyfin', 'https://authored.invalid', 'authored-token'))
+      .toMatchObject({ authenticated: true, userId: 'verified-user', accessToken: 'authored-token' })
+    expect(spy.mock.calls[1]?.[0]).toBe('https://authored.invalid/Users/Me')
+  })
+  it('does not allow mixed credential modes or unverified placeholders', async () => {
+    const spy = vi.fn(); global.fetch = spy
+    expect(await mediaServerManager.testConnection('emby', 'https://authored.invalid', 'authored-token', 'authored-user', 'fake-password'))
+      .toMatchObject({ success: false, authenticated: false })
+    expect(await mediaServerManager.testConnection('emby', 'https://authored.invalid', '[PROTECTED]'))
+      .toMatchObject({ success: false, authenticated: false })
+    expect(spy).not.toHaveBeenCalled()
+  })
+  it('rejects Plex public identity followed by unrecognized catalogue', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(reply({ MediaContainer: { machineIdentifier: 'server' } }))
+      .mockResolvedValueOnce(reply({ MediaContainer: { friendlyName: 'Authored' } }))
+      .mockResolvedValueOnce(reply({ unrelated: true }))
+    expect(await mediaServerManager.testConnection('plex', 'https://authored.invalid', 'authored-token'))
+      .toMatchObject({ success: false, authenticated: false })
+  })
+})
+
+describe('New media-server credential transactions', () => {
+  const guarded: MediaServerConfig = {id:'guarded',serverType:'jellyfin',name:'Restored',url:'https://authored.invalid',authToken:'',requiresReauthentication:true}
+  const peer: MediaServerConfig = {id:'peer',serverType:'jellyfin',name:'Peer',url:'https://peer.invalid',authToken:'',userId:'peer-user'}
+  const input = {serverType:'jellyfin' as const,name:'Fresh',url:guarded.url,authToken:'fresh-authored-token',userId:'fresh-user'}
+  beforeEach(() => {vi.restoreAllMocks();localStorage.clear();localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,JSON.stringify([guarded,peer]))})
+  it('browser session-only new connection retains the guard and avoids cache/access collisions', async () => {
+    const native = await import('../native')
+    vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const vault = vi.spyOn(native,'saveMediaServerTokensVault')
+    const manager = new MediaServerManager()
+    const collision='00000000-0000-4000-8000-000000000001', fresh='00000000-0000-4000-8000-000000000002'
+    const random=vi.spyOn(crypto,'randomUUID').mockReturnValueOnce(collision).mockReturnValueOnce(fresh)
+    localStorage.setItem('kinora.media_server_catalogue_access.v1.srv-jellyfin-'+collision,'401')
+    const receipt=await manager.saveNewServer(input,guarded)
+    expect(receipt).toEqual({id:'srv-jellyfin-'+fresh,credentialPersistence:'session-only',retiredRestoredAddress:false})
+    expect(random).toHaveBeenCalledTimes(2)
+    expect(manager.loadServers()).toEqual([guarded,peer,expect.objectContaining({id:receipt.id,userId:'fresh-user',authToken:''})])
+    expect(vault).not.toHaveBeenCalled()
+    expect(manager.credentialsAreSessionOnly()).toBe(true)
+    const cold = new MediaServerManager(); await cold.hydrateCredentials()
+    expect(cold.loadServers().find(row=>row.id===receipt.id)).toMatchObject({requiresReauthentication:true,sessionOnlyConnection:true,authToken:''})
+  })
+  it('native receipt model securely retires only the guarded address using a fresh ID', async () => {
+    const native=await import('../native');vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    let persisted: Record<string,string>={guarded:'orphan-authored',peer:'peer-authored'}
+    vi.spyOn(native,'loadMediaServerTokensVault').mockImplementation(async()=>({...persisted}))
+    const write=vi.spyOn(native,'saveMediaServerTokensVault').mockImplementation(async map=>{persisted={...map};return true})
+    const manager=new MediaServerManager()
+    const receipt=await manager.saveNewServer(input,guarded)
+    expect(receipt.credentialPersistence).toBe('secure');expect(receipt.retiredRestoredAddress).toBe(true)
+    expect(manager.loadServers()).toEqual([expect.objectContaining({id:receipt.id,userId:'fresh-user',authToken:''}),peer])
+    expect(receipt.id).not.toBe(guarded.id)
+    expect(persisted).toEqual({guarded:'orphan-authored',peer:'peer-authored',[receipt.id]:'fresh-authored-token'})
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+  it('rolls back exact native vault on configuration refusal without retiring guarded address', async () => {
+    const native=await import('../native');vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    const original={guarded:'orphan-authored',peer:'peer-authored'}
+    let persisted: Record<string,string>={...original}
+    vi.spyOn(native,'loadMediaServerTokensVault').mockImplementation(async()=>({...persisted}))
+    const write=vi.spyOn(native,'saveMediaServerTokensVault').mockImplementation(async map=>{persisted={...map};return true})
+    const manager=new MediaServerManager();await manager.hydrateCredentials()
+    const storage=globalThis.localStorage, before=storage.getItem(MEDIA_SERVERS_STORAGE_KEY)
+    vi.stubGlobal('localStorage',{getItem:storage.getItem.bind(storage),setItem:(key:string,value:string)=>{if(key===MEDIA_SERVERS_STORAGE_KEY)throw Error('quota');storage.setItem(key,value)}})
+    try{
+      await expect(manager.saveNewServer(input,guarded)).rejects.toThrow('Could not save media server configuration')
+      expect(storage.getItem(MEDIA_SERVERS_STORAGE_KEY)).toBe(before)
+      expect(persisted).toEqual(original)
+      expect(write).toHaveBeenCalledTimes(2)
+      expect(write.mock.calls[1]?.[0]).toEqual(original)
+    } finally {vi.unstubAllGlobals()}
+  })
+  it('does not connect if native vault refuses or rollback cannot be verified', async () => {
+    const native=await import('../native');vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native,'loadMediaServerTokensVault').mockResolvedValue({guarded:'orphan-authored'})
+    const write=vi.spyOn(native,'saveMediaServerTokensVault').mockResolvedValue(false)
+    const manager=new MediaServerManager()
+    const before=localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)
+    await expect(manager.saveNewServer(input,guarded)).rejects.toThrow('credential rollback could not be verified')
+    expect(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)).toBe(before)
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Server season response identity (#097)', () => {
+  for (const [name, create, envelope, row] of [
+    ['Jellyfin', () => new JellyfinAdapter({url:'http://127.0.0.1',authToken:'fixture',userId:'fixture'}), (items: unknown[]) => ({Items:items}), {Id:'owned'}],
+    ['Emby', () => new EmbyAdapter({url:'http://127.0.0.1',authToken:'fixture',userId:'fixture'}), (items: unknown[]) => ({Items:items}), {Id:'owned'}],
+    ['Plex', () => new PlexAdapter({url:'http://127.0.0.1',authToken:'fixture'}), (items: unknown[]) => ({MediaContainer:{Metadata:items}}), {ratingKey:'owned'}],
+  ] as const) {
+    it(`${name} distinguishes confirmed empty and rejects malformed or ambiguous identity`, async () => {
+      vi.restoreAllMocks()
+      const native = await import('../native')
+      vi.spyOn(native, 'inNativeShell').mockReturnValue(false)
+      const fetchMock = vi.fn<typeof fetch>()
+      vi.stubGlobal('fetch', fetchMock)
+      const adapter = create()
+      const reply = (value: unknown) => fetchMock.mockResolvedValueOnce({ok:true,json:async()=>value} as Response)
+      try {
+        for (const bad of [{}, envelope([null]), envelope([{}]), envelope([row,row])]) {
+          reply(bad)
+          await expect(adapter.getEpisodes('show','season')).rejects.toThrow(/Invalid episode|Duplicate episode/)
+        }
+        reply(envelope([]))
+        await expect(adapter.getEpisodes('show','season')).resolves.toEqual([])
+        reply(envelope([row]))
+        await expect(adapter.getEpisodes('show','season')).resolves.toMatchObject([{id:'owned'}])
+        if(name==='Plex') {
+          reply({MediaContainer:{size:0}})
+          await expect(adapter.getEpisodes('show','season')).resolves.toEqual([])
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(name === 'Plex' ? 7 : 6)
+      } finally {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+      }
+    })
+  }
 })

@@ -218,3 +218,7 @@
   overflow-wrap: anywhere;
   text-align: center;
 }
+
+.enc-library-mode { min-width: 0; margin: 0 0 0 1rem; padding: 0.5rem; border: 1px solid var(--border); border-radius: var(--r-s); }
+.enc-library-mode legend { font-size: .85rem; font-weight: 600; }
+.enc-library-mode .enc-backup-note { margin: .35rem 0; }

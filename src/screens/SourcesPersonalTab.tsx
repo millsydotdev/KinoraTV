@@ -48,9 +48,9 @@ export function SourcesPersonalTab({
     } else if (statusFilter === 'disabled') {
       list = list.filter((item) => item.enabled === false)
     } else if (statusFilter === 'online') {
-      list = list.filter((item) => item.checkStatus === 'online')
+      list = list.filter((item) => store.mediaLibrary.getEndpointCheck?.(item.resourceId)?.status === 'responded')
     } else if (statusFilter === 'offline') {
-      list = list.filter((item) => item.checkStatus === 'offline')
+      list = list.filter((item) => store.mediaLibrary.getEndpointCheck?.(item.resourceId)?.status === 'failed')
     }
     if (favouriteOnly) {
       list = list.filter((item) => item.isFavourite)
@@ -66,7 +66,7 @@ export function SourcesPersonalTab({
       )
     }
     return list
-  }, [mySources, selectedCategory, statusFilter, favouriteOnly, query])
+  }, [mySources, selectedCategory, statusFilter, favouriteOnly, query, store.mediaLibrary.getEndpointCheck])
 
   // A deep link is only allowed to open an item already saved in this profile.
   const selectedId = detailResourceId ?? linkedResourceId
@@ -113,7 +113,7 @@ export function SourcesPersonalTab({
   }
 
   const enabledCount = mySources.filter((i) => i.enabled !== false).length
-  const onlineCount = mySources.filter((i) => i.checkStatus === 'online').length
+  const onlineCount = mySources.filter((i) => store.mediaLibrary.getEndpointCheck?.(i.resourceId)?.status === 'responded').length
   const favCount = mySources.filter((i) => i.isFavourite).length
 
   return (
@@ -133,7 +133,7 @@ export function SourcesPersonalTab({
           <div className="personal-stat-divider" aria-hidden="true" />
           <div>
             <span className="personal-stat-num">{onlineCount}</span>
-            <span className="personal-stat-lbl">Checked Online</span>
+            <span className="personal-stat-lbl">Responded this session</span>
           </div>
           <div className="personal-stat-divider" aria-hidden="true" />
           <div>
@@ -204,8 +204,8 @@ export function SourcesPersonalTab({
           <option value="all">All Statuses</option>
           <option value="enabled">Active / Enabled ({enabledCount})</option>
           <option value="disabled">Disabled ({mySources.length - enabledCount})</option>
-          <option value="online">Online ({onlineCount})</option>
-          <option value="offline">Offline ({mySources.filter((i) => i.checkStatus === 'offline').length})</option>
+          <option value="online">Responded ({onlineCount})</option>
+          <option value="offline">Check failed ({mySources.filter((i) => store.mediaLibrary.getEndpointCheck?.(i.resourceId)?.status === 'failed').length})</option>
         </select>
 
         <button
@@ -280,7 +280,9 @@ export function SourcesPersonalTab({
       {/* Details Modal */}
       {detailResource && (
         <ResourceDetailModal
+          key={`${store.activeProfile.id}:${detailResource.id}`}
           resource={detailResource}
+          endpointCheck={store.mediaLibrary.getEndpointCheck?.(detailResource.id)}
           radioSchedule={detailResource.category === 'radio' ? <RadioStationSchedule resourceId={detailResource.id} editable /> : undefined}
           inLibrary={true}
           isFavourite={store.mediaLibrary.isResourceFavourite(detailResource.id)}

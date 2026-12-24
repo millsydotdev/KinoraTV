@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FocusEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode, type RefObject } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { LyricsViewer } from './LyricsViewer'
@@ -6,15 +6,9 @@ import { AudioVisualizer } from './AudioVisualizer'
 import type { AudioTrackState } from '../state/mediaLibrary'
 import { deriveAudioBadges } from '../lib/qualityBadges'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
-import { useOpticalLayerSettings } from './OpticalSearchLayer'
-import type { GlassCardOptions } from '../vendor/liquid-glass/glass-card'
 import { AudiobookBookmarkPanel, type AudiobookBookmarkControls } from './AudiobookBookmarkPanel'
 import './AudioNowPlayingModal.css'
 
-const GlassCard = lazy<ComponentType<GlassCardOptions>>(() => import('../vendor/liquid-glass/glass-card').then(
-  (module) => ({ default: module.GlassCard }),
-  () => ({ default: (props) => <div className={props.className} data-material-surface="audioExpanded">{props.children}</div> }),
-))
 const getReducedMotion = () => typeof document !== 'undefined' && document.documentElement.dataset.motion === 'reduce'
 const reduceMotionServerSnapshot = () => false
 function observeReducedMotion(onChange: () => void) {
@@ -24,19 +18,8 @@ function observeReducedMotion(onChange: () => void) {
 }
 
 const METADATA_CLASS = 'anp-meta material-surface force-dark rounded-anp-card'
-const CARD_OPTICS = { cursorLight: false }
-
 function NowPlayingMetadata({ children }: { children: ReactNode }) {
-  const optical = useOpticalLayerSettings('audioExpanded')
-  const fallback = <div className={METADATA_CLASS} data-material-surface="audioExpanded">{children}</div>
-  if (!optical) return fallback
-  return (
-    <Suspense fallback={fallback}>
-      <GlassCard className={METADATA_CLASS} data-material-surface="audioExpanded" material="tinted" live={false} optics={CARD_OPTICS}>
-        {children}
-      </GlassCard>
-    </Suspense>
-  )
+  return <div className={METADATA_CLASS} data-material-surface="audioExpanded">{children}</div>
 }
 
 export interface AudioNowPlayingModalProps {
@@ -44,6 +27,7 @@ export interface AudioNowPlayingModalProps {
   onClose: () => void
   track: AudioTrackState
   isPlaying: boolean
+  seekFeedback?: { notice: string; action?: { label: string; run: () => void } }
   playbackStatus?: 'Connecting' | 'Buffering' | 'Resolving' | 'Playing' | 'Paused' | 'Ended' | 'Unavailable'
   volume: number
   onTogglePlay: () => void
@@ -54,7 +38,7 @@ export interface AudioNowPlayingModalProps {
   onSelectEqPreset?: (preset: EqualizerPreset) => void
   analyserNode?: AnalyserNode | null
   focusDesktopClose?: boolean
-  sampleRate?: number | null
+  mixerSampleRate?: number | null
   currentTime?: number
   duration?: number
   onSeek?: (timeSec: number) => void
@@ -106,6 +90,7 @@ export function AudioNowPlayingModal({
   onClose,
   track,
   isPlaying,
+  seekFeedback,
   playbackStatus = isPlaying ? 'Playing' : 'Paused',
   volume,
   onTogglePlay,
@@ -116,7 +101,7 @@ export function AudioNowPlayingModal({
   onSelectEqPreset: onExternalSelectEqPreset,
   analyserNode,
   focusDesktopClose,
-  sampleRate,
+  mixerSampleRate,
   currentTime = 0,
   duration = 0,
   onSeek,
@@ -180,6 +165,19 @@ export function AudioNowPlayingModal({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const phoneCloseRef = useRef<HTMLButtonElement>(null)
   const desktopCloseRef = useRef<HTMLButtonElement>(null)
+  const focusedSeekActionRef = useRef<HTMLButtonElement | null>(null)
+  useLayoutEffect(() => {
+    const previous = focusedSeekActionRef.current
+    if (!previous || previous.isConnected) return
+    focusedSeekActionRef.current = null
+    // A decoder may acknowledge after timeout. Restore only focus actually
+    // lost by removing this action; do not move someone already browsing.
+    if (!isOpen || (document.activeElement?.isConnected && document.activeElement !== document.body)) return
+    const close = phone ? phoneCloseRef.current : desktopCloseRef.current
+    const sheet = close?.closest('.audio-phone-sheet, .audio-now-playing-overlay')
+    const target = sheet?.querySelector<HTMLElement>('[aria-label="Seek audio position"]') ?? close
+    target?.focus({ preventScroll: true })
+  }, [isOpen, phone, phonePane, seekFeedback?.action?.label])
   const reducedMotion = useSyncExternalStore(observeReducedMotion, getReducedMotion, reduceMotionServerSnapshot)
   useLayoutEffect(() => {
     if (isOpen && !phone && focusDesktopClose) desktopCloseRef.current?.focus({ preventScroll: true })
@@ -239,7 +237,8 @@ export function AudioNowPlayingModal({
   const subtitle = spoken ? collectionTitle || track.provider : track.provider
   const mediaLabel = radio ? 'Radio station' : track.mediaType === 'music' ? 'Music' : track.mediaType === 'podcast' ? 'Podcast' : track.mediaType === 'audiobook' ? 'Audiobook' : 'Audio'
   const mediaIcon = radio ? 'radio' : track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : 'music'
-  const audioBadges = deriveAudioBadges(track, { sampleRate }).filter((tag) => tag !== 'Live Radio' && tag !== mediaLabel)
+  const audioBadges = deriveAudioBadges(track, { mixerSampleRate }).filter((tag) => tag !== 'Live Radio' && tag !== mediaLabel)
+  const audioEvidence = [...audioBadges, 'Source format not reported', 'Hardware output not verified']
   const provider = subtitle.trim().toLowerCase() !== track.name.trim().toLowerCase() ? subtitle : ''
   const creditedPublisher = spoken && collectionTitle && track.provider && !['rss feed', collectionTitle.toLowerCase()].includes(track.provider.trim().toLowerCase())
     ? track.provider : ''
@@ -266,11 +265,9 @@ export function AudioNowPlayingModal({
                   <h2 className="anp-title">{track.name}</h2>
                   {provider && <p className="anp-provider">{provider}</p>}
                   {creditedPublisher && <p className="anp-publisher">{creditedPublisher}</p>}
-                  {!!audioBadges.length && (
-                    <div className="anp-format-tags" aria-label="Audio format">
-                      {audioBadges.map((tag) => <span key={tag} className="anp-format-badge">{tag}</span>)}
-                    </div>
-                  )}
+                  <div className="anp-format-tags" role="group" aria-label="Audio format evidence">
+                    {audioEvidence.map((tag) => <span key={tag} className="anp-format-badge">{tag}</span>)}
+                  </div>
                 </div>
               </div>
             </NowPlayingMetadata>
@@ -351,6 +348,31 @@ export function AudioNowPlayingModal({
                 <span className="anp-volume-value">{Math.round(volume * 100)}%</span>
               </div>
   )
+  const seekFeedbackNode = seekFeedback ? (
+    <div className="anp-seek-feedback">
+      <span role="status">{seekFeedback.notice}</span>
+      {seekFeedback.action && (
+        <button type="button" className="anp-seek-feedback-action"
+          onFocus={(event) => { focusedSeekActionRef.current = event.currentTarget }}
+          onBlur={(event) => {
+            if (event.relatedTarget && event.relatedTarget !== document.body) focusedSeekActionRef.current = null
+          }}
+          onClick={(event) => {
+          // A retry can immediately remove this button. Preserve the user's
+          // keyboard/remote focus in this exact sheet, not behind the overlay.
+          const sheet = event.currentTarget.closest('.audio-phone-sheet, .audio-now-playing-overlay')
+          const close = phone ? phoneCloseRef.current : desktopCloseRef.current
+          // Reload removes the slider until the new decoder is ready. Use a
+          // stable close control rather than focusing an element about to vanish.
+          const returnTarget = seekFeedback.action?.label === 'Reload audio' ? close :
+            sheet?.querySelector<HTMLElement>('[aria-label="Seek audio position"]') ?? close
+          focusedSeekActionRef.current = null
+          returnTarget?.focus({ preventScroll: true })
+          seekFeedback.action?.run()
+        }}>{seekFeedback.action.label}</button>
+      )}
+    </div>
+  ) : null
   if (phone) {
     const paneTitle = phonePane === 'queue' ? 'Up Next' : phonePane === 'timer' ? 'Sleep timer' : 'Now Playing'
     const statusLabel = radio && playbackStatus === 'Playing' ? 'Live radio' : playbackStatus
@@ -368,7 +390,7 @@ export function AudioNowPlayingModal({
             </button>
           </header>
           <div className="audio-phone-sheet-scroll" key={phonePane ?? 'player'}>
-            {phonePane ? phonePaneContent : <>
+            {phonePane ? <>{seekFeedbackNode}{phonePaneContent}</> : <>
               <section className="audio-phone-track" aria-label="Track details">
                 <div className="audio-phone-cover">
                   {cover.src ? <Art key={cover.imageKey} src={cover.src} candidateSrcs={cover.candidateSrcs} alt=""
@@ -387,6 +409,7 @@ export function AudioNowPlayingModal({
                   <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
                 </div>
               )}
+              {seekFeedbackNode}
               <div className="audio-phone-transport" role="group" aria-label="Playback controls">
                 {phoneSeekable && onSkip && <button type="button" className="audio-phone-minor-btn" onClick={() => onSkip(-15)} aria-label="Rewind 15 seconds">−15s</button>}
                 <button type="button" className="audio-phone-main-btn" onClick={onTogglePlay} aria-label={isPlaying ? 'Pause audio' : 'Play audio'}>
@@ -415,7 +438,9 @@ export function AudioNowPlayingModal({
                   {onToggleShuffle && <button type="button" className="audio-phone-minor-btn" onClick={onToggleShuffle} aria-pressed={shuffle}>Shuffle</button>}
                   {onCycleRepeatMode && <button type="button" className="audio-phone-minor-btn" onClick={onCycleRepeatMode}>Repeat: {repeatMode}</button>}
                   {!radio && onCycleSpeed && <button type="button" className="audio-phone-minor-btn" onClick={onCycleSpeed}>Playback speed: {playbackRate}×</button>}
-                  {!!audioBadges.length && <p className="audio-phone-format">{audioBadges.join(' · ')}</p>}
+                  <p className="audio-phone-format" role="group" aria-label="Audio format evidence">
+                    {audioEvidence.join(' · ')}
+                  </p>
                 </div>
                 {volumeControls}
                 {listening}
@@ -439,6 +464,7 @@ export function AudioNowPlayingModal({
             <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
           </div>
         )}
+        {seekFeedbackNode}
         <div className="anp-transport-row">
           <div className="anp-controls" role="group" aria-label="Playback controls">
             {!radio && Number.isFinite(duration) && duration > 0 && onSeek && onSkip && <button type="button" className="anp-eq-btn" onClick={() => onSkip(-15)} aria-label="Rewind 15 seconds">-15s</button>}

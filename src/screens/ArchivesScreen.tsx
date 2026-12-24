@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { useSearchParams } from 'react-router-dom'
@@ -6,6 +7,7 @@ import { isHomeArchiveSource } from '../lib/homeArchiveSource'
 
 export function ArchivesScreen() {
   const [params, setParams] = useSearchParams()
+  const archiveHeading = useRef<HTMLHeadingElement>(null)
   const { restored, isKidsMode, mediaLibrary } = useStore()
   const sourceIds = params.getAll('source')
   const source = restored && !isKidsMode && sourceIds.length === 1
@@ -21,7 +23,7 @@ export function ArchivesScreen() {
     <div className="media-hero-banner archives-hero">
       <div className="media-hero-content">
         <span className="media-hero-kicker">CULTURAL PRESERVATION & NATIONAL REGISTRIES</span>
-        <h2 className="media-hero-title">Media Archives & Public Collections</h2>
+        <h2 ref={archiveHeading} className="media-hero-title" tabIndex={-1} data-preserve-route-focus>Media Archives & Public Collections</h2>
         <p className="media-hero-subtitle">
           Browse national digital libraries, early cinema collections and historical recordings.
           Access and reuse rights depend on the individual collection and item.
@@ -29,7 +31,7 @@ export function ArchivesScreen() {
 
         {restored && sourceIds.length > 0 && !source && <div>
           <p role="status">This archive source is not available in your current profile.</p>
-          <button type="button" className="btn btn-secondary btn-small" onClick={dismissSource}>Dismiss source link</button>
+          <button type="button" className="btn btn-secondary btn-small" onClick={() => { archiveHeading.current?.focus({ preventScroll: true }); dismissSource() }}>Dismiss source link</button>
         </div>}
 
         <div className="media-hero-stats">

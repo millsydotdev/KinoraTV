@@ -6,11 +6,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { StoreProvider } from '../state/store'
 import { LocalMediaProvider } from '../state/localMedia'
 import { ProfileProvider } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { ToastProvider } from '../components/Toast'
 import { SeriesBrowse } from './SeriesBrowse'
 import { Movies } from './Movies'
 import { LiveTV } from './LiveTV'
 import { Sidebar } from '../components/Sidebar'
+import { createSource } from '../state/playlists'
+import type { ComponentProps } from 'react'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -23,6 +26,7 @@ describe('Smart TV Critical Corrections and Regression Suite', () => {
     document.body.appendChild(container)
     root = createRoot(container)
     localStorage.clear()
+    seedProfileRegistryFixture()
     sessionStorage.clear()
   })
 
@@ -35,12 +39,12 @@ describe('Smart TV Critical Corrections and Regression Suite', () => {
     sessionStorage.clear()
   })
 
-  const mount = async (node: React.ReactNode, route = '/') => {
+  const mount = async (node: React.ReactNode, route = '/', seed: Pick<ComponentProps<typeof StoreProvider>, 'initialPlaylists' | 'initialGuides'> = {}) => {
     await act(async () => {
       root.render(
         <MemoryRouter initialEntries={[route]}>
           <ProfileProvider>
-            <StoreProvider>
+            <StoreProvider {...seed}>
               <LocalMediaProvider>
                 <ToastProvider>
                   {node}
@@ -117,7 +121,17 @@ describe('Smart TV Critical Corrections and Regression Suite', () => {
       const sourcesBtn = container.querySelector('a[href="/sources"]')
       expect(sourcesBtn).not.toBeNull()
       const title = sourcesBtn?.getAttribute('title')
-      expect(title).toMatch(/^Sources \(\d+ playlists, \d+ guide feeds\)$/)
+      expect(title).toBe('Sources')
+      expect(sourcesBtn?.getAttribute('aria-description')).toBeNull()
+      expect(sourcesBtn?.querySelector('.sidebar-badge')).toBeNull()
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      const playlist = createSource('owned-playlist', { name: 'Owned', origin: 'url', url: 'https://example.invalid/list.m3u', label: 'Owned' }, { channels: [], skipped: 0, duplicates: 0, warnings: [], host: 'example.invalid' }, 1)
+      await mount(<Sidebar open={true} onClose={() => {}} />, '/', { initialPlaylists: [playlist], initialGuides: [{ id: 'owned-guide', name: 'Owned guide', origin: 'url', url: 'https://example.invalid/guide.xml', label: 'Owned guide', addedAt: 1, lastSuccess: null, playlists: [], status: 'saved', op: 0, summary: null, error: null }] })
+      const connected = container.querySelector('a[href="/sources"]')
+      expect(connected?.getAttribute('title')).toBe('Sources (2 saved playlist and TV guide feeds)')
+      expect(connected?.getAttribute('aria-description')).toBe('2 saved playlist and TV guide feeds')
+      expect(connected?.querySelector('.sidebar-badge')?.textContent).toBe('2')
     })
   })
 })

@@ -123,6 +123,8 @@ export async function mediaServerFetch(
     method,
     headers,
     body: init.body,
+    redirect: 'error',
+    credentials: 'omit',
   })
   return {
     ok: res.ok,

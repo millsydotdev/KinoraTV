@@ -3,6 +3,67 @@
 // and custom typography styling.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
+/** Remove only the exact attached Player-owned element passed by the caller.
+ * Browser textTracks may retain a disabled track briefly; a successful receipt
+ * requires the exact element detached and its text track disabled, not just a
+ * cleared React label. No other track is touched.
+ */
+export function detachOwnedSubtitleElement(element: HTMLTrackElement, video: HTMLVideoElement, retiring = false): boolean {
+  // The caller retains the exact element and original video until both mode
+  // and attachment are verified. Retirement may retry an already-detached
+  // exact element whose earlier disabling failed, without ever reattaching it.
+  const attachedToOwner = () => element.parentElement === video
+  const detached = () => !element.isConnected && element.parentNode === null
+  if (!attachedToOwner() && !(retiring && detached())) return false
+
+  const tryDisable = () => {
+    try {
+      element.track.mode = 'disabled'
+      return element.track.mode === 'disabled'
+    } catch {
+      return false
+    }
+  }
+  const confirmed = () => {
+    try {
+      return detached() && element.track.mode === 'disabled'
+    } catch {
+      return false
+    }
+  }
+
+  let previousMode: TextTrackMode | undefined
+  try {
+    previousMode = element.track.mode
+  } catch {
+    // Retirement can still remove the exact element from its original video.
+  }
+  const disabled = tryDisable()
+
+  if (attachedToOwner() && disabled) {
+    try { element.remove() } catch { /* Actual resulting state is authoritative. */ }
+  }
+  if (confirmed()) return true
+
+  if (retiring) {
+    // Even when the track refuses mode='disabled', remove it from its exact
+    // original video to prevent a previous owner's caption remaining mounted.
+    // An addTextTrack track is never touched.
+    if (attachedToOwner()) {
+      try { video.removeChild(element) } catch { /* Retain ownership on refusal. */ }
+    }
+    if (detached()) tryDisable()
+    return confirmed()
+  }
+
+  // A refused explicit removal/replacement must preserve a still-owned
+  // caption's previous mode. Never restore a retired/different owner's track.
+  if (attachedToOwner() && previousMode !== undefined) {
+    try { element.track.mode = previousMode } catch { /* Truthful failure below. */ }
+  }
+  return false
+}
+
 export interface SubtitleCue {
   id?: string
   start: number // Seconds

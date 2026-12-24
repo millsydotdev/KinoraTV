@@ -1,3 +1,4 @@
+import { displayClassificationForTitle, classificationDisplayLabel } from '../lib/titleClassification'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { genresOf, movies } from '../data/catalog'
@@ -12,8 +13,8 @@ import { PersonalVideoResults, pickPersonalVideoResults } from '../components/Pe
 import { PersonalServerCatalogue } from '../components/PersonalServerCatalogue'
 import { GenreCard } from '../components/GenreCard'
 import { Art, DemoNote, StateBlock } from '../components/ui'
-import { AgeRatingBadge } from '../components/AgeRatingBadge'
-import { useToast } from '../components/Toast'
+import { TitleClassificationBadge } from '../components/AgeRatingBadge'
+import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
 import { ShareModal } from '../components/ShareModal'
 import {
   StreamingHero,
@@ -109,7 +110,7 @@ export function Movies() {
 
 function MoviesLanding() {
   const store = useStore()
-  const toast = useToast()
+  const membership = useSavedMembershipAction()
   const navigate = useNavigate()
   const { isKidsMode } = useProfiles()
   const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
@@ -365,10 +366,11 @@ function MoviesLanding() {
         synopsis: m.plot || 'Stream this feature film directly through your connected on-demand provider.',
         art: undefined,
         artworkKey: m.artworkKey,
+        backdropArtworkKey: m.backdropArtworkKey,
         year: m.year ?? 'VOD',
         genre: m.categoryName || 'Movie',
         runtime: undefined,
-        ageRating: undefined,
+        classification: undefined,
         badges: getTechnicalBadges({ ...m, name: m.sourceTitle }),
         playUrl: `/watch/${encodeURIComponent(`movie:xt:${m.sourceId}:${m.id}`)}`,
         detailUrl: `/movies/${encodeURIComponent(`xt:${m.sourceId}:${m.id}`)}`,
@@ -394,11 +396,12 @@ function MoviesLanding() {
           title: m.title,
           synopsis: m.synopsis,
           art: m.art,
+          posterUrl: m.posterUrl,
           backdropUrl: m.backdropUrl,
           year: m.year,
           genre: m.genres[0] || 'Drama',
           runtime: `${hours}h ${mins}m`,
-          ageRating: m.certificate,
+          classification: displayClassificationForTitle(m),
           badges: getTechnicalBadges(m),
           playUrl: `/watch/${encodeURIComponent(movieRef(m.id))}`,
           canPlay: Boolean(m.streamUrl),
@@ -419,11 +422,12 @@ function MoviesLanding() {
           title: m.title,
           synopsis: m.synopsis,
           art: m.art,
+          posterUrl: m.posterUrl,
           backdropUrl: m.backdropUrl,
           year: m.year,
           genre: m.genres[0] || 'Drama',
           runtime: `${hours}h ${mins}m`,
-          ageRating: m.certificate,
+          classification: displayClassificationForTitle(m),
           badges: getTechnicalBadges(m),
           playUrl: `/watch/${encodeURIComponent(movieRef(m.id))}`,
           canPlay: Boolean(m.streamUrl),
@@ -443,7 +447,7 @@ function MoviesLanding() {
         year: 'Public Archive',
         genre: r.subcategory.replace(/-/g, ' ').toUpperCase(),
         runtime: undefined,
-        ageRating: undefined,
+        classification: undefined,
         badges: ['ARCHIVE', 'OPEN VOD'],
         playUrl: `/movies/${encodeURIComponent(r.id)}`,
         canPlay: false,
@@ -585,10 +589,10 @@ function MoviesLanding() {
                 <span>{activeMovie.runtime}</span>
               </>
             )}
-            {activeMovie.ageRating && (
+            {prefs.showMediaRatings && activeMovie.classification && (
               <>
                 <span>·</span>
-                <AgeRatingBadge rating={activeMovie.ageRating} />
+                <TitleClassificationBadge display={activeMovie.classification} />
               </>
             )}
           </div>
@@ -626,10 +630,10 @@ function MoviesLanding() {
                   className={`movies-side-icon-btn${inWatchlist ? ' is-active' : ''}`}
                   aria-label={inWatchlist ? `Remove ${activeMovie.title} from watchlist` : `Add ${activeMovie.title} to watchlist`}
                   title={inWatchlist ? 'In your watchlist' : 'Add to watchlist'}
-                  onClick={() => {
-                    store.toggleWatchlist(targetRef)
-                    toast(inWatchlist ? `Removed ${activeMovie.title} from watchlist` : `Added ${activeMovie.title} to watchlist`)
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                  disabled={membership.unavailable || membership.isPending('watchlist', targetRef)}
+                  onClick={() => membership.change('watchlist', targetRef, !inWatchlist,
+                    inWatchlist ? `Removed ${activeMovie.title} from watchlist` : `Added ${activeMovie.title} to watchlist`)}
                 >
                   <Icon name={inWatchlist ? 'check' : 'bookmark'} size={18} />
                 </button>
@@ -1423,7 +1427,7 @@ function MoviesLanding() {
                       title={movie.title}
                       art={movie.posterUrl || movie.art}
                       focus={movie.focus}
-                      line={[movie.year, prefs.showMediaRatings ? movie.certificate : null, runtimeLabel(movie.runtime)].filter(Boolean).join(' · ')}
+                      line={[movie.year, prefs.showMediaRatings ? titleRatingLabel(movie) : null, runtimeLabel(movie.runtime)].filter(Boolean).join(' · ')}
                       flag={library.watched.includes(movieRef(movie.id)) ? <><Icon name="check" size={12} />Watched</> : undefined}
                     />
                   ))}
@@ -1483,11 +1487,12 @@ function MoviesLanding() {
                 title: activeMovie.title,
                 kind: 'movie',
                 year: activeMovie.year,
-                certificate: activeMovie.ageRating,
+                classification: prefs.showMediaRatings ? activeMovie.classification : null,
                 genres: activeMovie.genre ? [activeMovie.genre] : undefined,
                 art: activeMovie.art,
                 imdbId: (activeMovie as { imdbId?: string }).imdbId,
-                deepLinkPath: activeMovie.playUrl || `/movies/${activeMovie.id}`,
+                deepLinkPath: activeMovie.detailUrl || `/movies/${encodeURIComponent(activeMovie.id)}`,
+                linkNote: activeMovie.id.startsWith('xt:') ? 'This title belongs to a configured source. The recipient needs the same source and title reference.' : 'The recipient needs the same title in their Kinora catalogue. App links require a compatible Kinora installation.',
               }
             : null
         }
@@ -1505,4 +1510,9 @@ function MoviesLanding() {
       )}
     </div>
   )
+}
+
+function titleRatingLabel(title: Parameters<typeof displayClassificationForTitle>[0]): string | null {
+  const display = displayClassificationForTitle(title)
+  return display ? classificationDisplayLabel(display) : null
 }

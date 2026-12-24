@@ -70,6 +70,9 @@
 .player-heading-year { font-size: 0.9rem; font-weight: 600; color: var(--text-2); }
 .player-heading p { display: flex; align-items: center; gap: 10px; font-size: inherit; }
 .player-heading .player-heading-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: calc(0.875rem * var(--type-scale-supporting, 1)); }
+.player-status.material-surface[data-material-surface='playerInfo'][role='status'] {
+  --material-opacity-effective: max(94%, var(--material-playerInfo-opacity-effective, var(--material-opacity-effective-global, 94%)));
+}
 .player-status {
   display: inline-flex;
   align-items: center;
@@ -469,10 +472,20 @@
 
 .diag-grid {
   display: grid;
-  grid-template-columns: 100px 1fr;
+  grid-template-columns: min(100px, 34%) minmax(0, 1fr);
+  align-items: start;
   row-gap: 8px;
   column-gap: 12px;
   margin: 0;
+}
+
+/* Diagnostics evidence must remain readable, including qualification text;
+   let the drawer scroll vertically instead of hiding truth behind ellipses. */
+.diag-grid dt,
+.diag-grid dd {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .diag-grid dt {
@@ -481,12 +494,10 @@
 }
 
 .diag-grid dd {
+  font-variant-numeric: tabular-nums;
   margin: 0;
   color: var(--text);
   font-weight: 600;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
 }
 .player-video.cue-outline::cue { background: transparent; color: var(--cue-color, #ffffff); text-shadow: var(--cue-outline-shadow, -1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000); }
 .player-video.cue-boxed::cue { background: var(--cue-bg, rgb(0 0 0 / 0.8)); color: var(--cue-color, #ffffff); }
@@ -1873,5 +1884,352 @@
 :root[data-mode='tv'] .player-dock .dock-seg-btn {
   height: 44px;
   min-width: 44px;
+  min-height: 44px;
+}
+
+/* Playback choice uses the shared dialog and its appearance tokens; the action
+   grid avoids uneven wrapping or small controls at compact widths. */
+.player-resume-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.player-resume-actions .btn {
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  white-space: normal;
+}
+
+@media (max-width: 480px) {
+  .player-resume-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .player-resume-actions .btn:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Diagnostics belong to the middle Player lane, not an assumed top offset.
+   Absolute grid placement uses that row as the containing block without
+   resizing the header or playback dock when the HUD is opened. */
+.player > .stream-telemetry-hud {
+  grid-row: 2;
+  grid-column: 1;
+  top: 8px;
+  right: max(var(--safe-right, 0px), min(24px, 3vw));
+  left: auto;
+  bottom: auto;
+  max-height: calc(100% - 16px);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.player > .stream-telemetry-hud .telemetry-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-1, #15171b);
+  gap: 8px;
+}
+.player > .stream-telemetry-hud .telemetry-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.player > .stream-telemetry-hud .telemetry-header .close-btn {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  .player > .stream-telemetry-hud {
+    left: max(10px, var(--safe-left, 0px));
+    right: max(10px, var(--safe-right, 0px));
+    width: auto;
+    padding: 8px 12px;
+  }
+}
+@media (max-height: 500px) and (max-width: 960px) {
+  .player > .stream-telemetry-hud {
+    top: 4px;
+    max-height: calc(100% - 8px);
+    padding: 6px 10px;
+  }
+}
+
+/* A tiny/short viewport has no usable middle lane while all transport
+   controls are open. Diagnostics temporarily get that space; playback
+   continues and closing the HUD restores the unchanged controls. */
+@media (max-width: 360px) and (max-height: 700px) and (orientation: portrait),
+       (max-height: 500px) and (max-width: 960px) {
+  .player:has(> .stream-telemetry-hud) > .player-top,
+  .player:has(> .stream-telemetry-hud) > .player-bottom {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .player > .stream-telemetry-hud {
+    grid-row: 1 / 4;
+    top: max(8px, var(--safe-top, 0px));
+    bottom: auto;
+    right: max(10px, var(--safe-right, 0px));
+    max-height: calc(100dvh - max(8px, var(--safe-top, 0px)) - max(8px, var(--safe-bottom, 0px)));
+  }
+}
+
+/* Calibration/decoder receipts are part of the active control's layout, not
+   a banner covering the control that the user must retry. */
+.player-action-feedback {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--info);
+  border-radius: var(--r-s, 6px);
+  color: var(--text);
+  background: var(--surface-2);
+  font-size: .8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.player-action-feedback[data-error='true'] { border-inline-start-color: var(--bad); }
+.player-dock > .player-action-feedback { margin-block-end: 6px; }
+.player-drawer > .player-action-feedback,
+.pch-root > .player-action-feedback { flex:none; margin: 4px 12px; }
+.player-drawer-body, .pch-body { min-height:0; }
+@media (forced-colors: active) {
+  .player-action-feedback { color: CanvasText; background: Canvas; border-inline-start-color: CanvasText; }
+}
+
+
+/* A narrow, enlarged player can have almost no space between its dynamic
+   title and live transport (e.g. 118px after the decoder connects). Servers
+   and Control Hub are explicit, closable panels: let the focused panel use
+   that space temporarily, without changing playback or the wider layouts. */
+@media (max-width: 360px) and (orientation: portrait),
+       (max-height: 500px) and (max-width: 960px) {
+  .player:has(> .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls'])) > :is(.player-top,.player-bottom) {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .player > .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) {
+    top: max(8px, var(--safe-top, 0px));
+    bottom: max(8px, var(--safe-bottom, 0px));
+    left: max(10px, var(--safe-left, 0px));
+    right: max(10px, var(--safe-right, 0px));
+    width: auto;
+    max-width: none;
+    /* Back the chosen material tint with its own appearance surface rather
+       than allowing bright video behind the active controls to compete. */
+    background: linear-gradient(
+      color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent),
+      color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent)
+    ), var(--surface);
+  }
+  .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) > :is(.player-drawer-header,.player-drawer-tabs) {
+    flex: none;
+  }
+  .player-drawer[data-player-drawer='servers'] .player-drawer-header {
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .player-drawer[data-player-drawer='servers'] .player-drawer-header h3 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .player-drawer[data-player-drawer='servers'] .player-drawer-header :is(svg,.icon-btn) { flex: none; }
+  .player-drawer[data-player-drawer='servers'] .player-drawer-body {
+    padding: 10px 12px;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+  }
+  .player-drawer[data-player-drawer='servers'] .server-card {
+    min-width: 0;
+    flex: none;
+    padding: 10px;
+  }
+  .player-drawer[data-player-drawer='servers'] .server-card-head,
+  .player-drawer[data-player-drawer='servers'] .server-actions {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .player-drawer[data-player-drawer='servers'] .server-title,
+  .player-drawer[data-player-drawer='servers'] .server-meta,
+  .player-drawer[data-player-drawer='servers'] .server-actions button {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .player-drawer[data-player-drawer='servers'] .server-actions button {
+    min-height: 44px;
+    max-width: 100%;
+    padding: 6px 8px;
+  }
+  .player-drawer[data-player-drawer='servers'] .server-card-header-btn { min-height: 44px; }
+  .player-drawer[data-player-drawer='controls'] .pch-root {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+  .player-drawer[data-player-drawer='controls'] .pch-title {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .player-drawer[data-player-drawer='controls'] .pch-icon-btn { width: 44px; height: 44px; }
+  .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) > .player-drawer-tabs {
+    padding: 6px 8px;
+    scrollbar-width: thin;
+  }
+  .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) .player-drawer-tab:focus-visible {
+    outline-offset: -2px;
+  }
+}
+@media (max-width: 360px) and (min-height: 501px) and (orientation: portrait) {
+  .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) > .player-drawer-tabs {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    overflow: visible;
+  }
+  .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) .player-drawer-tab {
+    padding-inline: 6px;
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .player-drawer[data-player-drawer='controls'] .pch-category-grid { grid-template-columns: minmax(0,1fr); }
+}
+/* On exceptionally short panels use a single outer scroll rather than
+   two competing fixed bodies; every action remains reachable. Ordinary
+   landscape keeps status pinned above its scrollable choices. */
+@media (max-height: 300px) and (max-width: 960px),
+       (max-height: 500px) and (max-width: 360px) {
+  .player > .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .player-drawer[data-player-drawer='servers'] > .player-drawer-body,
+  .player-drawer[data-player-drawer='controls'] .pch-root,
+  .player-drawer[data-player-drawer='controls'] .pch-body {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (forced-colors: active) {
+  .player-drawer:is([data-player-drawer='servers'],[data-player-drawer='controls']) { background: Canvas; }
+}
+
+
+/* Layout-neutral wrapper outside the short receipt-owning dock. */
+.player-dock-body { display: contents; }
+
+/* In short landscape an inline action receipt plus the live timeline may
+   exceed the viewport's intrinsic auto grid rows. Keep the actual transport
+   reachable without clipping the receipt or placing another overlay on it. */
+@media (max-height: 500px) and (max-width: 960px) {
+  .player:has(> .player-bottom .player-dock > .player-action-feedback) {
+    grid-template-rows: minmax(0,auto) minmax(0,1fr) minmax(0,auto);
+  }
+  .player:has(> .player-bottom .player-dock > .player-action-feedback) > .player-top {
+    max-block-size: 38dvh;
+    min-block-size: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+  }
+  .player:has(> .player-bottom .player-dock > .player-action-feedback) > .player-bottom {
+    max-block-size: 62dvh;
+    min-block-size: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+  }
+  .player-bottom .player-dock:has(> .player-action-feedback) {
+    align-self: start;
+    min-block-size: min-content;
+  }
+  .player-bottom .player-dock:has(> .player-action-feedback) > * { flex: none; }
+  .player-bottom .player-dock:has(> .player-action-feedback) .player-controls {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
+}
+
+/* A short landscape can fit the pinned single receipt and at least one
+   standard touch row. Scroll the timeline/actions, not the status. No sticky
+   overlap or extra overlay: the receipt and body occupy separate flex rows.
+   Exceptionally short displays keep the previous complete outer-scroll
+   fallback instead of hiding either the status or the controls. */
+@media (min-height: 321px) and (max-height: 500px) and (max-width: 960px) {
+  .player:has(> .player-bottom .player-dock > .player-action-feedback) > .player-bottom {
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .player-bottom .player-dock:has(> .player-action-feedback) {
+    min-block-size: 0;
+    max-block-size: calc(62dvh - 8px);
+    overflow: hidden;
+  }
+  .player-dock:has(> .player-action-feedback) > .player-action-feedback {
+    flex: none;
+    margin-block-end: 0;
+  }
+  .player-dock:has(> .player-action-feedback) > .player-dock-body {
+    display: flex;
+    flex-direction: column;
+    gap: inherit;
+    flex: 1 1 auto;
+    min-block-size: 0;
+    min-inline-size: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scroll-padding-block: 2px;
+  }
+  .player-dock:has(> .player-action-feedback) > .player-dock-body > * {
+    flex: none;
+  }
+}
+
+/* A short scrollable playback dock cannot host an upward absolute menu. The
+   native compact dialog is a direct Player child, with its own scroll body
+   and the same unshrunk menu actions. Header, receipt and options do not
+   overlap and the backdrop cannot capture touches intended for the menu. */
+.player > dialog.dialog[open]:has(.player-compact-menu) {
+  max-block-size: calc(100dvh - max(8px, var(--safe-top, 0px)) - max(8px, var(--safe-bottom, 0px)));
+  inline-size: min(560px, calc(100vw - max(8px, var(--safe-left, 0px)) - max(8px, var(--safe-right, 0px))));
+}
+.player > dialog.dialog[open]:has(.player-compact-menu) > .dialog-head {
+  padding: 8px 12px 4px;
+  gap: 8px;
+}
+.player > dialog.dialog[open]:has(.player-compact-menu) > .dialog-head .icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.player > dialog.dialog[open]:has(.player-compact-menu) > .player-action-feedback {
+  flex: none;
+  margin: 4px 12px;
+}
+.player > dialog.dialog[open]:has(.player-compact-menu) > .dialog-body {
+  max-height: none;
+  min-height: 0;
+  padding: 4px 12px 12px;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
+}
+.player .player-compact-menu {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.player .player-compact-menu .menu-item,
+.player .player-compact-menu .btn {
   min-height: 44px;
 }

@@ -355,6 +355,9 @@
 }
 
 .guide-time-popover { z-index: var(--z-popover, 120); min-width: 0; max-width: calc(100vw - 24px); max-height: calc(100dvh - 110px); overflow: auto; overscroll-behavior: contain; }
+.guide-time-popover.material-surface[data-material-surface='popover'] {
+  --material-opacity-effective: max(94%, var(--material-popover-opacity-effective, var(--material-opacity-effective-global, 94%)));
+}
 .guide-time-popover[data-side='above'] { top: auto; bottom: calc(100% + 6px); }
 
 /* Right-hand Guide controls use the same measured viewport budget as Time. */
@@ -1504,12 +1507,22 @@
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-.live .grid-cards .channel-card .card-media {
-  aspect-ratio: 16 / 10;
+.live .grid-cards .channel-card > .channel-card-primary > .channel-card-media {
+  aspect-ratio: auto;
+}
+@supports (min-block-size: 1cqi) {
+  .live .grid-cards .channel-card > .channel-card-primary > .channel-card-media { min-block-size: max(10.5rem, 62.5cqi); }
 }
 
 .live-more {
   margin-top: 12px;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  padding-block: 8px;
 }
 
 .guide-match-btn {

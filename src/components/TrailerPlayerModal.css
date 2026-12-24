@@ -301,3 +301,32 @@
   transition: none !important;
   transform: none !important;
 }
+
+/* An explanatory state is not a video canvas. Keep its real actions reachable
+   rather than clipping the content to a 16:9 frame on narrow screens. */
+.trailer-video-canvas-fallback {
+  aspect-ratio: auto;
+  max-block-size: calc(100dvh - 140px);
+  overflow: auto;
+  display: block;
+}
+.trailer-video-canvas-fallback .trailer-fallback-stage {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: clamp(16px, 3vw, 40px) 16px;
+}
+.trailer-video-canvas-fallback .trailer-fallback-actions > button {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+.trailer-playback-notice {
+  position: absolute;
+  inset-inline: 12px;
+  inset-block-end: 56px;
+  background: #10141c;
+  color: #fff;
+  margin: 0;
+  padding: 8px;
+  text-align: center;
+}

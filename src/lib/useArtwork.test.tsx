@@ -14,8 +14,8 @@ describe('useArtwork local media identity', () => {
   let host: HTMLDivElement
   let current: ReturnType<typeof useArtwork> | null = null
 
-  function Harness({ mediaId, localArt, type = 'movie-poster' }: { mediaId: string; localArt: string | null; type?: 'movie-poster' | 'movie-backdrop' }) {
-    current = useArtwork({ contentId: `local:${mediaId}`, localMediaId: mediaId, localArt, title: `Local ${mediaId}`, type, autoEnrich: false })
+  function Harness({ mediaId, localArt, type = 'movie-poster', generation }: { mediaId: string; localArt: string | null; type?: 'movie-poster' | 'movie-backdrop'; generation?: number | 'checking' | 'unavailable' }) {
+    current = useArtwork({ contentId: `local:${mediaId}`, localMediaId: mediaId, localArt, localCatalogueKey: generation, title: `Local ${mediaId}`, type, autoEnrich: false })
     return null
   }
 
@@ -43,6 +43,34 @@ describe('useArtwork local media identity', () => {
 
     await act(async () => root.render(<Harness mediaId="first" localArt={null} type="movie-backdrop" />))
     expect(current?.src).not.toBe(prior)
+  })
+
+  it('retires same-ID same-role path and scan generations before a fresh owned receipt', async () => {
+    vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    let delayed!: (uri:string|null)=>void
+    let latest!: (uri:string|null)=>void
+    const load=vi.spyOn(native,'loadLocalMediaArtwork')
+      .mockResolvedValueOnce('data:image/png;base64,FIRST')
+      .mockImplementationOnce(()=>new Promise(resolve=>{delayed=resolve}))
+      .mockImplementationOnce(()=>new Promise(resolve=>{latest=resolve}))
+      .mockResolvedValueOnce(null)
+    await act(async()=>root.render(<Harness mediaId="same" localArt="/fixture/first.png" generation={1}/>))
+    expect(current?.src).toContain('FIRST')
+    await act(async()=>root.render(<Harness mediaId="same" localArt="/fixture/first.png" generation="checking"/>))
+    expect(current?.src).toBeNull()
+    expect(current?.localArtworkChecking).toBe(true)
+    await act(async()=>root.render(<Harness mediaId="same" localArt="/fixture/first.png" generation={2}/>))
+    expect(current?.src).toBeNull()
+    await act(async()=>root.render(<Harness mediaId="same" localArt="/fixture/changed.png" generation={3}/>))
+    await act(async()=>delayed('data:image/png;base64,RETIRED'))
+    expect(current?.src).toBeNull()
+    expect(current?.localArtworkChecking).toBe(true)
+    await act(async()=>latest('data:image/png;base64,CURRENT'))
+    expect(current?.src).toContain('CURRENT')
+    await act(async()=>root.render(<Harness mediaId="same" localArt={null} generation={4}/>))
+    expect(current?.src).toBeNull()
+    expect(current?.localArtworkChecking).toBe(false)
+    expect(load.mock.calls).toEqual(Array.from({length:4},()=>['same','poster',true]))
   })
 
   it('retries visible enrichment candidates when the artwork registry changes', async () => {

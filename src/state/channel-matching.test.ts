@@ -102,7 +102,7 @@ describe('automatic channel matching', () => {
     expect(combineChannels([scotland, wales], sources, matches)).toHaveLength(2)
   })
 
-  it('keeps unique channel count stable before and after guide resolution and prefers non-imgur logos', () => {
+  it('keeps unique channel count stable while preserving the actual primary source logo', () => {
     const ukQvc = channel('pl-uk', 'qvc', 'QVCUK.uk', 'QVC UK', 'https://i.imgur.com/blocked.png')
     const worldQvc = channel('pl-world', 'qvc', 'QVC.uk@SD', 'QVC', 'https://upload.wikimedia.org/qvc.png')
     const beforeGuides = combineChannels([ukQvc, worldQvc], sources, new Map())
@@ -113,7 +113,30 @@ describe('automatic channel matching', () => {
     )
     expect(beforeGuides).toHaveLength(1)
     expect(afterGuides).toHaveLength(1)
-    expect(afterGuides[0]?.logoUrl).toBe('https://upload.wikimedia.org/qvc.png')
+    for (const combined of [beforeGuides[0], afterGuides[0]]) {
+      expect(combined?.id).toBe(ukQvc.id)
+      expect(combined?.sourceId).toBe(ukQvc.sourceId)
+      expect(combined?.logoUrl).toBe(ukQvc.logoUrl)
+      expect(combined?.streamOptions?.map(variant => [variant.channelId, variant.logoUrl]))
+        .toEqual([[ukQvc.id, ukQvc.logoUrl], [worldQvc.id, worldQvc.logoUrl]])
+    }
+  })
+
+  it('never substitutes another source logo when the selected combined primary has none', () => {
+    const red = channel('pl-uk', 'shared', 'raw-shared.uk', 'Shared', null)
+    const blue = channel('pl-world', 'shared', 'raw-shared.uk', 'Shared', 'https://images.example/blue.png')
+    const [combined] = combineChannels([blue, red], sources, new Map())
+    expect(combined?.id).toBe(red.id)
+    expect(combined?.sourceId).toBe(red.sourceId)
+    expect(combined?.logoUrl).toBeNull()
+    expect(combined?.mark).toEqual(red.mark)
+    expect(combined?.streamOptions?.map(variant => [variant.channelId, variant.logoUrl]))
+      .toEqual([[red.id, null], [blue.id, blue.logoUrl]])
+    // Selecting a different primary owner deliberately selects that source's own logo.
+    const [other] = combineChannels([red, blue], [...sources].reverse(), new Map())
+    expect(other?.id).toBe(blue.id)
+    expect(other?.sourceId).toBe(blue.sourceId)
+    expect(other?.logoUrl).toBe(blue.logoUrl)
   })
 
   it('keeps one channel when its members resolve to the same channel through different guides', () => {
@@ -144,6 +167,8 @@ describe('automatic channel matching', () => {
     expect(var1?.name).toContain('United Kingdom')
     expect(var1?.quality).toBe('HD')
     expect(var1?.availability).toBe('untested')
+    expect(var1?.resolution).toBeNull()
+    expect(var2?.resolution).toBeNull()
 
     expect(var2?.name).toContain('Server 2')
     expect(var2?.name).toContain('Worldwide')

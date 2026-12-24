@@ -52,7 +52,7 @@ interface TechnicalBadgeProps {
   compact?: boolean
   className?: string
   title?: string
-  context?: 'source' | 'stream'
+  context?: 'source' | 'stream' | 'decoded' | 'advertised' | 'track-list' | 'session'
 }
 
 const FORMAT_TOOLTIPS: Partial<Record<TechnicalFormat, string>> = {
@@ -170,7 +170,9 @@ const STATUS_FORMATS = new Set<TechnicalFormat>(['Live', 'Catch-up', 'Rec', 'Bac
 export function TechnicalBadge({ format, compact = false, className = '', title, context = 'source' }: TechnicalBadgeProps) {
   const specificClass = getBadgeClass(format)
   const compactClass = compact ? 'tech-badge-compact' : ''
-  const prefix = context === 'stream' ? 'Current stream' : 'Source metadata'
+  const prefix = context === 'decoded' ? 'Decoded video' : context === 'advertised' ? 'Advertised stream metadata'
+    : context === 'track-list' ? 'Reported track list' : context === 'session' ? 'Session state'
+      : context === 'stream' ? 'Current stream' : 'Source metadata'
   const detail = title ?? FORMAT_TOOLTIPS[format] ?? format
   const tooltip = STATUS_FORMATS.has(format) ? detail : `${prefix}: ${detail}`
   return (
@@ -180,7 +182,7 @@ export function TechnicalBadge({ format, compact = false, className = '', title,
       title={tooltip}
       aria-label={tooltip}
     >
-      {format}
+      {context === 'decoded' ? 'Decoded ' : context === 'advertised' ? 'Source ' : ''}{format}
     </span>
   )
 }

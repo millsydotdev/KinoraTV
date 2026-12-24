@@ -3,7 +3,7 @@ import { Dialog } from './Dialog'
 import { Icon, type IconName } from './Icon'
 import {
   loadBouquetConfig,
-  saveBouquetConfig,
+  resetCategoryPreferences,
   createBouquet,
   updateBouquet,
   deleteBouquet,
@@ -50,6 +50,7 @@ export function BouquetManagerModal({
   const [activeTab, setActiveTab] = useState<'categories' | 'bouquets'>('categories')
   const [config, setConfig] = useState<BouquetConfig>(() => loadBouquetConfig(profileId))
   const [categorySearch, setCategorySearch] = useState('')
+  const [mutationError, setMutationError] = useState<{ text: string; rowId?: string; editor?: boolean } | null>(null)
 
   // Bouquet editor state
   const [editingBouquet, setEditingBouquet] = useState<Bouquet | null>(null)
@@ -91,6 +92,7 @@ export function BouquetManagerModal({
   if (!open) return null
 
   const refreshConfig = () => {
+    setMutationError(null)
     const fresh = loadBouquetConfig(profileId)
     setConfig(fresh)
     onConfigChange?.()
@@ -98,7 +100,7 @@ export function BouquetManagerModal({
 
   const handleToggleCategory = (cat: string) => {
     const isHidden = config.hiddenCategories.includes(cat)
-    setCategoryVisibility(cat, isHidden, profileId)
+    if (!setCategoryVisibility(cat, isHidden, profileId)) { setMutationError({ text: 'Could not save category visibility. Try again.' }); return }
     refreshConfig()
     toast(isHidden ? `Category "${cat}" is now visible` : `Category "${cat}" is now hidden`)
   }
@@ -115,21 +117,18 @@ export function BouquetManagerModal({
     currentOrder.splice(index, 1)
     currentOrder.splice(targetIndex, 0, item)
 
-    reorderCategories(currentOrder, profileId)
+    if (!reorderCategories(currentOrder, profileId)) { setMutationError({ text: 'Could not save category order. Try again.' }); return }
     refreshConfig()
   }
 
   const handleResetCategories = () => {
-    saveBouquetConfig({
-      ...config,
-      hiddenCategories: [],
-      categoryOrder: [],
-    }, profileId)
+    if (!resetCategoryPreferences(profileId)) { setMutationError({ text: 'Could not reset categories. Try again.' }); return }
     refreshConfig()
     toast('Categories restored to default order and visibility')
   }
 
   const handleStartCreateBouquet = () => {
+    setMutationError(null)
     setIsCreatingNew(true)
     setEditingBouquet(null)
     setBouquetName('')
@@ -139,6 +138,7 @@ export function BouquetManagerModal({
   }
 
   const handleStartEditBouquet = (b: Bouquet) => {
+    setMutationError(null)
     setIsCreatingNew(false)
     setEditingBouquet(b)
     setBouquetName(b.name)
@@ -148,6 +148,7 @@ export function BouquetManagerModal({
   }
 
   const handleCancelBouquetEdit = () => {
+    setMutationError(null)
     setIsCreatingNew(false)
     setEditingBouquet(null)
     setBouquetName('')
@@ -162,14 +163,16 @@ export function BouquetManagerModal({
     }
 
     if (isCreatingNew) {
-      createBouquet(name, Array.from(selectedChannelIds), bouquetIcon, profileId)
+      if (!createBouquet(name, Array.from(selectedChannelIds), bouquetIcon, profileId)) {
+        setMutationError({ text: 'Could not save this bouquet. Your draft is still here; try again.', editor: true }); return
+      }
       toast(`Created bouquet "${name}"`)
     } else if (editingBouquet) {
-      updateBouquet(editingBouquet.id, {
+      if (!updateBouquet(editingBouquet.id, {
         name,
         icon: bouquetIcon,
         channelIds: Array.from(selectedChannelIds),
-      }, profileId)
+      }, profileId)) { setMutationError({ text: 'Could not save this bouquet. Your draft is still here; try again.', editor: true }); return }
       toast(`Updated bouquet "${name}"`)
     }
 
@@ -178,7 +181,7 @@ export function BouquetManagerModal({
   }
 
   const handleDeleteBouquet = (id: string, name: string) => {
-    deleteBouquet(id, profileId)
+    if (!deleteBouquet(id, profileId)) { setMutationError({ text: 'Could not remove this bouquet. Try again.', rowId: id }); return }
     toast(`Deleted bouquet "${name}"`)
     refreshConfig()
   }
@@ -235,6 +238,7 @@ export function BouquetManagerModal({
         </button>
       </div>
 
+      {mutationError && !mutationError.editor && !mutationError.rowId && <p role="alert" className="field-error">{mutationError.text}</p>}
       {activeTab === 'categories' && (
         <div className="bouquet-tab-panel">
           <div className="bouquet-bar">
@@ -386,6 +390,7 @@ export function BouquetManagerModal({
                           </button>
                         </div>
                       </div>
+                      {mutationError?.rowId === b.id && <p role="alert" className="field-error">{mutationError.text}</p>}
                     </div>
                   ))
                 )}
@@ -414,6 +419,7 @@ export function BouquetManagerModal({
                 </div>
               </div>
 
+              {mutationError?.editor && <p role="alert" className="field-error">{mutationError.text}</p>}
               <div className="bouquet-form-row">
                 <div className="bouquet-form-group">
                   <label htmlFor="bq-name-input">Bouquet Name</label>

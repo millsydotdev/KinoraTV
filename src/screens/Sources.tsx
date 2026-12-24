@@ -287,6 +287,14 @@ export function Sources() {
           </p>
         )}
 
+        {tab === 'active' && !focusedSourceSettings && localFolderCount > 0 && (
+          <StateBlock icon="folder" title="Local media libraries are configured" action={
+            <Link className="btn btn-secondary" to="/sources?section=local-folders">View configured folders</Link>
+          }>
+            {localFolderCount} local {localFolderCount === 1 ? 'library is' : 'libraries are'} saved. Saved folders do not confirm availability.
+          </StateBlock>
+        )}
+
         {tab === 'active' && localFoldersFocus && (
           store.isKidsMode ? <StateBlock icon="lock" title="Local folder setup is unavailable in Kids Mode">
             A household member can manage device folders in Sources.
@@ -483,6 +491,7 @@ export function Sources() {
         </Dialog>
 
         <StreamCheckerModal
+          key={`stream-checker:${store.activeProfile?.id ?? 'default'}`}
           open={streamCheckerOpen}
           onClose={() => setStreamCheckerOpen(false)}
           channels={store.channels}
@@ -929,10 +938,10 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
   })).values()]
   const togglePlaylist = (id: string, on: boolean) => store.setGuidePlaylists(g.id, on ? [...g.playlists, id] : g.playlists.filter((p) => p !== id))
   const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
-  const handleRefreshGuide = async () => {
-    const taskId = startTask(`Updating ${g.name}`, 'Fetching XMLTV guide…')
+  const handleRefreshGuide = async (file?: File) => {
+    const taskId = startTask(`Updating ${g.name}`, file ? 'Reading XMLTV guide file…' : 'Fetching XMLTV guide…')
     try {
-      const result = await store.refreshGuide(g)
+      const result = file ? await store.reimportGuide(g.id, file) : await store.refreshGuide(g)
       if (result.kind === 'applied') completeTask(taskId, undefined, result.warningCount)
       else if (result.kind === 'failed') failTask(taskId, result.error)
       else cancelTask(taskId)
@@ -986,7 +995,7 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
             <input ref={fileInput} type="file" accept={GUIDE_ACCEPT} hidden onChange={(e) => {
               const file = e.target.files?.[0]
               e.target.value = ''
-              if (file) void store.reimportGuide(g.id, file)
+              if (file) void handleRefreshGuide(file)
             }} />
           </>
         )}
@@ -1151,6 +1160,7 @@ function Discovery() {
   function selectDirectory(next: boolean, chosen?: string) {
     setParams((current) => {
       const updated = new URLSearchParams(current)
+      updated.delete('podcastSource')
       if (next) updated.set('directory', '1')
       else updated.delete('directory')
       if (next && chosen && chosen !== 'all') updated.set('media', chosen)
@@ -1182,7 +1192,17 @@ function Discovery() {
 
       {podcastReturn && <Link className="btn btn-secondary" to={podcastReturn}>Back to Podcasts</Link>}
       {isDirectory ? (
-        <SourcesMasterDiscovery categorySelection={{ value: category ?? 'all', onChange: (value) => selectDirectory(true, value) }} />
+        <SourcesMasterDiscovery
+          categorySelection={{ value: category ?? 'all', onChange: (value) => selectDirectory(true, value) }}
+          podcastSourceSelection={category === 'podcasts' && params.has('podcastSource') ? {
+            id: params.get('podcastSource'),
+            onDismiss: () => setParams((current) => {
+              const next = new URLSearchParams(current)
+              next.delete('podcastSource')
+              return next
+            }, { replace: true }),
+          } : undefined}
+        />
       ) : (
         <SourceIndexDiscovery />
       )}
@@ -1250,6 +1270,7 @@ export function AddSource() {
   const [podcastPreview, setPodcastPreview] = useState<{ profileId: string; feed: PodcastParseResult } | null>(null)
   const activeProfile = useRef(store.activeProfile.id)
   activeProfile.current = store.activeProfile.id
+  const customPreviewOwner = useRef<string | null>(null)
   const [customPreview, setCustomPreview] = useState<Omit<MediaResource, 'id'> | null>(null)
   const [errors, setErrors] = useState<{ name?: string; url?: string }>({})
   const [busy, setBusy] = useState(false)
@@ -1279,6 +1300,8 @@ export function AddSource() {
   }, [isSportsFeed, store.activeProfile.id])
   const fileInput = useRef<HTMLInputElement>(null)
   const isGuide = kind === 'xmltv'
+  const nativeSourceImportAvailable = inNativeShell()
+  const nativeImportUnavailable = 'Playlist and XMLTV guide imports require the installed Kinora app. This browser preview cannot fetch, read or save these sources.'
   const isPersonalMedia = kind === 'radio' || kind === 'podcast' || kind === 'api' || kind === 'custom'
   // A guide is read under the id it keeps when added, so Rust's parsed copy is reused; if it is never
   // added, Rust forgets it when this page closes.
@@ -1376,6 +1399,7 @@ export function AddSource() {
 
   const load = async (next: { origin: PlaylistSource['origin']; url: string | null; label: string; name: string }, read: () => Promise<PlaylistReport | null>) => {
     // Disabled controls stop clicks, but not every way of submitting a form: refuse a second read outright.
+    if (!nativeSourceImportAvailable) return setErrors({ url: nativeImportUnavailable })
     if (reading.current) return
     reading.current = true
     const token = ++attempt.current
@@ -1392,6 +1416,7 @@ export function AddSource() {
     setStep(2)
   }
   const loadGuide = async (next: { origin: GuideSource['origin']; url: string | null; label: string; name: string }, read: () => Promise<GuideSummary | null>) => {
+    if (!nativeSourceImportAvailable) return setErrors({ url: nativeImportUnavailable })
     if (reading.current) return
     reading.current = true
     const token = ++attempt.current
@@ -1467,6 +1492,7 @@ export function AddSource() {
         const label = name.trim() || previewIdentity.slice(0, 48)
         const today = new Date().toISOString().slice(0, 10)
         setName(label)
+        customPreviewOwner.current = profileId
         setCustomPreview({
           name: label, description: description.trim() || 'Public publisher headlines and feed summaries',
           category: publisherName, subcategory: isSportsFeed ? 'sports-news' : 'General', resourceType: 'rss',
@@ -1516,6 +1542,7 @@ export function AddSource() {
         }
         const today = new Date().toISOString().slice(0, 10)
         setLessonValidatedProfile(profileId)
+        customPreviewOwner.current = profileId
         setCustomPreview({
           name: label, description: description.trim(), category: 'education',
           subcategory: subcategory.trim() || 'Other lessons', resourceType: 'stream',
@@ -1572,6 +1599,7 @@ export function AddSource() {
         playbackType: isAudio ? 'audio' : 'web',
         tags: [kind, targetCat, 'personal'].filter(Boolean),
       }
+      customPreviewOwner.current = activeProfile.current
       setCustomPreview(previewRes)
       setStep(2)
       return
@@ -1634,6 +1662,7 @@ export function AddSource() {
       })
       return
     }
+    if (!nativeSourceImportAvailable) return setErrors({ url: nativeImportUnavailable })
     const href = checkUrl()
     if (!href) return
     if (isGuide) void loadGuide({ origin: 'url', url: href, label: addressLabel(href), name: defaultName('url', href) }, () => fetchGuide(guideId, href))
@@ -1679,6 +1708,15 @@ export function AddSource() {
 
   const add = () => {
     if (customPreview) {
+      if (customPreviewOwner.current !== activeProfile.current) {
+        setCustomPreview(null)
+        setPublisherPreview(null)
+        setLessonValidatedProfile(null)
+        setNotes('')
+        setErrors({ url: 'The active profile changed. Review this source again before adding it.' })
+        setStep(1)
+        return
+      }
       const isValidatedNews = customPreview.tags.includes('news-feed')
       const isValidatedSports = isSportsPublisherFeed(customPreview)
       const isValidatedLesson = customPreview.tags.includes(EDUCATION_LESSON_TAG)
@@ -1710,7 +1748,12 @@ export function AddSource() {
       }
       if (isValidatedLesson && lessonAdding.current) return
       if (isValidatedLesson) lessonAdding.current = true
-      store.mediaLibrary.addCustomResource(customPreview, notes.trim() || undefined)
+      const savedId = store.mediaLibrary.addCustomResource(customPreview, notes.trim() || undefined)
+      if (savedId === null) {
+        if (isValidatedLesson) lessonAdding.current = false
+        setErrors({ url: 'Could not save this personal source. Your draft is still here; try again.' })
+        return
+      }
       toast(`Added ${name.trim()} to your personal sources.`)
       navigate(isValidatedLesson ? '/education' : isValidatedNews ? '/news' : '/sources?tab=my-sources')
       return
@@ -1833,10 +1876,10 @@ export function AddSource() {
         </ol>
 
         {step === 1 && !sourceToReconnect && !store.isKidsMode && !isPublisherFeed && (
-          <>
+          <nav className="add-source-alternatives" aria-label="Other ways to add a source">
             <Link to={LOCAL_FOLDER_SOURCES} className="text-link">Connect a local media folder in Sources</Link>
             <Link to="/sources?section=opds" className="text-link">Connect an OPDS book catalogue in Sources</Link>
-          </>
+          </nav>
         )}
 
         {step === 1 && isXtream && (
@@ -2062,29 +2105,29 @@ export function AddSource() {
             <label className="field">
               <span>{isGuide ? 'Paste a guide URL' : 'Paste a playlist URL'}</span>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input className="input input-lg" style={{ flex: 1 }} type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={(e) => checkUrl(e.currentTarget.value)} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
-                <button type="button" className="btn btn-ghost btn-icon-only" onClick={() => setVkOpen(true)} aria-label="Open on-screen keyboard" title="On-screen keyboard" disabled={busy}>
+                <input className="input input-lg" style={{ flex: 1 }} type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={(e) => checkUrl(e.currentTarget.value)} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy || !nativeSourceImportAvailable} autoFocus />
+                <button type="button" className="btn btn-ghost btn-icon-only" onClick={() => setVkOpen(true)} aria-label="Open on-screen keyboard" title="On-screen keyboard" disabled={busy || !nativeSourceImportAvailable}>
                   <Icon name="keyboard" size={18} />
                 </button>
               </div>
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Only add sources you have permission to use.</span>}
             </label>
-            <VirtualKeyboard open={vkOpen} value={url} onChange={setUrl} onSubmit={() => { setVkOpen(false); void scanUrl() }} onClose={() => setVkOpen(false)} title={isGuide ? 'Enter Guide URL' : 'Enter Playlist URL'} urlMode />
+            <VirtualKeyboard open={vkOpen && nativeSourceImportAvailable} value={url} onChange={setUrl} onSubmit={() => { setVkOpen(false); void scanUrl() }} onClose={() => setVkOpen(false)} title={isGuide ? 'Enter Guide URL' : 'Enter Playlist URL'} urlMode />
             <div className="field" data-tour="source-type">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
             </div>
-            <button type="submit" className="btn btn-primary btn-block" disabled={busy}>{busy ? (isGuide ? 'Reading guide…' : 'Reading playlist…') : 'Scan & Validate'}</button>
-            <button type="button" className="btn btn-secondary btn-block" onClick={() => fileInput.current?.click()} disabled={busy}>
+            <button type="submit" className="btn btn-primary btn-block" disabled={busy || !nativeSourceImportAvailable}>{busy ? (isGuide ? 'Reading guide…' : 'Reading playlist…') : 'Scan & Validate'}</button>
+            <button type="button" className="btn btn-secondary btn-block" onClick={() => fileInput.current?.click()} disabled={busy || !nativeSourceImportAvailable}>
               <Icon name="folder" size={18} />{isGuide ? 'Import a guide file' : 'Import a playlist file'}
             </button>
-            <input ref={fileInput} type="file" accept={isGuide ? GUIDE_ACCEPT : PLAYLIST_ACCEPT} hidden onChange={(e) => {
+            <input ref={fileInput} type="file" accept={isGuide ? GUIDE_ACCEPT : PLAYLIST_ACCEPT} disabled={!nativeSourceImportAvailable} hidden onChange={(e) => {
               const file = e.target.files?.[0]
               e.target.value = ''
               if (file) scanFile(file)
             }} />
-            <p className="faint add-note">
-              {isGuide
+            <p className="faint add-note" role="status">
+              {!nativeSourceImportAvailable ? nativeImportUnavailable : isGuide
                 ? 'Kinora downloads or reads the XMLTV guide (plain or .gz) and matches its channels to your playlists by guide id. Icons and links in the guide are never downloaded. Guides are saved on this device.'
                 : 'Kinora downloads or reads the playlist and lists its channels. It does not open or test any stream. Sources are saved on this device.'}
             </p>
@@ -2203,7 +2246,7 @@ export function AddSource() {
               <ul className="check-list">
                 <li><Icon name="check" size={16} />Type: {customPreview.resourceType.toUpperCase()} ({getCategory(customPreview.category)?.name ?? customPreview.category})</li>
                 <li><Icon name="check" size={16} />Provider: {customPreview.provider}</li>
-                <li><Icon name="info" size={16} />Saved on this device in your Personal Media Library.</li>
+                <li><Icon name="info" size={16} />Will be saved to this profile’s Personal Media Library.</li>
               </ul>
             </div>
             <label className="field">
@@ -2234,10 +2277,10 @@ export function AddSource() {
                 <div><dt>Provider</dt><dd>{customPreview.provider}</dd></div>}
               <div><dt>Playback</dt><dd>{customPreview.playbackType === 'audio' ? 'Live audio stream (AudioPlayerBar)' : customPreview.tags.includes(EDUCATION_LESSON_TAG) ? 'Lesson video (HLS)' : isPublisherFeed ? 'Headlines and publisher summaries' : 'Web resource'}</dd></div>
               {notes.trim() && <div><dt>Notes</dt><dd>{notes.trim()}</dd></div>}
-              <div><dt>Saved</dt><dd>On this device in Personal Media Library</dd></div>
+              <div><dt>Storage</dt><dd>On this device in this profile’s Personal Media Library</dd></div>
             </dl>
             <p className="muted">This resource will be available in your personal library and under its category destination.</p>
-            {isSportsFeed && errors.url && <p className="field-error" role="alert">{errors.url}</p>}
+            {errors.url && <p className="field-error" role="alert">{errors.url}</p>}
             <div className="add-actions">
               <button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button type="button" className="btn btn-primary" onClick={add}><Icon name="plus" size={18} />Add Source</button>

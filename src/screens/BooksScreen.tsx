@@ -1,5 +1,5 @@
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
@@ -7,17 +7,20 @@ import { Art } from '../components/ui'
 import { BookReaderModal } from '../components/BookReaderModal'
 import { OpdsCatalogModal } from '../components/OpdsCatalogModal'
 import { useToast } from '../components/Toast'
-import { useProfiles } from '../state/profiles'
+import type { NotificationLevel } from '../components/Notifications'
+import { useProfiles, isProfileStoreMutationAllowed } from '../state/profiles'
 import type { OpdsEntry } from '../lib/opds'
 import { getOpdsCatalogs } from '../state/opdsCatalogs'
 import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
 import {
+  BOOKSHELF_CAPACITY,
   cacheBookFile,
-  loadBookshelf,
+  readBookshelf,
   loadCachedBookFile,
   removeBookshelfEntry,
   saveBookshelfEntry,
   type BookshelfEntry,
+  type BookshelfReadResult,
 } from '../state/bookshelf'
 import { cachedFileMatchesEdition, loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
 import { getDownloads, inNativeShell, type DownloadItem } from '../lib/native'
@@ -35,6 +38,9 @@ type DownloadOpening = {
   showRetry: boolean
 }
 
+type LocalBookOpening = { profileId: string; generation: number } &
+  ({ phase: 'opening' } | { phase: 'failed'; message: string })
+
 class DownloadedBookBodyUnavailable extends Error {
   constructor() { super('The downloaded book file is unavailable.') }
 }
@@ -44,8 +50,12 @@ const sameBookTitle = (left: string, right: string) => left.trim().toLocaleLower
 export function BooksScreen() {
   const toast = useToast()
   const store = useStore()
-  const { activeProfile } = useProfiles()
+  const { activeProfile, getProfileOwnershipSnapshot } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
+  // Capture the admitted owner of this render, not merely whichever profile
+  // happens to be active after an async operation or an A→B→A switch.
+  const renderedOwner = getProfileOwnershipSnapshot()
+  const renderedEpoch = renderedOwner?.epoch ?? null
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -54,12 +64,21 @@ export function BooksScreen() {
   const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests })
   const mountedRef = useRef(true)
   activeProfileIdRef.current = profileId
+  const ownerCurrent = () => {
+    if (!mountedRef.current || !renderedOwner || renderedOwner.profileId !== profileId ||
+      activeProfileIdRef.current !== profileId || !isProfileStoreMutationAllowed()) return false
+    const current = getProfileOwnershipSnapshot()
+    return current?.profileId === renderedOwner.profileId && current.epoch === renderedOwner.epoch
+  }
   setupProgressRef.current = { profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests }
   const fileInputRef = useRef<HTMLInputElement>(null)
   const localBookOpenerRef = useRef<HTMLButtonElement>(null)
   const downloadedBookRetryRef = useRef<HTMLButtonElement>(null)
   const [downloadOpening, setDownloadOpening] = useState<DownloadOpening | null>(null)
   const currentDownloadOpening = downloadOpening?.profileId === profileId ? downloadOpening : null
+  const localOpeningId = useId()
+  const [localOpening, setLocalOpening] = useState<LocalBookOpening | null>(null)
+  const currentLocalOpening = localOpening?.profileId === profileId ? localOpening : null
 
   const catalogues = getOpdsCatalogs()
   const requestedCatalogueId = searchParams.get('catalogue')
@@ -68,17 +87,32 @@ export function BooksScreen() {
     : undefined
   const [opdsModalOpen, setOpdsModalOpen] = useState(false)
   useEffect(() => {
-    if (requestedCatalogue) setOpdsModalOpen(true)
-  }, [requestedCatalogueId, requestedCatalogue?.id])
+    if (requestedCatalogue && ownerCurrent()) setOpdsModalOpen(true)
+  }, [requestedCatalogueId, requestedCatalogue?.id, renderedEpoch])
 
   const [readerOpen, setReaderOpen] = useState(false)
   const [activeBook, setActiveBook] = useState<ParsedBook | null>(null)
   const [readerProfileId, setReaderProfileId] = useState(profileId)
-  const [bookshelf, setBookshelf] = useState<BookshelfEntry[]>(() => loadBookshelf(profileId))
+  const [readerEpoch, setReaderEpoch] = useState(renderedEpoch)
+  const [ownedShelf, setOwnedShelf] = useState<{profileId: string; epoch: number | null; receipt: BookshelfReadResult}>(() => ({profileId, epoch: renderedEpoch, receipt: renderedOwner ? readBookshelf(profileId) : {status:'unavailable'}}))
+  const shelfReceipt: BookshelfReadResult = ownedShelf.profileId === profileId && ownedShelf.epoch === renderedEpoch ? ownedShelf.receipt : {status:'unavailable'}
+  const bookshelf = shelfReceipt.status === 'ready' ? shelfReceipt.entries : []
+  const refreshShelf = (requestProfileId: string) => {
+    const receipt: BookshelfReadResult = ownerCurrent() && requestProfileId === profileId ? readBookshelf(requestProfileId) : {status:'unavailable'}
+    if (ownerCurrent() && requestProfileId === profileId) setOwnedShelf({profileId:requestProfileId,epoch:renderedEpoch,receipt})
+    return receipt
+  }
+
+  const [shelfNotice, setShelfNotice] = useState<{ profileId: string; message: string; readerWarning?: {bookId:string;message:string} } | null>(null)
+  const removalRef = useRef<{ profileId: string; id: string } | null>(null)
+  const [removal, setRemoval] = useState<{ profileId: string; id: string; pending: boolean; message?: string } | null>(null)
+  const currentRemoval = removal?.profileId === profileId ? removal : null
   const [shelfQuery, setShelfQuery] = useState('')
   const [shelfLimit, setShelfLimit] = useState(BOOKSHELF_PAGE_SIZE)
   const shelfId = useId()
   const shelfSearch = useRef<HTMLInputElement | null>(null)
+  const shelfOpeners = useRef(new Map<string, HTMLButtonElement>())
+  const retryReaderReturn = useRef<string | null>(null)
   const [shelfRevealId, setShelfRevealId] = useState<string | null>(null)
   const shelfReveal = useRef<HTMLButtonElement | null>(null)
   const shelfNeedle = shelfQuery.trim().toLocaleLowerCase()
@@ -101,55 +135,98 @@ export function BooksScreen() {
   }, [bookshelf])
   const [unavailableBookIds, setUnavailableBookIds] = useState<string[]>([])
   const [unreadableBookIds, setUnreadableBookIds] = useState<string[]>([])
+  const [cacheUnavailableBookIds, setCacheUnavailableBookIds] = useState<string[]>([])
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
   const openedBookQueryRef = useRef<string | null>(null)
   const readerOpenGeneration = useRef(0)
+  const downloadedBookOpenController = useRef<AbortController | null>(null)
+
+  // A disappearing Retry control cannot be restored by the modal's generic
+  // opener cleanup. Only restore the same render owner after the DOM commits.
+  const focusShelfAfterRetry = (entryId: string | null, generation: number, previousFocus?: HTMLElement | null) => {
+    requestAnimationFrame(() => {
+      if (!ownerCurrent() || readerOpenGeneration.current !== generation) return
+      const active = document.activeElement
+      if (active && active !== document.body && active !== previousFocus && active.isConnected) return
+      const rowOpener = entryId ? shelfOpeners.current.get(entryId) : undefined
+      const target = rowOpener?.isConnected && !rowOpener.disabled ? rowOpener
+        : shelfSearch.current?.isConnected ? shelfSearch.current : localBookOpenerRef.current
+      target?.focus()
+    })
+  }
+
+  const retryShelfRead = () => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const receipt = refreshShelf(profileId)
+    if (receipt.status === 'ready') focusShelfAfterRetry(null, readerOpenGeneration.current, previousFocus)
+  }
 
   // Local files, existing shelf entries and downloaded editions compete for one Reader.
   const beginReaderOpen = () => {
+    if (!ownerCurrent()) return null
     const requestProfileId = profileId
+    const blocked = removalRef.current?.profileId === requestProfileId
     const generation = ++readerOpenGeneration.current
+    retryReaderReturn.current = null
+    downloadedBookOpenController.current?.abort()
+    downloadedBookOpenController.current = null
     setDownloadOpening(null)
+    setLocalOpening(null)
     return {
       requestProfileId,
       generation,
-      isCurrent: () => generation === readerOpenGeneration.current &&
-        activeProfileIdRef.current === requestProfileId && mountedRef.current,
+      isCurrent: () => !blocked && generation === readerOpenGeneration.current &&
+        ownerCurrent(),
     }
   }
 
   const openReader = (book: ParsedBook) => {
+    if (!ownerCurrent()) return
     setReaderProfileId(profileId)
+    setReaderEpoch(renderedEpoch)
     setActiveBook(book)
     setReaderOpen(true)
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+      downloadedBookOpenController.current?.abort()
+    }
   }, [])
 
   const completeOnboardingStep = (requestProfileId: string) => {
     const current = setupProgressRef.current
-    if (fromOnboarding && mountedRef.current && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'books') {
+    if (fromOnboarding && ownerCurrent() && current.profileId === requestProfileId && current.status === 'paused' && current.step === 'books') {
       store.saveSetupStep(nextOnboardingWorkflowStep(current.path, current.interests, current.step), { completed: 'books' })
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     readerOpenGeneration.current += 1
+    retryReaderReturn.current = null
+    downloadedBookOpenController.current?.abort()
+    downloadedBookOpenController.current = null
     setDownloadOpening(null)
-    setBookshelf(loadBookshelf(profileId))
+    setLocalOpening(null)
+    setOpdsModalOpen(false)
+    removalRef.current = null
+    setRemoval(null)
+    refreshShelf(profileId)
+    setShelfNotice(null)
     setShelfQuery('')
     setShelfLimit(BOOKSHELF_PAGE_SIZE)
     setShelfRevealId(null)
     setUnavailableBookIds([])
     setUnreadableBookIds([])
+    setCacheUnavailableBookIds([])
     recoveryTargetRef.current = null
     setReaderOpen(false)
     setActiveBook(null)
     setReaderProfileId(profileId)
-  }, [profileId])
+    setReaderEpoch(renderedEpoch)
+  }, [profileId, renderedEpoch])
 
   useEffect(() => {
     if (shelfRevealId) {
@@ -158,43 +235,115 @@ export function BooksScreen() {
     }
   }, [shelfRevealId])
 
-  const recentProgress = Object.values(loadAllBookProgress(profileId))
+  const recentProgress = Object.values(renderedOwner ? loadAllBookProgress(profileId) : {})
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 4)
+
+  const publishShelfNotice = (requestProfileId: string, message: string | null) => {
+    if (ownerCurrent() && activeProfileIdRef.current === requestProfileId) {
+      setShelfNotice(message ? { profileId: requestProfileId, message } : null)
+    }
+  }
+  // Passive shelf transactions already have an authoritative inline receipt.
+  // Keep their complete notification history without duplicating it over the
+  // current page or evicting any unrelated action-bearing toast.
+  const publishShelfOutcome = (requestProfileId: string, message: string, level: NotificationLevel, readerWarning?: {bookId:string;message:string}) => {
+    if (!ownerCurrent() || activeProfileIdRef.current !== requestProfileId) return
+    setShelfNotice({profileId:requestProfileId,message,readerWarning})
+    toast(message, { silent: true, level })
+  }
+  const shelfRefusal = (title: string, status: 'full' | 'not-confirmed') => status === 'full'
+    ? `Opened "${title}" for this session. Bookshelf full (${BOOKSHELF_CAPACITY} books). Existing saved books and files were kept. Remove one, then reopen to save.`
+    : `Opened "${title}" for this session. Could not confirm saving to this profile’s bookshelf. Cached files were kept. Reopen to retry.`
+  const shelfWarningLevel = (status: 'saved' | 'full' | 'not-confirmed'): NotificationLevel => status === 'full' ? 'warning' : 'error'
+  const readerWarning = (bookId: string, status: 'saved' | 'full' | 'not-confirmed') => ({
+    bookId,
+    message: status === 'full'
+      ? `Session only. Bookshelf full (${BOOKSHELF_CAPACITY}). Remove one, then reopen to save.`
+      : status === 'not-confirmed'
+        ? 'Session only. Saving to this profile was not confirmed. Reopen to retry.'
+        : 'Offline file not confirmed. Reopen or choose the matching file.',
+  })
+  // Metadata capacity and durable ownership first. Keep a pending cache
+  // intent on any unknown/failed second phase; no file is silently discarded.
+  const persistOpenedBook = async (entry: BookshelfEntry, file: File | undefined,
+    requestProfileId: string, isCurrent: () => boolean, expectedRaw?: string | null) => {
+    if (!isCurrent()) return { status: 'not-confirmed', cached: false } as const
+    const admitted = saveBookshelfEntry({ ...entry, cachePending: file ? true : entry.cachePending }, requestProfileId, expectedRaw, isCurrent)
+    if (admitted.status !== 'saved') { if(isCurrent()) refreshShelf(requestProfileId); return { status: admitted.status, cached: false } as const }
+    if (!isCurrent()) return { status: 'not-confirmed', cached: false } as const
+    refreshShelf(requestProfileId)
+    if (!file) return { status: 'saved', cached: entry.hasCachedFile === true } as const
+    const cached = await cacheBookFile(entry.id, file, requestProfileId, () => isCurrent() && admitted.isCurrent())
+    if (!isCurrent() || !admitted.isCurrent()) {
+      if(isCurrent()) refreshShelf(requestProfileId)
+      return { status: 'not-confirmed', cached: false } as const
+    }
+    if (!cached) return { status: 'saved', cached: false } as const
+    const final = saveBookshelfEntry({ ...entry, cachePending: false, hasCachedFile: true }, requestProfileId, admitted.raw, isCurrent)
+    if (final.status !== 'saved') { if(isCurrent()) refreshShelf(requestProfileId); return { status: 'not-confirmed', cached: false } as const }
+    refreshShelf(requestProfileId)
+    return { status: 'saved', cached: true } as const
+  }
+  const exactShelfRow = (receipt: BookshelfReadResult, selected: BookshelfEntry) => {
+    if (receipt.status !== 'ready') return undefined
+    const current = receipt.entries.find(row => row.id === selected.id)
+    return current && JSON.stringify(current) === JSON.stringify(selected) ? current : undefined
+  }
+  const refuseStaleShelfSelection = (requestProfileId: string) => {
+    refreshShelf(requestProfileId)
+    const message = 'Saved bookshelf records changed or could not be read. Existing books and files were kept. Select the current book again.'
+    if (opdsModalOpen) {
+      publishShelfNotice(requestProfileId, message)
+      toast(message, { level: 'warning', transientKey: `bookshelf:${requestProfileId}:${renderedEpoch}:opds` })
+    } else publishShelfOutcome(requestProfileId, message, 'warning')
+  }
+  const cacheNotice = (title: string) => `Opened "${title}", but its file could not be cached or confirmed. Reopen or choose the matching file.`
 
   const handleOpenLocalBook = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    const { requestProfileId, isCurrent } = beginReaderOpen()
+    if (removalRef.current?.profileId === profileId) { toast('Wait until the bookshelf removal finishes before opening a book.'); return }
+    const request = beginReaderOpen()
+    if (!request) return
+    const { requestProfileId, generation, isCurrent } = request
+    setLocalOpening({ profileId: requestProfileId, generation, phase: 'opening' })
     const recovery = recoveryTargetRef.current
     recoveryTargetRef.current = null
     try {
       const parsed = await parseLocalBookFile(file)
       if (!isCurrent()) return
-      const recoveryEntry = recovery?.profileId === requestProfileId ? recovery.entry : null
+      const previousShelf = readBookshelf(requestProfileId)
+      const selectedRecovery = recovery?.profileId === requestProfileId ? recovery.entry : null
+      const recoveryEntry = selectedRecovery ? exactShelfRow(previousShelf, selectedRecovery) : undefined
+      if (selectedRecovery && !recoveryEntry) {
+        refuseStaleShelfSelection(requestProfileId)
+        return
+      }
       const isContentKey = /^(?:epub|pdf|txt|html|md|cbz):v2:[0-9a-f]{64}$/.test(recoveryEntry?.id ?? '')
       if (recoveryEntry && (isContentKey ? recoveryEntry.id !== parsed.id : !sameBookTitle(recoveryEntry.title, parsed.title))) {
         toast(`That file does not match "${recoveryEntry.title}". Choose the matching book to restore its saved progress.`)
         return
       }
-      const existing = loadBookshelf(requestProfileId)
+      const existing = previousShelf.status === 'ready' ? previousShelf.entries : []
       let previous = recoveryEntry ?? existing.find((entry) => entry.id === parsed.id)
       // Recover an older id only if we can verify an exact existing copy. A
       // same-title legacy entry with a missing or different file stays untouched.
       if (!previous && parsed.legacyLocalId) {
         const legacy = existing.find((entry) => entry.id === parsed.legacyLocalId && entry.hasCachedFile)
         if (legacy) {
-          const priorFile = await loadCachedBookFile(legacy.id, requestProfileId)
-          if (priorFile && await cachedFileMatchesEdition(priorFile, parsed)) previous = legacy
+          const prior = await loadCachedBookFile(legacy.id, requestProfileId, {
+            isCurrent: () => isCurrent() && previousShelf.status === 'ready' && previousShelf.isCurrent(),
+          })
+          if (prior.status === 'found' && await cachedFileMatchesEdition(prior.file, parsed) &&
+            isCurrent() && previousShelf.status === 'ready' && previousShelf.isCurrent()) previous = legacy
         }
       }
       if (!isCurrent()) return
       const openedBook = previous ? { ...parsed, id: previous.id } : parsed
-      const cached = await cacheBookFile(openedBook.id, file, requestProfileId)
-      if (!isCurrent()) return
       const now = new Date().toISOString()
-      saveBookshelfEntry({
+      const persisted = await persistOpenedBook({
         id: openedBook.id,
         title: openedBook.title,
         author: openedBook.author,
@@ -204,33 +353,70 @@ export function BooksScreen() {
         addedAt: previous?.addedAt ?? now,
         lastOpenedAt: now,
         fileName: file.name,
-        hasCachedFile: cached,
-      }, requestProfileId)
-      const persisted = loadBookshelf(requestProfileId).some((entry) => entry.id === openedBook.id)
+        hasCachedFile: previous?.hasCachedFile ?? false,
+        downloadId: recoveryEntry ? undefined : previous?.downloadId,
+      }, file, requestProfileId, isCurrent, previousShelf.status === 'ready' ? previousShelf.raw : undefined)
       if (!isCurrent()) return
-      setBookshelf(loadBookshelf(requestProfileId))
+      if (selectedRecovery && persisted.status !== 'saved') {
+        refuseStaleShelfSelection(requestProfileId)
+        return
+      }
       setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
       setUnreadableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
+      setCacheUnavailableBookIds(ids=>ids.filter(id=>id!==openedBook.id))
       openReader(openedBook)
-      if (persisted) {
-        completeOnboardingStep(requestProfileId)
-        toast(recoveryEntry
+      if (persisted.status === 'saved') completeOnboardingStep(requestProfileId)
+      if (persisted.status === 'saved' && persisted.cached) {
+        publishShelfOutcome(requestProfileId, recoveryEntry
           ? `Restored "${openedBook.title}" and kept this profile's reading progress.`
-          : `Opened "${openedBook.title}"`)
+          : `Opened "${openedBook.title}"`, 'success')
       } else {
-        toast(`Opened "${openedBook.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
+        const message = persisted.status === 'saved' ? cacheNotice(openedBook.title) : shelfRefusal(openedBook.title, persisted.status)
+        publishShelfOutcome(requestProfileId, message, shelfWarningLevel(persisted.status), readerWarning(openedBook.id, persisted.status))
       }
     } catch (err) {
-      if (isCurrent()) toast(err instanceof Error ? err.message : 'Failed to open book file.')
+      if (isCurrent()) {
+        const message = err instanceof Error && !(err instanceof DOMException)
+          ? err.message : 'Could not read the selected book file.'
+        setLocalOpening({ profileId: requestProfileId, generation, phase: 'failed', message })
+      }
+    } finally {
+      if (isCurrent()) setLocalOpening((current) =>
+        current?.generation === generation && current.phase === 'opening' ? null : current)
     }
   }
 
-  const handleReopenBookshelfItem = async (entry: BookshelfEntry) => {
-    const { requestProfileId, isCurrent } = beginReaderOpen()
+  const handleReopenBookshelfItem = async (entry: BookshelfEntry, fromRetry = false) => {
+    if (removalRef.current?.profileId === profileId) return
+    const request = beginReaderOpen()
+    if (!request) return
+    const { requestProfileId, isCurrent } = request
     let parseFailed = false
+    let cacheFailed = false
     try {
-      const cachedFile = entry.hasCachedFile ? await loadCachedBookFile(entry.id, requestProfileId) : null
+      const stored = readBookshelf(requestProfileId)
+      const exact = exactShelfRow(stored, entry)
+      if (stored.status !== 'ready' || !exact) {
+        refuseStaleShelfSelection(requestProfileId)
+        return // A newer durable row wins; reselect it rather than using old download/cache flags.
+      }
+      entry = exact
+      const currentShelf = () => isCurrent() && stored.isCurrent()
+      const cache = entry.hasCachedFile || entry.cachePending
+        ? await loadCachedBookFile(entry.id, requestProfileId, {
+          allowLegacy: !(entry.cachePending && !entry.hasCachedFile),
+          isCurrent: currentShelf,
+        })
+        : {status:'missing' as const}
       if (!isCurrent()) return
+      if (!currentShelf()) {
+        refreshShelf(requestProfileId)
+        return
+      }
+      // Unavailable is not absence. Never inspect/fetch/re-cache a downloaded
+      // replacement just because the existing IDB record could not be read.
+      if (cache.status === 'unavailable' || cache.status === 'stale') { cacheFailed = true; throw new Error('Saved book cache access is unavailable.') }
+      const cachedFile = cache.status === 'found' ? cache.file : null
       let downloadItem: DownloadItem | null | undefined
       if (!cachedFile && entry.downloadId) {
         try {
@@ -243,7 +429,7 @@ export function BooksScreen() {
           })
           return
         }
-        if (!isCurrent()) return
+        if (!currentShelf()) return
         if (downloadItem && downloadItem.kind === 'book' && downloadItem.status !== 'completed') {
           const status = statusLabel(downloadItem.status).toLowerCase()
           toast(`"${entry.title}" is ${status}. View Downloads to check its progress.`, {
@@ -253,8 +439,8 @@ export function BooksScreen() {
           return
         }
       }
-      const downloaded = !cachedFile && entry.downloadId ? await loadDownloadedBookFile(entry.downloadId, downloadItem) : null
-      if (!isCurrent()) return
+      const downloaded = !cachedFile && entry.downloadId ? await loadDownloadedBookFile(entry.downloadId, downloadItem, currentShelf) : null
+      if (!currentShelf()) return
       const file = cachedFile ?? downloaded?.file ?? null
       if (file) {
         let parsed: ParsedBook
@@ -264,28 +450,36 @@ export function BooksScreen() {
           parseFailed = true
           throw new Error('Saved book file could not be read.')
         }
+        if (!currentShelf()) return
+        const saved = await persistOpenedBook({ ...entry, series: parsed.series ?? entry.series, shelfCover: parsed.shelfCover ?? entry.shelfCover,
+          hasCachedFile: Boolean(cachedFile) || entry.hasCachedFile, cachePending: cachedFile ? false : entry.cachePending, lastOpenedAt: new Date().toISOString() }, cachedFile ? undefined : file, requestProfileId, isCurrent, stored.raw)
         if (!isCurrent()) return
-        const hasCachedFile = Boolean(cachedFile) || await cacheBookFile(entry.id, file, requestProfileId)
-        if (!isCurrent()) return
-        const saved = saveBookshelfEntry({ ...entry, series: parsed.series ?? entry.series, shelfCover: parsed.shelfCover ?? entry.shelfCover, hasCachedFile, lastOpenedAt: new Date().toISOString() }, requestProfileId)
-        setBookshelf(saved)
+        const message = saved.status !== 'saved' ? shelfRefusal(entry.title, saved.status) : !saved.cached ? cacheNotice(entry.title) : null
+        if (message) publishShelfOutcome(requestProfileId, message, shelfWarningLevel(saved.status), readerWarning(entry.id, saved.status))
+        else publishShelfNotice(requestProfileId, null)
+        if (fromRetry) retryReaderReturn.current = entry.id
         openReader({ ...parsed, id: entry.id, title: entry.title, author: entry.author })
         setUnavailableBookIds((ids) => ids.filter((id) => id !== entry.id))
         setUnreadableBookIds((ids) => ids.filter((id) => id !== entry.id))
+        setCacheUnavailableBookIds((ids) => ids.filter((id) => id !== entry.id))
         return
       }
     } catch {
       // Keep the shelf entry and its progress available for recovery.
     }
     if (isCurrent()) {
-      if (parseFailed) setUnreadableBookIds((ids) => ids.includes(entry.id) ? ids : [...ids, entry.id])
+      setUnreadableBookIds(ids => parseFailed ? [...new Set([...ids, entry.id])] : ids.filter(id=>id!==entry.id))
+      setCacheUnavailableBookIds(ids => cacheFailed ? [...new Set([...ids, entry.id])] : ids.filter(id=>id!==entry.id))
+      // The row now owns its recovery status. Retire the previous inline
+      // transaction result, not its durable notification history.
+      publishShelfNotice(requestProfileId, null)
       recoveryTargetRef.current = { entry, profileId: requestProfileId }
       setUnavailableBookIds((ids) => ids.includes(entry.id) ? ids : [...ids, entry.id])
     }
   }
 
   const loadDownloadedBookFile = async (
-    downloadId: string, knownItem?: DownloadItem | null, isCurrent?: () => boolean,
+    downloadId: string, knownItem?: DownloadItem | null, isCurrent?: () => boolean, signal?: AbortSignal,
   ): Promise<{ item: DownloadItem; file: File } | null> => {
     const item = knownItem === undefined ? (await getDownloads(true)).find((download) => download.id === downloadId) : knownItem
     if ((isCurrent && !isCurrent()) || !item || item.kind !== 'book' || item.status !== 'completed') return null
@@ -293,7 +487,7 @@ export function BooksScreen() {
     if (!size || size > MAX_BOOK_FILE_BYTES) throw new Error('Only completed books up to 25 MiB can be opened in Kinora Reader.')
     let blob: Blob
     try {
-      const response = await fetch(getOfflinePlaybackUrl(item))
+      const response = await fetch(getOfflinePlaybackUrl(item), { signal })
       if (!response.ok) throw new DownloadedBookBodyUnavailable()
       blob = await response.blob()
     } catch {
@@ -304,25 +498,29 @@ export function BooksScreen() {
   }
 
   const handleOpenDownloadedBook = async (downloadId: string, retryGeneration?: number) => {
+    if (removalRef.current?.profileId === profileId) { toast('Wait until the bookshelf removal finishes before opening a book.'); return }
     if (retryGeneration !== undefined && (!mountedRef.current || activeProfileIdRef.current !== profileId ||
       readerOpenGeneration.current !== retryGeneration)) return
-    const { requestProfileId, generation, isCurrent } = beginReaderOpen()
+    const request = beginReaderOpen()
+    if (!request) return
+    const { requestProfileId, generation, isCurrent } = request
     const attempt = { profileId: requestProfileId, downloadId, generation }
+    const controller = new AbortController()
+    downloadedBookOpenController.current = controller
     setDownloadOpening({ ...attempt, phase: 'opening', showRetry: retryGeneration !== undefined })
     try {
-      const downloaded = await loadDownloadedBookFile(downloadId, undefined, isCurrent)
+      const downloaded = await loadDownloadedBookFile(downloadId, undefined, isCurrent, controller.signal)
       if (!isCurrent()) return
       if (!downloaded) throw new Error('This completed book download is no longer available.')
       const { item, file } = downloaded
       const parsed = await parseLocalBookFile(file)
       if (!isCurrent()) return
-      const existing = loadBookshelf(requestProfileId)
+      const storedShelf = readBookshelf(requestProfileId)
+      const existing = storedShelf.status === 'ready' ? storedShelf.entries : []
       const recoveryEntry = existing.find((entry) => entry.id === `download:${item.id}` || entry.downloadId === item.id)
       const id = recoveryEntry?.id ?? `download:${item.id}`
-      const cached = await cacheBookFile(id, file, requestProfileId)
-      if (!isCurrent()) return
       const now = new Date().toISOString()
-      saveBookshelfEntry({
+      const shelfSaved = await persistOpenedBook({
         id,
         title: parsed.title,
         author: parsed.author,
@@ -332,22 +530,20 @@ export function BooksScreen() {
         addedAt: recoveryEntry?.addedAt ?? now,
         lastOpenedAt: now,
         fileName: file.name,
-        hasCachedFile: cached,
+        hasCachedFile: recoveryEntry?.hasCachedFile ?? false,
         downloadId: item.id,
-      }, requestProfileId)
-      const shelfSaved = loadBookshelf(requestProfileId).some((entry) => entry.id === id && entry.downloadId === item.id)
+      }, file, requestProfileId, isCurrent, storedShelf.status === 'ready' ? storedShelf.raw : undefined)
       if (!isCurrent()) return
-      setBookshelf(loadBookshelf(requestProfileId))
       setUnavailableBookIds((ids) => ids.filter((entryId) => entryId !== id))
       setUnreadableBookIds((ids) => ids.filter((entryId) => entryId !== id))
+      setCacheUnavailableBookIds(ids=>ids.filter(entryId=>entryId!==id))
       // The retry control is retiring. Give the Reader's existing opener restoration a real target.
       if (retryGeneration !== undefined && (document.activeElement === downloadedBookRetryRef.current ||
         document.activeElement === document.body)) localBookOpenerRef.current?.focus({ preventScroll: true })
       setDownloadOpening(null)
       openReader({ ...parsed, id })
-      toast(shelfSaved
-        ? `Opened "${parsed.title}" and saved it to this profile's bookshelf.`
-        : `Opened "${parsed.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
+      const message = shelfSaved.status !== 'saved' ? shelfRefusal(parsed.title, shelfSaved.status) : !shelfSaved.cached ? cacheNotice(parsed.title) : null
+      publishShelfOutcome(requestProfileId, message ?? `Opened "${parsed.title}" and saved it to this profile's bookshelf.`, message ? shelfWarningLevel(shelfSaved.status) : 'success', message ? readerWarning(id, shelfSaved.status) : undefined)
     } catch (err) {
       if (!isCurrent()) return
       if (err instanceof DownloadedBookBodyUnavailable) {
@@ -356,6 +552,8 @@ export function BooksScreen() {
         setDownloadOpening(null)
         toast(err instanceof Error ? err.message : 'Could not open the downloaded book.')
       }
+    } finally {
+      if (downloadedBookOpenController.current === controller) downloadedBookOpenController.current = null
     }
   }
 
@@ -373,7 +571,8 @@ export function BooksScreen() {
       return
     }
     if (openedBookQueryRef.current === id) return
-    const entry = loadBookshelf(profileId).find((book) => book.id === id)
+    const receipt = readBookshelf(profileId)
+    const entry = receipt.status === 'ready' ? receipt.entries.find((book) => book.id === id) : undefined
     if (!entry) return
     openedBookQueryRef.current = id
     void handleReopenBookshelfItem(entry)
@@ -382,19 +581,28 @@ export function BooksScreen() {
     setSearchParams(next, { replace: true })
   }, [profileId, searchParams, setSearchParams])
 
-  const handleOpenOpdsBook = async (book: ParsedBook, sourceFile?: File, catalogueName?: string) => {
-    const { requestProfileId, isCurrent } = beginReaderOpen()
+  const handleOpenOpdsBook = async (book: ParsedBook, sourceFile: File | undefined, catalogueName: string | undefined, recovery: typeof recoveryTargetRef.current) => {
+    if (removalRef.current?.profileId === profileId) { toast('Wait until the bookshelf removal finishes before opening a book.'); return }
+    const request = beginReaderOpen()
+    if (!request) return
+    const { requestProfileId, isCurrent } = request
     if (!isCurrent()) return
-    const recovery = recoveryTargetRef.current
-    recoveryTargetRef.current = null
-    const recoveryEntry = recovery?.profileId === requestProfileId && recovery.entry.id === book.id
-      ? recovery.entry
-      : loadBookshelf(requestProfileId).find((entry) => entry.id === book.id)
+    if (recoveryTargetRef.current === recovery) recoveryTargetRef.current = null
+    const storedShelf = readBookshelf(requestProfileId)
+    const selectedRecovery = recovery?.profileId === requestProfileId ? recovery.entry : null
+    const exactRecovery = selectedRecovery ? exactShelfRow(storedShelf, selectedRecovery) : undefined
+    if (selectedRecovery && !exactRecovery) {
+      refuseStaleShelfSelection(requestProfileId)
+      return
+    }
+    if (exactRecovery && exactRecovery.id !== book.id) {
+      toast(`That edition does not match "${exactRecovery.title}". Choose the matching book to restore its saved progress.`)
+      return
+    }
+    const recoveryEntry = exactRecovery ?? (storedShelf.status === 'ready' ? storedShelf.entries.find(entry=>entry.id===book.id) : undefined)
     const openedBook = recoveryEntry ? { ...book, id: recoveryEntry.id } : book
-    const hasCachedFile = sourceFile ? await cacheBookFile(openedBook.id, sourceFile, requestProfileId) : false
-    if (!isCurrent()) return
     const now = new Date().toISOString()
-    saveBookshelfEntry({
+    const persisted = await persistOpenedBook({
       id: openedBook.id,
       title: openedBook.title,
       author: openedBook.author,
@@ -404,43 +612,132 @@ export function BooksScreen() {
       addedAt: recoveryEntry?.addedAt ?? now,
       lastOpenedAt: now,
       fileName: sourceFile?.name,
-      hasCachedFile,
+      hasCachedFile: recoveryEntry?.hasCachedFile ?? false,
       opdsCatalogueName: catalogueName ?? recoveryEntry?.opdsCatalogueName,
-    }, requestProfileId)
-    const persisted = loadBookshelf(requestProfileId).some((entry) => entry.id === openedBook.id)
+    }, sourceFile, requestProfileId, isCurrent, storedShelf.status === 'ready' ? storedShelf.raw : undefined)
     if (!isCurrent()) return
-    setBookshelf(loadBookshelf(requestProfileId))
+    if (selectedRecovery && persisted.status !== 'saved') {
+      refuseStaleShelfSelection(requestProfileId)
+      return
+    }
     setUnavailableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
     setUnreadableBookIds((ids) => ids.filter((id) => id !== openedBook.id))
+      setCacheUnavailableBookIds(ids=>ids.filter(id=>id!==openedBook.id))
     openReader(openedBook)
-    toast(persisted
-      ? hasCachedFile
-        ? recoveryEntry
-          ? `Restored "${openedBook.title}" and kept this profile's reading progress.`
-          : `Opened "${openedBook.title}" and saved it to this profile's bookshelf.`
-        : `Opened "${openedBook.title}", but its file could not be cached for offline reopening. Its reading progress remains saved to this profile.`
-      : `Opened "${openedBook.title}" for this session, but Kinora could not save it to this profile's bookshelf.`)
+    const message = persisted.status !== 'saved' ? shelfRefusal(openedBook.title, persisted.status) : !persisted.cached ? cacheNotice(openedBook.title) : null
+    publishShelfOutcome(requestProfileId, message ?? (recoveryEntry
+      ? `Restored "${openedBook.title}" and kept this profile's reading progress.`
+      : `Opened "${openedBook.title}" and saved it to this profile's bookshelf.`), message ? shelfWarningLevel(persisted.status) : 'success', message ? readerWarning(openedBook.id, persisted.status) : undefined)
   }
 
-  const recordOpdsDownload = (entry: OpdsEntry, item: DownloadItem) => {
+  const recordOpdsDownload = (entry: OpdsEntry, item: DownloadItem, recovery: typeof recoveryTargetRef.current) => {
     const requestProfileId = profileId
+    if (!ownerCurrent()) return
+    const storedShelf = readBookshelf(requestProfileId)
+    const format = item.extension.replace(/^\./, '').toLowerCase()
+    const selected = recovery?.profileId === requestProfileId ? recovery.entry : null
+    if (recovery) {
+      const exact = selected ? exactShelfRow(storedShelf, selected) : undefined
+      // The existing download row carries a native item identity, not a
+      // provider edition hash. A new item with the same title is not proof
+      // of a match. The queue is already started; never imply cancellation.
+      if (storedShelf.status !== 'ready' || !exact || item.kind !== 'book' ||
+        (format !== 'epub' && format !== 'pdf') || exact.format !== format ||
+        !exact.downloadId || exact.downloadId !== item.id) {
+        refreshShelf(requestProfileId)
+        const message = 'Download started separately, but the selected saved edition changed or could not be matched. Existing bookshelf records and files were kept. View Downloads to find the new download.'
+        publishShelfNotice(requestProfileId, message); toast(message, { level: 'warning', transientKey: `bookshelf:${requestProfileId}:${renderedEpoch}:opds` })
+        return
+      }
+      const saved = saveBookshelfEntry(exact, requestProfileId, storedShelf.raw, ownerCurrent)
+      if (!ownerCurrent()) return
+      refreshShelf(requestProfileId)
+      if (saved.status !== 'saved') {
+        const message = 'Download started separately, but Kinora could not confirm attaching it to the selected saved edition. Existing cached files were kept.'
+        publishShelfNotice(requestProfileId, message); toast(message, { level: 'error', transientKey: `bookshelf:${requestProfileId}:${renderedEpoch}:opds` })
+      } else publishShelfNotice(requestProfileId, null)
+      return
+    }
+    // Ordinary catalogue queue: only a verified current shelf snapshot may
+    // admit the new native item. Never write using an unknown raw receipt.
+    if (item.kind !== 'book') {
+      refreshShelf(requestProfileId)
+      const message = 'A download was reported, but its item type is not a book. Existing bookshelf records and files were kept. View Downloads to inspect the reported item.'
+      publishShelfNotice(requestProfileId, message); toast(message, { level: 'error', transientKey: `bookshelf:${requestProfileId}:${renderedEpoch}:opds` })
+      return
+    }
+    if (storedShelf.status !== 'ready' || !item.id || (format !== 'pdf' && format !== 'epub')) {
+      refreshShelf(requestProfileId)
+      const message = `Download started, but Kinora could not save "${entry.title}" to this profile's Bookshelf.`
+      publishShelfNotice(requestProfileId, message); toast(message, { level: 'error', transientKey: `bookshelf:${requestProfileId}:${renderedEpoch}:opds` })
+      return
+    }
     const id = `download:${item.id}`
-    const existing = loadBookshelf(requestProfileId).find((book) => book.id === id)
+    const existing = storedShelf.entries.find(book => book.id === id)
     const now = new Date().toISOString()
     const next = saveBookshelfEntry({
       id,
       title: entry.title,
       author: entry.authors.join(', ') || 'Unknown Author',
-      format: item.extension.replace(/^\./, '').toLowerCase() === 'pdf' ? 'pdf' : 'epub',
+      format,
       addedAt: existing?.addedAt ?? now,
       lastOpenedAt: existing?.lastOpenedAt ?? now,
       hasCachedFile: existing?.hasCachedFile ?? false,
       downloadId: item.id,
-    }, requestProfileId)
-    if (activeProfileIdRef.current === requestProfileId) setBookshelf(next)
-    if (!loadBookshelf(requestProfileId).some((book) => book.id === id && book.downloadId === item.id)) {
-      toast(`Download started, but Kinora could not save "${entry.title}" to this profile's Bookshelf.`)
+    }, requestProfileId, storedShelf.raw, ownerCurrent)
+    if (!ownerCurrent()) return
+    refreshShelf(requestProfileId)
+    if (next.status !== 'saved') {
+      const message = next.status === 'full'
+        ? `Download started, but bookshelf capacity (${BOOKSHELF_CAPACITY} books) is reached. Existing books and the download were kept.`
+        : `Download started, but Kinora could not save "${entry.title}" to this profile's Bookshelf.`
+      publishShelfNotice(requestProfileId, message); toast(message, { level: next.status === 'full' ? 'warning' : 'error', transientKey: `bookshelf:${requestProfileId}:${renderedEpoch}:opds` })
+    } else publishShelfNotice(requestProfileId, null)
+  }
+
+  const handleRemoveBookshelfEntry = async (entry: BookshelfEntry) => {
+    if (!ownerCurrent() || removalRef.current?.profileId === profileId) return
+    const receipt = readBookshelf(profileId)
+    const exact = exactShelfRow(receipt, entry)
+    if (receipt.status !== 'ready' || !exact) {
+      refuseStaleShelfSelection(profileId)
+      return
     }
+    entry = exact
+    const request = { profileId, id: entry.id }
+    removalRef.current = request
+    // An older reader open must not recreate the removed shelf metadata.
+    readerOpenGeneration.current += 1
+    downloadedBookOpenController.current?.abort()
+    downloadedBookOpenController.current = null
+    setDownloadOpening(null)
+    setLocalOpening(null)
+    setRemoval({ ...request, pending: true })
+    const result = await removeBookshelfEntry(entry.id, request.profileId, () => ownerCurrent() && removalRef.current === request, receipt.raw)
+    if (removalRef.current !== request || !ownerCurrent()) return
+    removalRef.current = null
+    if (result.status === 'not-confirmed') {
+      refreshShelf(request.profileId)
+      setRemoval({ ...request, pending: false, message: 'Could not confirm removing this book from the bookshelf. Its cached file was kept. Check storage and try again.' })
+      return
+    }
+    refreshShelf(request.profileId)
+    setRemoval(null)
+    if (result.status === 'missing') {
+      publishShelfOutcome(request.profileId, `"${entry.title}" is no longer on this profile's bookshelf. No cached file was deleted.`, 'warning')
+    } else if (result.cleanup === 'not-confirmed') {
+      publishShelfOutcome(request.profileId, `Removed "${entry.title}" from bookshelf, but could not confirm clearing its cached file. Your reading progress was kept.`, 'error')
+    } else if (result.cleanup === 'retained') {
+      publishShelfOutcome(request.profileId, `Updated "${entry.title}" on the bookshelf. A newer bookshelf or cache operation was left untouched.`, 'warning')
+    } else {
+      publishShelfOutcome(request.profileId, `Removed "${entry.title}" from bookshelf`, 'success')
+    }
+    // If the last row was removed, its search control disappears.
+    requestAnimationFrame(() => {
+      if (ownerCurrent() && !removalRef.current) {
+        (result.entries.length ? shelfSearch.current : localBookOpenerRef.current)?.focus()
+      }
+    })
   }
 
   const customHero = (
@@ -470,6 +767,7 @@ export function BooksScreen() {
               fileInputRef.current?.click()
             }}
             ref={localBookOpenerRef}
+            aria-describedby={currentLocalOpening ? localOpeningId : undefined}
             data-tour="book-open"
           >
             <Icon name="folder" size={15} />
@@ -478,18 +776,41 @@ export function BooksScreen() {
           <button
             type="button"
             className="btn btn-secondary btn-small"
-            onClick={() => setOpdsModalOpen(true)}
+            onClick={() => { if(ownerCurrent())setOpdsModalOpen(true) }}
           >
             <Icon name="library" size={15} />
             <span>Browse OPDS Catalogues</span>
           </button>
         </div>
 
+        {currentLocalOpening && (
+          <p className="faint" id={localOpeningId} role="status">
+            {currentLocalOpening.phase === 'opening'
+              ? 'Opening selected book…'
+              : `${currentLocalOpening.message} Try opening it again or choose a different file.`}
+          </p>
+        )}
+
         {currentDownloadOpening && (
           <div className="downloaded-book-opening" data-downloaded-reader-opening data-phase={currentDownloadOpening.phase}>
             <p className="faint" role="status">
               {currentDownloadOpening.phase === 'opening' ? 'Opening downloaded book…' : 'Could not open the downloaded book.'}
             </p>
+            {currentDownloadOpening.phase === 'opening' && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => {
+                  if (readerOpenGeneration.current !== currentDownloadOpening.generation) return
+                  readerOpenGeneration.current += 1
+                  downloadedBookOpenController.current?.abort()
+                  downloadedBookOpenController.current = null
+                  localBookOpenerRef.current?.focus({ preventScroll: true })
+                  setDownloadOpening(null)
+                  toast('Opening the book was cancelled. The download was kept.')
+                }}
+              >Cancel opening book</button>
+            )}
             {currentDownloadOpening.showRetry && (
               <button
                 ref={downloadedBookRetryRef}
@@ -536,6 +857,13 @@ export function BooksScreen() {
           </div>
         )}
 
+        {shelfReceipt.status === 'unavailable' && (
+          <div className="bookshelf-region bookshelf-recovery">
+            <p role="alert">Saved bookshelf records could not be read safely. Existing books and cached files were kept.</p>
+            <button type="button" className="btn btn-secondary btn-small" onClick={retryShelfRead}>Retry bookshelf</button>
+          </div>
+        )}
+        {shelfNotice?.profileId === profileId && <p role="status" className="bookshelf-count bookshelf-persistent-notice">{shelfNotice.message}</p>}
         {bookshelf.length > 0 && (
           <section className="bookshelf-region material-surface" aria-labelledby={`${shelfId}-title`}>
             <div className="bookshelf-header">
@@ -557,6 +885,11 @@ export function BooksScreen() {
                 </div>
               </div>
             </div>
+            <p className="bookshelf-count" role="note">
+              {bookshelf.length >= BOOKSHELF_CAPACITY
+                ? `Bookshelf capacity reached (${BOOKSHELF_CAPACITY} books). Remove one before adding another. Existing books and files are kept.`
+                : `${bookshelf.length} of ${BOOKSHELF_CAPACITY} saved books. Kinora does not automatically remove saved books.`}
+            </p>
             <p aria-live="polite" className="bookshelf-count">
               {visibleShelf.length ? `Showing ${Math.min(visibleShelf.length, shelfLimit)} of ${visibleShelf.length} ${shelfNeedle ? 'matching' : 'saved'} books` : 'No saved books match that search.'}
             </p>
@@ -570,7 +903,12 @@ export function BooksScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
-                  ref={entry.id === shelfRevealId ? shelfReveal : undefined}
+                  ref={(node) => {
+                    if (node) shelfOpeners.current.set(entry.id, node)
+                    else shelfOpeners.current.delete(entry.id)
+                    if (entry.id === shelfRevealId) shelfReveal.current = node
+                  }}
+                  disabled={Boolean(currentRemoval?.pending)}
                   onClick={() => void handleReopenBookshelfItem(entry)}
                 >
                   {entry.title} ({entry.format.toUpperCase()}){entry.opdsCatalogueName ? ` · ${entry.opdsCatalogueName}` : ''}{shelfEditionLabels.get(entry.id)}
@@ -579,26 +917,30 @@ export function BooksScreen() {
                   type="button"
                   className="btn btn-ghost btn-small"
                   aria-label={`Remove ${entry.title}${shelfEditionLabels.get(entry.id) ?? ''} from bookshelf`}
-                  onClick={() => {
-                    setBookshelf(removeBookshelfEntry(entry.id, profileId))
-                    toast(`Removed "${entry.title}" from bookshelf`)
-                    shelfSearch.current?.focus()
-                  }}
+                  aria-disabled={Boolean(currentRemoval?.pending)}
+                  aria-describedby={currentRemoval?.id === entry.id && currentRemoval.message ? `${shelfId}-remove-error` : undefined}
+                  onClick={() => void handleRemoveBookshelfEntry(entry)}
                 >
                   <Icon name="trash" size={15} aria-hidden="true" />
                 </button>
                 </span>
+                {currentRemoval?.id === entry.id && (
+                  currentRemoval.pending
+                    ? <p role="status" className="faint">Removing from bookshelf…</p>
+                    : currentRemoval.message && <p id={`${shelfId}-remove-error`} role="alert" className="field-error">{currentRemoval.message}</p>
+                )}
                 <span className="faint bookshelf-author">{entry.author}</span>
+                {entry.cachePending && <span className="faint bookshelf-series">Offline file availability is unconfirmed.</span>}
                 {entry.series && <span className="faint bookshelf-series">{entry.series}</span>}
                 {unavailableBookIds.includes(entry.id) && (
-                  <div
-                    role="status"
-                    style={{ display: 'grid', gap: '8px', maxWidth: '420px', padding: '10px', borderRadius: '8px', border: '1px solid var(--line)', background: 'var(--surface-2)' }}
-                  >
-                    <span>{unreadableBookIds.includes(entry.id)
+                  <div className="bookshelf-recovery bookshelf-row-recovery">
+                    <p role="status">{unreadableBookIds.includes(entry.id)
                       ? 'The saved book file could not be read. Your reading progress is still saved to this profile.'
-                      : 'The saved book file is not available on this device. Your reading progress is still saved to this profile.'}</span>
-                    <span style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      : cacheUnavailableBookIds.includes(entry.id)
+                        ? 'Cache unavailable. No download or file change. Reading progress kept.'
+                        : 'The saved book file is not available on this device. Your reading progress is still saved to this profile.'}</p>
+                    <div className="bookshelf-recovery-actions">
+                      <button type="button" className="btn btn-secondary btn-small" onClick={() => void handleReopenBookshelfItem(entry, true)}>Retry saved book</button>
                       <button
                         type="button"
                         className="btn btn-secondary btn-small"
@@ -627,7 +969,7 @@ export function BooksScreen() {
                           }}
                         >View Downloads</button>
                       )}
-                    </span>
+                    </div>
                   </div>
                 )}
                 </div>
@@ -646,30 +988,41 @@ export function BooksScreen() {
     </div>
   )
 
-  const readerBook = readerProfileId === profileId ? activeBook : null
+  const readerBook = readerProfileId === profileId && readerEpoch === renderedEpoch && renderedOwner ? activeBook : null
+  // Async modal acquisition keeps the selection from the initiating render,
+  // even if the same owner closes/reopens or changes recovery selection.
+  const modalRecovery = recoveryTargetRef.current
 
   return (
     <>
       <MediaCategoryPage categoryId="books" customBannerHero={customHero} cardVariant="compact" />
       <BookReaderModal
-        key={`${profileId}:${readerBook?.id ?? 'closed'}`}
+        key={`${profileId}:${renderedEpoch}:${readerBook?.id ?? 'closed'}`}
         isOpen={readerOpen && readerBook !== null}
         onClose={() => {
-          readerOpenGeneration.current++
+          if (!ownerCurrent()) return
+          const generation = ++readerOpenGeneration.current
+          const returnId = retryReaderReturn.current
+          retryReaderReturn.current = null
+          const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
           setReaderOpen(false)
+          if (returnId) focusShelfAfterRetry(returnId, generation, previousFocus)
         }}
         title={readerBook?.title ?? 'Book Reader'}
         author={readerBook?.author}
         sourceName="Local Book"
         initialBook={readerBook}
+        shelfAdmission={shelfNotice?.profileId === profileId ? shelfNotice.readerWarning : undefined}
       />
       <OpdsCatalogModal
-        open={opdsModalOpen}
+        key={`${profileId}:${renderedEpoch}`}
+        open={opdsModalOpen && ownerCurrent()}
         onCatalogConnected={() => completeOnboardingStep(profileId)}
-        onDownloadStarted={(entry, item) => recordOpdsDownload(entry, item)}
+        onDownloadStarted={(entry, item) => recordOpdsDownload(entry, item, modalRecovery)}
         initialCatalogUrl={requestedCatalogue?.url}
         manageSourcesLink={!store.isKidsMode && <Link to={fromOnboarding ? "/sources?section=opds&onboarding=books" : "/sources?section=opds"} onClick={() => setOpdsModalOpen(false)}>Manage OPDS catalogues in Sources</Link>}
         onClose={() => {
+          if (!ownerCurrent()) return
           recoveryTargetRef.current = null
           setOpdsModalOpen(false)
           if (requestedCatalogueId) setSearchParams((current) => {
@@ -678,7 +1031,7 @@ export function BooksScreen() {
             return next
           }, { replace: true })
         }}
-        onOpenBook={(book, sourceFile, catalogueName) => { void handleOpenOpdsBook(book, sourceFile, catalogueName) }}
+        onOpenBook={(book, sourceFile, catalogueName) => { void handleOpenOpdsBook(book, sourceFile, catalogueName, modalRecovery) }}
       />
     </>
   )

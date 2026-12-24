@@ -1,13 +1,13 @@
+import { FEATURE_FLAGS, useFeatureFlag } from '../lib/featureFlags'
+import { formatStorageBytes as formatBytesHelper } from '../lib/storageBytes'
 import { interfaceSoundCategories, isSoundFeedbackAvailable } from '../lib/soundEffects'
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { focusAndReveal } from '../lib/remoteNav'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
-import { NativeGlassSwitch } from '../vendor/liquid-glass/controls/native-glass-switch'
-import { useOpticalLayerSettings } from '../components/OpticalSearchLayer'
 import { Icon, type IconName } from '../components/Icon'
 import { SidebarCustomizationSettings } from './settings/SidebarCustomizationSettings'
 import { useToast } from '../components/Toast'
@@ -21,13 +21,17 @@ import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
+import { parseSubtitleAppearanceDocument, readSubtitleAppearance } from '../lib/subtitleAppearance'
+import { parseCalibrationDocument, readCalibration } from '../lib/playerCalibration'
 import { mergeLibraryBackup, readPortableLibraryBackup } from '../lib/backupLibraryRestore'
+import { guardedFactoryLibraryErase, isLocalOnlyFactoryResetSupported, NATIVE_FACTORY_RESET_UNAVAILABLE } from '../state/factoryLibraryErase'
 import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
 import { defaultTypography, resolveTypography } from '../lib/typography'
 import { defaultMotion, resolveMotion } from '../lib/motion'
 import { appearanceLookSettings, loadAppearanceLooks, parseAppearanceLooks, saveAppearanceLooks, type AppearanceLook, type AppearanceLookSettings } from '../lib/appearanceLooks'
 import { useLocalMedia } from '../state/localMedia'
-import { useProfiles } from '../state/profiles'
+import { ProfilePermissionError, useProfiles } from '../state/profiles'
+import { useSubtitleAppearance } from '../state/useSubtitleAppearance'
 import { Input } from '../components/design-system/Input'
 import { Button } from '../components/design-system/Button'
 import { DropdownSelect } from '../components/design-system/DropdownSelect'
@@ -40,38 +44,14 @@ import { Group, Row } from './settings/SettingsPrimitives'
 import { SettingsThemeChoices } from './settings/SettingsThemeChoices'
 import { CastingSettings } from './settings/SettingsCastingSection'
 import { About, LabsSection, NotificationsSection, PrivacySection, ShortcutsSection } from './settings/SettingsSystemSections'
-import type { GlassLayerOptions } from '../vendor/liquid-glass/glass-layer'
-import '../vendor/liquid-glass/glass-layer.css'
 import './Settings.css'
 
-const SceneGlassLayer = lazy<ComponentType<GlassLayerOptions>>(() => import('../vendor/liquid-glass/glass-layer').then(
-  (module) => ({ default: module.GlassLayer }),
-  () => ({ default: () => null }),
-))
-const SCENE_GLASS_OPTICS = { cursorLight: false, shadow: 0 } satisfies GlassLayerOptions['optics']
-
-/** Retain real pressed-button semantics and add a single static optical body for the scene controls. */
 function StudioScenePicker({ value, onChange }: {
   value: 'cinema' | 'warm' | 'detail'
   onChange: (scene: 'cinema' | 'warm' | 'detail') => void
 }) {
-  const id = useId()
-  const [showOptics, setShowOptics] = useState(false)
-  useEffect(() => {
-    if (!window.matchMedia) return
-    const root = document.documentElement
-    const media = window.matchMedia('(forced-colors: active), (prefers-contrast: more), (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (hover: none), (pointer: coarse)')
-    const update = () => setShowOptics(!media.matches && root.dataset.materialTier === 'full' && root.dataset.materialStyle === 'optical' && root.dataset.mode !== 'tv' && root.dataset.transparency !== 'reduced' && root.dataset.motion !== 'reduce')
-    const observer = new MutationObserver(update)
-    observer.observe(root, { attributes: true, attributeFilter: ['data-material-tier', 'data-material-style', 'data-mode', 'data-transparency', 'data-motion'] })
-    media.addEventListener?.('change', update)
-    update()
-    return () => { observer.disconnect(); media.removeEventListener?.('change', update) }
-  }, [])
-
   return (
-    <div className="appearance-stage-scenes" role="group" aria-label="Preview backdrop scene" aria-describedby="appearance-stage-description" data-glass-host={showOptics ? '' : undefined}>
-      {showOptics && <span className="appearance-scene-optic-backdrop" data-appearance-scene-optic={id} aria-hidden="true" />}
+    <div className="appearance-stage-scenes" role="group" aria-label="Preview backdrop scene" aria-describedby="appearance-stage-description">
       {([
         ['cinema', 'Cinema Dark'],
         ['warm', 'Warm Room'],
@@ -81,11 +61,6 @@ function StudioScenePicker({ value, onChange }: {
           {label}
         </button>
       ))}
-      {showOptics && (
-        <Suspense fallback={null}>
-          <SceneGlassLayer material="tinted" backdrop={`[data-appearance-scene-optic="${id}"]`} tint={0.68} blur={3} live={false} swell={false} optics={SCENE_GLASS_OPTICS} />
-        </Suspense>
-      )}
     </div>
   )
 }
@@ -116,9 +91,9 @@ const sections: { id: string; label: string; icon: IconName; blurb: string }[] =
 ]
 
 const sectionGroups = [
-  { label: 'Experience & Controls', ids: ['appearance', 'playback', 'audio', 'subtitles', 'epg', 'shortcuts', 'casting', 'notifications'] },
-  { label: 'Content & Libraries', ids: ['sources', 'library', 'storage', 'metadata', 'genres'] },
-  { label: 'Recording & Household', ids: ['dvr', 'profiles', 'privacy'] },
+  { label: 'Personal', ids: ['appearance', 'profiles', 'privacy', 'shortcuts', 'notifications'] },
+  { label: 'Media', ids: ['playback', 'audio', 'subtitles', 'epg', 'dvr', 'library', 'storage', 'metadata', 'genres'] },
+  { label: 'Connected', ids: ['sources', 'casting'] },
   { label: 'System', ids: ['data', 'labs', 'about'] },
 ] as const
 
@@ -186,18 +161,38 @@ type SettingDirectLink = {
 }
 const settingDescription = ({ description, defaultValue, dependency }: SettingDirectLink) =>
   [description, defaultValue ? `Default: ${defaultValue}.` : undefined, dependency].filter(Boolean).join(' ') || undefined
+const MEDIA_TOGGLE_SEARCH_IDS: Partial<Record<BoolPref, string>> = {
+  autoplayNext: 'set-auto-next-episode',
+  soundFeedback: 'set-interface-sounds',
+  subtitles: 'set-show-subtitles-by-default',
+}
 const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
+  { label: 'Play next episode automatically', section: 'playback', rowId: 'set-auto-next-episode', keywords: 'auto-next autoplay next episode binge countdown', defaultValue: defaultPrefs.autoplayNext ? 'On' : 'Off', dependency: 'Requires an available next episode and Smart Binge to be enabled.' },
+  { label: 'User-Agent profile', section: 'playback', rowId: 'set-user-agent-profile', keywords: 'user agent user-agent stream header playback compatibility', defaultValue: 'Default (Kinora Native)', dependency: 'Only affects compatible stream requests. A source-specific User-Agent takes precedence.' },
+  { label: 'Interface sounds', section: 'audio', rowId: 'set-interface-sounds', keywords: 'interface sounds chimes user interface focus channel navigation cues feedback', defaultValue: defaultPrefs.soundFeedback ? 'On' : 'Off', dependency: 'Sound cues require browser audio. This does not control programme or music volume.' },
+  { label: 'Show subtitles by default', section: 'subtitles', rowId: 'set-show-subtitles-by-default', keywords: 'show automatically enable subtitles by default captions accessibility', defaultValue: defaultPrefs.subtitles ? 'On' : 'Off', dependency: 'Only affects compatible playback with an available subtitle track.' },
+  { label: 'Hide watched films', section: 'library', rowId: 'set-hide-watched-films', keywords: 'movies watched finished completed filter films catalogue', defaultValue: defaultPrefs.hideWatched ? 'On' : 'Off', description: 'Hide films marked watched from Films. Does not clear viewing history.' },
+  { label: 'Recording alerts', section: 'notifications', rowId: 'set-recording-alerts', keywords: 'dvr recording alert starts completes capture', description: 'Show alerts when a scheduled recording starts or completes.', defaultValue: defaultPrefs.recordingAlerts ? 'On' : 'Off', dependency: 'Applies to scheduled DVR recordings.' },
+  { label: 'Background refresh alerts', section: 'notifications', rowId: 'set-background-refresh-alerts', keywords: 'notification alert playlist xmltv guide background source refresh', description: 'Show alerts when a playlist or guide refresh finishes.', defaultValue: defaultPrefs.refreshAlerts ? 'On' : 'Off' },
+  { label: 'Desktop Alerts', section: 'notifications', rowId: 'set-desktop-alerts', keywords: 'desktop notifications permission system enable reminder recording', description: 'Find the desktop notification permission control.', dependency: 'Requires notification support and permission in this environment.' },
+  { label: 'Enable Kids bedtime curfew', section: 'profiles', rowId: 'set-enable-kids-bedtime-curfew', keywords: 'kids child household bedtime curfew screen time', defaultValue: 'Off' },
+  { label: 'Sample mode', section: 'data', rowId: 'set-sample-mode', keywords: 'sample mode demo fictional films playlists television onboarding', defaultValue: defaultPrefs.demoMode ? 'On' : 'Off', dependency: 'Available only when no playlists are configured.' },
   { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look' },
   { label: 'Glass material controls', section: 'appearance', rowId: 'material-preset', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth', description: 'Choose a material preset, then fine-tune the surface controls below.' },
   { label: 'Material performance tier', section: 'appearance', rowId: 'material-performance-tier', keywords: 'performance rendering quality tier full optical balanced lightweight solid fallback backdrop sampling', description: 'Choose which backdrop effects this appearance requests.' },
   { label: 'Live material preview', section: 'appearance', rowId: 'appearance-studio-stage-title', keywords: 'live spatial studio stage preview backdrop scene cinema dark warm room high detail', description: 'Compare visual material roles over artwork without opening media.' },
   { label: 'Saved appearance looks', section: 'appearance', rowId: 'set-save-this-preview', keywords: 'my looks preset export import duplicate preview apply revert' },
-  { label: 'Text size and motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'geometry corner radius typography font text scale line height density motion reduced' },
+  { label: 'Text size and motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'appearance foundations geometry corner radius typography font text scale line height density motion reduced' },
+  { label: 'Geometry preset', section: 'appearance', rowId: 'appearance-geometry-preset', keywords: 'corners radius refined soft rounded compact rounded rectangle', description: 'Choose a coordinated set of surface corners.', defaultValue: 'Refined' },
+  { label: 'Individual corner roles', section: 'appearance', rowId: 'appearance-individual-corner-roles', keywords: 'geometry corner radius structural surfaces floating controls artwork navigation player custom override', description: 'Open role-specific corner controls rather than changing all surfaces at once.', defaultValue: 'Use the current geometry preset for each role' },
+  { label: 'Typography details', section: 'appearance', rowId: 'appearance-typography-details', keywords: 'type heading supporting text scale font weight line height density', description: 'Open heading, supporting text and spacing controls.', defaultValue: '100% heading and supporting scale, 1.45 line height, standard weight and density' },
+  { label: 'Motion intensity', section: 'appearance', rowId: 'appearance-motion-intensity', keywords: 'animations movement system reduce motion full refined minimal reduced', description: 'Choose how much motion Kinora uses.', defaultValue: 'Refined', dependency: 'The system reduced-motion preference takes priority.' },
   { label: 'Accent colour', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color colour environment red blue green teal custom secondary' },
   { label: 'Layout mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode 10ft sidebar' },
   { label: 'Navigation', section: 'appearance', rowId: 'set-navigation-customization', keywords: 'sidebar navigation order reorder favourite favorite hide show density compact comfortable destinations' },
   { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
   { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
+  { label: 'HTTP Referrer override', section: 'playback', rowId: 'set-http-referrer-override', keywords: 'referer referrer origin request headers stream compatibility source advanced', description: 'Open the advanced stream header setting.', defaultValue: 'None', dependency: 'Applies to compatible playback requests. A Referrer set by the source takes precedence.' },
   { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume', defaultValue: defaultPrefs.audioLanguage, dependency: AUDIO_LANGUAGE_DEPENDENCY },
   { label: 'Interface sound level', section: 'audio', rowId: 'set-interface-sound-level', keywords: 'ui cues navigation chime channel tune favourites feedback volume', description: 'Set interface cue volume independently of the media player.', defaultValue: String(defaultPrefs.interfaceSoundLevel) + '%', dependency: INTERFACE_LEVEL_DEPENDENCY },
   { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
@@ -207,14 +202,24 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Subtitle background opacity', section: 'subtitles', rowId: 'set-background-box-opacity', keywords: 'caption box boxed backdrop opacity transparency subtitle', defaultValue: SUBTITLE_OPACITY_CHOICES.find((choice) => choice.value === SUBTITLE_OPACITY_DEFAULT)?.label, dependency: SUBTITLE_OPACITY_DEPENDENCY },
   { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
   { label: 'Broadcast Hub layout', section: 'epg', rowId: 'set-broadcast-hub-layout', keywords: 'player mini guide now next overlay panel size width position alignment details compact density banner timeout dismiss' },
+  { label: 'Show full-day navigator', section: 'epg', rowId: 'set-show-full-day-navigator', keywords: 'epg guide overview map navigator draggable viewing window', description: 'Show the day overview and viewing-window control above the Guide.', defaultValue: defaultPrefs.guideShowOverview ? 'On' : 'Off' },
+  { label: 'Show channel metadata', section: 'epg', rowId: 'set-show-channel-metadata', keywords: 'channel quality country catch-up stream options guide list', description: 'Show available source metadata in the Guide channel list.', defaultValue: defaultPrefs.guideShowMetadata ? 'On' : 'Off', dependency: 'The source must provide the relevant channel metadata.' },
+  { label: 'Show programme artwork', section: 'epg', rowId: 'set-show-programme-artwork', keywords: 'epg guide programme art poster image details sheet', description: 'Display artwork in the Live TV details sheet.', defaultValue: defaultPrefs.guideArt ? 'On' : 'Off', dependency: 'Programme artwork appears only when it is available.' },
+  { label: 'Show extra programme information', section: 'epg', rowId: 'set-show-extra-programme-information', keywords: 'broadcast hub programme artwork summaries channel badges extras', description: 'Show artwork, summaries and channel badges in the Broadcast Hub.', defaultValue: defaultPrefs.broadcastHubShowExtras ? 'On' : 'Off' },
+  { label: 'Prime time jump', section: 'epg', rowId: 'set-prime-time-jump', keywords: 'guide prime hour time jump shortcut evening', description: 'Choose the hour used by the Guide’s Prime Time shortcuts.', defaultValue: String(defaultPrefs.guidePrimeTimeHour).padStart(2, '0') + ':00' },
   { label: 'TV Guide time format', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv timezone 24h clock zoom prime time channels' },
   { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention disk directory' },
   { label: 'Default start padding', section: 'dvr', rowId: 'set-default-start-padding', keywords: 'dvr recording early beginning pre-roll minutes', description: 'Start a scheduled recording before the programme starts.' },
   { label: 'Default end padding', section: 'dvr', rowId: 'set-default-end-padding', keywords: 'dvr recording after late overtime overrun minutes', description: 'Keep recording after the programme is scheduled to end.' },
+  { label: 'Maximum storage allocation', section: 'dvr', rowId: 'set-maximum-storage-allocation', keywords: 'dvr disk quota recording cap maximum space', description: 'DVR disk quota before cleanup runs.', defaultValue: '100 GB', dependency: 'DVR configuration requires the Kinora desktop app.' },
+  { label: 'Minimum free disk space threshold', section: 'dvr', rowId: 'set-minimum-free-disk-space-threshold', keywords: 'dvr low disk reserve minimum storage cleanup', description: 'Free-space threshold for DVR warnings and cleanup.', defaultValue: '5 GB', dependency: 'DVR configuration requires the Kinora desktop app.' },
+  { label: 'Auto-cleanup unprotected recordings', section: 'dvr', rowId: 'set-auto-cleanup-unprotected-recordings', keywords: 'dvr auto delete oldest unprotected storage cleanup', description: 'Automatically remove older unprotected recordings at storage limits.', defaultValue: 'On', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Timeshift buffer window', section: 'dvr', rowId: 'set-timeshift-buffer-window', keywords: 'dvr live tv time shift rewind catch-up hls back buffer', description: 'Set the rewind limit for compatible live sources.' },
-  { label: 'Automatic refresh schedule', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds discovery refresh' },
+  { label: 'Automatic refresh schedule', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds refresh schedule automatic' },
+  { label: 'Source discovery', section: 'sources', rowId: 'set-source-discovery', keywords: 'sources directory discovery browse public catalogues discover playlist indexes', description: 'Open the Sources directory when enabled. Importing a source index requires the desktop app.' },
   { label: 'Film layout', section: 'library', rowId: 'set-film-layout', keywords: 'film layout poster wide thumbnails' },
   { label: 'Keep viewing history', section: 'library', rowId: 'set-keep-viewing-history', keywords: 'watch viewing history recently watched recording consent', defaultValue: defaultPrefs.keepHistory ? 'On' : 'Off', description: 'Controls whether new viewing activity is recorded; turning this off keeps existing history.' },
+  { label: 'Personal artwork library', section: 'storage', rowId: 'set-personal-artwork-library', keywords: 'custom artwork poster backdrop logo thumbnail still upload replace manage', description: 'Find the link to artwork you assigned to your library. Looking up this setting does not upload or change an image.' },
   { label: 'Local media folders', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan' },
   { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment' },
   { label: 'Genre taxonomy', section: 'genres', rowId: 'set-genre-taxonomy', keywords: 'genre taxonomy category mapping discovery art provenance' },
@@ -222,7 +227,14 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Background task detail', section: 'notifications', rowId: 'set-task-feedback-detail', keywords: 'feedback operation progress status essential detailed technical notification', description: 'Choose how much detail to show in Background Tasks.' },
   { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone', description: 'Choose the button labels shown in the on-screen hint bar.' },
   { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
+  { label: 'Enable Gamepad & Controller Input', section: 'shortcuts', rowId: 'input-gamepad-toggle', keywords: 'enable gamepad controller input xbox playstation switch bluetooth usb navigation', defaultValue: 'On', description: 'Allow a connected controller to navigate Kinora and control playback.' },
+  { label: 'Swap Confirm & Back Buttons', section: 'shortcuts', rowId: 'input-swap-toggle', keywords: 'swap confirm back buttons east south nintendo a b playstation cross circle controller', defaultValue: 'Off', dependency: 'Applies to gamepad buttons when controller input is enabled.' },
+  { label: 'Backspace Acts as Remote Back', section: 'shortcuts', rowId: 'input-backspace-toggle', keywords: 'backspace remote back firestick airmouse mce keyboard', defaultValue: 'On', dependency: 'Ignored while typing into a text box.' },
+  { label: 'Show On-Screen Button Hints for Controllers', section: 'shortcuts', rowId: 'input-hints-toggle', keywords: 'on-screen button hints controller prompts xbox playstation switch remotes', defaultValue: 'On', dependency: 'Shows matching prompts when a controller is active.' },
+  { label: 'Analog Stick Deadzone', section: 'shortcuts', rowId: 'input-deadzone-select', keywords: 'analog stick deadzone drift thumbstick controller sensitivity', defaultValue: 'Standard (40%)', dependency: 'Applies to controller stick directions.' },
+  { label: 'Held Direction Repeat Speed', section: 'shortcuts', rowId: 'input-repeat-select', keywords: 'held direction repeat speed d-pad stick menu guide scroll controller', defaultValue: 'Normal', dependency: 'Applies while holding a direction on the D-pad or stick.' },
   { label: 'Privacy and security information', section: 'privacy', rowId: 'set-privacy', keywords: 'privacy security telemetry permissions policy pin encryption', description: 'Read about network protection, credential storage, and telemetry.' },
+  { label: 'Connected Devices Hub', section: 'data', rowId: 'set-connected-devices-hub', keywords: 'remote companion pairing phone tablet device server local network', description: 'Review and manage explicitly authorized connected devices.' },
   { label: 'AI & Voice Services', section: 'data', rowId: 'set-ai-voice-services', keywords: 'voice microphone push-to-talk typed commands assistant provider', description: 'Review optional push-to-talk and typed commands.' },
   { label: 'Export a backup', section: 'data', rowId: 'set-export-a-backup', keywords: 'backup export data json portable', description: 'Export a JSON copy of settings and library data.' },
   { label: 'Restore from backup', section: 'data', rowId: 'set-restore-from-backup', keywords: 'backup import restore data json portable', description: 'Import settings and library data from a valid JSON backup.' },
@@ -234,6 +246,16 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Export Settings (.json)', section: 'data', rowId: 'set-export-settings-json', keywords: 'export portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings export without downloading a file.' },
   { label: 'Import Settings', section: 'data', rowId: 'set-import-settings', keywords: 'import portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings importer without opening the file picker.' },
   { label: 'Reset all settings', section: 'data', rowId: 'set-reset-all-settings', keywords: 'reset profile preferences to defaults appearance playback subtitles guide', description: 'Find the current profile’s preference reset. This does not clear the library or sources.' },
+  // Derive Labs links from the same definitions as the visible switches.
+  ...FEATURE_FLAGS.map((flag) => ({
+    label: `${flag.name} (Labs)`,
+    section: 'labs',
+    rowId: `flag-${flag.key}`,
+    keywords: `${flag.name} ${flag.category} ${flag.stability} labs feature flag toggle`,
+    description: flag.description,
+    defaultValue: flag.defaultValue ? 'On' : 'Off',
+    dependency: 'Changing a feature flag does not bypass any requirement for the underlying feature.',
+  })),
 ]
 
 function revealSelectedSettingResult(popup: HTMLDivElement) {
@@ -579,11 +601,11 @@ function SettingsAsidePanel({ preview }: { preview: Pick<AppearanceLookSettings,
       </div>
 
       <Dialog open={previewPopoutOpen} onClose={() => setPreviewPopoutOpen(false)} title="Live Interface Preview">
-        <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px', minWidth: '320px', maxWidth: '640px' }}>
+        <div className="settings-preview-popout-content">
           <p className="faint" style={{ margin: 0 }}>
             Live preview of Kinora using theme: <strong>{preview.theme}</strong> and accent: <strong>{preview.accent}</strong>.
           </p>
-          <div className="settings-mini-preview-box" data-theme={preview.theme} style={{ height: '240px', width: '100%' }}>
+          <div className="settings-mini-preview-box settings-preview-popout-mini" data-theme={preview.theme}>
             <div className="smp-sidebar">
               <div className="smp-sidebar-dot is-active" />
               <div className="smp-sidebar-dot" />
@@ -802,9 +824,6 @@ function AppearanceSection({
   const restoreSavedPreview = useRef<(() => void) | null>(null)
   const dirty = draftKey !== (editedLook ? JSON.stringify(editedLook.settings) : savedAppearanceKey)
   const { textSize, reduceMotion, animatedTransitions, reduceTransparency } = savedPrefs
-  const opticalDisplaySettings = useOpticalLayerSettings('command')
-  const opticalDisplaySwitches = Boolean(opticalDisplaySettings)
-    && typeof CSS !== 'undefined' && CSS.supports?.('selector(:has(*))') === true
   const chooseThemeMode = useCallback((themeMode: NonNullable<Prefs['themeMode']>) => {
     setDraft((previous) => previous.themeMode === themeMode && (themeMode === 'system' || previous.theme === themeMode)
       ? previous
@@ -1249,40 +1268,47 @@ function AppearanceSection({
               {(['refined', 'soft', 'rounded', 'compact', 'custom'] as const).map((preset) => <option key={preset} value={preset}>{preset.charAt(0).toUpperCase() + preset.slice(1)}</option>)}
             </select>
             <small>Intensity {prefs.geometry.intensity}%</small>
-            <input aria-label="Geometry intensity" type="range" min="0" max="100" step="5" value={prefs.geometry.intensity} onChange={(event) => setPref('geometry', { ...prefs.geometry, intensity: Number(event.target.value) })} />
+            <input aria-label="Geometry intensity" type="range" data-native-range-keys="true" min="0" max="100" step="5" value={prefs.geometry.intensity} onChange={(event) => setPref('geometry', { ...prefs.geometry, intensity: Number(event.target.value) })} />
           </div>
           <details className="appearance-foundation-advanced">
-            <summary>Individual corner roles</summary>
+            <summary id="appearance-individual-corner-roles">Individual corner roles</summary>
             <div className="appearance-foundation-subgrid">
               {([
                 ['structural', 'Structural surfaces'], ['floating', 'Floating surfaces'], ['control', 'Controls'],
                 ['artwork', 'Artwork'], ['navigation', 'Navigation'], ['player', 'Player'],
               ] as const).map(([role, label]) => (
-                <label className="appearance-foundation-control" key={role}>
-                  <span>{label} <small>{resolvedGeometry.values[role]} px{prefs.geometry.overrides[role] === undefined ? ' · preset' : ' · custom'}</small></span>
-                  <input aria-label={`${label} corner radius`} type="range" min="0" max={GEOMETRY_ROLE_MAX[role]} step="1" value={resolvedGeometry.values[role]} onChange={(event) => setPref('geometry', { ...prefs.geometry, preset: 'custom', overrides: { ...prefs.geometry.overrides, [role]: Number(event.target.value) } })} />
-                </label>
+                <div className="appearance-foundation-control appearance-geometry-role" key={role}>
+                  <label htmlFor={`geometry-role-${role}`}>{label} <small>{resolvedGeometry.values[role]} px{prefs.geometry.overrides[role] === undefined ? ' · preset' : ' · custom'}</small></label>
+                  <input id={`geometry-role-${role}`} aria-label={`${label} corner radius`} type="range" data-native-range-keys="true" min="0" max={GEOMETRY_ROLE_MAX[role]} step="1" value={resolvedGeometry.values[role]} onChange={(event) => setPref('geometry', { ...prefs.geometry, overrides: { ...prefs.geometry.overrides, [role]: Number(event.target.value) } })} />
+                  {prefs.geometry.overrides[role] !== undefined && <button type="button" className="btn btn-secondary btn-sm" aria-label={`Reset ${label} corner radius to inherited`} onClick={(event) => {
+                    const input = event.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="range"]')
+                    const overrides = { ...prefs.geometry.overrides }
+                    delete overrides[role]
+                    setPref('geometry', { ...prefs.geometry, overrides })
+                    input?.focus({ preventScroll: true })
+                  }}>Reset to preset</button>}
+                </div>
               ))}
             </div>
           </details>
           <label className="appearance-foundation-control">
             <span>Text scale <small>{Math.round(prefs.typography.textScale)}%</small></span>
-            <input aria-label="Global text scale" type="range" min="85" max="150" step="5" value={prefs.typography.textScale} onChange={(event) => setPref('typography', { ...prefs.typography, textScale: Number(event.target.value) })} data-tour="appearance-text-scale" />
+            <input aria-label="Global text scale" type="range" data-native-range-keys="true" min="85" max="150" step="5" value={prefs.typography.textScale} onChange={(event) => setPref('typography', { ...prefs.typography, textScale: Number(event.target.value) })} data-tour="appearance-text-scale" />
           </label>
           <details className="appearance-foundation-advanced">
-            <summary>Typography details</summary>
+            <summary id="appearance-typography-details">Typography details</summary>
             <div className="appearance-foundation-subgrid">
               <label className="appearance-foundation-control">
                 <span>Heading scale <small>{Math.round(prefs.typography.headingScale)}%</small></span>
-                <input aria-label="Heading scale" type="range" min="85" max="130" step="5" value={prefs.typography.headingScale} onChange={(event) => setPref('typography', { ...prefs.typography, headingScale: Number(event.target.value) })} />
+                <input aria-label="Heading scale" type="range" data-native-range-keys="true" min="85" max="130" step="5" value={prefs.typography.headingScale} onChange={(event) => setPref('typography', { ...prefs.typography, headingScale: Number(event.target.value) })} />
               </label>
               <label className="appearance-foundation-control">
                 <span>Supporting text <small>{Math.round(prefs.typography.supportingScale)}%</small></span>
-                <input aria-label="Supporting text scale" type="range" min="85" max="150" step="5" value={prefs.typography.supportingScale} onChange={(event) => setPref('typography', { ...prefs.typography, supportingScale: Number(event.target.value) })} />
+                <input aria-label="Supporting text scale" type="range" data-native-range-keys="true" min="85" max="150" step="5" value={prefs.typography.supportingScale} onChange={(event) => setPref('typography', { ...prefs.typography, supportingScale: Number(event.target.value) })} />
               </label>
               <label className="appearance-foundation-control">
                 <span>Line height <small>{prefs.typography.lineHeight.toFixed(2)}</small></span>
-                <input aria-label="Text line height" type="range" min="1.3" max="1.8" step="0.05" value={prefs.typography.lineHeight} onChange={(event) => setPref('typography', { ...prefs.typography, lineHeight: Number(event.target.value) })} />
+                <input aria-label="Text line height" type="range" data-native-range-keys="true" min="1.3" max="1.8" step="0.05" value={prefs.typography.lineHeight} onChange={(event) => setPref('typography', { ...prefs.typography, lineHeight: Number(event.target.value) })} />
               </label>
               <label className="appearance-foundation-control">
                 <span>Font weight</span>
@@ -1300,7 +1326,7 @@ function AppearanceSection({
           </details>
           <label className="appearance-foundation-control">
             <span>Motion</span>
-            <select aria-label="Motion intensity" value={prefs.motion.intensity} onChange={(event) => setPref('motion', { ...prefs.motion, intensity: event.target.value as Prefs['motion']['intensity'] })} data-tour="appearance-motion">
+            <select id="appearance-motion-intensity" aria-label="Motion intensity" value={prefs.motion.intensity} onChange={(event) => setPref('motion', { ...prefs.motion, intensity: event.target.value as Prefs['motion']['intensity'] })} data-tour="appearance-motion">
               <option value="full">Full</option><option value="refined">Refined</option><option value="minimal">Minimal</option><option value="reduced">Reduced</option>
             </select>
             <small>System reduced-motion preference always takes priority.</small>
@@ -1388,7 +1414,7 @@ function AppearanceSection({
           </span>
           <input
             type="range" min="0" max="1" step="0.05"
-            aria-label="Accent intensity"
+            aria-label="Accent intensity" data-native-range-keys="true"
             value={prefs.appearance.accentIntensity}
             onChange={(event) => setPref('appearance', { ...prefs.appearance, accentIntensity: Number(event.target.value) })}
           />
@@ -1444,9 +1470,11 @@ function AppearanceSection({
             const value = override ?? defaultAccentRoleValue('balanced', role)
             return <div className="settings-appearance-role" key={role}>
               <label htmlFor={`accent-role-${role}`}>{ACCENT_ROLE_LABELS[role]}<small>{override === undefined ? 'Inherited' : 'Custom'}</small></label>
-              <input id={`accent-role-${role}`} type="range" min="0" max="100" step="5" value={Math.round(value * 100)} aria-valuetext={`${Math.round(value * 100)} percent accent influence`} onChange={(event) => setPref('appearance', { ...prefs.appearance, roleOverrides: { ...prefs.appearance.roleOverrides, [role]: Number(event.target.value) / 100 } })} />
+              <input id={`accent-role-${role}`} type="range" data-native-range-keys="true" min="0" max="100" step="5" value={Math.round(value * 100)} aria-valuetext={`${Math.round(value * 100)} percent accent influence`} onChange={(event) => setPref('appearance', { ...prefs.appearance, roleOverrides: { ...prefs.appearance.roleOverrides, [role]: Number(event.target.value) / 100 } })} />
               <output htmlFor={`accent-role-${role}`}>{Math.round(value * 100)}%</output>
-              {override !== undefined && <button type="button" className="btn btn-secondary" aria-label={`Reset ${ACCENT_ROLE_LABELS[role]} to inherited`} onClick={() => {
+              {override !== undefined && <button type="button" className="btn btn-secondary" aria-label={`Reset ${ACCENT_ROLE_LABELS[role]} to inherited`} onClick={(event) => {
+                const slider = event.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="range"]')
+                slider?.focus({ preventScroll: true })
                 const roleOverrides = { ...prefs.appearance.roleOverrides }
                 delete roleOverrides[role]
                 setPref('appearance', { ...prefs.appearance, roleOverrides })
@@ -1542,10 +1570,9 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Display cinematic backgrounds where available</p>
               </div>
             </div>
-            <NativeGlassSwitch
+            <Switch
               label="Show artwork backgrounds on pages"
               checked={prefs.showArtworkBackgrounds}
-              optical={opticalDisplaySwitches}
               onChange={(checked) => setPref('showArtworkBackgrounds', checked)}
             />
           </div>
@@ -1558,10 +1585,9 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Smooth page and element animations</p>
               </div>
             </div>
-            <NativeGlassSwitch
+            <Switch
               label="Animated transitions"
               checked={prefs.animatedTransitions}
-              optical={opticalDisplaySwitches}
               onChange={(checked) => setPref('animatedTransitions', checked)}
             />
           </div>
@@ -1574,10 +1600,9 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Minimise animations and effects</p>
               </div>
             </div>
-            <NativeGlassSwitch
+            <Switch
               label="Reduce motion"
               checked={prefs.reduceMotion}
-              optical={opticalDisplaySwitches}
               onChange={(checked) => setPref('reduceMotion', checked)}
             />
           </div>
@@ -1590,10 +1615,9 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Use solid surfaces and less background blur</p>
               </div>
             </div>
-            <NativeGlassSwitch
+            <Switch
               label="Reduce transparency"
               checked={prefs.reduceTransparency}
-              optical={opticalDisplaySwitches}
               onChange={(checked) => setPref('reduceTransparency', checked)}
             />
           </div>
@@ -1606,10 +1630,9 @@ function AppearanceSection({
                 <p className="settings-toggle-desc">Display IMDb, TMDb and other ratings</p>
               </div>
             </div>
-            <NativeGlassSwitch
+            <Switch
               label="Show media ratings"
               checked={prefs.showMediaRatings}
-              optical={opticalDisplaySwitches}
               onChange={(checked) => setPref('showMediaRatings', checked)}
             />
           </div>
@@ -1644,31 +1667,15 @@ function SubtitlesSection({
   setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
   toggle: (key: BoolPref, title: string, hint?: string, pending?: boolean) => ReactNode
 }) {
-  const toast = useToast()
-  const [subColor, setSubColor] = useState(() => {
-    try { return localStorage.getItem('kinora.sub_color.v1') ?? '#ffffff' } catch { return '#ffffff' }
-  })
-  const [subBgOpacity, setSubBgOpacity] = useState(() => {
-    try { return localStorage.getItem('kinora.sub_bg_opacity.v1') ?? SUBTITLE_OPACITY_DEFAULT } catch { return SUBTITLE_OPACITY_DEFAULT }
-  })
-
-  const updateSubColor = (c: string) => {
-    try {
-      localStorage.setItem('kinora.sub_color.v1', c)
-      setSubColor(c)
-    } catch {
-      toast('Could not save subtitle appearance')
-    }
-  }
-
-  const updateSubOpacity = (op: string) => {
-    try {
-      localStorage.setItem('kinora.sub_bg_opacity.v1', op)
-      setSubBgOpacity(op)
-    } catch {
-      toast('Could not save subtitle appearance')
-    }
-  }
+  const profileId = useStore().activeProfile.id
+  const subtitleAppearance = useSubtitleAppearance(profileId)
+  const subColor = subtitleAppearance.appearance.color
+  const subBgOpacity = String(subtitleAppearance.appearance.backgroundOpacity)
+  const opacityChoices = SUBTITLE_OPACITY_CHOICES.some(choice=>choice.value===subBgOpacity)
+    ? SUBTITLE_OPACITY_CHOICES
+    : [...SUBTITLE_OPACITY_CHOICES,{value:subBgOpacity,label:`Current (${Math.round(Number(subBgOpacity)*100)}%)`}]
+  const updateSubColor = (color: string) => { subtitleAppearance.commit({color}) }
+  const updateSubOpacity = (op: string) => { subtitleAppearance.commit({backgroundOpacity:Number(op)}) }
 
   return (
     <>
@@ -1688,8 +1695,8 @@ function SubtitlesSection({
         <Row id="set-subtitle-style" title="Subtitle style">
           <Segmented label="Subtitle style" value={prefs.subtitleStyle} onChange={(v) => setPref('subtitleStyle', v)} options={[...SUBTITLE_STYLE_CHOICES]} />
         </Row>
-        <Row title="Font Color" hint="Select color for subtitle caption text">
-          <div style={{ display: 'flex', gap: 8 }}>
+        <Row id="set-font-color" title="Font Color" hint="Select color for subtitle caption text">
+          <div style={{ display: 'flex', gap: 8, flexWrap:'wrap' }} role="group" aria-label="Subtitle colour">
             {[
               { label: 'White', color: '#ffffff' },
               { label: 'Yellow', color: '#fde047' },
@@ -1700,6 +1707,8 @@ function SubtitlesSection({
                 key={sw.color}
                 type="button"
                 className={`chip ${subColor === sw.color ? 'is-active' : ''}`}
+                aria-pressed={subColor === sw.color}
+                disabled={!subtitleAppearance.available}
                 style={{ display: 'flex', alignItems: 'center', gap: 6 }}
                 onClick={() => updateSubColor(sw.color)}
               >
@@ -1710,15 +1719,22 @@ function SubtitlesSection({
           </div>
         </Row>
         <Row id="set-background-box-opacity" title="Background Box Opacity" hint={SUBTITLE_OPACITY_DEPENDENCY}>
-          <Segmented
-            label="Background Box Opacity"
-            value={subBgOpacity}
-            onChange={updateSubOpacity}
-            options={SUBTITLE_OPACITY_CHOICES}
-          />
+          <fieldset disabled={!subtitleAppearance.available} style={{margin:0,padding:0,border:0,minWidth:0}}>
+            <Segmented
+              label="Background Box Opacity"
+              value={subBgOpacity}
+              onChange={updateSubOpacity}
+              options={opacityChoices}
+            />
+          </fieldset>
         </Row>
       </Group>
 
+      {subtitleAppearance.legacyNotice && <p role="note">{subtitleAppearance.legacyNotice}</p>}
+      {subtitleAppearance.error && <div>
+        <p role="alert">{subtitleAppearance.error}</p>
+        <button type="button" className="btn btn-secondary" onClick={subtitleAppearance.retry}>Reload subtitle appearance</button>
+      </div>}
       <Group title="Live Subtitle Studio Preview">
         <div className="sub-preview subtitle-preview-box" aria-label="Subtitle preview" style={{ position: 'relative', overflow: 'hidden', borderRadius: 'var(--r-m)' }}>
           <img src="/art/kingsmoor-2.jpg" alt="" style={{ width: '100%', display: 'block' }} />
@@ -1757,12 +1773,13 @@ function ViewingHistoryPreference() {
 
 function Section({ id }: { id: string }) {
   const store = useStore()
+  const discoveryEnabled = useFeatureFlag('sourceDiscovery')
   const toast = useToast()
   const profileId = store.activeProfile?.id ?? 'default'
   const [bingeSettings, setBingeSettings] = useState(() => loadBingeSettings(profileId))
   const { prefs, setPref } = store
   const toggle = (key: BoolPref, title: string, hint?: string, pending?: boolean) => (
-    <Row title={title} hint={hint} pending={pending}>
+    <Row id={MEDIA_TOGGLE_SEARCH_IDS[key]} title={title} hint={hint} pending={pending}>
       <Switch checked={prefs[key]} onChange={(v) => setPref(key, v)} label={title} />
     </Row>
   )
@@ -1830,9 +1847,10 @@ function Section({ id }: { id: string }) {
               />
             </Row>
           </Group>
-          <Group title="Stream Headers & Identity">
-            <Row title="User-Agent profile" hint="Select a client identity profile or enter a custom one for compatibility with strict stream hosts.">
+          <Group title="Stream Headers & Identity" defaultOpen={false}>
+            <Row id="set-user-agent-profile" title="User-Agent profile" hint="Select a client identity profile or enter a custom one for compatibility with strict stream hosts." htmlFor="stream-user-agent-profile">
               <select
+                id="stream-user-agent-profile"
                 className="select"
                 value={
                   !prefs.customUserAgent
@@ -1873,8 +1891,9 @@ function Section({ id }: { id: string }) {
                 />
               </Row>
             )}
-            <Row title="HTTP Referrer override" hint="Optional Referer header sent when stream providers require specific origin domains.">
+            <Row title="HTTP Referrer override" htmlFor="playback-http-referrer" hint="An optional Referrer for compatible playback requests. An explicit source setting takes precedence.">
               <input
+                id="playback-http-referrer"
                 type="text"
                 className="input"
                 value={prefs.customReferrer}
@@ -2011,6 +2030,14 @@ function Section({ id }: { id: string }) {
     case 'sources':
       return (
         <Group title="Importing and refreshing">
+          <Row title="Source discovery" hint="Browse the Sources directory. Importing source indexes requires the desktop app.">
+            {discoveryEnabled
+              ? <Link to="/sources?tab=discovery&amp;directory=1" className="text-link">Open Source Discovery</Link>
+              : <span className="muted">Source Discovery is turned off.</span>}
+          </Row>
+          <Row title="Manage sources" hint="Add or manage your sources, find discovery tools when enabled, and review refresh and health information where available.">
+            <Link to="/sources" className="text-link">Manage sources</Link>
+          </Row>
           <Row id="set-refresh-sources" title="Automatic refresh schedule" hint="Kinora updates remote playlists and XMLTV guides in the background on this schedule.">
             <select
               className="select"
@@ -2034,8 +2061,8 @@ function Section({ id }: { id: string }) {
           <Row title="Keeping sources" hint="Imported playlists and guides are saved on this device, including their addresses, which can contain private tokens. Guide programmes are kept there too, so they show offline. Stream addresses are never saved, so restored channels play again once their source refreshes.">
             <span className="muted">On this device</span>
           </Row>
-          <Row title="Xtream provider failover & mirrors" hint="Configure backup server addresses, DNS failovers, and latency health checks for your managed IPTV providers.">
-            <Link to="/sources" className="text-link">Manage in Sources</Link>
+          <Row title="Xtream provider failover & mirrors" hint="When an Xtream provider is configured, open Server Mirrors &amp; Failover on its card in Active Sources to manage backup servers and review failover.">
+            <span className="muted">Per configured Xtream provider</span>
           </Row>
         </Group>
       )
@@ -2106,8 +2133,11 @@ function DvrSection() {
     timeshiftBufferMins: 60,
   }
   const storage = store.dvrStorageInfo
+  const nativeDvr = inNativeShell()
+  const editable = nativeDvr && store.dvrConfig != null
 
   const update = async (patch: Partial<typeof cfg>) => {
+    if (!editable) return
     try {
       await store.updateDvrConfig({ ...cfg, ...patch })
       toast('DVR settings saved')
@@ -2122,6 +2152,11 @@ function DvrSection() {
   return (
     <>
       <Group title="DVR & Recording">
+        {!editable && (
+          <p className="muted" role="status">
+            {nativeDvr ? 'DVR configuration is not available yet. Disabled controls show the defaults.' : 'DVR configuration requires the Kinora desktop app. Disabled controls show the defaults.'}
+          </p>
+        )}
         <Row title="Storage directory" hint="Local directory where HLS recordings (.m3u8 and .ts segments) are saved.">
           <code style={{ fontSize: '0.82rem' }}>{cfg.storagePath}</code>
         </Row>
@@ -2135,6 +2170,7 @@ function DvrSection() {
         <Row title="Maximum storage allocation" hint="Total disk space DVR recordings are allowed to use before cleanup runs." htmlFor="dvr-max-storage">
           <select
             id="dvr-max-storage"
+            disabled={!editable}
             className="select"
             value={String(maxGb)}
             onChange={(e) => update({ maxStorageBytes: Number(e.target.value) * 1024 * 1024 * 1024 })}
@@ -2150,6 +2186,7 @@ function DvrSection() {
         <Row title="Minimum free disk space threshold" hint="Warn and clean up unprotected recordings when free disk space drops below this threshold." htmlFor="dvr-min-free">
           <select
             id="dvr-min-free"
+            disabled={!editable}
             className="select"
             value={String(minFreeGb)}
             onChange={(e) => update({ minFreeDiskSpaceBytes: Number(e.target.value) * 1024 * 1024 * 1024 })}
@@ -2166,6 +2203,7 @@ function DvrSection() {
         <Row title="Default start padding" hint="Start recording early to avoid missing the beginning of a broadcast." htmlFor="dvr-pad-start">
           <select
             id="dvr-pad-start"
+            disabled={!editable}
             className="select"
             value={String(cfg.defaultPaddingStartMins)}
             onChange={(e) => update({ defaultPaddingStartMins: Number(e.target.value) })}
@@ -2180,6 +2218,7 @@ function DvrSection() {
         <Row title="Default end padding" hint="Continue recording after the scheduled end time in case a broadcast runs late." htmlFor="dvr-pad-end">
           <select
             id="dvr-pad-end"
+            disabled={!editable}
             className="select"
             value={String(cfg.defaultPaddingEndMins)}
             onChange={(e) => update({ defaultPaddingEndMins: Number(e.target.value) })}
@@ -2194,6 +2233,7 @@ function DvrSection() {
         <Row title="Recording retention" hint="How long unprotected recordings are kept before automatic cleanup." htmlFor="dvr-retention">
           <select
             id="dvr-retention"
+            disabled={!editable}
             className="select"
             value={String(cfg.retentionDays)}
             onChange={(e) => update({ retentionDays: Number(e.target.value) })}
@@ -2208,6 +2248,7 @@ function DvrSection() {
         <Row title="Auto-cleanup unprotected recordings" hint="Automatically remove oldest unprotected recordings when storage limits are reached.">
           <Switch
             checked={cfg.autoDeleteUnprotected}
+            disabled={!editable}
             onChange={(v) => update({ autoDeleteUnprotected: v })}
             label="Auto-cleanup unprotected recordings"
           />
@@ -2218,6 +2259,7 @@ function DvrSection() {
         <Row title="Timeshift buffer window" hint="Maximum rewind window when a live stream exposes a server DVR or catch-up window. Local in-memory HLS back-buffer is capped at 30 seconds to stay within memory budgets." htmlFor="dvr-timeshift">
           <select
             id="dvr-timeshift"
+            disabled={!editable}
             className="select"
             value={String(cfg.timeshiftBufferMins)}
             onChange={(e) => update({ timeshiftBufferMins: Number(e.target.value) })}
@@ -2231,14 +2273,6 @@ function DvrSection() {
       </Group>
     </>
   )
-}
-
-function formatBytesHelper(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  const val = bytes / Math.pow(1024, i)
-  return `${val >= 10 || i === 0 ? val.toFixed(1) : val.toFixed(2)} ${units[i]}`
 }
 
 function StorageSettingsSection() {
@@ -2412,7 +2446,7 @@ function StorageSettingsSection() {
       </Group>
 
       <Group title="Personal Artwork Library">
-        <Row title="Custom Artwork" hint="Manage user-assigned channel logos, movie posters, backdrops, and episode stills.">
+        <Row id="set-personal-artwork-library" title="Custom Artwork" hint="Manage user-assigned channel logos, movie posters, backdrops, and episode stills.">
           <Link to="/library?tab=artwork" className="btn btn-secondary btn-sm">
             <Icon name="palette" size={14} />
             Manage Artwork Library
@@ -2438,7 +2472,7 @@ function MetadataSection() {
 }
 
 function ProfilesSection() {
-  const { profiles, activeProfile, switchProfileWithPin, addProfile, updateProfile, deleteProfile, parentalPin, setParentalPin, verifyParentalPin } = useProfiles()
+  const { profiles, activeProfile, switchProfileWithPin, unlockProfile, addProfile, updateProfile, deleteProfile, parentalPin, setParentalPin } = useProfiles()
   const toast = useToast()
   const [newOpen, setNewOpen] = useState(false)
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
@@ -2489,6 +2523,19 @@ function ProfilesSection() {
   const [newPinInput, setNewPinInput] = useState('')
   const [confirmPinInput, setConfirmPinInput] = useState('')
   const [pinError, setPinError] = useState('')
+  const [pinErrorField,setPinErrorField]=useState<'new'|'confirm'|null>(null)
+  const [pinSwitchPending,setPinSwitchPending]=useState(false)
+  const [pinEditPending,setPinEditPending]=useState(false)
+  const pinSwitchRequest=useRef<symbol|null>(null)
+  const pinEditRequest=useRef<symbol|null>(null)
+  const cancelPinSwitch=()=>{
+    pinSwitchRequest.current=null;setPinSwitchPending(false);setPinSwitchTarget(null);setPinSwitchInput('');setPinSwitchError('')
+  }
+  const cancelPinEdit=()=>{
+    pinEditRequest.current=null;setPinEditPending(false);setPinDialogOpen(false)
+    setCurrentPinInput('');setNewPinInput('');setConfirmPinInput('');setPinError('');setPinErrorField(null)
+  }
+  useEffect(()=>()=>{pinSwitchRequest.current=null;pinEditRequest.current=null},[])
   const [lockoutSecs, setLockoutSecs] = useState(() => getPinLockoutRemainingSeconds())
 
   useEffect(() => {
@@ -2513,9 +2560,9 @@ function ProfilesSection() {
       } else {
         addProfile(draftName, isKids, color, icon)
       }
-    } catch {
+    } catch(error) {
       profileDraftSaved.current = false
-      setProfileDraftError('Could not save this profile. Your changes are still here. Try again.')
+      setProfileDraftError(error instanceof ProfilePermissionError?error.message:'Could not save this profile. Your changes are still here. Try again.')
       return
     }
     toast(editingProfileId ? `Updated profile “${draftName}”` : `Created profile “${draftName}”`)
@@ -2540,67 +2587,47 @@ function ProfilesSection() {
     toast(`Switched to profile “${target.name}”`)
   }
 
-  const handlePinSwitchSubmit = (e: React.FormEvent) => {
+  const handlePinSwitchSubmit=async(e:React.FormEvent)=>{
     e.preventDefault()
-    if (!pinSwitchTarget) return
-    const result = switchProfileWithPin(pinSwitchTarget.id, pinSwitchInput)
-    if (!result.success) {
-      setPinSwitchError(result.error ?? 'Incorrect parental PIN.')
-      return
+    if(!pinSwitchTarget||pinSwitchRequest.current)return
+    const ticket=Symbol(),target=pinSwitchTarget
+    pinSwitchRequest.current=ticket
+    setPinSwitchPending(true);setPinSwitchError('')
+    const current=()=>pinSwitchRequest.current===ticket
+    try{
+      const result=await unlockProfile(target.id,pinSwitchInput,current)
+      if(!current())return
+      if(!result.success){setPinSwitchError(result.error??'Incorrect PIN.');return}
+      toast(`Switched to profile “${target.name}”`)
+      cancelPinSwitch()
+    }finally{
+      if(current()){pinSwitchRequest.current=null;setPinSwitchPending(false)}
     }
-    toast(`Switched to profile “${pinSwitchTarget.name}”`)
-    setPinSwitchTarget(null)
-    setPinSwitchInput('')
-    setPinSwitchError('')
   }
 
-  const handlePinSubmit = (e: React.FormEvent) => {
+  const handlePinSubmit=async(e:React.FormEvent)=>{
     e.preventDefault()
-    setPinError('')
-
-    if (pinMode === 'remove') {
-      if (!verifyParentalPin(currentPinInput)) {
-        setPinError('Incorrect PIN entered.')
-        return
-      }
-      const result = setParentalPin(null)
-      if (!result.success) {
-        setPinError(result.error ?? 'Could not remove the parental PIN.')
-        return
-      }
-      toast('Parental PIN removed')
-      setPinDialogOpen(false)
-      setCurrentPinInput('')
-      return
+    if(pinEditRequest.current)return
+    setPinError('');setPinErrorField(null)
+    if(pinMode!=='remove'&&!/^\d{4}$/.test(newPinInput)){
+      setPinErrorField('new');setPinError('PIN must be exactly 4 digits.');return
     }
-
-    if (pinMode === 'change') {
-      if (!verifyParentalPin(currentPinInput)) {
-        setPinError('Current PIN is incorrect.')
-        return
-      }
+    if(pinMode==='set'&&newPinInput!==confirmPinInput){
+      setPinErrorField('confirm');setPinError('PIN confirmation does not match.');return
     }
-
-    if (!/^\d{4}$/.test(newPinInput)) {
-      setPinError('PIN must be exactly 4 digits.')
-      return
+    const ticket=Symbol()
+    pinEditRequest.current=ticket
+    setPinEditPending(true)
+    const current=()=>pinEditRequest.current===ticket
+    try{
+      const result=await setParentalPin(pinMode==='remove'?null:newPinInput,pinMode==='set'?undefined:currentPinInput,current)
+      if(!current())return
+      if(!result.success){setPinError(result.error??'Could not save the parental PIN.');return}
+      toast(pinMode==='set'?'Parental PIN activated':pinMode==='change'?'Parental PIN updated':'Parental PIN removed')
+      cancelPinEdit()
+    }finally{
+      if(current()){pinEditRequest.current=null;setPinEditPending(false)}
     }
-
-    if (pinMode === 'set' && newPinInput !== confirmPinInput) {
-      setPinError('PIN confirmation does not match.')
-      return
-    }
-
-    const result = setParentalPin(newPinInput)
-    if (!result.success) {
-      setPinError(result.error ?? 'Could not save the parental PIN.')
-      return
-    }
-    toast(pinMode === 'set' ? 'Parental PIN activated' : 'Parental PIN updated')
-    setPinDialogOpen(false)
-    setCurrentPinInput('')
-    setNewPinInput('')
-    setConfirmPinInput('')
   }
 
   const colors = [
@@ -2797,13 +2824,13 @@ function ProfilesSection() {
 
       <Dialog
         open={pinDialogOpen}
-        onClose={() => setPinDialogOpen(false)}
+        onClose={cancelPinEdit}
         title={pinMode === 'set' ? 'Set Parental PIN' : pinMode === 'change' ? 'Change Parental PIN' : 'Remove Parental PIN'}
         footer={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => setPinDialogOpen(false)}>Cancel</button>
-            <button type="submit" form="parental-pin-form" className="btn btn-primary" disabled={lockoutSecs > 0}>
-              {pinMode === 'set' ? 'Activate PIN' : pinMode === 'change' ? 'Update PIN' : 'Remove PIN'}
+            <button type="button" className="btn btn-secondary" onClick={cancelPinEdit}>Cancel</button>
+            <button type="submit" form="parental-pin-form" className="btn btn-primary" disabled={pinEditPending||lockoutSecs > 0}>
+              {pinEditPending?'Verifying…':pinMode === 'set' ? 'Activate PIN' : pinMode === 'change' ? 'Update PIN' : 'Remove PIN'}
             </button>
           </>
         }
@@ -2826,7 +2853,7 @@ function ProfilesSection() {
               placeholder="••••"
               required
               data-dialog-initial-focus
-              disabled={lockoutSecs > 0}
+              disabled={pinEditPending||lockoutSecs > 0}
               startIcon="lock"
             />
           )}
@@ -2839,7 +2866,12 @@ function ProfilesSection() {
                 maxLength={4}
                 inputMode="numeric"
                 value={newPinInput}
-                onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
+                disabled={pinEditPending}
+                error={pinErrorField==='new'?pinError:undefined}
+                onChange={(e) => {
+                  setNewPinInput(e.target.value.replace(/\D/g, ''))
+                  if(pinErrorField){setPinErrorField(null);setPinError('')}
+                }}
                 placeholder="••••"
                 required
                 data-dialog-initial-focus={pinMode === 'set' ? true : undefined}
@@ -2853,7 +2885,12 @@ function ProfilesSection() {
                   maxLength={4}
                   inputMode="numeric"
                   value={confirmPinInput}
-                  onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, ''))}
+                  disabled={pinEditPending}
+                  error={pinErrorField==='confirm'?pinError:undefined}
+                  onChange={(e) => {
+                    setConfirmPinInput(e.target.value.replace(/\D/g, ''))
+                    if(pinErrorField==='confirm'){setPinErrorField(null);setPinError('')}
+                  }}
                   placeholder="••••"
                   required
                   startIcon="lock"
@@ -2862,8 +2899,8 @@ function ProfilesSection() {
             </>
           )}
 
-          {pinError && (
-            <p className="field-error" role="alert" style={{ color: '#ef4444', fontSize: 13, margin: 0, fontWeight: 500 }}>
+          {pinError && !pinErrorField && (
+            <p className="field-error" role="alert" style={{ color: 'var(--bad)', fontSize: 13, margin: 0, fontWeight: 500 }}>
               {pinError}
             </p>
           )}
@@ -2939,7 +2976,7 @@ function ProfilesSection() {
               ))}
             </div>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+          <label className="settings-checkbox-target" style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={isKids}
@@ -2968,7 +3005,7 @@ function ProfilesSection() {
                   toast(deleted
                     ? `Deleted profile “${target.name}”`
                     : `Could not delete profile “${target.name}” or its saved data`)
-                })
+                }).catch(error=>toast(error instanceof ProfilePermissionError?error.message:`Could not delete profile “${target.name}” or its saved data`))
               }}
             >
               Delete profile
@@ -2983,12 +3020,12 @@ function ProfilesSection() {
 
       <Dialog
         open={Boolean(pinSwitchTarget)}
-        onClose={() => setPinSwitchTarget(null)}
+        onClose={cancelPinSwitch}
         title={`Unlock to switch to ${pinSwitchTarget?.name ?? 'profile'}`}
         footer={
           <>
-            <button type="button" className="btn btn-ghost" onClick={() => setPinSwitchTarget(null)}>Cancel</button>
-            <button type="submit" form="pin-switch-form" className="btn btn-primary" disabled={pinSwitchInput.length !== 4}>Unlock & Switch</button>
+            <button type="button" className="btn btn-ghost" onClick={cancelPinSwitch}>Cancel</button>
+            <button type="submit" form="pin-switch-form" className="btn btn-primary" disabled={pinSwitchPending||pinSwitchInput.length !== 4}>{pinSwitchPending?'Verifying…':'Unlock & Switch'}</button>
           </>
         }
       >
@@ -3001,6 +3038,7 @@ function ProfilesSection() {
               maxLength={4}
               className="input"
               value={pinSwitchInput}
+              disabled={pinSwitchPending}
               onChange={(e) => { setPinSwitchInput(e.target.value.replace(/\D/g, '').slice(0, 4)); setPinSwitchError('') }}
               data-dialog-initial-focus
             />
@@ -3028,7 +3066,17 @@ function DataSection() {
   const portableImportFileInput = useRef<HTMLInputElement>(null)
   const currentBackupReader = useRef<FileReader | null>(null)
   const backupProfileId = store.activeProfile.id
-  const [cacheStatus, setCacheStatus] = useState('Not measured')
+  const {getProfileOwnershipSnapshot,acquireProfileRestoreLease,acquireFactoryResetLease,authorizeFactoryResetErase,completeFactoryReset,abortFactoryReset,isKidsMode:householdKidsMode}=useProfiles()
+  const nativeFactoryResetUnavailable=!isLocalOnlyFactoryResetSupported()
+  const factoryResetLibraryUnavailable = nativeFactoryResetUnavailable || householdKidsMode || store.realLibraryAccess === 'unavailable' || store.libraryAccess === 'unavailable'
+  const backupOwnerEpoch=getProfileOwnershipSnapshot()?.epoch??null
+  const latestBackupStore=useRef(store)
+  latestBackupStore.current=store
+  const backupOwnerStorageKeys=['kinora.active_profile.v1','kinora.profiles.v1','kinora.parental_pin_secure.v1','kinora.parental_pin.v1'] as const
+  const [cacheStatus, setCacheStatus] = useState('Offline cache size not measured.')
+  const [cacheBusy, setCacheBusy] = useState(false)
+  const cacheRequest = useRef<object | null>(null)
+  useEffect(() => () => { cacheRequest.current = null }, [])
   const [params] = useSearchParams()
   const restoreRequested = params.get('restore') === 'encrypted'
   const [encModalMode, setEncModalMode] = useState<'export' | 'restore' | null>(() => restoreRequested ? 'restore' : null)
@@ -3067,9 +3115,15 @@ function DataSection() {
     const reader = currentBackupReader.current
     currentBackupReader.current = null
     if (reader && reader.readyState === FileReader.LOADING) reader.abort()
-  }, [backupProfileId])
+  }, [backupProfileId,backupOwnerEpoch])
 
   const exportData = () => {
+    const store = latestBackupStore.current
+    const backupLibrary=store.readOwnedLibraryForBackup()
+    if (store.activeProfile.id !== backupProfileId || !backupLibrary) {
+      toast('The current library is unavailable. No backup was downloaded. Retry access before exporting.')
+      return
+    }
     try {
       const prefs: Partial<Prefs> = { ...store.prefs }
       delete prefs.customReferrer
@@ -3079,7 +3133,7 @@ function DataSection() {
         version: 1,
         exportedAt: new Date().toISOString(),
         prefs,
-        library: store.library,
+        library: backupLibrary,
         userPreferences: store.userPreferences?.preferences,
         personalMedia: store.mediaLibrary.exportPortablePersonalLibrary(),
       }
@@ -3112,6 +3166,7 @@ function DataSection() {
   }
 
   const reviewDiagnostics = async () => {
+    if (diagnosticPendingProfile === diagnosticsProfile) return
     const request = ++diagnosticRequest.current
     setDiagnosticPendingProfile(diagnosticsProfile)
     const sourceCounts = {
@@ -3176,23 +3231,46 @@ function DataSection() {
     }
   }
 
-  const handleImportFile = (file: File) => {
-    const reader = new FileReader()
-    const originatingPath = window.location.pathname
-    const previousReader = currentBackupReader.current
-    currentBackupReader.current = reader
-    if (previousReader && previousReader.readyState === FileReader.LOADING) previousReader.abort()
-    const finishRead = () => {
-      if (currentBackupReader.current !== reader) return false
-      currentBackupReader.current = null
-      // History changes before the previous screen unmounts during a lazy route transition.
-      return window.location.pathname === originatingPath
+  // Both plaintext backup choosers share a single read owner. Older or
+  // another-profile reads cannot write even if they finish after a new read.
+  const readOwnedBackupFile=(file:File,consume:(text:string)=>void)=>{
+    const originatingPath=window.location.pathname
+    const originatingProfileId=backupProfileId
+    const originatingEpoch=getProfileOwnershipSnapshot()
+    let durable:(string|null)[]
+    try{
+      durable=backupOwnerStorageKeys.map(key=>localStorage.getItem(key))
+      if(originatingEpoch&&(originatingEpoch.profileId!==originatingProfileId||durable[0]!==originatingProfileId))throw Error('Stale profile')
+    }catch{toast('Could not verify the current backup profile. Reopen Settings and try again.');return}
+    const reader=new FileReader()
+    const previousReader=currentBackupReader.current
+    currentBackupReader.current=reader
+    if(previousReader&&previousReader.readyState===FileReader.LOADING)previousReader.abort()
+    const finishRead=()=>{
+      if(currentBackupReader.current!==reader)return false
+      currentBackupReader.current=null
+      // History can change before the previous lazy route unmounts.
+      if(window.location.pathname!==originatingPath||latestBackupStore.current.activeProfile.id!==originatingProfileId)return false
+      const currentEpoch=getProfileOwnershipSnapshot()
+      if(currentEpoch?.profileId!==originatingEpoch?.profileId||currentEpoch?.epoch!==originatingEpoch?.epoch)return false
+      try{return backupOwnerStorageKeys.every((key,index)=>localStorage.getItem(key)===durable[index])}
+      catch{return false}
     }
-    reader.onload = (e) => {
-      if (!finishRead()) return
+    reader.onload=(event)=>{
+      if(!finishRead())return
+      const text=event.target?.result
+      if(typeof text!=='string'){toast('Could not read the selected backup file. Try again.');return}
+      consume(text)
+    }
+    reader.onerror=()=>{if(finishRead())toast('Could not read the selected backup file. Try again.')}
+    reader.onabort=()=>{if(finishRead())toast('Backup file reading was cancelled. Select the file and try again.')}
+    try{reader.readAsText(file)}catch{if(finishRead())toast('Could not read the selected backup file. Try again.')}
+  }
+
+  const handleImportFile=(file:File)=>readOwnedBackupFile(file,text=>{
+      const store=latestBackupStore.current
       let parsed: unknown
       try {
-        const text = e.target?.result as string
         parsed = JSON.parse(text)
       } catch {
         toast('Invalid backup file: not valid JSON')
@@ -3214,7 +3292,15 @@ function DataSection() {
         return
       }
 
-      const libraryResult = isRecord(backup.library) ? mergeLibraryBackup(backup.library, store.library) : { ok: true, library: null } as const
+      const lease=acquireProfileRestoreLease(getProfileOwnershipSnapshot())
+      if(!lease){toast('Another backup or profile operation is active. No backup changes were made.');return}
+      try{
+      const backupLibrary=isRecord(backup.library)?store.readOwnedLibraryForRestore(lease):null
+      if (isRecord(backup.library) && !backupLibrary) {
+        toast('The current library is unavailable. No backup changes were made. Retry access before restoring.')
+        return
+      }
+      const libraryResult = isRecord(backup.library) ? mergeLibraryBackup(backup.library, backupLibrary!) : { ok: true, library: null } as const
       if (!libraryResult.ok) {
         toast('Invalid backup file: library section')
         return
@@ -3232,7 +3318,14 @@ function DataSection() {
       const previous = {
         userPreferences: store.userPreferences.preferences,
         prefs: store.prefs,
-        library: store.library,
+      }
+      let priorLibraryRaw:string|null=null
+      let writtenLibraryRaw:string|null=null
+      if(libraryResult.library){
+        try{
+          priorLibraryRaw=store.readBackupLibraryReceipt(lease)
+          if(priorLibraryRaw===null)throw Error('No confirmed prior library')
+        }catch{toast('The current library is unavailable. No backup changes were made. Retry access before restoring.');return}
       }
       const restored: ('userPreferences' | 'prefs' | 'library')[] = []
       let failure = ''
@@ -3242,12 +3335,17 @@ function DataSection() {
           restored.push('userPreferences')
         }
         if (hasPrefs) {
-          if (!store.importPrefs(prefs)) throw new Error('Could not restore settings to this profile. Check storage and try again.')
+          if (!store.importPrefs(prefs,lease)) throw new Error('Could not restore settings to this profile. Check storage and try again.')
           restored.push('prefs')
         }
         if (libraryResult.library) {
-          if (!store.importLibrary(libraryResult.library)) throw new Error('Could not restore the library to this profile. Check storage and try again.')
+          // Record intended bytes before the checked write, including a
+          // refusal after mutation or loss of readback. Roll back only exact
+          // expected bytes (or a no-op already showing the prior receipt).
+          writtenLibraryRaw=JSON.stringify(libraryResult.library)
           restored.push('library')
+          if (!store.importLibrary(libraryResult.library,lease)) throw new Error('Could not restore the library to this profile. Check storage and try again.')
+          if(store.readBackupLibraryReceipt(lease)!==writtenLibraryRaw)throw Error('Could not verify restored library')
         }
         if (backup.personalMedia) {
           const result = store.mediaLibrary.importPersonalLibrary(backup.personalMedia as string)
@@ -3269,28 +3367,16 @@ function DataSection() {
           const succeeded = section === 'userPreferences'
             ? store.userPreferences.restorePreferences(previous.userPreferences)
             : section === 'prefs'
-              ? store.importPrefs(previous.prefs)
-              : store.importLibrary(previous.library)
+              ? store.importPrefs(previous.prefs,lease)
+              : priorLibraryRaw!==null&&writtenLibraryRaw!==null&&store.restoreBackupLibraryReceipt(priorLibraryRaw,writtenLibraryRaw,lease)
           if (!succeeded) rollbackSucceeded = false
         } catch {
           rollbackSucceeded = false
         }
       }
       toast(rollbackSucceeded ? failure : `${failure} Earlier data could not all be restored; retry from your backup.`)
-    }
-    const readFailed = () => {
-      if (finishRead()) toast('Could not read the selected backup file. Try again.')
-    }
-    reader.onerror = readFailed
-    reader.onabort = () => {
-      if (finishRead()) toast('Backup file reading was cancelled. Select the file and try again.')
-    }
-    try {
-      reader.readAsText(file)
-    } catch {
-      readFailed()
-    }
-  }
+      }finally{lease.release()}
+  })
 
   const ask = (title: string, body: string, action: string, run: () => void | Promise<void>) => setConfirm({ title, body, action, run })
 
@@ -3326,12 +3412,12 @@ function DataSection() {
             <Icon name="shield" size={16} />Restore Encrypted
           </button>
         </Row>
-        <Row title="Clear viewing history" hint={`${store.library.history.length} items and this profile’s local resume points.`}>
-          <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Clear viewing history?', 'Recently watched and resume points saved on this device for this profile are removed. Favourites, watchlist, collections and server records stay.', 'Clear history', () => { if (!store.clearHistory()) throw new Error('Viewing history was not cleared') })}>Clear</button>
+        <Row title="Clear viewing history" hint={store.libraryAccess === 'unavailable' ? 'Viewing history is unavailable while this library cannot be read.' : `${store.library.history.length} items and this profile’s local resume points.`}>
+          <button type="button" className="btn btn-ghost btn-small" disabled={store.libraryAccess === 'unavailable'} onClick={() => ask('Clear viewing history?', 'Recently watched and resume points saved on this device for this profile are removed. Favourites, watchlist, collections and server records stay.', 'Clear history', () => { if (!store.clearHistory()) throw new Error('Viewing history was not cleared') })}>Clear</button>
         </Row>
         <Row title="Diagnostic report" hint="Review the app build, display and source counts before saving a local report.">
           <button type="button" className="btn btn-ghost btn-small" onClick={() => void reviewDiagnostics()}
-            disabled={diagnosticPendingProfile === diagnosticsProfile} aria-busy={diagnosticPendingProfile === diagnosticsProfile}>
+            aria-disabled={diagnosticPendingProfile === diagnosticsProfile} aria-busy={diagnosticPendingProfile === diagnosticsProfile}>
             <Icon name="activity" size={16} />{diagnosticPendingProfile === diagnosticsProfile ? 'Preparing report…' : 'Review report'}
           </button>
         </Row>
@@ -3386,6 +3472,7 @@ function DataSection() {
           </div>
         </Row>
         <Row
+          id="set-connected-devices-hub"
           title={
             platformMode === 'server'
               ? 'Kinora Server Active'
@@ -3570,7 +3657,7 @@ function DataSection() {
               )}
             </div>
             <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem' }}>
-              <label
+              <label className="settings-checkbox-target"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -3590,7 +3677,7 @@ function DataSection() {
                 />
                 <span>Opt-in Push-to-Talk Mic</span>
               </label>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+              <label className="settings-checkbox-target" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={voiceControl.config.spokenResponsesEnabled}
@@ -3668,46 +3755,99 @@ function DataSection() {
       </Group>
 
       <Group title="Cache and storage">
-        <Row title="Artwork & image cache" hint={`In-memory and cached thumbnails (${cacheStatus}).`}>
-          <button
-            type="button"
-            className="btn btn-ghost btn-small"
-            onClick={async () => {
-              const freedBytes = await clearArtworkCache()
-              if (freedBytes === null) {
-                setCacheStatus('Offline artwork cache could not be cleared')
-                toast('Could not clear the offline artwork cache. In-memory artwork entries were cleared.')
-                return
-              }
-              const stats = await getArtworkCacheStats().catch(() => null)
-              const remaining = stats ? `${Math.round(stats.totalBytes / 1024)} KB` : '0 KB'
-              setCacheStatus(`${remaining} (cleared ${Math.round(freedBytes / 1024)} KB)`)
-              toast(freedBytes > 0 ? `Cleared ${Math.round(freedBytes / 1024)} KB of cached artwork` : 'Artwork and session caches cleared')
-            }}
-          >
-            Clear Cache
-          </button>
+        <Row title="Artwork & image cache" hint="Clear in-memory artwork and, in the desktop app, offline thumbnails.">
+          <div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              aria-busy={cacheBusy}
+              aria-disabled={cacheBusy}
+              onClick={async () => {
+                if (cacheRequest.current) return
+                const request = {}
+                cacheRequest.current = request
+                setCacheBusy(true)
+                try {
+                  const freedBytes = await clearArtworkCache()
+                  if (cacheRequest.current !== request) return
+                  if (!supportsRemoteModes) {
+                    setCacheStatus('Session artwork cleared. Offline cache is unavailable in the browser.')
+                    return
+                  }
+                  if (freedBytes === null) {
+                    setCacheStatus('Could not clear the offline artwork cache. Session artwork cleared. Try again.')
+                    return
+                  }
+                  const stats = await getArtworkCacheStats()
+                  if (cacheRequest.current !== request) return
+                  const freed = Number.isFinite(freedBytes) && freedBytes >= 0 ? `Cleared ${Math.round(freedBytes / 1024)} KB of offline artwork.` : 'Offline artwork clear completed.'
+                  const remaining = stats && Number.isFinite(stats.totalBytes) && stats.totalBytes >= 0
+                    ? `${Math.round(stats.totalBytes / 1024)} KB remaining.`
+                    : 'Remaining offline cache size unavailable.'
+                  setCacheStatus(`${freed} ${remaining}`)
+                } finally {
+                  if (cacheRequest.current === request) {
+                    cacheRequest.current = null
+                    setCacheBusy(false)
+                  }
+                }
+              }}
+            >
+              Clear Cache
+            </button>
+            <div className="faint" role="status" aria-live="polite" style={{ minBlockSize: '2lh' }}>
+              {cacheBusy && <div>Clearing artwork cache…</div>}
+              <div>{cacheStatus}</div>
+            </div>
+          </div>
         </Row>
       </Group>
       <Group title="Configuration Backup & Portability">
-        <Row title="Export Settings (.json)" hint="Download your preferences, theme customizations, channel numbers, and player calibrations as a portable JSON file.">
+        <Row title="Export Settings (.json)" hint="Download your preferences, theme customizations, channel numbers, and this profile's saved player calibrations and subtitle appearance as a portable JSON file.">
           <button
             type="button"
             className="btn btn-secondary"
             onClick={() => {
-              let streamOffsets = {}
-              try {
-                const raw = localStorage.getItem('kinora.stream_offsets.v1')
-                if (raw) streamOffsets = JSON.parse(raw)
-              } catch {}
+              const store = latestBackupStore.current
+              const backupLibrary=store.readOwnedLibraryForBackup()
+              if (store.activeProfile.id !== backupProfileId || !backupLibrary) {
+                toast('The current library is unavailable. No settings backup was downloaded. Retry access before exporting.')
+                return
+              }
+              const calibration = readCalibration(localStorage, backupProfileId)
+              if (!calibration || !store.canWritePlayerCalibration()) {
+                toast('Player calibrations could not be read. No settings backup was downloaded. Check storage and try again.')
+                return
+              }
+              const subtitleReceipt = readSubtitleAppearance(localStorage,backupProfileId)
+              if (subtitleReceipt.status !== 'ready' || !store.canWritePlayerCalibration()) {
+                toast('Subtitle appearance could not be read. No settings backup was downloaded. Check storage and try again.')
+                return
+              }
+              // Missing records mean not included, not a replacement with
+              // neutral defaults. Explicitly saved neutral/empty values remain valid.
+              const streamOffsets = calibration.raw === null ? undefined : calibration.document
+              const subtitleAppearance = subtitleReceipt.raw === null ? undefined :
+                {version:2,...subtitleReceipt.value}
               const userPrefs = store.userPreferences?.preferences
+              const portablePrefs:Partial<Prefs>={...store.prefs}
+              delete portablePrefs.customReferrer
+              delete portablePrefs.customUserAgent
               const exportPayload = {
                 version: 2,
                 exportedAt: new Date().toISOString(),
-                prefs: store.prefs,
+                prefs: portablePrefs,
                 userPreferences: userPrefs ?? {},
-                library: store.library,
+                library: backupLibrary,
                 streamOffsets,
+                subtitleAppearance,
+              }
+              const latestCalibration = readCalibration(localStorage,backupProfileId)
+              const latestSubtitle = readSubtitleAppearance(localStorage,backupProfileId)
+              if (!store.canWritePlayerCalibration() || !latestCalibration || latestCalibration.raw !== calibration.raw ||
+                latestSubtitle.status !== 'ready' || latestSubtitle.raw !== subtitleReceipt.raw) {
+                toast('Player settings changed during export. No settings backup was downloaded. Try again.')
+                return
               }
               const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' })
               const url = URL.createObjectURL(blob)
@@ -3734,10 +3874,10 @@ function DataSection() {
             onChange={(e) => {
               const file = e.target.files?.[0]
               if (!file) return
-              const reader = new FileReader()
-              reader.onload = (ev) => {
+              readOwnedBackupFile(file,text=>{
+                const store=latestBackupStore.current
                 try {
-                  const parsed = JSON.parse(ev.target?.result as string)
+                  const parsed = JSON.parse(text)
                   if (!parsed || typeof parsed !== 'object') {
                     toast('Invalid settings backup: not a valid JSON document')
                     return
@@ -3783,6 +3923,11 @@ function DataSection() {
                     return
                   }
 
+                  if (library && !store.readOwnedLibraryForBackup()) {
+                    toast('The current library is unavailable. No settings backup changes were made. Retry access before restoring.')
+                    return
+                  }
+
                   // Pre-validation succeeded: build preferences object for single atomic update
                   const knownKeys = Object.keys(defaultPrefs) as (keyof Prefs)[]
                   const nextPrefs: Partial<Prefs> = {}
@@ -3795,8 +3940,20 @@ function DataSection() {
                   }
 
                   const userPreferences = doc.userPreferences && typeof doc.userPreferences === 'object' ? doc.userPreferences : undefined
-                  const streamOffsets = doc.streamOffsets && typeof doc.streamOffsets === 'object' ? doc.streamOffsets : undefined
-                  const extraCount = [library, userPreferences, streamOffsets].filter(Boolean).length
+                  const rawOffsets = doc.streamOffsets
+                  const legacyEmpty = rawOffsets !== null && typeof rawOffsets === 'object' &&
+                    !Array.isArray(rawOffsets) && Object.keys(rawOffsets).length === 0
+                  const streamOffsets = rawOffsets === undefined || legacyEmpty ? undefined : parseCalibrationDocument(rawOffsets)
+                  if (rawOffsets !== undefined && !legacyEmpty && !streamOffsets) {
+                    toast('This backup contains invalid or older calibration without exact source ownership. No settings were restored. Keep the backup and recalibrate the correct source.')
+                    return
+                  }
+                  const subtitleAppearance = doc.subtitleAppearance === undefined ? undefined : parseSubtitleAppearanceDocument(doc.subtitleAppearance)
+                  if (doc.subtitleAppearance !== undefined && !subtitleAppearance) {
+                    toast('This backup contains invalid subtitle appearance. No settings were restored.')
+                    return
+                  }
+                  const extraCount = [library, userPreferences, streamOffsets, subtitleAppearance].filter(Boolean).length
                   if (updatedCount === 0 && extraCount === 0) {
                     toast('No valid Kinora preferences found in backup file')
                     return
@@ -3805,7 +3962,8 @@ function DataSection() {
                     prefs: updatedCount > 0 ? nextPrefs : undefined,
                     library,
                     userPreferences,
-                    streamOffsets,
+                    streamOffsets: streamOffsets ?? undefined,
+                    subtitleAppearance: subtitleAppearance ?? undefined,
                   })
                   if (result === 'saved') toast(`Settings and library imported successfully (${updatedCount} preferences, ${extraCount} data sections restored)`)
                   else if (result === 'rolled-back') toast('Restore failed. No backup changes were kept. Check storage and try again.')
@@ -3813,8 +3971,7 @@ function DataSection() {
                 } catch {
                   toast('Failed to parse settings backup file')
                 }
-              }
-              reader.readAsText(file)
+              })
               e.target.value = ''
             }}
           />
@@ -3838,15 +3995,15 @@ function DataSection() {
             }}
           >{needsSetupRecovery ? 'Review setup recovery' : canResumeSetup ? 'Resume setup' : 'Open setup'}</Link>
         </Row>
-        {store.playlists.length === 0 && (
-          <Row title="Sample mode" hint="Fills Kinora with fictional films, series and channels so you can look around. Nothing streams. Your real library is kept apart, and sample mode ends when you add a source.">
+        <Row id="set-sample-mode" title="Sample mode" hint="Fills Kinora with fictional films, series and channels so you can look around. Nothing streams. Your real library is kept apart, and sample mode ends when you add a source.">
+          {store.playlists.length === 0 ? (
             <Switch checked={store.prefs.demoMode} onChange={(v) => store.setPref('demoMode', v)} label="Sample mode" />
-          </Row>
-        )}
+          ) : <span className="muted">Unavailable while playlists are configured.</span>}
+        </Row>
         {store.channelMode === 'demo' && (
           <>
             <Row title="Restore sample library" hint="Puts the sample activity back.">
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.resetLibrary('demo'); toast('Sample library restored') }}>Restore</button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (store.resetLibrary('demo') === false) { toast('Could not restore sample activity.'); return } toast('Sample library restored') }}>Restore</button>
             </Row>
             <Row title="Restore sample sources" hint="Resets the Sources screen to its sample list.">
               <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.resetSources(); toast('Sample sources restored') }}>Restore</button>
@@ -3856,7 +4013,7 @@ function DataSection() {
       </Group>
       <Group title="Reset">
         <Row title="Empty the library" hint="Removes favourites, watchlist, collections, progress and history from this device. Sources stay.">
-          <button type="button" className="btn btn-ghost btn-small" onClick={() => ask('Empty the library?', 'Favourites, watchlist, collections, progress and history are all removed from this device.', 'Empty library', () => store.resetLibrary('empty'))}>Empty</button>
+          <button type="button" className="btn btn-ghost btn-small" disabled={store.libraryAccess === 'unavailable'} onClick={() => ask('Empty the library?', 'Favourites, watchlist, collections, progress and history are all removed from this device.', 'Empty library', () => { if (store.resetLibrary('empty') === false) throw new Error('Library was not cleared') })}>Empty</button>
         </Row>
         <Row title="Reset all settings" hint="Restore this profile’s preferences to defaults without changing your library or sources.">
           <button type="button" className="btn btn-ghost btn-small" onClick={() => {
@@ -3870,18 +4027,37 @@ function DataSection() {
             })
           }}>Reset</button>
         </Row>
-        <Row title="Erase all data (Factory reset)" hint="Permanently deletes all playlists, guides, preferences, personal library, and cached credentials on this device. Restarts into first-run setup.">
-          <button type="button" className="btn btn-ghost btn-small" style={{ color: 'var(--red, #f44)' }} onClick={() => ask('Erase all data on this device?', 'This will permanently remove all playlists, EPG guides, preferences, personal collections, watch history, and cached metadata. Kinora will return to its clean initial state.', 'Erase everything', async () => {
-            await saveSources({ sources: [], guides: [], mappings: [] })
-            if (typeof localStorage !== 'undefined') {
-              const keys = Object.keys(localStorage).filter((k) => k.startsWith('kinora.'))
-              keys.forEach((k) => localStorage.removeItem(k))
+        <Row title="Erase all data (Factory reset)" hint={nativeFactoryResetUnavailable ? NATIVE_FACTORY_RESET_UNAVAILABLE : "Permanently clears saved sources and browser-local records. Restarts into first-run setup."}>
+          <button type="button" className="btn btn-ghost btn-small" style={{ color: 'var(--red, #f44)' }} disabled={factoryResetLibraryUnavailable} onClick={() => ask('Erase all data on this device?', 'This will permanently remove all playlists, EPG guides, preferences, personal collections, watch history, and cached metadata. Kinora will return to its clean initial state.', 'Erase everything', async () => {
+            if(!isLocalOnlyFactoryResetSupported()){toast(NATIVE_FACTORY_RESET_UNAVAILABLE);throw new Error('Native factory reset unavailable')}
+            const owner=getProfileOwnershipSnapshot()
+            if (!owner || owner.profileId!==backupProfileId || owner.epoch!==backupOwnerEpoch) throw new Error('Profile changed')
+            const lease=acquireFactoryResetLease(owner)
+            if(!lease)throw new Error('Factory reset requires a current adult profile and no other profile operation')
+            let outcome:Awaited<ReturnType<typeof guardedFactoryLibraryErase>>
+            let restartAuthorized=false
+            try {
+              outcome=await guardedFactoryLibraryErase(localStorage,lease.isCurrent,
+                ()=>latestBackupStore.current.readRealLibraryForBackup(lease)!==null,
+                ()=>saveSources({sources:[],guides:[],mappings:[]}),
+                ()=>authorizeFactoryResetErase(lease))
+              if(outcome==='cleared')restartAuthorized=completeFactoryReset(lease)
+            } finally { if(!restartAuthorized)abortFactoryReset(lease) }
+            if(outcome!=='cleared'){
+              toast(outcome==='native-unavailable'?NATIVE_FACTORY_RESET_UNAVAILABLE:outcome==='blocked'?'The library or its owner cannot be verified. No factory-reset changes were made.':
+                outcome==='source-failed'?'Source clearing failed or could not be confirmed. Library data was not erased.':
+                outcome==='source-cleared-library-preserved'?'Sources were cleared, but the library changed or became unavailable. Library data was not erased.':
+                'Sources were cleared, but local data removal was incomplete. Check the current state before retrying.')
+              throw new Error('Factory reset did not complete')
             }
-            store.resetLibrary('empty')
-            store.resetPrefs()
-            store.restartSetup()
+            if(!restartAuthorized){
+              toast('Local data was erased, but fresh-profile restart could not be authorized. Do not continue with the old profile.')
+              throw new Error('Factory reset profile restart could not be confirmed')
+            }
+            // The exact factory handshake retires this owner. Do not call
+            // old Store setters or republish their library/preferences.
             navigate('/setup', { replace: true })
-            toast('All Kinora data erased. Starting fresh setup.')
+            toast('Saved sources and local records erased. Starting fresh setup.')
           })}>Erase all</button>
         </Row>
       </Group>

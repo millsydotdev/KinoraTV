@@ -29,8 +29,8 @@ npm test
 if command -v cargo >/dev/null 2>&1; then
   echo "==> [pre-push 6/6] Running Rust fmt, clippy, and unit tests..."
   (cd src-tauri && cargo fmt --check)
-  (cd src-tauri && cargo clippy --all-targets -- -D warnings)
-  npm run test:rust
+  (cd src-tauri && cargo clippy --locked --all-targets -- -D warnings)
+  npm run test:rust -- --locked
 else
   echo "WARN: cargo not found on PATH; skipping Rust pre-push checks (CI will enforce them)."
 fi

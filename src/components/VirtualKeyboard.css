@@ -307,3 +307,33 @@
 .virtual-kb-paste-status:empty {
   position: absolute;
 }
+
+/* Protected PIN variant only: keep existing keys reachable on compact screens. */
+.virtual-kb-backdrop--masked {
+  box-sizing: border-box;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+}
+.virtual-kb-backdrop--masked .virtual-kb-card {
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.virtual-kb-backdrop--masked .virtual-kb-close-btn { min-width: 44px; min-height: 44px; flex: none; }
+.virtual-kb-backdrop--masked .virtual-kb-title { min-width: 0; }
+.virtual-kb-backdrop--masked .virtual-kb-value { max-width: 100%; }
+
+/* PIN-only control surface: predictable numeric geometry, no text/clipboard keys. */
+.virtual-kb-card--pin { width: min(100%, 360px); }
+.virtual-kb-pin-keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.virtual-kb-pin-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.virtual-kb-pin-grid :is(.virtual-kb-key, .virtual-kb-action-btn) {
+  box-sizing: border-box; min-width: 44px; min-height: 44px; height: auto;
+  padding: 8px; overflow-wrap: normal; white-space: nowrap;
+}
+.virtual-kb-pin-grid :is(button[aria-disabled="true"], button:disabled) {
+  opacity: .55; cursor: default; transform: none;
+}
+[data-mode="tv"] .virtual-kb-pin-grid :is(.virtual-kb-key, .virtual-kb-action-btn) { min-height: 52px; min-width: 52px; }

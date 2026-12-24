@@ -98,6 +98,12 @@ it('keeps actual task outcomes in every feedback mode without exposing another p
     expect(text()).not.toContain('Fetching listings')
     expect(text()).not.toContain('0 indexed')
     expect(text()).toContain('Done with warnings')
+    const badges=[...host.querySelectorAll('.ds-task-status-pill')]
+    for(const [label,tone] of Object.entries({'Active':'blue','Done':'emerald','Done with warnings':'amber','Failed':'crimson','Cancelled':'slate'})){
+      const badge=badges.find(n=>n.textContent===label)
+      expect(badge?.classList.contains('ds-badge')).toBe(true)
+      expect(badge?.classList.contains('ds-badge-'+tone)).toBe(true)
+    }
     expect(text()).not.toContain('2 import warnings')
     expect(host.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
 

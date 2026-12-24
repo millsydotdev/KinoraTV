@@ -23,6 +23,7 @@ node scripts/repo-guard.mjs --all
 npm run lint:markdown
 npm run version:check
 npm run changelog:validate
+node --test scripts/version-guard.node-test.cjs
 echo "PASS: Security/IPC/CSP guard, authoritative version, and changelog are valid."
 
 # Gate 1: TypeScript Static Typecheck
@@ -36,7 +37,7 @@ echo "PASS: TypeScript static compilation passed with 0 errors."
 
 # Gate 2: Frontend Unit, Component and Integration Suite (Vitest)
 echo ""
-echo "=== GATE 2: VITEST APPLICATION SUITE (30 Test Files) ==="
+echo "=== GATE 2: VITEST APPLICATION SUITE ==="
 npm test
 echo "PASS: Vitest frontend application suite passed."
 
@@ -53,8 +54,8 @@ echo "PASS: Guide and time schedules invariant across London, New York and Auckl
 echo ""
 echo "=== GATE 4: RUST ENGINE & SECURITY VERIFICATION (src-tauri) ==="
 (cd "$REPO/src-tauri" && cargo fmt --check)
-(cd "$REPO/src-tauri" && cargo clippy --all-targets -- -D warnings)
-npm run test:rust
+(cd "$REPO/src-tauri" && cargo clippy --locked --all-targets -- -D warnings)
+npm run test:rust -- --locked
 echo "PASS: Rust engine, formatting, clippy lints, network policies, and XMLTV/M3U parsers passed."
 
 # Gate 5: Isolated Native Smoke Verification
@@ -76,6 +77,10 @@ if [ -x "$REPO/src-tauri/target/debug/kinora" ] &&
   summary="ALL KINORA QUALITY GATES PASSED"
 else
   echo "NOT RUN: Native smoke needs the debug binary, drivers, Vite and fixture server. See scripts/native-smoke/README.md."
+  if [ "${KINORA_REQUIRE_NATIVE_SMOKE:-0}" = 1 ]; then
+    echo "FAIL: Native Gate 5 is required and prerequisites are unavailable." >&2
+    exit 1
+  fi
   summary="KINORA GATES 0-4 PASSED; NATIVE GATE 5 NOT RUN"
 fi
 

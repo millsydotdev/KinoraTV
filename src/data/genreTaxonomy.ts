@@ -14,6 +14,8 @@ export type MediaType = 'movies' | 'series' | 'live' | 'audio' | 'books'
 export type ArtworkProvenance = 'user' | 'verified' | 'inherited' | 'fallback'
 
 export interface GenreArtworkVariants {
+  /** Explicit parent art alias when a separately named bundled asset is a byte copy. */
+  inheritedFromParent?: true
   landscape: string
   portrait: string
   banner: string
@@ -101,6 +103,7 @@ export const CANONICAL_GENRES: GenreDefinition[] = [
     relatedGenreIds: ['action', 'science-fiction', 'fantasy'],
     sortOrder: 12,
     artwork: {
+      inheritedFromParent: true,
       landscape: '/art/genres/superhero.jpg',
       portrait: '/art/genres/superhero.jpg',
       banner: '/art/genres/superhero.jpg',
@@ -1438,6 +1441,7 @@ export const CANONICAL_GENRES: GenreDefinition[] = [
     relatedGenreIds: ['crime'],
     sortOrder: 150,
     artwork: {
+      inheritedFromParent: true,
       landscape: '/art/genres/crime-noir.jpg',
       portrait: '/art/genres/crime-noir.jpg',
       banner: '/art/genres/crime-noir.jpg',
@@ -1478,6 +1482,7 @@ export const CANONICAL_GENRES: GenreDefinition[] = [
     relatedGenreIds: ['crime'],
     sortOrder: 150,
     artwork: {
+      inheritedFromParent: true,
       landscape: '/art/genres/crime-noir.jpg',
       portrait: '/art/genres/crime-noir.jpg',
       banner: '/art/genres/crime-noir.jpg',
@@ -1658,6 +1663,7 @@ export const CANONICAL_GENRES: GenreDefinition[] = [
     relatedGenreIds: ['fantasy'],
     sortOrder: 150,
     artwork: {
+      inheritedFromParent: true,
       landscape: '/art/genres/high-fantasy.jpg',
       portrait: '/art/genres/high-fantasy.jpg',
       banner: '/art/genres/high-fantasy.jpg',

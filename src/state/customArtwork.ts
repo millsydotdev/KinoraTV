@@ -22,6 +22,7 @@ export type CustomArtworkType =
   | 'podcast-artwork'
   | 'audiobook-cover'
   | 'album-artwork'
+  | 'artist-artwork'
   | 'book-cover'
   | 'title-logo'
   | 'documentary-artwork'
@@ -175,8 +176,11 @@ export function getCustomArtwork(contentId: string, artworkType: CustomArtworkTy
   }
 
   // Channel and XMLTV ids are interchangeable; media ids keep their source/type prefix.
-  const normalized = contentId.replace(/^(channel|tvg):/, '')
   const channelLookup = /^(channel|tvg):/i.test(contentId) || (!contentId.includes(':') && artworkType === 'channel-logo')
+  // For exact media/EPG identities the loop below cannot admit an alias.
+  // Avoid a full scan per missing programme custom artwork.
+  if (!channelLookup) return undefined
+  const normalized = contentId.replace(/^(channel|tvg):/, '')
   for (const record of Object.values(records)) {
     const recNorm = record.contentId.replace(/^(channel|tvg):/, '')
     if (recNorm.toLowerCase() === normalized.toLowerCase()) {

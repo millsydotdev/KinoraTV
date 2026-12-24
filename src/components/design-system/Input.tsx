@@ -34,6 +34,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     disabled = false,
     type = 'text',
     value,
+    'aria-describedby': externalDescription,
+    'aria-invalid': externalInvalid,
     ...rest
   },
   ref,
@@ -47,6 +49,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const isPassword = type === 'password'
   const effectiveType = isPassword ? (showPassword ? 'text' : 'password') : type
   const hasValue = value !== undefined && value !== null && String(value).length > 0
+  const description = [externalDescription, error ? errorId : helperText ? helperId : null].filter(Boolean).join(' ') || undefined
 
   return (
     <div className={`ds-field-wrapper ds-field-${size} ${error ? 'has-error' : ''} ${disabled ? 'is-disabled' : ''} ${className}`}>
@@ -64,8 +67,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           type={effectiveType}
           disabled={disabled}
           value={value}
-          aria-invalid={Boolean(error)}
-          aria-describedby={[error ? errorId : null, helperText ? helperId : null].filter(Boolean).join(' ') || undefined}
+          aria-invalid={error ? true : (externalInvalid ?? false)}
+          aria-describedby={description}
           className="ds-input"
           {...rest}
         />
@@ -89,7 +92,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
             aria-label={showPassword ? 'Hide password' : 'Show password'}
             onClick={() => setShowPassword(!showPassword)}
           >
-            <Icon name={showPassword ? 'close' : 'info'} size={14} />
+            <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
           </button>
         )}
         {endIcon && !clearable && !isPassword && (

@@ -100,7 +100,7 @@ describe('Recordings action recovery', () => {
     const failedStart = '2026-10-25T01:30:00.000Z'
     const { host, unmount } = mount(storeWith([
       { ...recording, id: 'earlier', startTime: Date.parse(scheduledStart) / 1000 },
-      { ...recording, id: 'later', startTime: Date.parse(failedStart) / 1000, status: 'failed' },
+      { ...recording, id: 'later', startTime: Date.parse(failedStart) / 1000, status: 'failed', scheduledCapture: false, captureStartedAt: null, captureEndedAt: null },
       { ...recording, id: 'unknown', startTime: 0 },
     ]))
     try {
@@ -109,6 +109,7 @@ describe('Recordings action recovery', () => {
       const unknown = host.querySelector('[data-testid="recording-card-unknown"]')!
       expect(first.querySelector('time')?.dateTime).toBe(scheduledStart)
       expect(later.querySelector('time')?.dateTime).toBe(failedStart)
+      expect(later.querySelector('[data-testid="recording-capture-start"]')).toBeNull()
       expect(unknown.querySelector('time')).toBeNull()
       expect(unknown.textContent).toContain('Start time unavailable')
       const failure = later.querySelector<HTMLButtonElement>('button.rec-badge-action')!
@@ -224,6 +225,127 @@ describe('Recordings action recovery', () => {
     await act(async () => play.click())
     expect(host.textContent).toContain('Opened recording playback')
     unmount()
+  })
+
+  it('keeps typed scheduled programme times distinct from actual capture and exposes the exact saved portion', async () => {
+    const typed: Recording = {
+      ...recording, status: 'failed', scheduledCapture: true, partialReason: 'source_ended_early',
+      captureStartedAt: recording.startTime - 120, captureEndedAt: recording.startTime - 48,
+      durationSecs: 71, filePath: '/fixture/playlist.m3u8', fileSizeBytes: 2048,
+      errorMessage: 'Source ended before the requested programme finished.',
+    }
+    const { host, unmount } = mount(storeWith([typed, {
+      ...typed, id: 'unknown', captureStartedAt: null, captureEndedAt: null, durationSecs: 0,
+    }, {
+      ...typed, id: 'invalid', durationSecs: Infinity,
+    }]))
+    try {
+      const card = host.querySelector('[data-testid="recording-card-rec-fixture"]')!
+      const stamp = (parent: Element, name: string) => parent.querySelector<HTMLTimeElement>(`time[data-testid="recording-${name}"]`)?.dateTime
+      expect(stamp(card, 'planned-start')).toBe(new Date(typed.startTime * 1000).toISOString())
+      expect(stamp(card, 'planned-end')).toBe(new Date(typed.endTime * 1000).toISOString())
+      expect(stamp(card, 'capture-start')).toBe(new Date(typed.captureStartedAt! * 1000).toISOString())
+      expect(stamp(card, 'capture-end')).toBe(new Date(typed.captureEndedAt! * 1000).toISOString())
+      expect(card.textContent).toContain('Incomplete')
+      expect(card.textContent).toContain(typed.errorMessage)
+      expect(card.querySelector('.recording-duration')?.textContent).toBe('1m 11s')
+      expect(card.textContent).toContain('Watch saved portion')
+      expect(card.textContent).toContain('Protect')
+      for (const id of ['unknown', 'invalid']) {
+        const unavailable = host.querySelector(`[data-testid="recording-card-${id}"]`)!
+        expect(unavailable.querySelector('.recording-duration')).toBeNull()
+        expect(unavailable.textContent).not.toContain('Watch saved portion')
+        expect(unavailable.textContent).not.toContain('Protect')
+      }
+      const unknown = host.querySelector('[data-testid="recording-card-unknown"]')!
+      expect(stamp(unknown, 'capture-start')).toBeUndefined()
+      expect(stamp(unknown, 'capture-end')).toBeUndefined()
+      expect(unknown.querySelector('[data-testid="recording-capture-start"]')?.textContent).toBe('Unknown')
+      expect(unknown.querySelector('[data-testid="recording-capture-end"]')?.textContent).toBe('Unknown')
+      await act(async () => card.querySelector<HTMLButtonElement>('button.rec-badge-action')!.click())
+      const diag = host.querySelector('[aria-label="Recording Failure Diagnostics"]')!
+      expect(stamp(diag, 'planned-end')).toBe(stamp(card, 'planned-end'))
+      expect(stamp(diag, 'capture-end')).toBe(stamp(card, 'capture-end'))
+      expect(diag.textContent).toContain('Saved media duration: 1m 11s')
+      expect(diag.textContent).toContain(typed.errorMessage)
+      expect(diag.textContent).toContain('Watch saved portion')
+    } finally { unmount() }
+  })
+
+  it('reports typed manual early stop as saved partial and requires exact protection acknowledgment', async () => {
+    const active: Recording = { ...recording, status: 'recording', scheduledCapture: true }
+    const stopped: Recording = {
+      ...active, status: 'failed', partialReason: 'stopped_early', filePath: '/fixture/playlist.m3u8',
+      durationSecs: 17, fileSizeBytes: 2048, errorMessage: 'Capture stopped early.',
+    }
+    const stop = vi.fn().mockResolvedValue(stopped)
+    const initial = mount({ ...storeWith([active]), stopRecording: stop })
+    try {
+      await act(async () => [...initial.host.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Stop')!.click())
+      expect(stop).toHaveBeenCalledExactlyOnceWith(active.id)
+      expect(toast).toHaveBeenCalledWith('Capture stopped early. Only the saved portion is available.')
+      expect(toast).not.toHaveBeenCalledWith('Stopped recording "Fixture Programme"')
+    } finally { initial.unmount() }
+
+    const protect = vi.fn()
+      .mockResolvedValueOnce({ ...stopped, id: 'wrong', isProtected: true })
+      .mockResolvedValueOnce({ ...stopped, isProtected: false })
+      .mockResolvedValueOnce({ ...stopped, isProtected: true })
+    const partial = mount({ ...storeWith([stopped]), protectRecording: protect })
+    try {
+      const action = [...partial.host.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Protect')!
+      await act(async () => action.click())
+      await act(async () => action.click())
+      expect(toast.mock.calls.filter(args => args[0] === 'Could not confirm recording protection.')).toHaveLength(2)
+      expect(toast).not.toHaveBeenCalledWith('"Fixture Programme" is now protected from auto-cleanup')
+      await act(async () => action.click())
+      expect(toast).toHaveBeenCalledWith('"Fixture Programme" is now protected from auto-cleanup')
+    } finally { partial.unmount() }
+  })
+
+  it('disables protection until the native receipt is readable and serializes duplicate clicks', async () => {
+    isTauri.mockReturnValue(true)
+    const partial: Recording = { ...recording, status: 'failed', scheduledCapture: true,
+      partialReason: 'source_ended_early', fileSizeBytes: 200, durationSecs: 17, filePath: '/fixture/playlist.m3u8' }
+    const held = deferred<Recording | null>()
+    const protect = vi.fn().mockReturnValue(held.promise)
+    for (const [availability, pending] of [['checking', false], ['unavailable', false], ['available', true]] as const) {
+      const view = mount({ ...storeWith([partial]), dvrAvailability: availability,
+        recordingScheduleChangeIds: new Set(pending ? [partial.id] : []), protectRecording: protect })
+      try {
+        const button = [...view.host.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Protect')!
+        expect(button.disabled).toBe(true)
+        await act(async () => button.click())
+        expect(protect).not.toHaveBeenCalled()
+      } finally { view.unmount() }
+    }
+    const view = mount({ ...storeWith([partial]), dvrAvailability: 'available', protectRecording: protect })
+    try {
+      const button = [...view.host.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Protect')!
+      await act(async () => { button.click(); button.click() })
+      expect(protect).toHaveBeenCalledExactlyOnceWith(partial.id, true)
+      await act(async () => held.resolve(null))
+      expect(toast).toHaveBeenCalledWith('Could not confirm recording protection.')
+      expect(toast).not.toHaveBeenCalledWith('"' + partial.title + '" is now protected from auto-cleanup')
+      expect(button.textContent?.trim()).toBe('Protect')
+    } finally { view.unmount() }
+  })
+
+  it('does not offer playback for invalid media or a conflicting owner ID', () => {
+    const valid: Recording = { ...recording, status: 'completed', durationSecs: 71, filePath: '/fixture/playlist.m3u8' }
+    const { host, unmount } = mount(storeWith([
+      { ...valid, id: 'bad-duration', durationSecs: 1.5 },
+      { ...valid, id: 'blank-path', filePath: '  ' },
+      { ...valid, id: 'duplicate' },
+      { ...valid, id: 'duplicate', title: 'Conflicting row' },
+    ]))
+    try {
+      expect([...host.querySelectorAll('button')].some(button => button.textContent?.trim().startsWith('Watch'))).toBe(false)
+      for (const card of host.querySelectorAll('[data-testid="recording-card-duplicate"]')) {
+        expect(card.textContent).toContain('Recording identity unconfirmed')
+        expect(card.querySelector<HTMLButtonElement>('button[aria-label^="Delete"]')?.disabled).toBe(true)
+      }
+    } finally { unmount() }
   })
 
   it('labels a reached recording quota separately from low free disk space', () => {

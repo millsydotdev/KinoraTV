@@ -119,7 +119,7 @@ export function DiscoverScreen() {
   }, [activeMediaType, allEntries, demoTitles, isKidsMode, localCatalogue.movies, localCatalogue.series])
 
   const ownedEntries: Array<{ id: string; title: string; detail: string; to: string; art?: string; icon: IconName }> = []
-  if (!normalizedQuery && !demoTitles && activeMediaType === 'audio') {
+  if (!demoTitles && activeMediaType === 'audio') {
     const recordings = (['music', 'audiobook'] as const).flatMap((kind) =>
       audioCatalogue([], mediaLibrary?.mySources ?? [], kind, isKidsMode, localCatalogue.music).map(({ track, routeId, localFile }) => ({
         id: `${kind}:${routeId}`, title: track.name, detail: localFile ? 'Local music' : kind === 'music' ? 'Saved music' : 'Saved audiobook',
@@ -146,7 +146,7 @@ export function DiscoverScreen() {
     }
     ownedEntries.push(...recordings.slice(0, episodes.size ? 5 : 10))
     ownedEntries.push(...[...episodes.values()].slice(0, 10 - ownedEntries.length))
-  } else if (!normalizedQuery && !demoTitles && activeMediaType === 'books') {
+  } else if (!demoTitles && activeMediaType === 'books') {
     for (const book of loadBookshelf(profileId)) {
       if (!book.hasCachedFile || (isKidsMode && !isExternalItemKidSafe(book.title, null, book.author))) continue
       ownedEntries.push({ id: `book:${book.id}`, title: book.title, detail: [book.author, book.format.toUpperCase()].filter(Boolean).join(' · '),

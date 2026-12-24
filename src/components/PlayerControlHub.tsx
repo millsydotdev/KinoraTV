@@ -10,6 +10,13 @@ import { timecode } from '../lib/time'
 import { Icon, type IconName } from './Icon'
 import './PlayerControlHub.css'
 
+export type PlayerActionFeedback = {scope:'calibration'|'speed'|'caption'|'server';message:string;error:boolean}
+export function PlayerActionFeedbackNotice({feedback}:{feedback:PlayerActionFeedback}) {
+  return <p className="player-action-feedback" data-error={feedback.error?'true':undefined}
+    data-testid={feedback.scope==='speed'?'player-speed-feedback':feedback.scope==='server'?'player-server-feedback':'player-calibration-feedback'}
+    role={feedback.error?'alert':'status'}>{feedback.message}</p>
+}
+
 export interface PlayerControlHubProps {
   activeCategory: ControlHubCategoryId | null
   onSelectCategory: (cat: ControlHubCategoryId | null) => void
@@ -44,6 +51,8 @@ export interface PlayerControlHubProps {
   volumeBoost: number
   onChangeVolumeBoost: (val: number) => void
   audioDelayMs: number
+  audioDelayCapability?: string
+  actionFeedback?: PlayerActionFeedback
   onChangeAudioDelayMs: (ms: number) => void
   // Subtitles
   subtitleTracks: { id: number; label: string }[]
@@ -54,6 +63,11 @@ export interface PlayerControlHubProps {
   subStyles: SubtitleStyleSettings
   subtitleAppearanceMode?: SubtitleCueMode
   subtitleAppearanceSize?: SubtitleCueSize
+  subtitleAppearanceAvailable?: boolean
+  subtitleAppearanceError?: string
+  subtitleAppearanceLegacyNotice?: string
+  onChangeSubtitleAppearance?: (change: {color?:string;backgroundOpacity?:number}) => void
+  onRetrySubtitleAppearance?: () => void
   onChangeSubStyles: (next: SubtitleStyleSettings) => void
   subtitleSyncOffset: number
   canSyncSubtitleTiming?: boolean
@@ -65,7 +79,7 @@ export interface PlayerControlHubProps {
   externalSubtitle?: { label: string; fileName: string | null }
   onRemoveExternalSubtitle?: () => boolean
   // Playback, Chapters, A-B & Sleep
-  playbackRate: number
+  playbackRate: number | null
   onSelectPlaybackRate: (rate: number) => void
   abLoop: AbLoopPoints
   onSetLoopA: () => void
@@ -173,7 +187,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
     { id: 'video', icon: 'remote', label: 'Video & Picture Calibration', shortLabel: 'Picture', meta: props.hasRealStream ? `${props.qualityLabel} · ${props.aspectRatio}` : 'No stream' },
     { id: 'audio', icon: 'volume', label: 'Audio, 5-Band EQ & Lip-Sync', shortLabel: 'Audio', meta: !props.hasRealStream ? 'No stream' : props.isAudioEnhancerEnabled ? `EQ ${EQ_PRESET_LABELS[props.eqPreset]}` : 'DSP Disabled' },
     { id: 'subtitles', icon: 'subtitles', label: 'Subtitles & Live Style Studio', shortLabel: 'Subtitles', meta: `${props.subStyles.fontSizePercent}%` },
-    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: props.hasRealStream ? `${props.playbackRate}x${props.sleepRemainingMinutes ? ` · ${props.sleepRemainingMinutes}m left` : ''}` : 'No stream' },
+    { id: 'playback', icon: 'play', label: 'Playback, Chapters, A-B & Sleep', shortLabel: 'Playback', meta: props.hasRealStream ? `${props.playbackRate===null?'Speed not confirmed':`${props.playbackRate}x`}${props.sleepRemainingMinutes ? ` · ${props.sleepRemainingMinutes}m left` : ''}` : 'No stream' },
     { id: 'livetv', icon: 'tv', label: 'Live TV, Timeshift & Catch-Up', shortLabel: 'Live TV', meta: liveStatusText },
     { id: 'recording', icon: 'record', label: 'DVR Recording & Schedule', shortLabel: 'Recording', meta: props.isRecording ? 'Recording' : 'Available' },
     { id: 'sources', icon: 'sources', label: 'Stream Sources & Ping Test', shortLabel: 'Sources', meta: `${props.streamOptions.length} source${props.streamOptions.length === 1 ? '' : 's'}` },
@@ -221,6 +235,11 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
         </button>
       </div>
 
+      {props.actionFeedback && ((activeCategory==='audio'&&props.actionFeedback.scope==='calibration'&&props.isAudioEnhancerEnabled)||
+        (activeCategory==='subtitles'&&(props.actionFeedback.scope==='caption'||props.actionFeedback.scope==='calibration'))||
+        (activeCategory==='playback'&&props.actionFeedback.scope==='speed')||
+        (activeCategory==='sources'&&props.actionFeedback.scope==='server')) &&
+        <PlayerActionFeedbackNotice feedback={props.actionFeedback}/>}
       <div className="pch-body">
         {/* Show only the controls that apply to the current media. */}
         {activeCategory === null && (
@@ -464,6 +483,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                     />
                     <span className="tnum">+{props.audioDelayMs} ms</span>
                   </label>
+                  {props.audioDelayCapability && <p className="pch-note" role="status">{props.audioDelayCapability}</p>}
                 </div>
               </>
             ) : (
@@ -563,10 +583,10 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                   type="range"
                   min={0}
                   max={1}
-                  step={0.1}
-                  disabled={subtitleMode !== 'boxed'}
+                  step={0.01}
+                  disabled={subtitleMode !== 'boxed' || props.subtitleAppearanceAvailable === false}
                   value={props.subStyles.backgroundOpacity}
-                  onChange={(e) => props.onChangeSubStyles({ ...props.subStyles, backgroundOpacity: Number(e.target.value) })}
+                  onChange={(e) => props.onChangeSubtitleAppearance ? props.onChangeSubtitleAppearance({backgroundOpacity:Number(e.target.value)}) : props.onChangeSubStyles({ ...props.subStyles, backgroundOpacity: Number(e.target.value) })}
                 />
                 <span className="tnum">{subtitleMode === 'boxed' ? `${Math.round(props.subStyles.backgroundOpacity * 100)}%` : 'Not applied'}</span>
               </label>
@@ -579,7 +599,9 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                       className={`pch-color-dot ${props.subStyles.color === hex ? 'is-active' : ''}`}
                       style={{ background: hex }}
                       aria-label={`Subtitle color ${hex}`}
-                      onClick={() => props.onChangeSubStyles({ ...props.subStyles, color: hex })}
+                      aria-pressed={props.subStyles.color === hex}
+                      disabled={props.subtitleAppearanceAvailable === false}
+                      onClick={() => props.onChangeSubtitleAppearance ? props.onChangeSubtitleAppearance({color:hex}) : props.onChangeSubStyles({ ...props.subStyles, color: hex })}
                     />
                   ))}
                 </div>
@@ -592,6 +614,11 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                   Subtitle edge: {props.subStyles.outline ? 'On' : 'Off'}
                 </button>
               </div>
+              {props.subtitleAppearanceLegacyNotice && <p className="pch-note" role="note">{props.subtitleAppearanceLegacyNotice}</p>}
+              {props.subtitleAppearanceError && <div className="pch-note">
+                <p role="alert">{props.subtitleAppearanceError}</p>
+                <button type="button" className="pch-pill-btn" onClick={props.onRetrySubtitleAppearance}>Reload subtitle appearance</button>
+              </div>}
             </div>
           </div>
         )}
@@ -600,12 +627,14 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
         {activeCategory === 'playback' && (
           <div className="pch-section-stack" data-testid="pch-sub-playback">
             <div className="pch-group-label">Playback Speed</div>
+            {props.playbackRate===null && <p role="status" className="muted">Playback speed has not been confirmed for this video.</p>}
             <div className="pch-grid-3">
               {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((rate) => (
                 <button
                   key={rate}
                   type="button"
                   className={`pch-opt-btn tnum ${props.playbackRate === rate ? 'is-active' : ''}`}
+                  aria-pressed={props.playbackRate===rate}
                   onClick={() => props.onSelectPlaybackRate(rate)}
                 >
                   {rate}x

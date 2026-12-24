@@ -71,9 +71,15 @@ export function publishAudioQueueOrder(storage: Pick<Storage, 'getItem' | 'setIt
   try {
     const ordinary: unknown = JSON.parse(storage.getItem(ordinaryKey) ?? 'null')
     if (!Array.isArray(ordinary) || !matchingOrdinaryRevision(ordinary, layout)) return false
-    storage.setItem(layoutKey, JSON.stringify(layout))
-    return true
+    const serialized = JSON.stringify(layout)
+    storage.setItem(layoutKey, serialized)
+    return storage.getItem(layoutKey) === serialized
   } catch { return false }
+}
+
+export function hasConfirmedAudioQueueOrder(ordinary: StoredAudioQueueTrack[], podcast: AudioTrackState[], podcastRevision: string | null, layout: AudioQueueOrder | null): boolean {
+  return Boolean(layout && layout.revision === podcastRevision && matchingOrdinaryRevision(ordinary, layout) &&
+    layout.slots.length === ordinary.length + podcast.length)
 }
 
 export function restoreAudioQueueOrder(

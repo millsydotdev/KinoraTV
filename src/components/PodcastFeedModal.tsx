@@ -1,14 +1,19 @@
+import { AudioQueuePersistenceNotice } from './AudioQueuePersistenceNotice'
 import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { downloadAdmissionNotice } from '../lib/downloadAdmission'
+import { isAudioEnclosure } from '../lib/podcast/parser'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { useToast } from './Toast'
+import { inNativeShell } from '../lib/native'
 import { useStore } from '../state/store'
 import { writeClipboardText } from '../lib/clipboard'
 import { fetchPodcastFeed, type PodcastEpisode, type PodcastParseResult } from '../lib/podcast'
 import {
+  canSavePodcastQueue,
   getEpisodePlaybackProgress,
   getPodcastEpisodes,
   saveEpisodePlaybackProgress,
@@ -26,6 +31,10 @@ const PODCAST_PLAYLIST_TYPES = new Set([
   'application/dash+xml',
 ])
 const PODCAST_PLAYLIST_DOWNLOAD_HINT = 'Offline download unavailable for this playlist.'
+function podcastDownloadNotice(episode: PodcastEpisode): string | null {
+  if (isKnownPodcastPlaylist(episode)) return PODCAST_PLAYLIST_DOWNLOAD_HINT
+  return downloadAdmissionNotice(episode.audioUrl, isAudioEnclosure(episode.mimeType || '', episode.audioUrl) ? 'provider-file' : 'unknown', episode.mimeType)
+}
 
 function isKnownPodcastPlaylist(episode: PodcastEpisode): boolean {
   const mime = episode.mimeType?.split(';', 1)[0]?.trim().toLowerCase()
@@ -184,8 +193,21 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     toast(nextFinished ? `Marked "${ep.title}" as played` : `Marked "${ep.title}" as unplayed`)
   }
 
+  const queuedToast = useRef<{ profile: string; title: string; id: string; url: string; count: number } | null>(null)
+  useEffect(() => {
+    const pending = queuedToast.current
+    if (!pending || pending.profile !== profileId) { queuedToast.current = null; return }
+    if (store.mediaLibrary.audioQueueStatus === 'saved') {
+      const count = store.mediaLibrary.audioQueue.filter(track => track.id === pending.id && track.streamUrl === pending.url).length
+      if (count < pending.count) { queuedToast.current = null; return }
+      queuedToast.current = null
+      toast('Added to queue: ' + pending.title)
+    } else if (store.mediaLibrary.audioQueueStatus === 'unconfirmed' || store.mediaLibrary.audioQueueStatus === 'session-only' || store.mediaLibrary.audioQueueStatus === 'unavailable' || store.mediaLibrary.audioQueueStatus === 'conflict') {
+      queuedToast.current = null
+    }
+  }, [profileId, store.mediaLibrary.audioQueueStatus, store.mediaLibrary.audioQueue, toast])
   const handleQueueEpisode = (ep: PodcastEpisode) => {
-    store.mediaLibrary.addToQueue({
+    const queued = store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
       provider: playbackCredit,
@@ -195,17 +217,19 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
       accentHue: podcast.accentHue ?? 25,
       mediaType: 'podcast',
     })
-    toast(`Added to queue: ${ep.title}`)
+    if (queued) queuedToast.current = { profile: profileId, title: ep.title, id: ep.id, url: ep.audioUrl,
+      count: store.mediaLibrary.audioQueue.filter(track => track.id === ep.id && track.streamUrl === ep.audioUrl).length + 1 }
+    else queuedToast.current = null
   }
 
   const handleDownloadEpisode = async (ep: PodcastEpisode) => {
-    if (!ep.audioUrl || isKnownPodcastPlaylist(ep)) return
+    if (!ep.audioUrl || podcastDownloadNotice(ep)) return
     try {
       const extMatch = new URL(ep.audioUrl).pathname.match(/\.([a-z0-9]{2,5})$/i)
       const mime = ep.mimeType?.split(';', 1)[0]?.trim().toLowerCase()
       const declaredWave = mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave' || mime === 'audio/vnd.wave'
       const ext = extMatch?.[1]?.toLowerCase() ?? (declaredWave ? 'wav' : 'mp3')
-      const item = await startDownload(ep.audioUrl, ep.title, 'audio', ext, ep.artworkUrl || feedArt)
+      const item = await startDownload('provider-file', ep.audioUrl, ep.title, 'audio', ext, ep.artworkUrl || feedArt)
       if (item) {
         toast(`Downloading episode: ${ep.title}`, {
           label: 'View Downloads',
@@ -225,6 +249,10 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   }
 
   if (!isOpen) return null
+  if(inNativeShell()&&!canSavePodcastQueue(profileId))return <Dialog open={isOpen} onClose={onClose} title="Podcast storage unavailable">
+    <p className="muted">Saved podcast data cannot be verified. Retry access before using saved episodes.</p>
+    <AudioQueuePersistenceNotice status={store.mediaLibrary.audioQueueStatus==='unconfirmed'?'unconfirmed':'unavailable'} onRetry={store.mediaLibrary.retryAudioQueue} />
+  </Dialog>
 
   return (
     <Dialog open={isOpen} onClose={onClose} title={podcast.name} wide>
@@ -283,6 +311,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
         </div>
 
         {/* Toolbar: Search and Sort */}
+        <AudioQueuePersistenceNotice status={store.mediaLibrary.audioQueueStatus} onRetry={store.mediaLibrary.retryAudioQueue} />
         <div className="podcast-feed-toolbar">
           <div className="podcast-search-wrap">
             <Icon name="search" size={14} />
@@ -320,7 +349,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
           {filteredEpisodes.length > 0 ? (
             filteredEpisodes.map((ep, index) => {
               const epProgress = getEpisodePlaybackProgress(ep.id, profileId)
-              const isPlaylist = isKnownPodcastPlaylist(ep)
+              const downloadNotice = podcastDownloadNotice(ep)
               const downloadHintId = `${downloadHintPrefix}-playlist-${index}`
               return (
               <article key={ep.id} className="podcast-episode-card" tabIndex={0}>
@@ -365,11 +394,11 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                       <button
                         type="button"
                         className="btn btn-ghost btn-small"
-                        onClick={isPlaylist ? undefined : () => void handleDownloadEpisode(ep)}
-                        disabled={isPlaylist}
+                        onClick={downloadNotice ? undefined : () => void handleDownloadEpisode(ep)}
+                        disabled={Boolean(downloadNotice)}
                         aria-label={`Download ${ep.title}`}
-                        aria-describedby={isPlaylist ? downloadHintId : undefined}
-                        title={isPlaylist ? undefined : 'Download episode for offline playback'}
+                        aria-describedby={downloadNotice ? downloadHintId : undefined}
+                        title={downloadNotice ? undefined : 'Download episode for offline playback'}
                       >
                         <Icon name="download" size={14} />
                       </button>
@@ -384,7 +413,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                   <span>·</span>
                   <span>{ep.duration}</span>
                   <span>·</span>
-                  {isPlaylist ? <span id={downloadHintId}>{PODCAST_PLAYLIST_DOWNLOAD_HINT}</span> : <span>Audio Enclosure</span>}
+                  {downloadNotice ? <span id={downloadHintId}>{downloadNotice}</span> : <span>Audio Enclosure</span>}
                 </div>
               </article>
               )

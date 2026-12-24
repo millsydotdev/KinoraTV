@@ -5,14 +5,11 @@ import '@fontsource-variable/outfit'
 import './styles/global.css'
 import './styles/presentation.css'
 import { App } from './App'
-import { initializePodcastStorage } from './state/podcastSubscriptions'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing #root element')
-void initializePodcastStorage().finally(() => {
-  createRoot(root).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  )
-})
+createRoot(root).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)

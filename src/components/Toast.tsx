@@ -1,11 +1,19 @@
 import { createContext, useCallback, useContext, type ReactNode } from 'react'
-import { NotificationContext, NotificationProvider } from './Notifications'
+import { NotificationContext, NotificationProvider, type NotificationLevel } from './Notifications'
 
 type ToastAction = { label: string; run: () => void }
 export interface ToastOptions {
   action?: ToastAction
   dedupeKey?: string
+  /** Replace only the matching active visual receipt; retain all center history. */
+  transientKey?: string
+  dismissible?: boolean
+  dismissFocus?: () => HTMLElement | null
   duration?: number
+  /** Record an outcome already presented inline without an overlapping toast. */
+  silent?: boolean
+  /** Explicit classification for outcomes whose prose may contain mixed cues. */
+  level?: NotificationLevel
 }
 export type ToastPush = (message: string, actionOrOptions?: ToastAction | ToastOptions) => void
 
@@ -27,7 +35,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         : lower.includes('added') || lower.includes('saved') || lower.includes('ready') || lower.includes('updated')
           ? 'success'
           : 'info'
-    notifications.push('Kinora', message, { level, action, dedupeKey, duration, inAppOnly: true, toastStyle: 'legacy' })
+    const options = isAction ? undefined : actionOrOptions as ToastOptions | undefined
+    notifications.push('Kinora', message, { level: options?.level ?? level, action, dedupeKey, duration, transientKey: options?.transientKey, dismissible: options?.dismissible, dismissFocus: options?.dismissFocus, silent: options?.silent && !action, inAppOnly: true, toastStyle: 'legacy' })
   }, [notifications])
 
   if (!notifications) {

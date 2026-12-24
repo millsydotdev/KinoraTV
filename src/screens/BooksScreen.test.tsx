@@ -5,7 +5,9 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BooksScreen } from './BooksScreen'
 
-const { cachedFiles, shelf, progressByProfile, store, nativeShell, catalogs, cacheBookFile, loadCachedBookFile, parseLocalBookFile, getDownloads, toast } = vi.hoisted(() => ({
+const { cachedFiles, shelf, progressByProfile, store, nativeShell, catalogs, cacheBookFile, loadCachedBookFile, parseLocalBookFile, getDownloads, toast, removeBookshelfEntry, ownerEpoch, shelfDenied } = vi.hoisted(() => ({
+  ownerEpoch: { current: 0 },
+  shelfDenied: { current: false },
   cachedFiles: new Map<string, File>(),
   shelf: new Map<string, Array<Record<string, unknown>>>(),
   progressByProfile: new Map<string, Record<string, Record<string, unknown>>>(),
@@ -22,20 +24,21 @@ const { cachedFiles, shelf, progressByProfile, store, nativeShell, catalogs, cac
   parseLocalBookFile: vi.fn(),
   getDownloads: vi.fn(),
   toast: vi.fn(),
+  removeBookshelfEntry: vi.fn(),
 }))
 
 vi.mock('../state/store', () => ({ useStore: () => store }))
-vi.mock('../state/profiles', () => ({ useProfiles: () => ({ activeProfile: store.activeProfile }) }))
+vi.mock('../state/profiles', () => ({ isProfileStoreMutationAllowed:()=>true, useProfiles: () => ({ activeProfile: store.activeProfile, getProfileOwnershipSnapshot: () => ({profileId:store.activeProfile.id,epoch:ownerEpoch.current}) }) }))
 vi.mock('../components/MediaCategoryPage', () => ({ MediaCategoryPage: ({ customBannerHero }: { customBannerHero: React.ReactNode }) => <main>{customBannerHero}</main> }))
 vi.mock('../components/BookReaderModal', () => ({
-  BookReaderModal: ({ isOpen, title, initialBook }: { isOpen: boolean; title: string; initialBook: { id: string } | null }) =>
-    isOpen ? <output data-testid="reader" data-book-id={initialBook?.id}>{title}</output> : null,
+  BookReaderModal: ({ isOpen, title, initialBook, onClose, shelfAdmission }: { isOpen: boolean; title: string; initialBook: { id: string } | null; onClose: () => void; shelfAdmission?: {bookId:string;message:string} }) =>
+    isOpen ? <><output data-testid="reader" data-book-id={initialBook?.id}>{title}</output>{shelfAdmission?.bookId===initialBook?.id && <p data-testid="fixture-admission">{shelfAdmission?.message}</p>}<button data-testid="fixture-reader-close" type="button" onClick={onClose}>Close fixture reader</button></> : null,
 }))
 vi.mock('../components/OpdsCatalogModal', () => ({
     OpdsCatalogModal: ({ open, onOpenBook, onDownloadStarted }: {
       open: boolean
       onOpenBook: (book: { id: string; title: string; author: string; format: 'html'; chapters: { title: string; content: string[] }[] }, sourceFile: File) => void
-      onDownloadStarted: (entry: { id: string; title: string; authors: string[] }, download: { id: string; extension: string }) => void
+      onDownloadStarted: (entry: { id: string; title: string; authors: string[] }, download: { id: string; extension: string; kind: string }) => void
     }) => open ? <>
       <button type="button" onClick={() => onOpenBook({
         id: 'opds-entry-42',
@@ -46,8 +49,12 @@ vi.mock('../components/OpdsCatalogModal', () => ({
       }, new File(['<h1>First Chapter</h1><p>Saved text.</p>'], 'Fixture OPDS Essay.html', { type: 'text/html' }))}>Open OPDS text book</button>
       <button type="button" onClick={() => onDownloadStarted(
         { id: 'opds-entry-epub', title: 'Fixture Downloaded Book', authors: ['Fixture Author'] },
-        { id: 'book-download-opds', extension: 'epub' },
+        { id: 'book-download-opds', extension: 'epub', kind: 'book' },
       )}>Queue OPDS EPUB</button>
+      <button type="button" onClick={() => onDownloadStarted(
+        { id: 'opds-entry-epub', title: 'Fixture Downloaded Book', authors: ['Fixture Author'] },
+        { id: 'book-download-opds', extension: 'epub', kind: 'video' },
+      )}>Queue mismatched kind EPUB</button>
     </> : null,
 }))
 vi.mock('../components/Icon', () => ({ Icon: () => null }))
@@ -60,18 +67,28 @@ vi.mock('../state/opdsCatalogs', () => ({
   saveOpdsCatalog: () => true,
 }))
 vi.mock('../state/bookshelf', () => ({
+  BOOKSHELF_CAPACITY: 60,
   cacheBookFile,
   loadCachedBookFile,
   loadBookshelf: (profileId = 'default') => shelf.get(profileId) ?? [],
-  removeBookshelfEntry: (id: string, profileId = 'default') => {
-    const next = (shelf.get(profileId) ?? []).filter((entry) => entry.id !== id)
-    shelf.set(profileId, next)
-    return next
+  readBookshelf: (profileId = 'default') => {
+    if(shelfDenied.current)return {status:'unavailable'}
+    const entries=shelf.get(profileId)??[],raw=JSON.stringify(entries)
+    return {status:'ready',entries,raw,isCurrent:()=>JSON.stringify(shelf.get(profileId)??[])===raw}
   },
-  saveBookshelfEntry: (entry: Record<string, unknown>, profileId = 'default') => {
-    const next = [entry, ...(shelf.get(profileId) ?? []).filter((item) => item.id !== entry.id)]
+  removeBookshelfEntry,
+  saveBookshelfEntry: (entry: Record<string, unknown>, profileId = 'default', expectedRaw?: string | null, ownerCurrent:()=>boolean=()=>true) => {
+    if(!ownerCurrent())return {status:'not-confirmed'}
+    const current = shelf.get(profileId) ?? []
+    if (expectedRaw !== undefined && expectedRaw !== JSON.stringify(current)) return { status: 'not-confirmed' }
+    const previous = current.find(item => item.id === entry.id)
+    if (!previous && current.length >= 60) return { status: 'full' }
+    const merged={...previous,...entry}
+    if(Object.prototype.hasOwnProperty.call(entry,'downloadId')&&entry.downloadId===undefined)delete merged.downloadId
+    const next = [merged, ...current.filter((item) => item.id !== entry.id)]
     shelf.set(profileId, next)
-    return next
+    const raw = JSON.stringify(next)
+    return { status: 'saved', entries: next, raw, isCurrent: () => ownerCurrent()&&JSON.stringify(shelf.get(profileId)) === raw }
   },
 }))
 vi.mock('../lib/bookParser', () => ({
@@ -100,6 +117,8 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
   }
 
   beforeEach(() => {
+    ownerEpoch.current=0
+    shelfDenied.current=false
     store.activeProfile = { id: 'profile-reader' }
     cachedFiles.clear()
     shelf.clear()
@@ -109,7 +128,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
       cachedFiles.set(`${profileId}:${id}`, file)
       return true
     })
-    loadCachedBookFile.mockReset().mockImplementation(async (id: string, profileId: string) => cachedFiles.get(`${profileId}:${id}`) ?? null)
+    loadCachedBookFile.mockReset().mockImplementation(async (id: string, profileId: string) => {const file=cachedFiles.get(`${profileId}:${id}`);return file?{status:'found',file}:{status:'missing'}})
     parseLocalBookFile.mockReset().mockResolvedValue({
       id: 'html:fixture-opds-essay',
       title: 'Fixture OPDS Essay',
@@ -119,12 +138,53 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     })
     getDownloads.mockReset().mockResolvedValue([])
     toast.mockReset()
+    removeBookshelfEntry.mockReset().mockImplementation(async (id: string, profileId = 'default') => {
+      const next = (shelf.get(profileId) ?? []).filter(entry => entry.id !== id)
+      shelf.set(profileId, next)
+      return { status:'removed', entries:next, cleanup:'confirmed' }
+    })
   })
 
   afterEach(() => {
     act(() => root.unmount())
     host.remove()
     vi.unstubAllGlobals()
+  })
+
+  it('keeps the exact shelf row and announces no removal on an unconfirmed write, then retries', async () => {
+    const entry = { id:'txt:fixture', title:'Fixture saved book', author:'Reader', format:'txt',
+      addedAt:'2026-12-10T00:00:00Z', lastOpenedAt:'2026-12-10T00:00:00Z', hasCachedFile:true }
+    shelf.set('profile-reader',[entry])
+    removeBookshelfEntry.mockResolvedValueOnce({status:'not-confirmed'})
+    await mount()
+    const button = host.querySelector<HTMLButtonElement>('[aria-label="Remove Fixture saved book from bookshelf"]')!
+    await act(async () => { button.focus(); button.click() })
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Its cached file was kept')
+    expect(document.activeElement).toBe(button)
+    expect(host.textContent).toContain('Fixture saved book')
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('Removed'),expect.anything())
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('Removed'))
+    await act(async () => button.click())
+    expect(removeBookshelfEntry).toHaveBeenCalledWith(entry.id,'profile-reader',expect.any(Function),JSON.stringify([entry]))
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Remove Fixture saved book from bookshelf"]')).toBeNull()
+    expect(toast).toHaveBeenCalledWith('Removed "Fixture saved book" from bookshelf', {silent:true,level:'success'})
+  })
+
+  it('keeps sixty saved books and opens a new local book only for this session when capacity is reached',async()=>{
+    const originals=Array.from({length:60},(_,i)=>({id:`book-${i}`,title:`Saved volume ${i}`,author:'Reader',format:'txt',
+      addedAt:'2026-12-10T00:00:00Z',lastOpenedAt:'2026-12-10T00:00:00Z',hasCachedFile:true}))
+    shelf.set('profile-reader',originals)
+    const before=JSON.stringify(originals)
+    parseLocalBookFile.mockResolvedValueOnce({id:'new-at-cap',title:'New at cap',author:'Reader',format:'txt',chapters:[{title:'Chapter 1',content:['Authored']} ]})
+    await mount()
+    await importFile(new File(['New at cap'],'new.txt'))
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('new-at-cap')
+    expect(host.querySelector('[data-testid="fixture-admission"]')?.textContent).toContain('Session only. Bookshelf full (60).')
+    expect(JSON.stringify(shelf.get('profile-reader'))).toBe(before)
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('Bookshelf capacity reached (60 books)')
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Existing saved books and files were kept'), {silent:true,level:'warning'})
   })
 
   it('can reveal and reopen a saved book beyond the initial shelf page', async () => {
@@ -172,7 +232,59 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(next.id)
     expect(shelf.get('profile-reader')?.map(item => item.id)).toEqual([next.id])
     expect(toast.mock.calls.flat()).not.toContain('Obsolete file error')
-    expect(cacheBookFile).not.toHaveBeenCalledWith(prior.id, expect.anything(), 'profile-reader')
+    expect(cacheBookFile.mock.calls.some(([id, , owner]) => id === prior.id && owner === 'profile-reader')).toBe(false)
+  })
+
+  it('retires a held local import after A to B to A before any render or effect',async()=>{
+    let release!:()=>void
+    const stale=parsedText('retired-edition','Retired import')
+    parseLocalBookFile.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(stale)}))
+    await mount()
+    await importFile(new File(['Retired bytes'],'retired.txt'))
+    store.activeProfile={id:'profile-other'};ownerEpoch.current++
+    store.activeProfile={id:'profile-reader'};ownerEpoch.current++
+    await act(async()=>{release()})
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(shelf.get('profile-reader')).toBeUndefined()
+    expect(shelf.get('profile-other')).toBeUndefined()
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    await act(async()=>root.render(<MemoryRouter><BooksScreen /></MemoryRouter>))
+    const next=parsedText('current-edition','Current import')
+    parseLocalBookFile.mockResolvedValueOnce(next)
+    await importFile(new File(['Current bytes'],'current.txt'))
+    expect(cacheBookFile).toHaveBeenCalledTimes(1)
+    expect(shelf.get('profile-reader')?.map(entry=>entry.id)).toEqual([next.id])
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(next.id)
+  })
+
+  it('rejects OPDS callbacks captured by an old modal after A to B to A before render',async()=>{
+    await mount()
+    const click=(label:string)=>act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes(label))!.click())
+    await click('Browse OPDS Catalogues')
+    store.activeProfile={id:'profile-other'};ownerEpoch.current++
+    store.activeProfile={id:'profile-reader'};ownerEpoch.current++
+    await click('Queue OPDS EPUB')
+    await click('Open OPDS text book')
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(shelf.get('profile-reader')).toBeUndefined()
+    expect(shelf.get('profile-other')).toBeUndefined()
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+  })
+
+  it.each(['changed','deleted'] as const)('refuses stale direct row when the persisted row is %s without using old download or cache flags',async(change)=>{
+    const original={id:'download:changed',title:'Changed edition',author:'Reader',format:'txt',hasCachedFile:false,downloadId:'obsolete'}
+    shelf.set('profile-reader',[original])
+    await mount()
+    const updated=change==='changed'?[{...original,title:'Changed current edition',hasCachedFile:true,downloadId:'current'}]:[]
+    shelf.set('profile-reader',updated)
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('Changed edition (TXT)'))!.click())
+    expect(getDownloads).not.toHaveBeenCalled()
+    expect(loadCachedBookFile).not.toHaveBeenCalled()
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    if(change==='changed')expect(host.textContent).toContain('Changed current edition')
+    else expect(host.textContent).not.toContain('Changed edition (TXT)')
+    expect(shelf.get('profile-reader')).toEqual(updated)
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
   })
 
   it('does not cache or show a delayed completed download after the newer local file opens', async () => {
@@ -239,7 +351,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
 
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('opds-entry-42')
     expect(shelf.get('profile-reader')?.[0]).toMatchObject({ id: 'opds-entry-42', hasCachedFile: true, format: 'html' })
-    expect(cacheBookFile).toHaveBeenCalledWith('opds-entry-42', expect.any(File), 'profile-reader')
+    expect(cacheBookFile).toHaveBeenCalledWith('opds-entry-42', expect.any(File), 'profile-reader', expect.any(Function))
 
     parseLocalBookFile.mockResolvedValueOnce({
       id: 'html:cached-edition',
@@ -255,7 +367,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
       Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Fixture OPDS Essay (HTML)'))?.click()
     })
 
-    expect(loadCachedBookFile).toHaveBeenCalledWith('opds-entry-42', 'profile-reader')
+    expect(loadCachedBookFile).toHaveBeenCalledWith('opds-entry-42', 'profile-reader', expect.objectContaining({isCurrent:expect.any(Function)}))
     expect(parseLocalBookFile).toHaveBeenCalledWith(expect.any(File))
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('opds-entry-42')
     expect(host.querySelector('[data-testid="reader"]')?.textContent).toBe('Fixture OPDS Essay')
@@ -274,7 +386,8 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
 
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('opds-entry-42')
     expect(shelf.get('profile-reader')?.[0]).toMatchObject({ id: 'opds-entry-42', hasCachedFile: false, format: 'html' })
-    expect(toast).toHaveBeenCalledWith(expect.stringContaining('could not be cached'))
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('could not be cached'), {silent:true,level:'error'})
+    expect(host.querySelector('[data-testid="fixture-admission"]')?.textContent).toContain('Offline file not confirmed.')
 
     act(() => root.unmount())
     await mount()
@@ -314,7 +427,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     root = createRoot(host)
     await act(async () => root.render(<MemoryRouter initialEntries={[{ pathname: '/books', state: { bookDownloadId: 'book-download-7' } }]}><BooksScreen /></MemoryRouter>))
     expect(getDownloads).toHaveBeenCalled()
-    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Opened "Fixture Downloaded Book"'))
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Opened "Fixture Downloaded Book", but its file could not be cached or confirmed'), {silent:true,level:'error'})
     await vi.waitFor(() => expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('download:book-download-7'))
     expect(shelf.get('profile-reader')?.[0]).toMatchObject({ id: 'download:book-download-7', downloadId: 'book-download-7', hasCachedFile: false })
 
@@ -327,6 +440,35 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     await vi.waitFor(() => expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('download:book-download-7'))
     expect(getDownloads).toHaveBeenCalledTimes(2)
     expect(parseLocalBookFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses an ordinary OPDS download receipt whose extension is EPUB but whose kind is not book', async () => {
+    const owned = { id:'owned-book', title:'Owned book', author:'Reader', format:'txt', hasCachedFile:true }
+    const peer = { ...owned, title:'Peer book' }
+    const ownedFile = new File(['Owned bytes'], 'owned.txt')
+    const peerFile = new File(['Peer bytes'], 'peer.txt')
+    shelf.set('profile-reader',[owned]); shelf.set('profile-other',[peer])
+    cachedFiles.set('profile-reader:owned-book',ownedFile)
+    cachedFiles.set('profile-other:owned-book',peerFile)
+    await mount()
+    const click=(label:string)=>act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes(label))!.click())
+    await click('Browse OPDS Catalogues')
+    await click('Queue mismatched kind EPUB')
+    expect(shelf.get('profile-reader')).toEqual([owned])
+    expect(shelf.get('profile-other')).toEqual([peer])
+    expect(cachedFiles.size).toBe(2)
+    expect(cachedFiles.get('profile-reader:owned-book')).toBe(ownedFile)
+    expect(cachedFiles.get('profile-other:owned-book')).toBe(peerFile)
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    const message='A download was reported, but its item type is not a book. Existing bookshelf records and files were kept. View Downloads to inspect the reported item.'
+    expect(toast).toHaveBeenCalledWith(message, expect.objectContaining({level:'error',transientKey:expect.stringContaining('bookshelf:profile-reader:')}))
+    expect(host.querySelector('.bookshelf-persistent-notice')?.textContent).toContain(message)
+    // A matching ordinary receipt is still admitted via the same callback.
+    await click('Queue OPDS EPUB')
+    expect(shelf.get('profile-reader')?.map(row=>row.id)).toEqual(['download:book-download-opds','owned-book'])
+    expect(shelf.get('profile-other')).toEqual([peer])
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(host.querySelector('.bookshelf-persistent-notice')).toBeNull()
   })
 
   it('keeps an acquired OPDS title on the profile shelf until its download completes, then opens it', async () => {
@@ -373,7 +515,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
       Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Fixture Downloaded Book (EPUB)'))?.click()
     })
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('download:book-download-opds')
-    expect(loadCachedBookFile).toHaveBeenCalledWith('download:book-download-opds', 'profile-reader')
+    expect(loadCachedBookFile).toHaveBeenCalledWith('download:book-download-opds', 'profile-reader', expect.objectContaining({isCurrent:expect.any(Function)}))
   })
 
   it('reports a refused downloaded body in place and retries the same verified edition exactly once', async () => {
@@ -388,10 +530,12 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     vi.stubGlobal('fetch', read)
     await mount('/books', item.id)
     const scope = () => host.querySelector<HTMLElement>('[data-downloaded-reader-opening]')
-    const retry = () => scope()?.querySelector<HTMLButtonElement>('button')
+    const retry = () => [...(scope()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(button => button.textContent?.trim() === 'Retry opening download') ?? null
+    const cancel = () => [...(scope()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(button => button.textContent?.trim() === 'Cancel opening book') ?? null
     expect(scope()?.dataset.phase).toBe('opening')
     expect(scope()?.querySelector('[role="status"]')?.textContent).toContain('Opening downloaded book')
     expect(retry()).toBeNull()
+    expect(cancel()).not.toBeNull()
     expect(shelf.has('profile-reader')).toBe(false)
     await act(async () => { releaseFailure({ ok: false }) })
     expect(scope()?.dataset.phase).toBe('failed')
@@ -410,7 +554,12 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(control.getAttribute('aria-disabled')).toBe('true')
     expect(document.activeElement).toBe(control)
     expect(getDownloads.mock.calls).toEqual([[true], [true]])
-    expect(read.mock.calls).toEqual(Array.from({ length: 2 }, () => ['kstream://localhost/downloads/body-download-097/video.epub']))
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls.map(([url]) => url)).toEqual(Array.from({ length: 2 }, () => 'kstream://localhost/downloads/body-download-097/video.epub'))
+    const signals = read.mock.calls.map(([, options]) => options?.signal)
+    expect(signals.every(signal => signal instanceof AbortSignal)).toBe(true)
+    expect(signals[0]).not.toBe(signals[1])
+    expect(signals[1]?.aborted).toBe(false)
     await act(async () => {
       releaseSuccess({ ok: true, blob: async () => new Blob(['owned book bytes']) })
     })
@@ -505,7 +654,48 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
 
     expect(host.textContent).not.toContain('Private Reader Book')
     expect(host.querySelector('[data-testid="reader"]')).toBeNull()
-    expect(loadCachedBookFile).not.toHaveBeenCalledWith('private-book', 'profile-other')
+    expect(loadCachedBookFile.mock.calls.some(([id,owner])=>id==='private-book'&&owner==='profile-other')).toBe(false)
+  })
+
+  it('does not request or replace an existing download when cached file access is unavailable, then retries the owned cache',async()=>{
+    const entry={id:'download:protected-fixture',title:'Protected cached book',author:'Reader',format:'txt',hasCachedFile:true,downloadId:'protected-fixture'}
+    shelf.set('profile-reader',[entry])
+    const original=JSON.stringify([entry])
+    loadCachedBookFile.mockResolvedValueOnce({status:'unavailable'})
+    cachedFiles.set('profile-reader:'+entry.id,new File(['Owned bytes'],'protected.txt'))
+    await mount()
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('Protected cached book (TXT)'))!.click())
+    expect(host.textContent).toContain('Cache unavailable. No download or file change. Reading progress kept.')
+    expect(getDownloads).not.toHaveBeenCalled()
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(parseLocalBookFile).not.toHaveBeenCalled()
+    expect(JSON.stringify(shelf.get('profile-reader'))).toBe(original)
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    const retry=[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Retry saved book')!
+    await act(async()=>{retry.focus();retry.click()})
+    expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe(entry.id)
+    expect(getDownloads).not.toHaveBeenCalled()
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(retry.isConnected).toBe(false)
+    const close=host.querySelector<HTMLButtonElement>('[data-testid="fixture-reader-close"]')!
+    await act(async()=>{close.focus();close.click()})
+    await vi.waitFor(()=>expect(document.activeElement).toBe(host.querySelector('.bookshelf-item-actions > button')))
+  })
+
+  it.each([true,false])('restores focus after an exact bookshelf retry (entries=%s)',async(hasEntries)=>{
+    if(hasEntries)shelf.set('profile-reader',[{id:'owned-focus',title:'Owned focus',author:'Reader',format:'txt',hasCachedFile:true}])
+    shelfDenied.current=true
+    await mount()
+    const retry=[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Retry bookshelf')!
+    await act(async()=>{retry.focus();retry.click()})
+    expect(document.activeElement).toBe(retry)
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('records could not be read safely')
+    shelfDenied.current=false
+    await act(async()=>retry.click())
+    expect(retry.isConnected).toBe(false)
+    const expected=hasEntries?host.querySelector('[type="search"]'):[...host.querySelectorAll('button')].find(b=>b.textContent?.includes('Open a local book'))
+    expect(expected).toBeTruthy()
+    await vi.waitFor(()=>expect(document.activeElement).toBe(expected))
   })
 
   it('distinguishes a cached book that cannot be parsed from a missing file', async () => {
@@ -560,20 +750,20 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     const recovery = await vi.waitFor(() => {
       const status = host.querySelector('[role="status"]')
       expect(status?.textContent).toContain('The saved book file is not available on this device.')
-      return status
+      return status?.closest('.bookshelf-row-recovery')
     })
-    expect(recovery?.textContent).toContain('Your reading progress is still saved to this profile.')
+    expect(recovery?.querySelector('[role="status"]')?.textContent).toContain('Your reading progress is still saved to this profile.')
     expect(Array.from(recovery?.querySelectorAll('button') ?? [], (button) => button.textContent)).toEqual([
-      'Choose matching file', 'Browse OPDS Catalogues', 'View Downloads',
+      'Retry saved book', 'Choose matching file', 'Browse OPDS Catalogues', 'View Downloads',
     ])
     expect(shelf.get('profile-reader')).toEqual([entry])
     expect(progressByProfile.get('profile-reader')?.[entry.id]).toEqual(progress)
 
     const downloadsOpened = vi.fn()
     window.addEventListener('kinora:open-downloads', downloadsOpened)
-    await act(async () => recovery?.querySelector<HTMLButtonElement>('button')?.click())
+    await act(async () => [...recovery?.querySelectorAll<HTMLButtonElement>('button')??[]].find(b=>b.textContent==='Choose matching file')?.click())
     expect(document.querySelector<HTMLInputElement>('input[type="file"]')?.accept).toContain('.epub')
-    await act(async () => recovery?.querySelector<HTMLButtonElement>('button:nth-of-type(3)')?.click())
+    await act(async () => [...recovery?.querySelectorAll<HTMLButtonElement>('button')??[]].find(b=>b.textContent==='View Downloads')?.click())
     expect(downloadsOpened).toHaveBeenCalledOnce()
     window.removeEventListener('kinora:open-downloads', downloadsOpened)
   })
@@ -590,7 +780,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     const status = await vi.waitFor(() => {
       const node = host.querySelector('[role="status"]')
       expect(node?.textContent).toContain('The saved book file is not available on this device.')
-      return node
+      return node?.closest('.bookshelf-row-recovery')
     })
     expect(status?.textContent).toContain('Choose matching file')
     expect(status?.textContent).not.toContain('Browse OPDS Catalogues')
@@ -617,11 +807,11 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
       Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Recovered Fixture Book (EPUB)'))?.click()
     })
     const status = await vi.waitFor(() => {
-      const node = host.querySelector('[role="status"]')
+      const node = host.querySelector('.bookshelf-row-recovery')
       expect(node?.textContent).toContain('Choose matching file')
       return node
     })
-    await act(async () => status?.querySelector<HTMLButtonElement>('button')?.click())
+    await act(async () => [...status?.querySelectorAll<HTMLButtonElement>('button')??[]].find(b=>b.textContent==='Choose matching file')?.click())
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
     const file = new File(['book content'], 'Recovered Fixture Book.epub', { type: 'application/epub+zip' })
     await act(async () => {
@@ -635,6 +825,105 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     })
     expect(shelf.get('profile-reader')?.[0]).not.toHaveProperty('downloadId')
     expect(progressByProfile.get('profile-reader')?.[entry.id]).toEqual(progress)
+  })
+
+  it.each(['changed','deleted'] as const)('refuses stale manual recovery when the selected row is %s',async(change)=>{
+    const entry={id:'manual-recovery',title:'Recovery fixture',author:'Reader',format:'txt',hasCachedFile:false}
+    shelf.set('profile-reader',[entry])
+    const peer={id:'peer',title:'Peer',format:'txt'}
+    shelf.set('profile-other',[peer])
+    await mount()
+    const click=(label:string,within:ParentNode=host)=>act(async()=>[...within.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label)!.click())
+    await click('Recovery fixture (TXT)')
+    const recovery=await vi.waitFor(()=>{const region=host.querySelector('.bookshelf-row-recovery')!;expect(region.textContent).toContain('Choose matching file');return region})
+    await click('Choose matching file',recovery)
+    const updated=change==='changed'?[{...entry,title:'Newer metadata',downloadId:'newer',hasCachedFile:true}]:[]
+    shelf.set('profile-reader',updated)
+    parseLocalBookFile.mockResolvedValueOnce(parsedText('new-file','Recovery fixture'))
+    await importFile(new File(['Matching authored bytes'],'Recovery fixture.txt'))
+    expect(shelf.get('profile-reader')).toEqual(updated)
+    expect(shelf.get('profile-other')).toEqual([peer])
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Saved bookshelf records changed'),expect.any(Object))
+  })
+
+  it.each(['changed','deleted'] as const)('refuses stale selected OPDS recovery when the original row is %s',async(change)=>{
+    const entry={id:'opds-entry-42',title:'Fixture OPDS Essay',author:'Fixture Author',format:'html',hasCachedFile:false}
+    shelf.set('profile-reader',[entry]);nativeShell.current=true
+    await mount()
+    const click=(label:string,within:ParentNode=host)=>act(async()=>[...within.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label)!.click())
+    await click('Fixture OPDS Essay (HTML)')
+    const recovery=await vi.waitFor(()=>{const region=host.querySelector('.bookshelf-row-recovery')!;expect(region.textContent).toContain('Browse OPDS Catalogues');return region})
+    await click('Browse OPDS Catalogues',recovery)
+    const updated=change==='changed'?[{...entry,title:'Newer metadata',hasCachedFile:true}]:[]
+    shelf.set('profile-reader',updated)
+    await click('Open OPDS text book')
+    expect(shelf.get('profile-reader')).toEqual(updated)
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Saved bookshelf records changed'),expect.any(Object))
+  })
+
+  it.each(['changed','deleted'] as const)('refuses stale selected OPDS download metadata when the original row is %s',async(change)=>{
+    const entry={id:'opds-entry-epub',title:'Fixture Downloaded Book',author:'Fixture Author',format:'epub',hasCachedFile:false}
+    const peer={...entry,title:'Peer edition'}
+    shelf.set('profile-reader',[entry]);shelf.set('profile-other',[peer]);nativeShell.current=true
+    await mount()
+    const click=(label:string,within:ParentNode=host)=>act(async()=>[...within.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label)!.click())
+    await click('Fixture Downloaded Book (EPUB)')
+    const recovery=await vi.waitFor(()=>{const region=host.querySelector('.bookshelf-row-recovery')!;expect(region.textContent).toContain('Browse OPDS Catalogues');return region})
+    await click('Browse OPDS Catalogues',recovery)
+    const updated=change==='changed'?[{...entry,title:'Newer owned edition',hasCachedFile:true}]:[]
+    shelf.set('profile-reader',updated)
+    await click('Queue OPDS EPUB')
+    expect(shelf.get('profile-reader')).toEqual(updated)
+    expect(shelf.get('profile-other')).toEqual([peer])
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    // This callback is already a download-started receipt. The test doesn't
+    // claim a native download was cancelled; only stale shelf binding refused.
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Download started separately, but the selected saved edition changed or could not be matched'),expect.objectContaining({transientKey:expect.stringContaining('bookshelf:profile-reader:')}))
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Existing bookshelf records and files were kept'),expect.objectContaining({transientKey:expect.stringContaining('bookshelf:profile-reader:')}))
+  })
+
+  it.each(['changed','deleted','different-download','exact'] as const)('attaches selected OPDS queue only with exact current edition: %s',async(mode)=>{
+    const downloadId=mode==='different-download'?'old-download-id':'book-download-opds'
+    const entry={id:'download:'+downloadId,title:'Fixture Downloaded Book',author:'Fixture Author',format:'epub',hasCachedFile:false,downloadId}
+    shelf.set('profile-reader',[entry]);nativeShell.current=true
+    const peer={id:'peer',title:'Peer unchanged'}
+    shelf.set('profile-other',[peer])
+    await mount()
+    const click=(label:string,within:ParentNode=host)=>act(async()=>[...within.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label)!.click())
+    await click('Fixture Downloaded Book (EPUB)')
+    const recovery=await vi.waitFor(()=>{const region=host.querySelector('.bookshelf-row-recovery')!;expect(region.textContent).toContain('Browse OPDS Catalogues');return region})
+    await click('Browse OPDS Catalogues',recovery)
+    const updated=mode==='changed'?[{...entry,title:'Newer metadata',hasCachedFile:true}]:mode==='deleted'?[]:[entry]
+    shelf.set('profile-reader',updated)
+    await click('Queue OPDS EPUB')
+    expect(shelf.get('profile-reader')).toEqual(updated)
+    expect(shelf.get('profile-other')).toEqual([peer])
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    if(mode==='exact')expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('Download started separately'),expect.anything())
+    else expect(toast).toHaveBeenCalledWith(expect.stringContaining('Download started separately'),expect.objectContaining({level:'warning',transientKey:expect.stringContaining('bookshelf:profile-reader:')}))
+  })
+
+  it.each(['changed','deleted'] as const)('refuses stale destructive removal when the selected row is %s',async(change)=>{
+    const entry={id:'stale-delete',title:'Old shelf row',author:'Reader',format:'txt',hasCachedFile:true}
+    shelf.set('profile-reader',[entry])
+    const cached=new File(['Owned bytes'],'owned.txt');cachedFiles.set('profile-reader:'+entry.id,cached)
+    const peer={id:entry.id,title:'Peer',format:'txt'}
+    shelf.set('profile-other',[peer])
+    await mount()
+    const button=host.querySelector<HTMLButtonElement>('[aria-label="Remove Old shelf row from bookshelf"]')!
+    const updated=change==='changed'?[{...entry,title:'Newer shelf row',fileName:'newer.txt'}]:[]
+    shelf.set('profile-reader',updated)
+    await act(async()=>button.click())
+    expect(removeBookshelfEntry).not.toHaveBeenCalled()
+    expect(shelf.get('profile-reader')).toEqual(updated)
+    expect(shelf.get('profile-other')).toEqual([peer])
+    expect(cachedFiles.get('profile-reader:'+entry.id)).toBe(cached)
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Saved bookshelf records changed'),expect.any(Object))
   })
 
   it('opens a Bookshelf search result directly in Reader', async () => {
@@ -652,6 +941,6 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     await mount('/books?open=book-42')
 
     await vi.waitFor(() => expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('book-42'))
-    expect(loadCachedBookFile).toHaveBeenCalledWith('book-42', 'profile-reader')
+    expect(loadCachedBookFile).toHaveBeenCalledWith('book-42', 'profile-reader', expect.objectContaining({isCurrent:expect.any(Function)}))
   })
 })

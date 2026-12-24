@@ -547,6 +547,24 @@ try{
      if(touch)assert.ok(ordinary.primary.width<44||ordinary.primary.height<44,'baseline primary target was undersized')
     }
     await save('155-standard')
+    if(process.env.KINORA_107_PLAYBACK_TOOLTIP==='1'){
+     const cinema=dock.getByRole('button',{name:'Toggle Cinema Mode',exact:true})
+     await p.mouse.move(1,1)
+     await p.keyboard.press('Tab')
+     await dockControl.focus()
+     const readTip=control=>control.evaluate(el=>({
+      keyboard:el.matches(':focus-visible'), content:getComputedStyle(el,'::after').content,
+     }))
+     const dockTip=await readTip(dockControl)
+     assert.equal(dockTip.keyboard,true)
+     assert.match(dockTip.content,/Control Centre/)
+     await cinema.focus()
+     const switched=await readTip(cinema)
+     assert.equal(switched.keyboard,true)
+     assert.match(switched.content,/Cinema Mode/)
+     assert.doesNotMatch((await readTip(dockControl)).content,/Control Centre/)
+     await dockControl.focus()
+    }
     await hit(dockControl)
     await hub.waitFor()
     const menu=hub.getByTestId('pch-cat-playback')
@@ -899,6 +917,10 @@ try{
    }else{
     assert.equal(caps.fullscreen,true,'Full permission browser must allow fullscreen in this run')
     await p.waitForFunction(()=>document.fullscreenElement===document.documentElement)
+    if(process.env.KINORA_107_PLAYBACK_TOOLTIP==='1'){
+     const fullscreen=dock.getByRole('button',{name:'Exit full screen',exact:true})
+     assert.equal(await fullscreen.getAttribute('data-tip'),'Exit full screen (F)')
+    }
     await measure('actual-browser-fullscreen')
     await hit(display.getByRole('button',{name:'Exit Fullscreen',exact:true}))
     await p.waitForFunction(()=>document.fullscreenElement===null)

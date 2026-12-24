@@ -38,7 +38,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ isFullscreen: async () => false, onResized: async () => () => {} }),
 }))
 vi.mock('hls.js', () => ({
-  default: class { static isSupported = () => true; static Events = {}; static ErrorTypes = {}; on() {} attachMedia() {} loadSource() {} destroy() {} },
+  default: class FakeGuideHls { static isSupported = () => true; static Events = {}; static ErrorTypes = {}; static sequence=0; on() {} attachMedia(video: HTMLVideoElement) { video.src='blob:https://fixture.invalid/guide-'+(++FakeGuideHls.sequence) } loadSource() {} destroy() {} },
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -192,6 +192,8 @@ beforeEach(() => {
   }))
   native.openStream.mockResolvedValue({ url: `kstream://localhost/${'1'.repeat(32)}`, session: 1 })
   native.closeStream.mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype,'currentSrc','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')??''})
+  vi.spyOn(HTMLMediaElement.prototype,'readyState','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')?4:0})
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
 })
 afterEach(async () => {
@@ -1056,7 +1058,7 @@ describe('Live TV with a guide', () => {
     const current = () => [...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
       .find((programme) => programme.textContent?.includes('Current Show'))!
     const refreshTime = () => act(async () => { video.dispatchEvent(new Event('timeupdate')) })
-    await act(async () => { video.dispatchEvent(new Event('playing')) })
+    await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
     await refreshTime()
     expect(current().getAttribute('aria-label')).toContain('currently playing')
     await click(current())
@@ -1099,7 +1101,7 @@ describe('Live TV with a guide', () => {
 
     await click(button('Watch Channel One'))
     const video = document.querySelector<HTMLVideoElement>('.player-video')!
-    await act(async () => video.dispatchEvent(new Event('playing')))
+    await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
     expect(currentProgramme().className).toContain('is-now')
     expect(currentProgramme().className).not.toContain('is-playing')
     expect(currentProgramme().getAttribute('aria-label')).not.toContain('currently playing')
@@ -1118,17 +1120,17 @@ describe('Live TV with a guide', () => {
     // Recovery must advance past the owned stall sample (119s), not rewind to 1s.
     Object.defineProperty(video, 'currentTime', { configurable: true, value: 119.5 })
     await act(async () => video.dispatchEvent(new Event('timeupdate')))
-    await act(async () => video.dispatchEvent(new Event('playing')))
+    await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
     expect(currentProgramme().className).toContain('is-playing')
     await act(async () => video.dispatchEvent(new Event('pause')))
     expect(currentProgramme().className).not.toContain('is-playing')
     expect(currentProgramme().className).toContain('is-paused')
     expect(currentProgramme().getAttribute('aria-label')).toContain('playback paused')
-    await act(async () => video.dispatchEvent(new Event('playing')))
+    await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
 
     const otherTuneButton = [...row('Gone Channel').querySelectorAll<HTMLButtonElement>('.guide-channel-tune')][0]!
     await click(otherTuneButton)
-    await act(async () => video.dispatchEvent(new Event('playing')))
+    await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
     expect(row('Channel One').className).not.toContain('is-playing')
     expect(currentProgramme().className).toContain('is-now')
     expect(currentProgramme().className).not.toContain('is-playing')

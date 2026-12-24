@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
+import { ToastContext } from './Toast'
+import { NotificationContext } from './Notifications'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { isNewsPublisherFeedRecord, isSportsPublisherFeedRecord, type MediaResource } from '../data/personalLibrary'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { isEducationLesson } from '../lib/educationLessons'
+import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
+import { resourceCardArtworkUrl } from '../lib/resourceArtwork'
+import { isHomeArchiveSource } from '../lib/homeArchiveSource'
+import { canLinkRadioStation } from '../lib/radioStationLinks'
 import { inNativeShell, loadProgrammeArtwork } from '../lib/native'
 import { Icon, type IconName } from './Icon'
 import { MediaContextMenu } from './MediaContextMenu'
@@ -16,9 +22,9 @@ interface ResourceCardProps {
   isEnabled?: boolean
   checkStatus?: 'online' | 'offline' | 'degraded' | 'unchecked'
   lastChecked?: number
-  onToggleLibrary: () => void
-  onToggleFavourite: () => void
-  onToggleEnabled?: () => void
+  onToggleLibrary: () => boolean | void
+  onToggleFavourite: () => boolean | void
+  onToggleEnabled?: () => boolean | void
   onOpenDetails: (trigger?: HTMLButtonElement) => void
   onPlay?: (resource: MediaResource) => void
   isPlaying?: boolean
@@ -67,6 +73,18 @@ function getMonogram(name: string): string {
   return words.slice(0, 3).map((w) => w[0]!).join('').toUpperCase()
 }
 
+/** Only copy an uncredentialed source address, not private query/fragment parameters. */
+function copyableSourceAddress(resource: MediaResource): string | undefined {
+  const value = resource.url
+  // A user-provided source URL can include path credentials as well as queries.
+  if (!value || !DISCOVERED_RESOURCES.some(entry => entry.id === resource.id && entry.url === value)) return undefined
+  try {
+    const url = new URL(value)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return undefined
+    return url.href
+  } catch { return undefined }
+}
+
 export function getRoleLabel(res: MediaResource): string {
   if (isEducationLesson(res)) return 'Lesson video'
   if (res.resourceType === 'stream') return res.category === 'radio' ? 'Radio Station' : 'Live Stream'
@@ -98,6 +116,18 @@ export function ResourceCard({
   isPlaying,
   variant,
 }: ResourceCardProps) {
+  const toast = useContext(ToastContext)
+  const notifications = useContext(NotificationContext)
+  const runSavedChange = (action: (() => boolean | void) | undefined, success?: string) => {
+    const key = 'personal-resource-save-refused:' + resource.id
+    const result = action?.()
+    if (result === false) toast?.('Could not save this personal source change. Your previous setting is unchanged.', { dedupeKey: key })
+    else if (result === true) {
+      notifications?.dismissByKey(key)
+      if (success) toast?.(success)
+    }
+  }
+
   const hue = resource.accentHue ?? 215
   const iconName = resource.artworkFallbackIcon ?? getCategoryIcon(resource.category)
   const computedVariant = variant ?? getDefaultVariant(resource.category)
@@ -107,17 +137,70 @@ export function ResourceCard({
   const roleLabel = getRoleLabel(resource)
   const monogram = getMonogram(resource.name)
   const nativeShell = inNativeShell()
-  const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => (nativeShell ? null : resource.artworkUrl ?? null))
+  const sourceArtworkUrl = resourceCardArtworkUrl(resource)
+  const imageOwner = JSON.stringify([resource.id, sourceArtworkUrl])
+  const [resolvedImage, setResolvedImage] = useState<{owner: string; src: string | null}>(() => ({owner: imageOwner, src: nativeShell ? null : sourceArtworkUrl ?? null}))
+  const resolvedSrc = resolvedImage.owner === imageOwner ? resolvedImage.src : null
   const [imgFailed, setImgFailed] = useState(false)
   const [imgLoaded, setImgLoaded] = useState(false)
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null)
 
+  const holdTimer = useRef<number | null>(null)
+  const menuTrigger = useRef<HTMLButtonElement | null>(null)
+  const touchOrigin = useRef<{x:number;y:number} | null>(null)
+  const suppressClickUntil = useRef(0)
+  const clearHold = () => {
+    if (holdTimer.current !== null) window.clearTimeout(holdTimer.current)
+    holdTimer.current = null
+    touchOrigin.current = null
+  }
+  useEffect(() => () => clearHold(), [resource.id])
+  const openMenu = (element: HTMLButtonElement, x: number, y: number) => {
+    menuTrigger.current = element
+    element.focus({preventScroll:true})
+    setMenuPos({x,y})
+  }
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    setMenuPos({ x: e.clientX, y: e.clientY })
+    clearHold()
+    const primary = e.currentTarget.querySelector<HTMLButtonElement>('[data-rail-primary]')
+    if (primary) openMenu(primary, e.clientX, e.clientY)
   }
-
+  const primaryMenuProps = {
+    'aria-haspopup': 'menu' as const,
+    onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+      e.preventDefault()
+      e.stopPropagation()
+      const rect = e.currentTarget.getBoundingClientRect()
+      openMenu(e.currentTarget, rect.left + rect.width / 2, rect.top + rect.height / 2)
+    },
+    onTouchStart: (e: React.TouchEvent<HTMLButtonElement>) => {
+      clearHold()
+      if (e.touches.length !== 1) return
+      const touch = e.touches.item(0)
+      if (!touch) return
+      const primary = e.currentTarget
+      const x=touch.clientX,y=touch.clientY
+      touchOrigin.current={x,y}
+      holdTimer.current=window.setTimeout(() => {
+        suppressClickUntil.current=Date.now()+900
+        openMenu(primary,x,y)
+        clearHold()
+      },480)
+    },
+    onTouchMove: (e: React.TouchEvent<HTMLButtonElement>) => {
+      const start=touchOrigin.current,touch=e.touches.item(0)
+      if (!start||!touch||Math.hypot(start.x-touch.clientX,start.y-touch.clientY)>10) clearHold()
+    },
+    onTouchEnd: clearHold,
+    onTouchCancel: clearHold,
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      if (Date.now()<suppressClickUntil.current) {e.preventDefault();e.stopPropagation();return}
+      onOpenDetails(e.currentTarget)
+    },
+  }
   const contextMenu = (
     <MediaContextMenu
       isOpen={!!menuPos}
@@ -126,25 +209,34 @@ export function ResourceCard({
       itemRef={resource.id}
       title={resource.name}
       kind="resource"
-      onPlayAction={isPlayable && onPlay ? () => onPlay(resource) : undefined}
-      onDetailsAction={onOpenDetails}
+      onPlayAction={isPlayable && isEnabled && onPlay ? () => onPlay(resource) : undefined}
+      resourceActions={{
+        inLibrary, isFavourite, isEnabled, playing: isPlaying,
+        homeRecommendationSource: isHomeArchiveSource(resource) || canLinkRadioStation(resource, () => isEnabled),
+        toggleLibrary: () => runSavedChange(onToggleLibrary, inLibrary ? `Removed ${resource.name} from My Sources` : `Saved ${resource.name} to My Sources`),
+        toggleFavourite: () => runSavedChange(onToggleFavourite, isFavourite ? `Removed ${resource.name} from favourites` : `Added ${resource.name} to favourites`),
+        toggleEnabled: onToggleEnabled ? () => runSavedChange(onToggleEnabled, isEnabled ? `Disabled ${resource.name}` : `Enabled ${resource.name}`) : undefined,
+        copyAddress: copyableSourceAddress(resource),
+      }}
+      onDetailsAction={() => onOpenDetails(menuTrigger.current ?? undefined)}
     />
   )
 
   useEffect(() => {
     setImgFailed(false)
     setImgLoaded(false)
-    if (!resource.artworkUrl) {
+    const setResolvedSrc = (src: string | null) => setResolvedImage({owner: imageOwner, src})
+    if (!sourceArtworkUrl) {
       setResolvedSrc(null)
       return
     }
     if (!nativeShell) {
-      setResolvedSrc(resource.artworkUrl)
+      setResolvedSrc(sourceArtworkUrl)
       return
     }
     let live = true
     setResolvedSrc(null)
-    loadProgrammeArtwork(resource.artworkUrl).then((uri) => {
+    loadProgrammeArtwork(sourceArtworkUrl).then((uri) => {
       if (!live) return
       if (uri) {
         // Cached bytes still need to load in the webview before replacing the fallback.
@@ -156,7 +248,7 @@ export function ResourceCard({
       if (live) setImgFailed(true)
     })
     return () => { live = false }
-  }, [resource.artworkUrl, nativeShell])
+  }, [sourceArtworkUrl, imageOwner, nativeShell])
 
   // COMPACT VARIANT: Used primarily for Radio stations & quick audio stream cards
   if (computedVariant === 'compact') {
@@ -166,7 +258,7 @@ export function ResourceCard({
           className={`res-card res-card-compact ${isPlaying ? 'is-playing' : ''} ${!isEnabled ? 'is-disabled-card' : ''}`}
           onContextMenu={handleContextMenu}
         >
-        <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={(event) => onOpenDetails(event.currentTarget)} />
+        <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} {...primaryMenuProps} />
         <div className="res-compact-media" style={{ '--card-hue': hue } as React.CSSProperties}>
           {(!resolvedSrc || imgFailed || !imgLoaded) && (
             <div className="res-compact-fallback">
@@ -220,7 +312,7 @@ export function ResourceCard({
               className={`res-compact-toggle-btn ${isEnabled ? 'is-on' : 'is-off'}`}
               onClick={(e) => {
                 e.stopPropagation()
-                onToggleEnabled()
+                runSavedChange(onToggleEnabled)
               }}
               role="switch"
               aria-checked={isEnabled}
@@ -236,8 +328,9 @@ export function ResourceCard({
             className={`res-card-fav-btn res-compact-fav ${isFavourite ? 'is-fav' : ''}`}
             onClick={(e) => {
               e.stopPropagation()
-              onToggleFavourite()
+              runSavedChange(onToggleFavourite)
             }}
+            aria-pressed={isFavourite}
             aria-label={isFavourite ? 'Remove from favourites' : 'Add to favourites'}
             title={isFavourite ? 'Favourited' : 'Add to favourites'}
           >
@@ -249,8 +342,9 @@ export function ResourceCard({
             className={`res-compact-add-btn ${inLibrary ? 'in-lib' : ''}`}
             onClick={(e) => {
               e.stopPropagation()
-              onToggleLibrary()
+              runSavedChange(onToggleLibrary)
             }}
+            aria-pressed={inLibrary}
             title={inLibrary ? 'Saved in personal library' : 'Save to My Sources'}
           >
             <Icon name={inLibrary ? 'check' : 'plus'} size={14} />
@@ -269,7 +363,7 @@ export function ResourceCard({
         className={`res-card res-card-${computedVariant} ${!isEnabled ? 'is-disabled-card' : ''}`}
         onContextMenu={handleContextMenu}
       >
-      <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} onClick={(event) => onOpenDetails(event.currentTarget)} />
+      <button type="button" className="res-card-main" data-rail-primary aria-label={`Open details for ${resource.name}`} {...primaryMenuProps} />
       {/* Visual Header / Artwork Tile */}
       <div className={`res-card-media res-media-${computedVariant}`} style={{ '--card-hue': hue } as React.CSSProperties}>
         {(!resolvedSrc || imgFailed || !imgLoaded) && (
@@ -316,9 +410,10 @@ export function ResourceCard({
           className={`res-card-fav-btn ${isFavourite ? 'is-fav' : ''}`}
           onClick={(e) => {
             e.stopPropagation()
-            onToggleFavourite()
+            runSavedChange(onToggleFavourite)
           }}
-          aria-label={isFavourite ? 'Remove from favourites' : 'Add to favourites'}
+          aria-pressed={isFavourite}
+            aria-label={isFavourite ? 'Remove from favourites' : 'Add to favourites'}
           title={isFavourite ? 'Favourited' : 'Add to favourites'}
         >
           <Icon name="heart" size={16} />
@@ -365,7 +460,7 @@ export function ResourceCard({
               className={`res-toggle-btn ${isEnabled ? 'is-on' : 'is-off'}`}
               onClick={(e) => {
                 e.stopPropagation()
-                onToggleEnabled()
+                runSavedChange(onToggleEnabled)
               }}
               role="switch"
               aria-checked={isEnabled}
@@ -382,8 +477,9 @@ export function ResourceCard({
             className={`res-action-btn ${inLibrary ? 'res-in-lib' : ''}`}
             onClick={(e) => {
               e.stopPropagation()
-              onToggleLibrary()
+              runSavedChange(onToggleLibrary)
             }}
+            aria-pressed={inLibrary}
             title={inLibrary ? 'Saved in personal library' : 'Save to My Sources'}
           >
             <Icon name={inLibrary ? 'check' : 'plus'} size={14} />

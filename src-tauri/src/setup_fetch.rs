@@ -14,18 +14,60 @@ pub(crate) struct Registry {
 
 #[derive(Default)]
 struct Requests {
-    active: HashMap<String, (Arc<()>, oneshot::Sender<()>)>,
+    active: HashMap<String, (Arc<CommitFence>, oneshot::Sender<()>)>,
     cancelled_before_start: VecDeque<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitState {
+    Pending,
+    Cancelled,
+    Admitted,
+}
+
+/// A cancellation can win only before the blocking owner admits its mutation.
+/// This fence contains no source URLs or provider credentials.
+pub(crate) struct CommitFence(Mutex<CommitState>);
+
+impl CommitFence {
+    fn new() -> Self {
+        Self(Mutex::new(CommitState::Pending))
+    }
+
+    pub(crate) fn admit(&self) -> bool {
+        let Ok(mut state) = self.0.lock() else {
+            return false;
+        };
+        if *state != CommitState::Pending {
+            return false;
+        }
+        *state = CommitState::Admitted;
+        true
+    }
+
+    fn cancel(&self) -> bool {
+        let Ok(mut state) = self.0.lock() else {
+            return false;
+        };
+        if *state == CommitState::Admitted {
+            return false;
+        }
+        *state = CommitState::Cancelled;
+        true
+    }
 }
 
 struct Registration<'a> {
     registry: &'a Registry,
     id: String,
-    token: Arc<()>,
+    token: Arc<CommitFence>,
 }
 
 impl Drop for Registration<'_> {
     fn drop(&mut self) {
+        // Dropping/aborting the outer IPC future must fence a detached
+        // blocking worker too, even without an explicit cancel command.
+        let _ = self.token.cancel();
         if let Ok(mut requests) = self.registry.requests.lock() {
             if requests
                 .active
@@ -47,10 +89,25 @@ impl Registry {
     where
         F: Future<Output = Result<T, IngestError>>,
     {
+        self.with_cancellation_admission(operation_id, |_| request)
+            .await
+    }
+
+    pub(crate) async fn with_cancellation_admission<T, F, Make>(
+        &self,
+        operation_id: Option<String>,
+        make: Make,
+    ) -> Result<T, IngestError>
+    where
+        F: Future<Output = Result<T, IngestError>>,
+        Make: FnOnce(Arc<CommitFence>) -> F,
+    {
         let Some(id) = operation_id else {
-            return request.await;
+            // Unguarded callers have no registered cancellation operation.
+            return make(Arc::new(CommitFence::new())).await;
         };
         let (registration, cancelled) = self.register(id)?;
+        let request = make(registration.token.clone());
         let result = tokio::select! {
             biased;
             _ = cancelled => Err(IngestError::new(ErrorCode::Cancelled, "That setup request was cancelled.")),
@@ -67,8 +124,15 @@ impl Registry {
         let Ok(mut requests) = self.requests.lock() else {
             return false;
         };
-        if let Some((_, sender)) = requests.active.remove(id) {
-            let _ = sender.send(());
+        if let Some((token, _)) = requests.active.get(id) {
+            if !token.cancel() {
+                // Commit admission won. Keep the existing request alive so
+                // the IPC caller receives its actual completion result.
+                return false;
+            }
+            if let Some((_, sender)) = requests.active.remove(id) {
+                let _ = sender.send(());
+            }
             return true;
         }
         if let Some(position) = requests
@@ -96,7 +160,7 @@ impl Registry {
             ));
         }
         let (sender, receiver) = oneshot::channel();
-        let token = Arc::new(());
+        let token = Arc::new(CommitFence::new());
         let mut requests = self.requests.lock().map_err(|_| {
             IngestError::new(
                 ErrorCode::Internal,

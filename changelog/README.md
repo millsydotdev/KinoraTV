@@ -10,19 +10,32 @@ From this file, Kinora deterministically generates:
 
 ## Recording Changes During Development
 
-When completing a meaningful user-facing change, add a JSON fragment file in `changelog/fragments/`, for example `changelog/fragments/add-feature-name.json`:
+For each meaningful change, the implementation/review helper records the result after acceptance, before committing. No separate release-note writing by the owner is required. Put a version-bound JSON fragment in `changelog/fragments/`, for example `changelog/fragments/add-feature-name.json`:
 
 ```json
 {
-  "id": "v070-short-unique-id",
-  "category": "New Features",
-  "title": "Clear User-Facing Title",
-  "description": "What changed and why it matters to users, without commit hashes or internal filenames.",
-  "details": "Optional extra explanation shown when expanded.",
-  "screen": "/settings",
-  "audience": "user"
+  "version": "0.7.0",
+  "entries": [
+    {
+      "id": "v070-short-unique-id",
+      "category": "New Features",
+      "title": "Clear User-Facing Title",
+      "description": "What changed and why it matters to users, without commit hashes or internal filenames.",
+      "details": "What was actually verified, limitations and how to use the change.",
+      "screen": "/settings",
+      "audience": "user"
+    }
+  ]
 }
 ```
+
+The helper runs `npm run changelog:generate` as part of the same completion and commits the generated
+structured database and Markdown alongside the code. The generator automatically consumes the reviewed
+fragments, deduplicates exact receipts, regenerates both outputs, and refuses conflicts. CI validates the
+result without mutating the checkout. The next build bundles the same structured notes offline.
+A new target is always labelled development until the owner explicitly approves release publication.
+Never derive user claims from commit messages, raw paths, diff counts or unreviewed source; use the
+acceptance evidence and distinguish scoped browser/native/device checks from whole-item sign-offs.
 
 Internal refactors, formatting changes, or test-only commits do not need a user-facing fragment.
 Use `"audience": "developer"` for infrastructure or build-system notes so they appear in engineering release notes without cluttering the user-facing What's New screen.
@@ -55,7 +68,7 @@ Use `"audience": "developer"` for infrastructure or build-system notes so they a
 # Validate src/data/changelog.json and check CHANGELOG.md sync
 npm run changelog:validate
 
-# Regenerate CHANGELOG.md and docs/release/release-notes-v<version>.md
+# Automatically merge reviewed fragments and regenerate both Markdown outputs
 npm run changelog:generate
 
 # Merge pending fragments from changelog/fragments/ into the current release version

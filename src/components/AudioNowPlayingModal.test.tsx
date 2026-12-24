@@ -64,6 +64,38 @@ describe('AudioNowPlayingModal visualizer status', () => {
     expect(host.querySelector('.anp-transport button[aria-label="Pause"]')).not.toBeNull()
   })
 
+  it('distinguishes live browser mixer evidence from unreported source and output format', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const track: AudioTrackState = {
+      id: 'format-hints', name: 'FLAC Lossless 320 kbps', provider: 'AAC FM',
+      streamUrl: 'https://audio.example.test/live.mp3?alt=.flac', mediaType: 'radio',
+    }
+    const render = (mixerSampleRate: number | null, phone: boolean) => (
+      <AudioNowPlayingModal isOpen phone={phone} onClose={() => {}} track={track} isPlaying
+        volume={0.8} onTogglePlay={() => {}} onVolumeChange={() => {}}
+        mixerSampleRate={mixerSampleRate} />
+    )
+    const evidence = () => host.querySelector('[role="group"][aria-label="Audio format evidence"]')
+    for (const phone of [false, true]) {
+      await act(async () => root.render(render(48000, phone)))
+      if (phone) {
+        const tools = host.querySelector<HTMLDetailsElement>('.audio-phone-tools')!
+        expect(tools).not.toBeNull()
+        await act(async () => { tools.open = true })
+        expect(tools.contains(evidence())).toBe(true)
+      }
+      expect(host.querySelectorAll('[aria-label="Audio format evidence"]')).toHaveLength(1)
+      const labels = () => phone
+        ? evidence()?.textContent?.trim().split(' · ')
+        : Array.from(evidence()?.querySelectorAll('.anp-format-badge') ?? [], (item) => item.textContent)
+      expect(labels()).toEqual(['Browser mixer: 48 kHz', 'Source format not reported', 'Hardware output not verified'])
+      await act(async () => root.render(render(null, phone)))
+      expect(labels()).toEqual(['Source format not reported', 'Hardware output not verified'])
+    }
+  })
+
   it('keeps identity, seek controls and transport when switching listening views', async () => {
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -208,6 +240,68 @@ describe('AudioNowPlayingModal visualizer status', () => {
     await act(async () => { finishFileRead!() })
     expect(onUpdateLyrics).not.toHaveBeenCalled()
     expect(host.textContent).not.toContain('Original song')
+  })
+
+  it.each([false, true])('renders one actionable seek notice in the active %s phone transport and restores focus', async (phone) => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const run = vi.fn()
+    const close = vi.fn()
+    const track: AudioTrackState = { id: 'seek-feedback', name: 'Episode', provider: 'Example Feed',
+      streamUrl: 'https://audio.example.test/episode.m4a', mediaType: 'podcast' }
+    const render = (action?: { label: string; run: () => void }, pane?: 'queue', duration = 20) => (
+      <AudioNowPlayingModal isOpen phone={phone} phonePane={pane} phonePaneContent={<p>Queue contents</p>}
+        phoneSeekable seekFeedback={{ notice: 'Audio seek was not confirmed. Previous saved progress was retained.', action }}
+        onClose={close} track={track} isPlaying={false} volume={0.8} currentTime={3} duration={duration}
+        onSeek={() => {}} onTogglePlay={() => {}} onVolumeChange={() => {}} />
+    )
+    await act(async () => root.render(render({ label: 'Retry seek', run })))
+    const sheet = host.querySelector(phone ? 'dialog.audio-phone-sheet' : '.audio-now-playing-overlay')!
+    const notice = sheet.querySelector('.anp-seek-feedback')!
+    expect(notice.querySelector('[role="status"]')?.textContent).toContain('Previous saved progress was retained')
+    expect(host.querySelectorAll('.anp-seek-feedback')).toHaveLength(1)
+    const action = notice.querySelector('button')!
+    expect(action.textContent).toBe('Retry seek')
+    action.focus()
+    await act(async () => action.click())
+    expect(run).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(sheet.querySelector('[aria-label="Seek audio position"]'))
+    expect(close).not.toHaveBeenCalled()
+    await act(async () => root.render(render()))
+    expect(sheet.querySelector('.anp-seek-feedback button')).toBeNull()
+    // Late decoder acknowledgement removes a focused action without a click.
+    await act(async () => root.render(render({ label: 'Retry seek', run })))
+    const late = sheet.querySelector<HTMLButtonElement>('.anp-seek-feedback button')!
+    await act(async () => late.focus())
+    await act(async () => root.render(render()))
+    expect(document.activeElement).toBe(sheet.querySelector('[aria-label="Seek audio position"]'))
+    // A different currently focused control must not lose focus on acknowledgement.
+    await act(async () => root.render(render({ label: 'Retry seek', run })))
+    const stableClose = sheet.querySelector<HTMLButtonElement>('.anp-close-btn, .audio-phone-sheet-close')!
+    await act(async () => stableClose.focus())
+    await act(async () => root.render(render()))
+    expect(document.activeElement).toBe(stableClose)
+    // Same player pane Reload: the newly admitted decoder retires old slider.
+    await act(async () => root.render(render({ label: 'Reload audio', run })))
+    const reloadPlayer = sheet.querySelector<HTMLButtonElement>('.anp-seek-feedback button')!
+    await act(async () => { reloadPlayer.focus(); reloadPlayer.click() })
+    expect(document.activeElement).toBe(stableClose)
+    await act(async () => root.render(render(undefined, undefined, 0)))
+    expect(sheet.querySelector('[aria-label="Seek audio position"]')).toBeNull()
+    expect(document.activeElement).toBe(stableClose)
+    expect(run).toHaveBeenCalledTimes(2)
+    if (phone) {
+      await act(async () => root.render(render({ label: 'Reload audio', run }, 'queue')))
+      expect(host.querySelectorAll('.anp-seek-feedback')).toHaveLength(1)
+      const reload = sheet.querySelector<HTMLButtonElement>('.anp-seek-feedback button')!
+      expect(reload.textContent).toBe('Reload audio')
+      reload.focus()
+      await act(async () => reload.click())
+      expect(run).toHaveBeenCalledTimes(3)
+      expect(document.activeElement).toBe(sheet.querySelector('[aria-label="Close Up Next"]'))
+      expect(close).not.toHaveBeenCalled()
+    }
   })
 
   it('reuses one native phone sheet for the real transport and a selected audio pane', async () => {

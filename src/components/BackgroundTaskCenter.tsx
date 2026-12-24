@@ -4,6 +4,7 @@ import { DEFAULT_TASK_FEEDBACK_DETAIL, type TaskFeedbackDetail } from '../lib/ta
 import { useProfiles } from '../state/profiles'
 import { Icon } from './Icon'
 import { Button } from './design-system/Button'
+import { Badge } from './design-system/Badge'
 import { ProgressBar } from './design-system/Feedback'
 import './BackgroundTaskCenter.css'
 
@@ -254,13 +255,14 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
             {tasks.map((t) => {
               const message = t.status === 'running' ? t.stage : t.status === 'failed' ? t.error : t.result
               const warningCount = t.status === 'completed' ? t.warningCount ?? 0 : 0
+              const tone = warningCount || t.status === 'unconfirmed' ? 'amber' : t.status === 'running' ? 'blue' : t.status === 'completed' ? 'emerald' : t.status === 'failed' ? 'crimson' : 'slate'
               return (
                 <li key={t.id} className={`ds-task-item ds-task-item-${t.status}`}>
                   <div className="ds-task-item-header">
                     <span className="ds-task-item-name">{t.name}</span>
-                    <span className={`ds-task-status-pill ds-task-pill-${warningCount ? 'warning' : t.status}`}>
+                    <Badge tone={tone} variant="tag" className="ds-task-status-pill">
                       {t.status === 'running' ? 'Active' : t.status === 'completed' ? (warningCount ? 'Done with warnings' : 'Done') : t.status === 'failed' ? 'Failed' : t.status === 'unconfirmed' ? 'Not confirmed' : 'Cancelled'}
-                    </span>
+                    </Badge>
                   </div>
                   {detail !== 'essential' && warningCount > 0 && (
                     <span className="ds-task-item-stage">{warningCount} import {warningCount === 1 ? 'warning' : 'warnings'}. See source details.</span>

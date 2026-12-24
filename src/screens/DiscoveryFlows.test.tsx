@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import type { PlaylistChannel, PlaylistReport, SavedSource, SourceIndexReport } from '../lib/native'
+import type { PlaylistChannel, PlaylistReport, SavedSource, SavedSourceIndex, SourceIndexReport } from '../lib/native'
 import { StoreProvider } from '../state/store'
 import { LiveTV } from './LiveTV'
 import { Sources } from './Sources'
@@ -22,6 +22,8 @@ const native = vi.hoisted(() => ({
   fetchGuide: vi.fn(),
   guideProgrammes: vi.fn(),
   fetchSourceIndex: vi.fn(),
+  loadSourceIndexes: vi.fn(),
+  saveSourceIndexes: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/native')>()),
@@ -132,6 +134,9 @@ beforeEach(() => {
   native.guideProgrammes.mockResolvedValue([])
   native.fetchGuide.mockResolvedValue({ channels: 10, programmes: 120, fetchedAt: Date.now(), warnings: [] })
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
+  let savedIndexes: SavedSourceIndex[] = []
+  native.loadSourceIndexes.mockImplementation(async () => structuredClone(savedIndexes))
+  native.saveSourceIndexes.mockImplementation(async (indexes: SavedSourceIndex[]) => { savedIndexes = structuredClone(indexes) })
 })
 
 afterEach(async () => {
@@ -144,12 +149,13 @@ afterEach(async () => {
 describe('User-supplied Source Index Discovery', () => {
   it('ships with zero hardcoded third-party playlists and never auto-fetches remote indexes', async () => {
     await mount('/sources?tab=discovery')
+    expect(native.loadSourceIndexes).toHaveBeenCalledTimes(1)
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     expect(text()).toContain('zero hardcoded third-party playlists')
     expect(text()).toContain('No source indexes added yet')
   })
 
-  it('adds a GitHub source index, caches it locally, filters entries, and imports a playlist', async () => {
+  it('adds a GitHub source index, saves it natively, reopens it and imports a playlist', async () => {
     await mount('/sources?tab=discovery')
 
     const input = document.querySelector<HTMLInputElement>('#source-index-url-input')!
@@ -170,6 +176,15 @@ describe('User-supplied Source Index Discovery', () => {
     expect(text()).toContain('Public Broadcasts')
     expect(text()).toContain('United Kingdom')
     expect(text()).toContain('UK XMLTV Schedule')
+    expect(native.saveSourceIndexes).toHaveBeenCalledTimes(1)
+    expect(native.saveSourceIndexes).toHaveBeenCalledWith([expect.objectContaining({ id: expect.any(String), ...sampleIndex })])
+    await act(async () => root!.unmount())
+    host.remove()
+    await mount('/sources?tab=discovery')
+    expect(native.fetchSourceIndex).toHaveBeenCalledTimes(1)
+    expect(native.loadSourceIndexes).toHaveBeenCalledTimes(2)
+    expect(text()).toContain('Public Broadcasts')
+    expect(text()).toContain('United Kingdom')
 
     // Click Import on United Kingdom playlist
     const importButtons = [...document.querySelectorAll('button')].filter(

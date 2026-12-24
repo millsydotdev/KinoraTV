@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
-import type { MediaResource } from '../data/personalLibrary'
+import type { MediaResource, ResourceEndpointCheck } from '../data/personalLibrary'
 import { ResourceDetailModal } from './ResourceDetailModal'
 import { getRoleLabel } from './ResourceCard'
 
@@ -13,9 +13,11 @@ import { getRoleLabel } from './ResourceCard'
 let root: Root | null = null
 async function mount(
   onVerifyNow: (id: string) => void | Promise<void>,
-  resource = DISCOVERED_RESOURCES[0]!,
+  resource = DISCOVERED_RESOURCES.find(item => item.resourceType === 'rss')!,
   onPlay?: (resource: MediaResource) => void,
   inLibrary = false,
+  onSaveNotes: (notes: string) => boolean = () => true,
+  endpointCheck?: ResourceEndpointCheck,
 ) {
   const host = document.createElement('div')
   document.body.append(host)
@@ -29,8 +31,9 @@ async function mount(
       onClose={() => {}}
       onToggleLibrary={() => {}}
       onToggleFavourite={() => {}}
-      onSaveNotes={() => {}}
+      onSaveNotes={onSaveNotes}
       onVerifyNow={onVerifyNow}
+      endpointCheck={endpointCheck}
       onPlay={onPlay}
     /></MemoryRouter>,
   ))
@@ -43,6 +46,43 @@ afterEach(async () => {
 })
 
 describe('ResourceDetailModal availability checks', () => {
+  it.each([
+    ['api', false], ['directory', false], ['archive', false], ['rss', true], ['stream', true],
+  ] as const)('limits podcast %s availability to supported endpoints', async (resourceType, allowed) => {
+    const check = vi.fn()
+    const resource: MediaResource = {
+      ...DISCOVERED_RESOURCES[0]!,
+      category: 'podcasts',
+      resourceType,
+      playbackUrl: resourceType === 'stream' ? 'https://example.test/stream.mp3' : undefined,
+      playbackType: resourceType === 'stream' ? 'audio' : undefined,
+    }
+    await mount(check, resource)
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.includes('Check Availability'))
+    expect(Boolean(button)).toBe(allowed)
+    if (allowed) await act(async () => button!.click())
+    expect(check).toHaveBeenCalledTimes(allowed ? 1 : 0)
+  })
+
+  it('keeps historical status, actual endpoint result and entitlement separate', async () => {
+    const reference = DISCOVERED_RESOURCES.find(item => item.id === 'res-meta-fanart-tv')!
+    const check = vi.fn()
+    await mount(check, reference)
+    expect(document.body.textContent).toContain('Recorded catalogue status:')
+    expect(document.body.textContent).toContain('External / Catalog Reference')
+    expect(document.body.textContent).not.toContain('Directly Supported')
+    expect([...document.querySelectorAll('button')].find(item => item.textContent?.includes('Check Availability'))).toBeUndefined()
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it('shows actual endpoint response without turning it into a playback or rights claim', async () => {
+    const feed = DISCOVERED_RESOURCES.find(item => item.resourceType === 'rss')!
+    await mount(vi.fn(), feed, undefined, false, () => true, { status: 'responded', checkedAt: 1 })
+    expect(document.body.textContent).toContain('Recorded catalogue status:')
+    expect(document.body.textContent).toContain('Endpoint responded; playback, entitlement and rights not tested.')
+    expect(document.body.textContent).toContain(feed.lastVerified)
+  })
+
   it('stays pending until the actual check completes', async () => {
     let resolve!: () => void
     const check = vi.fn(() => new Promise<void>((done) => { resolve = done }))
@@ -52,7 +92,7 @@ describe('ResourceDetailModal availability checks', () => {
     await act(async () => button.click())
     expect(button.disabled).toBe(true)
     expect(button.textContent).toContain('Checking...')
-    expect(check).toHaveBeenCalledWith(DISCOVERED_RESOURCES[0]!.id)
+    expect(check).toHaveBeenCalledWith(DISCOVERED_RESOURCES.find(item => item.resourceType === 'rss')!.id)
 
     await act(async () => resolve())
     expect(button.disabled).toBe(false)
@@ -109,6 +149,19 @@ describe('ResourceDetailModal media and provider boundary', () => {
     if (resourceType === 'rss') expect(buttonWithLabel('Browse Episodes')).toBeTruthy()
   })
 
+  it.each(['res-pod-podcast-index', 'res-podcasts-podcast-index', 'res-podcasts-listen-notes', 'res-podcasts-ia-old-time-radio', 'res-podcasts-mercury-theatre-on-the-air', 'res-podcasts-pacifica-radio-archives'])('does not send podcast directory reference %s to the RSS reader', async (id) => {
+    const resource = DISCOVERED_RESOURCES.find((item) => item.id === id)!
+    const launch = vi.fn()
+    await mount(vi.fn(), resource, launch)
+    expect(resource.supportedByKinora).toBe(false)
+    if (resource.resourceType === 'api') expect(document.querySelector('.res-cap-pill')?.textContent).toBe('Metadata Database')
+    expect(document.body.textContent).toContain('External / Catalog Reference')
+    expect(buttonWithLabel('Browse Episodes')).toBeUndefined()
+    expect(buttonWithLabel('Play Stream')).toBeUndefined()
+    expect(buttonWithLabel('Open Resource Portal')).toBeTruthy()
+    expect(launch).not.toHaveBeenCalled()
+  })
+
   it('routes a connected News RSS feed to the News desk, never podcast episodes', async () => {
     const news: MediaResource = { ...sample, name: 'Owned News fixture', category: 'news', resourceType: 'rss',
       tags: ['news-feed', 'personal'], supportedByKinora: true }
@@ -135,5 +188,24 @@ describe('ResourceDetailModal media and provider boundary', () => {
     expect(document.querySelector('.res-cap-pill')?.textContent).toBe('Live Audio Stream')
     await act(async () => { buttonWithLabel('Play Stream')!.click() })
     expect(onPlay).toHaveBeenCalledExactlyOnceWith(resource)
+  })
+})
+
+
+describe('ResourceDetailModal notes save', () => {
+  it('keeps the editor and announces refusal until a successful explicit retry', async () => {
+    const save = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    await mount(() => {}, DISCOVERED_RESOURCES[0]!, undefined, true, save)
+    const named = (name: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === name)!
+    await act(async () => named('Edit notes').click())
+    const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Personal notes"]')!
+    expect(field).toBeTruthy()
+    await act(async () => named('Save Notes').click())
+    expect(document.querySelector('textarea[aria-label="Personal notes"]')).toBe(field)
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Your draft is still here')
+    await act(async () => named('Save Notes').click())
+    expect(document.querySelector('textarea[aria-label="Personal notes"]')).toBeNull()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
   })
 })

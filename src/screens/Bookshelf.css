@@ -64,3 +64,71 @@
 .bookshelf-author { display: block; margin-top: 0.25rem; }
 .bookshelf-cover { width: 100%; aspect-ratio: 2 / 3; }
 .bookshelf-series { display: block; margin-top: 0.2rem; }
+
+/* Profile-owned persistent feedback and recovery actions remain readable
+   within the actual shelf column, including enlarged compact type. */
+.bookshelf-persistent-notice,
+.bookshelf-recovery {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.bookshelf-persistent-notice {
+  padding: 0.75rem;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg, 1rem);
+}
+.bookshelf-recovery {
+  display: grid;
+  gap: 0.5rem;
+}
+.bookshelf-recovery > p {
+  margin: 0;
+}
+.bookshelf-row-recovery {
+  padding: 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+}
+.bookshelf-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+.bookshelf-recovery .btn {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 0.45rem;
+  text-align: center;
+  justify-self: start;
+}
+[data-mode='tv'] .bookshelf-recovery .btn {
+  min-inline-size: 52px;
+  min-block-size: 52px;
+}
+@media (max-width: 480px) {
+  /* Give the compact shelf its available width without changing the other
+     catalogue heroes or shrinking type. The 6px inset is inside hero padding. */
+  .books-hero .bookshelf-region {
+    margin-inline: -6px;
+    padding-inline: clamp(8px, 3vw, 12px);
+  }
+  .books-hero .bookshelf-row-recovery { padding-inline: 0.5rem; }
+  .bookshelf-item:has(.bookshelf-row-recovery) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bookshelf-item:has(.bookshelf-row-recovery) > .bookshelf-cover {
+    inline-size: min(3.25rem, 100%);
+  }
+  .bookshelf-recovery-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bookshelf-recovery-actions > .btn { inline-size: 100%; }
+}

@@ -51,13 +51,19 @@
 
 .genre-settings-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .genre-settings-search {
+  flex: 1 1 180px;
   width: 100%;
+  min-width: min(100%, 180px);
   max-width: 320px;
+  min-height: 44px;
   padding: 8px 12px;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -92,11 +98,12 @@
 
 .genre-settings-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 16px;
 }
 
 .genre-settings-card {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -134,10 +141,12 @@
   position: absolute;
   top: 8px;
   right: 8px;
+  max-width: calc(100% - 16px);
+  overflow-wrap: anywhere;
   font-size: 0.6875rem;
   font-weight: 600;
   padding: 3px 8px;
-  border-radius: 9999px;
+  border-radius: min(var(--radius-sm), 8px);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   background: rgba(0, 0, 0, 0.82);
@@ -178,6 +187,15 @@
   gap: 8px;
 }
 
+.genre-settings-card-head > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.genre-settings-card-head > :last-child {
+  flex-shrink: 0;
+}
+
 .genre-settings-card-title {
   font-size: 1rem;
   font-weight: 600;
@@ -213,6 +231,7 @@
   padding-top: 10px;
   border-top: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -220,6 +239,7 @@
 
 .genre-settings-toggles {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
@@ -245,10 +265,26 @@
 }
 
 .genre-mapping-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 10px;
   align-items: center;
+}
+
+.genre-mapping-form > input,
+.genre-mapping-form > select {
+  flex: 1 1 180px;
+  min-width: min(100%, 180px);
+  max-width: 100%;
+  min-height: 44px;
+}
+
+.genre-mapping-form > button {
+  flex-shrink: 0;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .genre-mapping-test-box {
@@ -263,12 +299,25 @@
 
 .genre-mapping-test-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: 12px;
+}
+
+.genre-mapping-test-row > input {
+  flex: 1 1 180px;
+  min-width: min(100%, 180px);
+  max-width: 100%;
+  min-height: 44px;
 }
 
 .genre-mapping-test-result {
   display: inline-flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 6px;
   font-size: 0.8125rem;
@@ -280,18 +329,113 @@
 
 .genre-mapping-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 0.8125rem;
 }
 
 .genre-mapping-table th,
 .genre-mapping-table td {
-  padding: 8px 12px;
+  padding: 8px 6px;
+  overflow-wrap: anywhere;
   text-align: left;
   border-bottom: 1px solid var(--border);
+}
+
+.genre-mapping-table th:last-child {
+  width: min(80px, 30%);
+}
+
+.genre-mapping-table code {
+  display: block;
+  font-family: inherit;
+  color: var(--text);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.genre-mapping-table td:last-child button {
+  max-width: 100%;
 }
 
 .genre-mapping-table th {
   color: var(--text-3);
   font-weight: 500;
+}
+
+.genre-mapping-cell-label,
+.genre-mapping-remove-text {
+  display: none;
+}
+
+/* Keep the semantic table on wide layouts. At compact widths, give the raw
+ * value the whole row and place its target and exact action below it. */
+@media (max-width: 800px) {
+  .genre-mapping-table {
+    display: block;
+    position: relative;
+  }
+
+  .genre-mapping-table thead {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .genre-mapping-table tbody {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .genre-mapping-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px 12px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+
+  .genre-mapping-table td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+    padding: 0;
+    border-bottom: none;
+  }
+
+  .genre-mapping-table td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .genre-mapping-table code {
+    width: 100%;
+  }
+
+  .genre-mapping-cell-label {
+    display: block;
+    color: var(--text-3);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .genre-mapping-table td:last-child button {
+    min-width: 44px;
+    min-height: 44px;
+    white-space: normal;
+  }
+
+  .genre-mapping-remove-text {
+    display: inline;
+  }
 }

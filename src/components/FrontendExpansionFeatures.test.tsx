@@ -134,7 +134,8 @@ describe('Kinora Frontend Expansion Features Suite', () => {
   it('does not attribute a fallback to the failed candidate and never invents image dimensions', async () => {
     await mount(<ArtworkLightboxModal
       onClose={vi.fn()}
-      items={[{ role: 'Poster', url: '/missing.png', candidateUrls: ['/art/fallback.png'], source: 'Your upload' }]}
+      items={[{ role: 'Poster', url: '/missing.png', candidateUrls: ['/art/fallback.png'],
+        candidateSources: { '/art/fallback.png': 'Bundled artwork' }, source: 'Your upload' }]}
       title="Neon District"
     />)
     await act(async () => { image().dispatchEvent(new Event('error')) })
@@ -145,6 +146,26 @@ describe('Kinora Frontend Expansion Features Suite', () => {
     await act(async () => { image().dispatchEvent(new Event('error')) })
     expect(container.textContent).toContain('Poster unavailable')
     expect(container.textContent).not.toContain('640 × 960')
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.disabled).toBe(true)
+  })
+
+  it('does not infer bundled provenance from an alternate /art path without an exact source receipt', async () => {
+    await mount(<ArtworkLightboxModal
+      onClose={vi.fn()}
+      items={[{ role: 'Poster', url: '/missing.png', candidateUrls: ['/art/fallback.png'], source: 'Your upload' }]}
+      title="Neon District"
+    />)
+    await act(async () => { image().dispatchEvent(new Event('error')) })
+    expect(image().getAttribute('src')).toBe('/art/fallback.png')
+    expect(container.textContent).not.toContain('640 × 960')
+    await loadImage(640, 960)
+    expect(container.textContent).toContain('Alternate artwork · 640 × 960 px')
+    expect(container.textContent).not.toContain('Bundled artwork')
+    expect(container.textContent).not.toContain('Your upload')
+    await act(async () => { image().dispatchEvent(new Event('error')) })
+    expect(container.textContent).toContain('Poster unavailable')
+    expect(container.textContent).not.toContain('640 × 960')
+    expect(container.textContent).not.toContain('Alternate artwork')
     expect(container.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.disabled).toBe(true)
   })
 

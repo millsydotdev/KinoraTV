@@ -28,3 +28,27 @@ describe('recommendations use the current rating', () => {
     expect(withOldReason.recommendedForYou.some((item) => item.ref === ref)).toBe(true)
   })
 })
+
+it('keeps recommendation artwork tied to its source type and exact owner', () => {
+  const { recommendedForYou } = computeRecommendations({
+    ...input,
+    ratings: {},
+    demoTitles: false,
+    demoMovies: [],
+    mediaServerItems: [
+      { serverId: 'north', id: 'same-film', type: 'movie', title: 'North Film', posterUrl: '/north/poster.png' },
+      { serverId: 'south', id: 'same-film', type: 'movie', title: 'South Film' },
+    ],
+    xtreamMovies: [{ id: 'same-film', sourceId: 'xt-source', name: 'Provider Film', artworkKey: 'opaque-image-key', year: null, extension: 'mp4' }],
+  })
+  const find = (ref: string) => recommendedForYou.find(item => item.ref === ref)
+  expect(find('movie:ms:north:same-film')).toMatchObject({
+    sourceKind: 'media-server', art: '/north/poster.png', to: '/movies/ms%3Anorth%3Asame-film',
+  })
+  expect(find('movie:ms:south:same-film')).toMatchObject({
+    sourceKind: 'media-server', art: '', to: '/movies/ms%3Asouth%3Asame-film',
+  })
+  const provider = find('movie:xt:xt-source:same-film')
+  expect(provider).toMatchObject({ artworkKey: 'opaque-image-key', to: '/movies/xt%3Axt-source%3Asame-film' })
+  expect(provider?.sourceKind).toBeUndefined()
+})

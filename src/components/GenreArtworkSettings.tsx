@@ -18,6 +18,7 @@ import {
 import {
   useGenreCustomizations,
 } from '../state/genreCustomizations'
+import { genreArtworkLabel } from '../data/genreArtwork'
 import { classifyGenre } from '../lib/genreClassifier'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
@@ -134,7 +135,14 @@ export function GenreArtworkSettings() {
   return (
     <div className="genre-settings-wrap">
       {/* Top Controls Toolbar */}
-      <div className="genre-settings-topbar">
+      <div
+        className="genre-settings-topbar"
+        id="set-genre-taxonomy"
+        tabIndex={-1}
+        role="group"
+        aria-label="Genre taxonomy controls"
+        data-preserve-route-focus
+      >
         <div className="genre-settings-tabs" role="tablist" aria-label="Genre media categories">
           {(['all', 'movies', 'series', 'live', 'audio', 'books'] as const).map((t) => (
             <button
@@ -154,7 +162,7 @@ export function GenreArtworkSettings() {
           <input
             type="search"
             className="genre-settings-search"
-            placeholder="Search genres, subgenres, aliases..."
+            placeholder="Search genres..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Filter genre list"
@@ -182,6 +190,7 @@ export function GenreArtworkSettings() {
         {filteredGenres.map((genre) => {
           const resolved = resolveArtwork(genre, 'landscape')
           const effectiveName = getEffectiveGenreName(genre)
+          const inheritedGenre = resolved.inheritedFrom ? getGenreById(resolved.inheritedFrom.genreId) : undefined
           const enabled = isGenreEnabled(genre.id)
           const visible = isGenreVisible(genre.id)
 
@@ -199,13 +208,7 @@ export function GenreArtworkSettings() {
                   loading="lazy"
                 />
                 <span className={`genre-settings-provenance prov-${resolved.provenance}`}>
-                  {resolved.provenance === 'user'
-                    ? 'User-Selected'
-                    : resolved.provenance === 'verified'
-                      ? 'Verified'
-                      : resolved.provenance === 'inherited'
-                        ? 'Inherited'
-                        : 'Fallback'}
+                  {genreArtworkLabel(resolved, inheritedGenre ? getEffectiveGenreName(inheritedGenre) : undefined)}
                 </span>
               </div>
 
@@ -312,7 +315,7 @@ export function GenreArtworkSettings() {
               id="genre-mapping-test-input"
               type="text"
               className="input"
-              style={{ flex: 1, padding: '6px 10px' }}
+              style={{ padding: '6px 10px' }}
               value={testCategoryQuery}
               onChange={(e) => setTestCategoryQuery(e.target.value)}
               placeholder="Type any raw provider category..."
@@ -334,7 +337,7 @@ export function GenreArtworkSettings() {
           <input
             type="text"
             className="input"
-            placeholder="Raw provider string (e.g. 'Action &amp; Adventure HD')"
+            placeholder="Raw provider category"
             value={newRawCategory}
             onChange={(e) => setNewRawCategory(e.target.value)}
             required
@@ -362,29 +365,38 @@ export function GenreArtworkSettings() {
 
         {/* Existing Custom Mappings Table */}
         {customMappingEntries.length > 0 && (
-          <table className="genre-mapping-table">
-            <thead>
-              <tr>
-                <th>Raw Provider Category</th>
-                <th>Target Canonical Genre</th>
-                <th style={{ width: 80 }}>Action</th>
+          <table className="genre-mapping-table" role="table" aria-label="Custom provider mappings">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Raw Provider Category</th>
+                <th role="columnheader" scope="col">Target Canonical Genre</th>
+                <th role="columnheader" scope="col">Action</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {customMappingEntries.map(([raw, targetId]) => {
                 const target = getGenreById(targetId)
                 return (
-                  <tr key={raw}>
-                    <td><code>{raw}</code></td>
-                    <td><strong>{target?.name || targetId}</strong></td>
-                    <td>
+                  <tr key={raw} role="row">
+                    <td role="cell">
+                      <span className="genre-mapping-cell-label" aria-hidden="true">Raw provider category</span>
+                      <code>{raw}</code>
+                    </td>
+                    <td role="cell">
+                      <span className="genre-mapping-cell-label" aria-hidden="true">Target genre</span>
+                      <strong>{target?.name || targetId}</strong>
+                    </td>
+                    <td role="cell">
+                      <span className="genre-mapping-cell-label" aria-hidden="true">Action</span>
                       <button
                         type="button"
                         className="btn btn-ghost btn-small"
                         onClick={() => removeProviderMapping(raw)}
                         title="Remove mapping"
+                        aria-label={`Remove mapping for ${raw}`}
                       >
                         <Icon name="trash" size={14} />
+                        <span className="genre-mapping-remove-text" aria-hidden="true">Remove</span>
                       </button>
                     </td>
                   </tr>

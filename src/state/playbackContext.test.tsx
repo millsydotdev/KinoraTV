@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   PlaybackProvider,
   usePlaybackTime,
@@ -11,8 +11,12 @@ import {
   type UniversalPlaybackContextValue,
 } from './playbackContext'
 import { dispatchKinoraCommand } from '../lib/commands'
+import { handleIncomingRemoteCommand } from '../lib/remoteServerSync'
 import { StoreProvider } from './store'
 import { ProfileProvider, useProfiles } from './profiles'
+import { AudioEnhancer } from '../lib/audioEnhancer'
+import { calibrationOwnerKey, calibrationStorageKey } from '../lib/playerCalibration'
+import { seedProfileRegistryFixture } from './profileRegistry.fixture'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -29,6 +33,27 @@ describe('Universal PlaybackContext', () => {
     return withVideo ? <video ref={ctx.videoRef} /> : null
   }
 
+  // Direct local-shaped decoder fixture: real hook publishes current pipeline,
+  // metadata and playback state; no network or native playback is claimed.
+  const rateTarget = () => {
+    const stream = currentContext?.activeStream
+    return {ref:stream?.ref??'',streamUrl:stream?.streamUrl??'',sourceId:stream?.sourceId,selectedServerId:stream?.selectedServerId}
+  }
+  const openRateDecoder = async (ref: string, suffix = 'one', isLive = false) => {
+    const streamUrl = `http://kstream.localhost/stream-${suffix}.mp4`
+    await act(async () => { currentContext?.playStream({ref,streamUrl,title:ref,isLive}) })
+    const video = currentContext?.videoRef.current
+    if (!video) throw new Error('No owned decoder')
+    Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>streamUrl})
+    Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+    await act(async () => {
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('playing'))
+    })
+    expect(currentContext?.telemetryReady).toBe(true)
+    return video
+  }
+
   beforeEach(() => {
     currentContext = null
     host = document.createElement('div')
@@ -41,6 +66,134 @@ describe('Universal PlaybackContext', () => {
       root.unmount()
     })
     host.remove()
+  })
+
+  it('applies remembered nonzero calibration to a cold dock decoder after its actual attached source event, without requiring Player mount',async()=>{
+    const previousRegistry=localStorage.getItem('kinora.profiles.v1'),previousActive=localStorage.getItem('kinora.active_profile.v1')
+    seedProfileRegistryFixture()
+    const ref='channel:pl-cal-a~same',variant:StreamVariant={id:'pl-cal-a:pl-cal-a~same',sourceId:'pl-cal-a',channelId:'pl-cal-a~same',
+      providerChannelId:'same',sourceName:'Owned playlist',streamUrl:'http://kstream.localhost/calibration-direct.mp4'}
+    const key=calibrationOwnerKey(['real',ref,variant.sourceId,variant.id,'same'])
+    const storageKey=calibrationStorageKey('default'),previousCalibration=localStorage.getItem(storageKey)
+    localStorage.setItem(storageKey,JSON.stringify({version:2,offsets:{[key]:{audioDelayMs:50,subDelaySecs:0}}}))
+    const attached=new WeakMap<AudioEnhancer,HTMLVideoElement>(),applied:number[]=[]
+    const attach=vi.spyOn(AudioEnhancer.prototype,'attach').mockImplementation(function(this:AudioEnhancer,video){attached.set(this,video);return true})
+    vi.spyOn(AudioEnhancer.prototype,'isAttached').mockImplementation(function(this:AudioEnhancer){return attached.has(this)})
+    vi.spyOn(AudioEnhancer.prototype,'isAttachedTo').mockImplementation(function(this:AudioEnhancer,video){return attached.get(this)===video})
+    vi.spyOn(AudioEnhancer.prototype,'apply').mockImplementation(settings=>{applied.push(settings.audioDelayMs??0)})
+    vi.spyOn(AudioEnhancer.prototype,'observeDelayState').mockImplementation((_video,listener)=>{listener(applied.at(-1)??null);return ()=>{}})
+    function ColdDock(){
+      const ctx=useUniversalPlayback()
+      useEffect(()=>{currentContext=ctx})
+      return ctx.activeStream ? <video ref={ctx.videoRef}/> : null
+    }
+    try{
+      await act(async()=>root.render(<ProfileProvider><StoreProvider><PlaybackProvider><ColdDock/></PlaybackProvider></StoreProvider></ProfileProvider>))
+      expect(currentContext?.videoRef.current).toBeNull()
+      await act(async()=>currentContext?.playStream({ref,title:'Owned Alpha',streamUrl:variant.streamUrl!,isLive:true,
+        sourceId:variant.sourceId,streamOptions:[variant],selectedServerId:variant.id}))
+      const video=currentContext?.videoRef.current!
+      expect(video).toBeTruthy();expect(currentContext?.audioDelayMs).toBe(50)
+      let source=''
+      Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>source})
+      Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+      await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+      expect(currentContext?.telemetryReady).toBe(false)
+      expect(attach).not.toHaveBeenCalled()
+      source=variant.streamUrl!
+      await act(async()=>{video.dispatchEvent(new Event('loadstart'));video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+      expect(currentContext?.telemetryReady).toBe(true)
+      expect(currentContext?.isCalibrationOwnerCurrent(key)).toBe(true)
+      expect(attach).toHaveBeenCalledTimes(1)
+      expect(attach).toHaveBeenCalledWith(video)
+      expect(applied.at(-1)).toBe(50)
+      expect(currentContext?.appliedAudioDelayMs).toBe(50)
+      await act(async()=>currentContext?.setPipMode('fullscreen'))
+      await act(async()=>currentContext?.setPipMode('docked'))
+      expect(attach).toHaveBeenCalledTimes(1)
+    }finally{
+      vi.restoreAllMocks()
+      for(const [key,raw] of [[storageKey,previousCalibration],['kinora.profiles.v1',previousRegistry],['kinora.active_profile.v1',previousActive]] as const)
+        if(raw===null)localStorage.removeItem(key);else localStorage.setItem(key,raw)
+    }
+  })
+
+  it('routes absolute remote seek once to the active seekable decoder', async () => {
+    const unownedVideo = document.createElement('video')
+    host.before(unownedVideo)
+    try {
+      await act(async () => {
+        root.render(<StoreProvider><PlaybackProvider><TestConsumer withVideo /></PlaybackProvider></StoreProvider>)
+      })
+      await act(async () => {
+        currentContext?.playStream({
+          ref: 'movie:remote-seek-owner',
+          streamUrl: 'https://example.invalid/media.mp4',
+          title: 'Remote seek owner',
+          isLive: false,
+        })
+      })
+      const video = currentContext?.videoRef.current
+      if (!video) throw new Error('No owned decoder')
+      expect(currentContext?.activeStream?.ref).toBe('movie:remote-seek-owner')
+      let current = 12
+      const writes: number[] = []
+      Object.defineProperty(video, 'currentTime', {
+        configurable: true,
+        get: () => current,
+        set: (value: number) => { writes.push(value); current = value },
+      })
+      Object.defineProperty(video, 'duration', { configurable: true, value: 300 })
+      Object.defineProperty(video, 'seekable', { configurable: true, value: { length: 0 } })
+      const remoteSeek = (positionSec: number) => handleIncomingRemoteCommand({
+        command: 'seek_to', payload: { positionSec }, timestamp: Date.now(),
+      })
+      await act(async () => remoteSeek(40))
+      expect(writes).toEqual([])
+      expect(unownedVideo.currentTime).toBe(0)
+
+      Object.defineProperty(video, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 300 } })
+      await act(async () => remoteSeek(40))
+      expect(writes).toEqual([40])
+      expect(unownedVideo.currentTime).toBe(0)
+
+      // Put the active decoder first to detect two writes to the same media.
+      host.after(unownedVideo)
+      await act(async () => remoteSeek(52))
+      expect(writes).toEqual([40, 52])
+      await act(async () => remoteSeek(-1))
+      expect(writes).toEqual([40, 52])
+
+      const remote = (command: string, payload: Record<string, unknown> = {}) =>
+        handleIncomingRemoteCommand({ command, payload, timestamp: Date.now() })
+      await act(async () => {
+        remote('mcp_seek_relative', { deltaSec: 10 })
+        remote('mcp_set_volume', { level: 0.4 })
+        remote('volume_up')
+      })
+      expect(writes).toEqual([40, 52, 62])
+      expect(video.volume).toBeCloseTo(0.5)
+      expect(unownedVideo.volume).toBe(1)
+
+      const muteWrites: boolean[] = []
+      let muted = false
+      Object.defineProperty(video, 'muted', {
+        configurable: true,
+        get: () => muted,
+        set: (value: boolean) => { muteWrites.push(value); muted = value },
+      })
+      for (const desired of [true, false]) {
+        await act(async () => {
+          dispatchKinoraCommand({ type: 'setMuted', payload: { muted: desired }, source: 'voice' })
+          dispatchKinoraCommand({ type: 'setMuted', payload: { muted: desired }, source: 'voice' })
+        })
+        expect(video.muted).toBe(desired)
+      }
+      expect(muteWrites).toEqual([true, false])
+      expect(unownedVideo.muted).toBe(false)
+    } finally {
+      unownedVideo.remove()
+    }
   })
 
   it('provides fallback defaults when consumed outside provider', async () => {
@@ -510,6 +663,16 @@ describe('Universal PlaybackContext', () => {
 
     expect(currentContext?.selectedServerId).toBe('srv-backup')
     expect(currentContext?.activeStream?.streamUrl).toBe('https://srv2.example.com/live.m3u8')
+
+    // A corrupted/ambiguous variant catalogue must never let an id-only
+    // selection open a different source than the requested row.
+    const duplicate={...servers[1]!,id:'duplicate',sourceId:'src-2'}
+    const other={...duplicate,sourceId:'src-3',streamUrl:'https://third.example/live.m3u8'}
+    await act(async()=>currentContext?.playStream({ref:'channel:sports-duplicate',title:'Owned channel',
+      streamUrl:servers[0]!.streamUrl!,selectedServerId:'srv-primary',streamOptions:[servers[0]!,duplicate,other]}))
+    await act(async()=>currentContext?.selectServer('duplicate'))
+    expect(currentContext?.selectedServerId).toBe('srv-primary')
+    expect(currentContext?.activeStream?.streamUrl).toBe(servers[0]!.streamUrl)
   })
 
   it('Scenario 8: protects against race conditions when switching media rapidly', async () => {
@@ -627,15 +790,13 @@ describe('Universal PlaybackContext', () => {
       )
     })
 
+    const video = await openRateDecoder('movie:custom-settings')
     await act(async () => {
-      currentContext?.playStream({
-        streamUrl: 'https://example.com/media.m3u8',
-        title: 'Media with Custom Settings',
-      })
       currentContext?.setAudioDelayMs(250)
       currentContext?.setSubDelaySecs(1.5)
-      currentContext?.setPlaybackSpeed(1.25)
+      expect(currentContext?.setPlaybackSpeed(1.25,rateTarget())).toBe('applied')
     })
+    expect(video.playbackRate).toBe(1.25)
 
     expect(currentContext?.audioDelayMs).toBe(250)
     expect(currentContext?.subDelaySecs).toBe(1.5)
@@ -704,16 +865,13 @@ describe('Universal PlaybackContext', () => {
       )
     })
 
+    const video = await openRateDecoder('movie:one')
     await act(async () => {
-      currentContext?.playStream({
-        ref: 'movie:one',
-        streamUrl: 'https://example.com/movie-1.m3u8',
-        title: 'Movie One',
-      })
-      currentContext?.setPlaybackSpeed(1.5)
+      expect(currentContext?.setPlaybackSpeed(1.5,rateTarget())).toBe('applied')
       currentContext?.setAspectRatio('fill')
       currentContext?.setAbLoop({ a: 10, b: 30 })
     })
+    expect(video.playbackRate).toBe(1.5)
 
     expect(currentContext?.playbackSpeed).toBe(1.5)
     expect(currentContext?.aspectRatio).toBe('fill')
@@ -731,6 +889,124 @@ describe('Universal PlaybackContext', () => {
     expect(currentContext?.playbackSpeed).toBe(1.0)
     expect(currentContext?.aspectRatio).toBe('auto')
     expect(currentContext?.abLoop).toEqual({ a: null, b: null })
+  })
+
+  it('confirms decoder speed exactly once, and refuses throws, silent rejection and retired owners', async () => {
+    await act(async () => {
+      root.render(<StoreProvider><PlaybackProvider><TestConsumer /></PlaybackProvider></StoreProvider>)
+    })
+    expect(currentContext?.setPlaybackSpeed(1.5,rateTarget())).toBe('unavailable')
+    const video = await openRateDecoder('movie:source-one','same')
+    const stale = currentContext!.setPlaybackSpeed
+    let actual = 1
+    const writes:number[] = []
+    let failure: 'none' | 'throw' | 'ignore' = 'none'
+    Object.defineProperty(video,'playbackRate',{
+      configurable:true,get:()=>actual,set:(next:number)=>{
+        writes.push(next)
+        if(failure==='throw')throw Error('Decoder rejected speed')
+        if(failure==='none')actual=next
+      },
+    })
+    await act(async () => { expect(currentContext?.setPlaybackSpeed(1.25,rateTarget())).toBe('applied') })
+    expect(writes).toEqual([1.25])
+    expect(currentContext?.playbackSpeed).toBe(1.25)
+    expect(currentContext?.playbackSpeedConfirmed).toBe(true)
+    // Caller-provided wrong item/source/variant must not control the active dock.
+    for(const wrong of [{...rateTarget(),ref:'movie:sample'}, {...rateTarget(),sourceId:'other'}, {...rateTarget(),selectedServerId:'other'}]){
+      expect(currentContext?.setPlaybackSpeed(2,wrong)).toBe('unavailable')
+    }
+    expect(writes).toEqual([1.25])
+    failure='throw'
+    await act(async () => { expect(currentContext?.setPlaybackSpeed(1.5,rateTarget())).toBe('refused') })
+    failure='ignore'
+    await act(async () => { expect(currentContext?.setPlaybackSpeed(2,rateTarget())).toBe('refused') })
+    expect(writes).toEqual([1.25,1.5,2])
+    expect(actual).toBe(1.25)
+    expect(currentContext?.playbackSpeed).toBe(1.25)
+    failure='none'
+    await openRateDecoder('movie:source-two','same')
+    await openRateDecoder('movie:source-one','same')
+    const before = [...writes]
+    await act(async () => { expect(stale(2,rateTarget())).toBe('unavailable') })
+    expect(writes).toEqual(before)
+    expect(currentContext?.playbackSpeed).toBe(1)
+  })
+
+  it('retains a confirmed rate on same-title server failover but retires the prior attempt callback', async () => {
+    await act(async()=>{root.render(<StoreProvider><PlaybackProvider><TestConsumer/></PlaybackProvider></StoreProvider>)})
+    const primary='http://kstream.localhost/stream-primary.mp4', alternate='http://kstream.localhost/stream-alternate.mp4'
+    const variants:StreamVariant[]=[
+      {id:'primary',channelId:'channel',sourceId:'source-A',sourceName:'Source A',streamUrl:primary},
+      {id:'alternate',channelId:'channel',sourceId:'source-B',sourceName:'Source B',streamUrl:alternate},
+    ]
+    await act(async()=>{currentContext?.playStream({ref:'channel:qualified',streamUrl:primary,title:'Same channel',isLive:true,sourceId:'source-A',selectedServerId:'primary',streamOptions:variants})})
+    const video=currentContext!.videoRef.current!
+    let src=primary
+    Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>src})
+    Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+    const ready=()=>act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+    await ready()
+    const old=currentContext!.setPlaybackSpeed
+    await act(async()=>{expect(old(1.5,rateTarget())).toBe('applied')})
+    expect(currentContext?.playbackSpeedConfirmed).toBe(true)
+    src=alternate
+    await act(async()=>{currentContext?.selectServer('alternate')})
+    expect(currentContext?.playbackSpeedConfirmed).toBe(false)
+    await ready()
+    expect(currentContext?.activeStream?.selectedServerId).toBe('alternate')
+    expect(video.playbackRate).toBe(1.5)
+    expect(currentContext?.playbackSpeedConfirmed).toBe(true)
+    await act(async()=>{expect(old(2,rateTarget())).toBe('unavailable')})
+    expect(video.playbackRate).toBe(1.5)
+  })
+
+  it('retires old profile speed callbacks on A-to-B-to-A even for one retained live decoder', async () => {
+    const registryKey='kinora.profiles.v1', activeKey='kinora.active_profile.v1'
+    const previousRegistry=localStorage.getItem(registryKey), previousActive=localStorage.getItem(activeKey)
+    seedProfileRegistryFixture('guest')
+    let profile: ReturnType<typeof useProfiles> | undefined
+    const OwnerProbe=()=>{profile=useProfiles();return null}
+    try {
+      await act(async () => { root.render(<ProfileProvider><OwnerProbe/><StoreProvider><PlaybackProvider><TestConsumer/></PlaybackProvider></StoreProvider></ProfileProvider>) })
+      const video=await openRateDecoder('channel:stable','live',true)
+      const stale=currentContext!.setPlaybackSpeed
+      await act(async()=>{expect(stale(1.5,rateTarget())).toBe('applied')})
+      expect(video.playbackRate).toBe(1.5)
+      const lease=profile?.acquireProfileRestoreLease(profile.getProfileOwnershipSnapshot())
+      expect(lease).toBeTruthy()
+      try {
+        expect(currentContext?.setPlaybackSpeed(2,rateTarget())).toBe('unavailable')
+        expect(video.playbackRate).toBe(1.5)
+      } finally { lease?.release() }
+      let actual=1.5, refuseReset=true
+      Object.defineProperty(video,'playbackRate',{configurable:true,get:()=>actual,set:(rate:number)=>{
+        if(!refuseReset)actual=rate
+      }})
+      await act(async()=>{profile?.switchProfile('guest')})
+      expect(profile?.activeProfile.id).toBe('guest')
+      expect(currentContext?.videoRef.current).toBe(video)
+      expect(video.playbackRate).toBe(1.5)
+      expect(currentContext?.playbackSpeedConfirmed).toBe(false)
+      // A subsequent decoder attempt must try normal, not adopt old 1.5.
+      refuseReset=false
+      await openRateDecoder('channel:other','new-live',true)
+      expect(video.playbackRate).toBe(1)
+      expect(currentContext?.playbackSpeedConfirmed).toBe(true)
+      await act(async()=>{profile?.switchProfile('default')})
+      expect(profile?.activeProfile.id).toBe('default')
+      await act(async()=>{expect(stale(2,rateTarget())).toBe('unavailable')})
+      expect(video.playbackRate).toBe(1)
+      expect(currentContext?.playbackSpeed).toBe(1)
+      // Same-document authority loss is a refusal even without a rerender.
+      const current=currentContext!.setPlaybackSpeed
+      localStorage.setItem(activeKey,'unknown')
+      await act(async()=>{expect(current(1.25,rateTarget())).toBe('unavailable')})
+      expect(video.playbackRate).toBe(1)
+    } finally {
+      if(previousRegistry===null)localStorage.removeItem(registryKey);else localStorage.setItem(registryKey,previousRegistry)
+      if(previousActive===null)localStorage.removeItem(activeKey);else localStorage.setItem(activeKey,previousActive)
+    }
   })
 
   it('deterministically falls back to the next server on triggerAutoRecovery', async () => {

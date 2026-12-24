@@ -215,7 +215,7 @@ try {
   const settingsShell = await settingsMap()
   assert.ok(settingsShell.customizeGroupVisible, 'settings: the Navigation group is shown')
   assert.ok(settingsShell.customizeRows >= 8, `settings: navigation rows are listed (${settingsShell.customizeRows})`)
-  assert.deepEqual(settingsShell.groupsInList.slice(0, 2), ['Experience & Controls', 'Content & Libraries'], 'settings: categories are grouped, not flat')
+  assert.deepEqual(settingsShell.groupsInList.slice(0, 2), ['Personal', 'Media'], 'settings: categories are grouped, not flat')
   console.log(`MEASURE navigation placement: sidebar customize controls ${homeShell.customizeInSidebar}, Settings rows ${settingsShell.customizeRows}, groups ${settingsShell.groupsInList.length}`)
 
   // 2. Hiding a destination in Settings updates the sidebar and persists.

@@ -73,7 +73,7 @@ export function DocumentariesScreen() {
           {documentaries.length > 0 && <label><span>Find a documentary</span>
             <input className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>}
-          <Link className="btn btn-secondary" to="/sources?tab=discovery"><Icon name="sources" size={16} /> Find documentary sources</Link>
+          <Link className="btn btn-secondary" to="/sources?tab=discovery&amp;media=documentaries"><Icon name="sources" size={16} /> Find documentary sources</Link>
         </div>
         {results.length > 0 ? <>
           <DocumentaryShelf key={`films:${needle}`} name="Documentary films" items={film} />

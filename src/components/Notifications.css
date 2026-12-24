@@ -200,9 +200,10 @@
 }
 
 .ds-notif-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  flex: none;
   gap: 8px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
@@ -210,9 +211,11 @@
 
 .ds-notif-header-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  min-height: 44px;
 }
 .ds-notif-header-icon {
   display: grid;
@@ -228,38 +231,50 @@
   font-size: 0.95rem;
   margin: 0;
   font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ds-notif-unread-badge {
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 700;
   padding: 2px 8px;
   background: var(--accent-soft);
   color: var(--accent-text);
   border: 1px solid color-mix(in oklab, var(--accent) 32%, transparent);
   border-radius: 9999px;
+  white-space: nowrap;
+  flex: none;
 }
 
 .ds-notif-header-actions {
+  grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  min-width: 0;
 }
 
 .ds-notif-close-btn {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .ds-notif-text-btn {
   background: none;
   border: none;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 5px 8px;
   border-radius: 6px;
 }
@@ -269,25 +284,33 @@
 }
 
 .ds-notif-filters {
-  display: flex;
+  /* A fixed six-category set gets equal, aligned selection targets rather
+     than a width-dependent orphan chip. The compact 150% labels fit with
+     the narrower inline padding below; text still wraps if needed. */
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: none;
+  align-items: stretch;
   gap: 6px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
+  min-width: 0;
 }
-.ds-notif-filters::-webkit-scrollbar { display: none; }
 
 .ds-notif-filter-chip {
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.8125rem;
   font-weight: 500;
   padding: 5px 10px;
   border-radius: 8px;
   cursor: pointer;
-  white-space: nowrap;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   transition: background-color 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease);
 }
 .ds-notif-filter-chip:hover {
@@ -303,6 +326,8 @@
 
 .ds-notif-body {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   padding: 10px 12px 14px;
 }
@@ -381,9 +406,11 @@
 
 .ds-notif-item-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  min-width: 0;
+  gap: 4px 8px;
 }
 
 .ds-notif-item-heading {
@@ -405,9 +432,9 @@
   font-size: 0.85rem;
   font-weight: 650;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ds-notif-item-time {
@@ -421,21 +448,40 @@
   color: var(--text-2);
   margin: 0;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
-.ds-notif-item-action {
+.ds-notif-item-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.ds-notif-item-action,
+.ds-notif-item-mark-read {
   align-self: flex-start;
   margin-top: 4px;
   background: var(--accent-soft);
   border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
   color: var(--accent-text);
-  font-size: 11px;
+  font-size: 0.8125rem;
   font-weight: 600;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 4px 10px;
   border-radius: 6px;
   cursor: pointer;
 }
-.ds-notif-item-action:hover {
+.ds-notif-item-mark-read {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+.ds-notif-item-action:hover,
+.ds-notif-item-mark-read:hover {
   background: color-mix(in oklab, var(--accent) 24%, transparent);
 }
 
@@ -446,8 +492,10 @@
   cursor: pointer;
   padding: 4px;
   border-radius: 6px;
-  height: 26px;
-  width: 26px;
+  min-height: 44px;
+  min-width: 44px;
+  height: 44px;
+  width: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -479,13 +527,47 @@
   }
   .ds-notif-close-btn,
   .ds-notif-filter-chip,
-  .ds-notif-item-dismiss {
+  .ds-notif-item-dismiss,
+  .ds-notif-item-action,
+  .ds-notif-item-mark-read {
     min-height: 44px;
   }
   .ds-notif-close-btn,
-  .ds-notif-item-dismiss {
+  .ds-notif-item-dismiss,
+  .ds-notif-item-action,
+  .ds-notif-item-mark-read {
     min-width: 44px;
   }
+}
+
+.ds-notif-drawer :is(.ds-notif-text-btn, .ds-notif-close-btn, .ds-notif-filter-chip, .ds-notif-item-action, .ds-notif-item-dismiss, .ds-notif-item-mark-read):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+:root[data-mode='tv'] .ds-notif-drawer :is(.ds-notif-text-btn, .ds-notif-close-btn, .ds-notif-filter-chip, .ds-notif-item-action, .ds-notif-item-dismiss, .ds-notif-item-mark-read) {
+  min-width: 52px;
+  min-height: 52px;
+}
+@media (max-width: 640px) {
+  .ds-notif-header { padding: 12px 12px 8px; }
+  .ds-notif-filters { padding: 8px 12px; gap: 4px; }
+  .ds-notif-filter-chip { padding-inline: 6px; }
+}
+@media (min-width: 620px) and (max-width: 640px) {
+  .ds-notif-filters { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-height: 500px) {
+  .ds-notif-drawer { overflow-y: auto; }
+  .ds-notif-body { flex: 0 0 auto; overflow: visible; }
+}
+
+@media (forced-colors: active) {
+  .ds-notif-drawer :is(.ds-notif-text-btn, .ds-notif-close-btn, .ds-notif-filter-chip, .ds-notif-item-action, .ds-notif-item-dismiss, .ds-notif-item-mark-read):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    forced-color-adjust: auto;
+  }
+  .ds-notif-filter-chip[aria-pressed='true'] { border-color: Highlight; }
 }
 
 /* One visual family for status and legacy app notices; the native queue owns all interactions. */
@@ -499,8 +581,29 @@
 
 /* A legacy status with no action must not intercept touches meant for the app.
    Keep Undo toasts and standard toasts (which have Dismiss) interactive. */
-.ds-toast-stack .toast:not(:has(> button)) {
+.ds-toast-stack .toast:not(:has(> button)),
+.ds-toast-stack .toast[data-passive-dismiss] {
   pointer-events: none;
+}
+
+.ds-toast-stack .toast[data-passive-dismiss] > .ds-toast-close-btn {
+  pointer-events: auto;
+  flex: none;
+  align-self: flex-start;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--text-3);
+}
+
+.ds-toast-stack .toast[data-passive-dismiss] > .ds-toast-close-btn:hover {
+  color: var(--text);
+  background: var(--state-hover);
+}
+
+:root[data-mode='tv'] .ds-toast-stack .kinora-glass-notice > button {
+  min-width: 52px;
+  min-height: 52px;
 }
 
 .ds-toast-stack .kinora-notice-success { --notice-accent: var(--ok); }
@@ -527,18 +630,6 @@
 
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
   :root[data-material-tier='full'][data-material-style='optical'] .ds-toast-stack .kinora-glass-notice { animation: none; }
-}
-
-/* Keep the app's material underneath the optical glaze. Untinted canvas pixels
-   can be nearly black or white when a film or light page sits behind the notice. */
-.ds-toast-stack .kinora-glass-notice[data-glass-host][data-glass-ready] {
-  background: color-mix(in oklab, var(--surface-modal, var(--surface)) 96%, transparent) !important;
-  border-color: color-mix(in oklab, var(--notice-accent) 34%, var(--line-strong)) !important;
-  box-shadow: var(--elevation-2), inset 0 1px 0 var(--specular-top, transparent) !important;
-}
-
-.ds-toast-stack .kinora-glass-notice[data-glass-ready] > canvas {
-  opacity: .43;
 }
 
 .ds-toast-stack .kinora-glass-notice :is(.ds-toast-action-btn, button:not(.ds-toast-close-btn)) {

@@ -74,7 +74,7 @@ function boot({version,source,unknown,missing,red}){
   },
  }
 }
-const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath(),args:binary?.args,headless:true})
+const launch=async()=>chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath(),args:binary?.args.filter(x=>x!=='--single-process'),headless:true})
 try{
  for(const [w,h] of [[1440,900],[390,844]]){
   const browser=await launch()
@@ -101,7 +101,25 @@ try{
     assert.ok(await manage.evaluate(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.height>0}))
    }
    await page.waitForFunction(id=>window.fixture226?.catalogue.includes(id),source.id)
-   assert.equal(await page.getByRole('link',{name:'Find documentary sources',exact:true}).getAttribute('href'),'/sources?tab=discovery')
+   const find=page.getByRole('link',{name:'Find documentary sources',exact:true})
+   const expectScoped=!red && process.env.KINORA_274_DOCUMENTARY_DIRECTORY!=='stock'
+   const discoveryHref='/sources?tab=discovery'+(expectScoped?'&media=documentaries':'')
+   assert.equal(await find.getAttribute('href'),discoveryHref)
+   if(process.env.KINORA_274_DOCUMENTARY_DIRECTORY){
+    await hit(find)
+    await page.waitForURL(new URL(discoveryHref,origin).href)
+    const directory=page.getByRole('button',{name:'All Media Directory',exact:true})
+    await directory.waitFor()
+    assert.equal(await directory.getAttribute('aria-pressed'),String(expectScoped))
+    if(expectScoped){
+     const filters=page.getByRole('region',{name:'Media source directory'})
+     assert.equal(await filters.getByRole('combobox',{name:'Filter by category',exact:true}).inputValue(),'documentaries')
+    }else assert.equal(await page.getByRole('button',{name:/^Source Indexes/}).getAttribute('aria-pressed'),'true')
+    await take('274-documentary-discovery')
+    await page.goBack()
+    await heading('Documentaries').waitFor()
+    await manage.waitFor()
+   }
    const target=await manage.getAttribute('href')
    assert.equal(target,red?'/sources?tab=my-sources':'/sources?tab=active')
    await take('226-documentary-empty')
@@ -151,7 +169,7 @@ try{
    assert.ok(drawerState.sw<=drawerState.w+1)
    assert.deepEqual(drawerState.streams,[])
    assert.deepEqual(errors,[])
-   report.observations.push({w,red,firstDestination:target,configuredFixtureVisibleInActive:true,backToDocumentaries:true,authoredBridgeOnly:true,mediaStarted:false})
+   report.observations.push({w,red,firstDestination:target,discoveryHref,scopedDiscovery:expectScoped,configuredFixtureVisibleInActive:true,backToDocumentaries:true,authoredBridgeOnly:true,mediaStarted:false})
   }catch(error){
    report.failures.push({w,error:error.stack??String(error),errors})
    await page.screenshot({path:path.join(dir,w+'-226-failure.png')}).catch(()=>{})

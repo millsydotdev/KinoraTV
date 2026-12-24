@@ -40,12 +40,43 @@
 .history-day + .history-day { margin-top: 24px; }
 .history-day .label { margin-bottom: 8px; }
 .history-day ul { display: grid; gap: 8px; }
-.history-row { display: flex; align-items: center; gap: 8px; padding-right: 8px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
-.history-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 8px; }
+/* History owns its row layout; the lazy Search stylesheet is not a dependency. */
+.history-row { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; padding-right: 8px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.history-link { min-width: 0; display: grid; grid-template-columns: 86px minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 12px; padding: 8px; border-radius: var(--r-m); }
 .history-link:hover strong { color: var(--accent-text); }
-.history-thumb { width: 86px; aspect-ratio: 16 / 9; border-radius: 6px; flex: none; }
-.history-row .channel-mark { margin: 0 19px; }
-.history-when { margin-left: auto; font-size: 0.8125rem; white-space: nowrap; padding-left: 12px; }
+.history-media { width: 100%; aspect-ratio: 16 / 9; min-height: 48px; min-width: 0; display: grid; place-items: center; }
+.history-thumb { width: 100%; height: auto; min-width: 0; aspect-ratio: 16 / 9; border-radius: 6px; }
+.history-thumb.art > img:not(.art-ambient-blur) { position: absolute; inset: 0; }
+.history-copy { display: grid; gap: 2px; min-width: 0; }
+.history-title, .history-meta, .history-when { overflow-wrap: anywhere; white-space: normal; }
+.history-title { font-weight: 600; }
+.history-meta, .history-when { font-size: 0.8125rem; color: var(--text-2); }
+.history-when { text-align: end; }
+.history-row > .icon-btn { min-width: 44px; min-height: 44px; align-self: center; }
+:root[data-mode='tv'] .history-row > .icon-btn { min-width: 52px; min-height: 52px; }
+
+/* The adjacent title is always present. Keep the exact-owner image/label,
+ * but use a centered pictogram instead of clipping redundant fallback words. */
+.history-thumb .art-fallback { padding: 0; gap: 0; }
+.history-thumb .fallback-title,
+.history-thumb .xtream-fallback-title,
+.history-thumb .xtream-fallback-year { display: none; }
+.history-thumb .fallback-icon { color: var(--accent-text); opacity: 1; display: inline-flex; }
+.history-thumb.xtream-art > .xtream-art-fallback { justify-content: center; align-items: center; padding: 0; border-radius: inherit; }
+.history-thumb.xtream-art .xtream-fallback-content { place-items: center; gap: 0; }
+.history-thumb.xtream-art .xtream-fallback-icon { margin: 0; color: var(--accent-text); opacity: 1; }
+
+/* Move the relative time below the title and metadata before the title is
+ * squeezed by a fixed third column. All text may wrap at large type sizes. */
+@media (max-width: 700px) {
+  .history-row { padding-right: 4px; }
+  .history-link { grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; }
+  .history-media { grid-row: 1 / span 2; align-self: start; }
+  .history-when { grid-column: 2; text-align: start; }
+}
+@media (max-width: 360px) {
+  .history-link { grid-template-columns: 56px minmax(0, 1fr); column-gap: 8px; }
+}
 
 /* Ratings and Hidden Tabs */
 .lib-ratings-tab, .lib-hidden-tab { display: flex; flex-direction: column; gap: 16px; }
@@ -209,6 +240,17 @@
     line-height: 1.25;
     white-space: normal;
   }
+  /* Provenance is a complete status, not a two-line media description.
+     Keep its existing type size and let the card grow at narrow/large text. */
+  .library-overview-shelf .card-wide .card-caption .sample-episode-art-label {
+    display: block;
+    min-block-size: 0;
+    max-block-size: none;
+    -webkit-line-clamp: unset;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
   .library-empty-starter { grid-template-columns: minmax(0, 1fr); }
   .library-starter-actions .btn { flex: 1 1 max-content; justify-content: center; }
 }
@@ -251,4 +293,15 @@
     background: ButtonText;
     forced-color-adjust: none;
   }
+}
+
+.history-media:has(.sample-episode-thumb) { aspect-ratio: auto; align-self: start; }
+
+/* Complete sample artwork status belongs in History's title/metadata column.
+ * Keep its enlarged type and normal word boundaries (never split "unavailable"). */
+.history-copy > .sample-episode-art-label {
+  min-width: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
 }

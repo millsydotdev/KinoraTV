@@ -213,7 +213,7 @@ describe('remoteServerSync', () => {
     vi.useRealTimers()
   })
 
-  it('handles seek_to by dispatching kinora:remote_seek and updating active video', () => {
+  it('handles seek_to only through kinora:remote_seek, leaving an unowned video untouched', () => {
     const video = document.createElement('video')
     Object.defineProperty(video, 'duration', { value: 600, configurable: true })
     document.body.appendChild(video)
@@ -226,8 +226,8 @@ describe('remoteServerSync', () => {
       payload: { positionSec: 245 },
       timestamp: Date.now(),
     })
-    expect(video.currentTime).toBe(245)
-    expect(seekSpy).toHaveBeenCalledWith(
+    expect(video.currentTime).toBe(0)
+    expect(seekSpy).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ detail: { positionSec: 245 } })
     )
 

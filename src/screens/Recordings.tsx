@@ -9,6 +9,7 @@ import { StateBlock } from '../components/ui'
 import { recordingRef } from '../data/refs'
 import { isTauri, type Recording, type SeriesRule } from '../lib/native'
 import { guideDetailClock, useNow } from '../lib/time'
+import { canProtectRecording, hasSavedRecordingMedia, isSavedPartial, recordingOwners, recordingPartialReasonLabel } from '../lib/recordingPlayback'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { useStore } from '../state/store'
 import './Recordings.css'
@@ -43,20 +44,11 @@ function formatBytes(bytes: number | null | undefined): string {
 }
 
 function formatDuration(secs: number): string {
-  if (secs < 60) return Math.max(1, Math.floor(secs)).toString() + 's'
-  const mins = Math.round(secs / 60)
-  if (mins >= 60) {
-    const h = Math.floor(mins / 60)
-    const m = mins % 60
-    return m > 0 ? `${h}h ${m}m` : `${h}h`
-  }
-  return `${mins}m`
-}
-
-// Native restart recovery preserves this one failed row's usable saved media.
-const RECOVERED_PARTIAL = 'Recording was interrupted. Only the saved portion is available.'
-function isRecoveredPartial(rec: Recording): rec is Recording & { status: 'failed'; errorMessage: typeof RECOVERED_PARTIAL } {
-  return rec.status === 'failed' && rec.errorMessage === RECOVERED_PARTIAL
+  // Native stores integral media seconds, independent of wall-clock span or programme length.
+  const hours = Math.floor(secs / 3600)
+  const mins = Math.floor((secs % 3600) / 60)
+  const seconds = secs % 60
+  return [hours && `${hours}h`, mins && `${mins}m`, seconds && `${seconds}s`].filter(Boolean).join(' ')
 }
 
 function captureStart(rec: Recording): number {
@@ -76,13 +68,32 @@ function scheduledOrder(nowSecs: number) {
   }
 }
 
-function RecordingStart({ unixSecs, format }: { unixSecs: number; format: '24h' | '12h' }) {
-  const instant = new Date(unixSecs * 1000)
-  if (!Number.isFinite(unixSecs) || unixSecs <= 0 || !Number.isFinite(instant.getTime())) {
-    return <span>Start time unavailable</span>
+function RecordingStart({ unixSecs, format, unavailable = 'Start time unavailable', testId }: {
+  unixSecs?: number | null; format: '24h' | '12h'; unavailable?: string; testId?: string
+}) {
+  const instant = new Date((unixSecs ?? Number.NaN) * 1000)
+  if (unixSecs == null || !Number.isFinite(unixSecs) || unixSecs <= 0 || !Number.isFinite(instant.getTime())) {
+    return <span data-testid={testId}>{unavailable}</span>
   }
   const displayDate = instant.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  return <time dateTime={instant.toISOString()}>{displayDate}, {guideDetailClock(instant.getTime(), format)}</time>
+  return <time data-testid={testId} dateTime={instant.toISOString()}>{displayDate}, {guideDetailClock(instant.getTime(), format)}</time>
+}
+
+function RecordingTiming({ rec, format, diagnostics = false }: { rec: Recording; format: '24h' | '12h'; diagnostics?: boolean }) {
+  // Old rows cannot safely establish whether their endTime was the programme or actual stop.
+  if (rec.scheduledCapture !== true && rec.captureStartedAt == null && rec.captureEndedAt == null) {
+    return <span>{diagnostics && <strong>Requested start: </strong>}<RecordingStart unixSecs={rec.startTime} format={format} /></span>
+  }
+  return <div className="recording-timing">
+    {rec.scheduledCapture === true && <>
+      <span>Programme start: <RecordingStart testId="recording-planned-start" unixSecs={rec.startTime} format={format} /></span>
+      <span>Programme end: <RecordingStart testId="recording-planned-end" unixSecs={rec.endTime} format={format} unavailable="End time unavailable" /></span>
+    </>}
+    {rec.status !== 'scheduled' && rec.status !== 'cancelled' && <>
+      <span>Capture started: <RecordingStart testId="recording-capture-start" unixSecs={rec.captureStartedAt} format={format} unavailable="Unknown" /></span>
+      <span>Capture ended: <RecordingStart testId="recording-capture-end" unixSecs={rec.captureEndedAt} format={format} unavailable={rec.status === 'recording' ? 'In progress' : 'Unknown'} /></span>
+    </>}
+  </div>
 }
 
 export function Recordings() {
@@ -155,12 +166,16 @@ function RecordingsView() {
   const [ruleChannelSearch, setRuleChannelSearch] = useState('')
 
   const recordings = store.recordings
+  const owners = useMemo(() => recordingOwners(recordings), [recordings])
   const rules = store.seriesRules
   const nativeDvr = isTauri()
   const isCheckingDvr = nativeDvr && store.dvrAvailability === 'checking'
   const cannotReadDvr = nativeDvr && store.dvrAvailability === 'unavailable'
+  const hasExactOwner = (rec: Recording) => owners.get(rec.id) === rec
+  const canOpenRecording = (rec: Recording) => hasExactOwner(rec)
+    && !isCheckingDvr && !cannotReadDvr && hasSavedRecordingMedia(rec)
   const scheduleChangePending = (id: string) => store.recordingScheduleChangeIds.has(id)
-  const latestDeleteTarget = deleteTarget ? recordings.find(rec => rec.id === deleteTarget.id) : undefined
+  const latestDeleteTarget = deleteTarget ? owners.get(deleteTarget.id) ?? undefined : undefined
   const deleteConsentChanged = Boolean(deleteTarget && (!latestDeleteTarget
     || latestDeleteTarget.status !== deleteTarget.status
     || latestDeleteTarget.createdAt !== deleteTarget.createdAt
@@ -170,7 +185,7 @@ function RecordingsView() {
     || latestDeleteTarget.filePath !== deleteTarget.filePath))
   const pendingDeleteTargetChange = deleteTarget ? scheduleChangePending(deleteTarget.id) : false
   const linkedAuthority = linkedDiagnosticId === null || (nativeDvr && store.dvrAvailability === 'available')
-  const diagnosticRecording = diagnosticId !== null && linkedAuthority ? recordings.find(rec => rec.id === diagnosticId) : undefined
+  const diagnosticRecording = diagnosticId !== null && linkedAuthority ? owners.get(diagnosticId) ?? undefined : undefined
   const diagnosticTarget = diagnosticRecording?.status === 'failed' ? diagnosticRecording : undefined
   const unknownDeleteStatus = deleteFailure && (isCheckingDvr || cannotReadDvr) ? deleteFailure.id : null
   const pendingDvrUpdates = recordings.some((rec) => rec.status === 'scheduled' || rec.status === 'recording')
@@ -290,12 +305,13 @@ function RecordingsView() {
   const noSearchMatches = queryActive && counts[tab] > 0 && matchCount === 0
 
   const handlePlay = (rec: Recording) => {
+    if (!canOpenRecording(rec) || unknownDeleteStatus === rec.id) return
     navigate(`/watch/${encodeURIComponent(recordingRef(rec.id))}`)
   }
 
   const stoppingIds = useRef(new Set<string>())
   const handleStop = async (rec: Recording) => {
-    if (stoppingIds.current.has(rec.id)) return
+    if (!hasExactOwner(rec) || stoppingIds.current.has(rec.id)) return
     stoppingIds.current.add(rec.id)
     const task = startTask('Stop recording', 'Waiting for the recorder…', undefined, 'profile')
     try {
@@ -303,6 +319,9 @@ function RecordingsView() {
       if (stopped.id === rec.id && stopped.status === 'completed') {
         completeTask(task, 'Capture stopped.')
         if (visibleView.current) toast(`Stopped recording "${rec.title}"`)
+      } else if (stopped.id === rec.id && stopped.status === 'failed' && stopped.partialReason === 'stopped_early' && isSavedPartial(stopped)) {
+        completeTask(task, 'Capture stopped early. Only the saved portion is available.')
+        if (visibleView.current) toast('Capture stopped early. Only the saved portion is available.')
       } else if (stopped.id === rec.id && stopped.status === 'failed') {
         failTask(task, 'The recorder reported a capture failure.')
         if (visibleView.current) toast('The recorder reported a capture failure. Check Recording diagnostics.')
@@ -319,7 +338,7 @@ function RecordingsView() {
   }
 
   const handleCancel = async (rec: Recording) => {
-    if (cancellingRecordingId || scheduleChangePending(rec.id)) return
+    if (!hasExactOwner(rec) || cancellingRecordingId || scheduleChangePending(rec.id)) return
     setCancellingRecordingId(rec.id)
     const task = startTask('Cancel scheduled recording', 'Waiting for the recorder…', undefined, 'profile')
     try {
@@ -339,18 +358,30 @@ function RecordingsView() {
     }
   }
 
+  const protectionPending = useRef(new Set<string>())
+  const canChangeProtection = (rec: Recording) => hasExactOwner(rec) && canProtectRecording(rec)
+    && !isCheckingDvr && !cannotReadDvr && unknownDeleteStatus !== rec.id
+    && !scheduleChangePending(rec.id)
   const handleProtect = async (rec: Recording) => {
+    if (!canChangeProtection(rec) || protectionPending.current.has(rec.id)) return
+    protectionPending.current.add(rec.id)
     try {
       const next = !rec.isProtected
-      await store.protectRecording(rec.id, next)
-      toast(next ? `"${rec.title}" is now protected from auto-cleanup` : `Removed protection from "${rec.title}"`)
+      const updated = await store.protectRecording(rec.id, next)
+      if (visibleView.current) {
+        toast(updated?.id === rec.id && updated.isProtected === next
+          ? next ? `"${rec.title}" is now protected from auto-cleanup` : `Removed protection from "${rec.title}"`
+          : 'Could not confirm recording protection.')
+      }
     } catch {
-      toast('Could not update protection')
+      if (visibleView.current) toast('Could not update protection')
+    } finally {
+      protectionPending.current.delete(rec.id)
     }
   }
 
   const handleDelete = (rec: Recording) => {
-    if (!cannotReadDvr && !scheduleChangePending(rec.id)) setDeleteTarget(rec)
+    if (hasExactOwner(rec) && !cannotReadDvr && !scheduleChangePending(rec.id)) setDeleteTarget(rec)
   }
 
   const openRuleForm = (rule: SeriesRule | null, opener: HTMLButtonElement) => {
@@ -672,12 +703,14 @@ function RecordingsView() {
         />
       ) : (
         <div className="recordings-grid" data-testid="recordings-grid">
-          {filteredRecordings.map((rec) => (
-            <article key={rec.id} className="recording-card" data-testid={`recording-card-${rec.id}`}>
+          {filteredRecordings.map((rec, index) => (
+            <article key={hasExactOwner(rec) ? rec.id : `unconfirmed:${rec.id}:${index}`} className="recording-card" data-testid={`recording-card-${rec.id}`}>
               <div>
                 <div className="recording-card-header">
                   <div className="recording-badges">
-                    {unknownDeleteStatus === rec.id ? (
+                    {!hasExactOwner(rec) ? (
+                      <span className="rec-badge status-unconfirmed">Recording identity unconfirmed</span>
+                    ) : unknownDeleteStatus === rec.id ? (
                       <span className="rec-badge status-unconfirmed">Status unconfirmed</span>
                     ) : rec.status === 'failed' ? (
                       <button
@@ -689,7 +722,7 @@ function RecordingsView() {
                         }}
                         title="Click to view failure diagnostics"
                       >
-                        <Icon name="warning" size={11} /> {isRecoveredPartial(rec) ? 'Incomplete' : 'failed (Diagnostics)'}
+                        <Icon name="warning" size={11} /> {isSavedPartial(rec) ? 'Incomplete' : 'failed (Diagnostics)'}
                       </button>
                     ) : (
                       <span className={`rec-badge status-${rec.status}`}>
@@ -703,9 +736,9 @@ function RecordingsView() {
                       </span>
                     )}
                   </div>
-                  {rec.filePath && Number.isFinite(rec.durationSecs) && rec.durationSecs > 0 &&
+                  {hasExactOwner(rec) && hasSavedRecordingMedia(rec) &&
                     (rec.status === 'completed' || rec.status === 'recording' || rec.status === 'failed') && (
-                    <span className="recording-duration">{formatDuration(rec.durationSecs)}</span>
+                    <span className="recording-duration" aria-label={`Saved media duration: ${formatDuration(rec.durationSecs)}`}>{formatDuration(rec.durationSecs)}</span>
                   )}
                 </div>
 
@@ -717,29 +750,28 @@ function RecordingsView() {
                 )}
 
                 <div className="recording-meta" style={{ marginTop: '10px' }}>
-                  <RecordingStart unixSecs={rec.startTime} format={store.prefs.timeFormat ?? '24h'} />
+                  <RecordingTiming rec={rec} format={store.prefs.timeFormat ?? '24h'} />
                   {rec.fileSizeBytes > 0 && <span>{formatBytes(rec.fileSizeBytes)}</span>}
                   {rec.status === 'scheduled' && (
                     <span>Padding: -{rec.paddingStartMins}m / +{rec.paddingEndMins}m</span>
                   )}
                 </div>
 
-                {rec.errorMessage && (
+                {(rec.errorMessage || recordingPartialReasonLabel(rec)) && (
                   <div className="recording-error-text">
-                    {rec.errorMessage}
+                    {rec.errorMessage || recordingPartialReasonLabel(rec)}
                   </div>
                 )}
               </div>
 
               <div className="recording-actions">
-                {rec.status === 'recording' && (!rec.filePath || rec.durationSecs <= 0) && (
+                {rec.status === 'recording' && !hasSavedRecordingMedia(rec) && (
                   <span className="recording-meta">Watch becomes available after the first segment is saved.</span>
                 )}
-                {rec.status === 'completed' && (!rec.filePath || rec.durationSecs <= 0) && (
+                {rec.status === 'completed' && !hasSavedRecordingMedia(rec) && (
                   <span className="recording-meta">No saved media is available for this recording.</span>
                 )}
-                {(rec.status === 'completed' || rec.status === 'recording' || rec.status === 'failed') && rec.filePath && rec.durationSecs > 0 &&
-                  unknownDeleteStatus !== rec.id && (
+                {canOpenRecording(rec) && unknownDeleteStatus !== rec.id && (
                   <button
                     type="button"
                     className="btn btn-primary btn-small"
@@ -749,7 +781,7 @@ function RecordingsView() {
                   </button>
                 )}
 
-                {rec.status === 'recording' && unknownDeleteStatus !== rec.id && (
+                {hasExactOwner(rec) && rec.status === 'recording' && unknownDeleteStatus !== rec.id && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
@@ -760,7 +792,7 @@ function RecordingsView() {
                   </button>
                 )}
 
-                {rec.status === 'scheduled' && (
+                {hasExactOwner(rec) && rec.status === 'scheduled' && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
@@ -772,11 +804,12 @@ function RecordingsView() {
                   </button>
                 )}
 
-                {(rec.status === 'completed' || isRecoveredPartial(rec)) && (
+                {hasExactOwner(rec) && canProtectRecording(rec) && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
-                    disabled={cannotReadDvr}
+                    disabled={!canChangeProtection(rec)}
+                    aria-busy={scheduleChangePending(rec.id)}
                     onClick={() => handleProtect(rec)}
                   >
                     <Icon name="lock" size={14} /> {rec.isProtected ? 'Unprotect' : 'Protect'}
@@ -786,7 +819,7 @@ function RecordingsView() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
-                  disabled={cannotReadDvr || scheduleChangePending(rec.id)}
+                  disabled={!hasExactOwner(rec) || cannotReadDvr || scheduleChangePending(rec.id)}
                   onClick={() => handleDelete(rec)}
                   aria-label={`Delete ${rec.title}`}
                 >
@@ -1018,16 +1051,15 @@ function RecordingsView() {
                 <p style={{ margin: 0 }}>
                   <strong>Channel:</strong> {diagnosticTarget.channelName}
                 </p>
-                <p style={{ margin: 0 }}>
-                  <strong>Requested start:</strong> <RecordingStart unixSecs={diagnosticTarget.startTime} format={store.prefs.timeFormat ?? '24h'} />
-                </p>
+                <RecordingTiming rec={diagnosticTarget} format={store.prefs.timeFormat ?? '24h'} diagnostics />
+                {hasSavedRecordingMedia(diagnosticTarget) && <p style={{ margin: 0 }}>Saved media duration: {formatDuration(diagnosticTarget.durationSecs)}</p>}
               </div>
               <div className="recording-diagnostic-box">
                 <strong className="recording-diagnostic-heading">
                   Diagnostic Failure Reason:
                 </strong>
                 <span style={{ fontSize: '0.875rem', color: 'var(--text)' }}>
-                  {diagnosticTarget.errorMessage || 'No specific error message was recorded by the recording backend.'}
+                  {diagnosticTarget.errorMessage || recordingPartialReasonLabel(diagnosticTarget) || 'No specific error message was recorded by the recording backend.'}
                 </span>
               </div>
               <p className="faint" style={{ margin: 0, fontSize: '0.8125rem' }}>
@@ -1042,11 +1074,11 @@ function RecordingsView() {
                         : 'This recording is no longer listed.'}
               </div>
             )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <div className="recording-diagnostics-actions">
               {linkedDiagnosticId !== null && cannotReadDvr && (
                 <button type="button" className="btn btn-secondary" onClick={() => { void refreshDvr() }}>Retry diagnostics</button>
               )}
-              {linkedDiagnosticId !== null && diagnosticTarget?.filePath && Number.isFinite(diagnosticTarget.durationSecs) && diagnosticTarget.durationSecs > 0 && (
+              {diagnosticTarget && canOpenRecording(diagnosticTarget) && unknownDeleteStatus !== diagnosticTarget.id && (
                 <button type="button" className="btn btn-primary" onClick={() => handlePlay(diagnosticTarget)}>Watch saved portion</button>
               )}
               <button type="button" className="btn btn-secondary" onClick={dismissDiagnostics}>

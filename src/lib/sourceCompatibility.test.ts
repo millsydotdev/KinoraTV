@@ -16,6 +16,7 @@ import { validateArtworkSuitability } from './artworkSuitability'
 import { resolveArtwork } from './artworkResolver'
 import { scoreArtworkMatch, isGenericOrPromoGraphic, artworkEngine, type ArtworkRecord } from '../data/artworkEngine'
 import { saveCustomArtwork, deleteCustomArtwork } from '../state/customArtwork'
+import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from '../data/metadataProviders'
 
 describe('Source and Media Compatibility Matrix', () => {
   it('covers all defined source integrations with explicit capabilities', () => {
@@ -404,12 +405,14 @@ describe('Universal Artwork Pipeline and Priority Hierarchy', () => {
     deleteCustomArtwork('movie:test-custom')
   })
 
-  it('uses the metadata provider attribution when artwork records omit it', () => {
+  it('uses the metadata provider attribution when artwork records omit it', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-only' })
     const record: ArtworkRecord = {
       id: 'movie-poster:attribution-test',
       contentId: 'movie:attribution-test',
       artworkType: 'movie-poster',
       title: 'Attribution Test',
+      year: 2025,
       sourceUrl: 'https://image.tmdb.org/t/p/w500/test-poster.jpg',
       sourceProvider: 'tmdb',
       aspectRatio: '2:3',
@@ -431,6 +434,7 @@ describe('Universal Artwork Pipeline and Priority Hierarchy', () => {
       expect(result.attribution).toContain('This product uses the TMDB API')
     } finally {
       findArtwork.mockRestore()
+      await saveMetadataConfig(DEFAULT_METADATA_CONFIG)
     }
   })
 

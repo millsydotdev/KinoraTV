@@ -3,8 +3,6 @@ import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
-import { mediaServerManager } from '../lib/mediaServer'
-import { loadSavedStalkerPortals } from '../lib/stalker'
 import { focusAndReveal } from '../lib/remoteNav'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { navigationTourTarget } from '../lib/tourNavigationTargets'
@@ -100,7 +98,7 @@ if (typeof document !== 'undefined') {
 }
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { playlists, prefs, setPref, recordings = [], xtreamSources = [], guides = [] } = useStore()
+  const { playlists, prefs, setPref, recordings = [], guides = [], isKidsMode } = useStore()
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const location = useLocation()
@@ -522,9 +520,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     .filter((leaf) => !customization.hidden.includes(childId(section, leaf)) || isLeafActive(leaf))
 
   const isSettingsActive = pathname === '/settings' || pathname.startsWith('/settings/')
-  const mediaServerCount = mediaServerManager.loadServers().length
-  const stalkerCount = loadSavedStalkerPortals().length
-  const totalSources = playlists.length + xtreamSources.length + guides.length + mediaServerCount + stalkerCount
+  const savedFeedCount = isKidsMode ? 0 : playlists.length + guides.length
+  const savedFeedHint = savedFeedCount > 0 ? `${savedFeedCount} saved playlist and TV guide feeds` : undefined
   const isAnyRecording = recordings.some((r) => r.status === 'recording')
 
   const containMobileTab = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -655,7 +652,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   const inlineChildrenOpen = !collapsed && isExpanded && !flyoutOpen
 
                   if (!hasChildren) {
-                    const hint = section.id === 'sources' ? `Sources (${playlists.length} playlists, ${guides.length} guide feeds)` : section.label
+                    const sourceHint = section.id === 'sources' ? savedFeedHint : undefined
+                    const hint = sourceHint ? `Sources (${sourceHint})` : section.label
                     return (
                       <div key={section.id} className="sidebar-item-wrap" data-tour={section.id === 'reading' ? 'nav-group-reading' : undefined}>
                         <Tooltip content={hint} position="right" suppress={!glyphHints || Boolean(flyout)}>
@@ -666,6 +664,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             data-tour={navigationTourTarget(section.to)}
                             data-material-surface="sidebarSelection"
                             aria-label={section.label}
+                            aria-description={sourceHint}
                             title={glyphHints ? undefined : hint}
                             onClick={(event) => selectMobileDestination(event, section.to ?? '/')}
                           >
@@ -674,8 +673,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                             </span>
                             {!collapsed && <span className="sidebar-label">{section.label}</span>}
                             {!collapsed && customization.favorites.includes(section.id) && <Icon name="star" size={12} className="sidebar-favorite-mark" />}
-                            {!collapsed && section.id === 'sources' && totalSources > 0 && (
-                              <span className="sidebar-badge">{totalSources}</span>
+                            {!collapsed && section.id === 'sources' && savedFeedCount > 0 && (
+                              <span className="sidebar-badge" title={savedFeedHint} aria-hidden="true">{savedFeedCount}</span>
                             )}
                           </NavLink>
                         </Tooltip>

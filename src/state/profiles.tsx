@@ -1,10 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { IconName } from '../components/Icon'
+import { isLocalOnlyFactoryResetSupported } from './factoryLibraryErase'
+import { ProfileRegistryOpening, ProfileRegistryUnavailable } from '../components/ProfileRegistryUnavailable'
+import { ProfileRegistryPodcastBootstrap } from '../components/ProfileRegistryPodcastBootstrap'
+import { PROFILES_KEY, ACTIVE_PROFILE_KEY, readStoredProfileRegistry, sameProfileRegistryReceipt, initializeProfileRegistry, writeProfileRegistry, type ProfileRegistryRead } from './profileRegistry'
 import { clearTraktTokens } from '../lib/trakt'
+import {createProfilePin,verifyProfilePin} from '../lib/profilePin'
 import { clearPodcastProfile } from './podcastSubscriptions'
 import {
-  hashPin,
-  verifyPin,
   isValidPinFormat,
   isPinVerificationLockedOut,
   getPinLockoutRemainingSeconds,
@@ -23,23 +26,56 @@ export interface UserProfile {
   createdAt: number
 }
 
+export class ProfilePermissionError extends Error {
+  constructor(message:string){super(message);this.name='ProfilePermissionError'}
+}
+
+export type ProfileRestoreLease={isCurrent:()=>boolean;release:()=>void}
+type ProfileOwnershipSnapshot={profileId:string;epoch:number}
+const RESTORE_BUSY='A backup restoration is in progress. Wait for it to finish.'
+// One renderer-wide lease, not tied to a route/modal lifetime. Its operation
+// releases only after preflight, mutation and all recovery work have settled.
+let activeRestoreLease:ProfileRestoreLease|null=null
+function acquireSharedRestoreLease(check:()=>boolean):ProfileRestoreLease|null{
+  if(activeRestoreLease||!check())return null
+  const lease:ProfileRestoreLease={
+    isCurrent:()=>activeRestoreLease===lease&&check(),
+    release:()=>{if(activeRestoreLease===lease)activeRestoreLease=null},
+  }
+  activeRestoreLease=lease
+  return lease
+}
+export function isProfileStoreMutationAllowed(lease?:ProfileRestoreLease):boolean{
+  if(activeRestoreLease)return lease===activeRestoreLease&&lease.isCurrent()
+  return lease===undefined
+}
+
+type PinActionResult = { success: boolean; requiresPin?: boolean; error?: string }
+const currentByDefault=()=>true
+
 interface ProfileContextType {
   profiles: UserProfile[]
   activeProfile: UserProfile
   isKidsMode: boolean
   parentalPin: string | null
-  setParentalPin: (pin: string | null) => { success: boolean; error?: string }
-  verifyParentalPin: (pin: string) => boolean
+  setParentalPin: (pin: string | null, currentPin?: string, isCurrent?: () => boolean) => Promise<PinActionResult>
+  verifyParentalPin: (pin: string, isCurrent?: () => boolean) => Promise<boolean>
   requiresPinToSwitch: (targetProfileId: string) => boolean
   switchProfile: (id: string) => void
-  switchProfileWithPin: (id: string, enteredPin?: string) => { success: boolean; requiresPin?: boolean; error?: string }
+  switchProfileWithPin: (id: string, enteredPin?: string) => PinActionResult
+  unlockProfile: (id: string, enteredPin: string, isCurrent?: () => boolean) => Promise<PinActionResult>
+  getProfileOwnershipSnapshot: () => ProfileOwnershipSnapshot|null
+  isProfileOwnershipCurrent: () => boolean
+  acquireProfileRestoreLease: (expected:ProfileOwnershipSnapshot|null) => ProfileRestoreLease|null
+  acquireFactoryResetLease: (expected:ProfileOwnershipSnapshot|null) => ProfileRestoreLease|null
+  authorizeFactoryResetErase: (lease:ProfileRestoreLease) => boolean
+  completeFactoryReset: (lease:ProfileRestoreLease) => boolean
+  abortFactoryReset: (lease:ProfileRestoreLease) => void
   addProfile: (name: string, isKids?: boolean, avatarColor?: string, avatarIcon?: IconName, pin?: string) => UserProfile
   updateProfile: (id: string, updates: Partial<UserProfile>) => void
   deleteProfile: (id: string) => Promise<boolean>
 }
 
-const PROFILES_KEY = 'kinora.profiles.v1'
-const ACTIVE_PROFILE_KEY = 'kinora.active_profile.v1'
 
 // These unsuffixed keys are read and written for the primary profile only.
 // Never infer ownership from other unsuffixed Kinora keys: settings, sources and sample data may be shared.
@@ -53,11 +89,14 @@ const PRIMARY_PROFILE_STORAGE_KEYS = new Set([
   'kinora.audio_queue.v1',
   'kinora.recently_played_stations.v1',
   'kinora.appearance.looks.v1',
+  'kinora.backup_history.v1', // Legacy unsuffixed receipt history belongs only to primary.
+  'kinora.podcast.confirmed_empty.v1', // Owner-specific legacy migration suppression.
 ])
 const PARENTAL_PIN_KEY = 'kinora.parental_pin.v1'
 const PARENTAL_PIN_SECURE_KEY = 'kinora.parental_pin_secure.v1'
 
-function readParentalPin(): { hash: StoredPinHash | null; invalid: boolean } {
+type ParentalPinState={ hash: StoredPinHash | string | null; invalid: boolean }
+function readParentalPin(): ParentalPinState {
   try {
     const secure = localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
     if (secure !== null) {
@@ -77,10 +116,9 @@ function readParentalPin(): { hash: StoredPinHash | null; invalid: boolean } {
     const legacy = localStorage.getItem(PARENTAL_PIN_KEY)
     if (legacy === null) return { hash: null, invalid: false }
     if (!isValidPinFormat(legacy)) return { hash: null, invalid: true }
-    const hash = hashPin(legacy)
-    localStorage.setItem(PARENTAL_PIN_SECURE_KEY, JSON.stringify(hash))
-    localStorage.removeItem(PARENTAL_PIN_KEY)
-    return { hash, invalid: false }
+    // Loading state is not a successful verification. Keep legacy data intact
+    // until the owner enters the correct PIN and a strong upgrade is persisted.
+    return { hash: legacy, invalid: false }
   } catch {
     return { hash: null, invalid: true }
   }
@@ -97,226 +135,343 @@ const DEFAULT_PROFILES: UserProfile[] = [
   },
 ]
 
-const PROFILE_ICONS: IconName[] = ['user', 'heart', 'star', 'sparkles', 'tv', 'film', 'gaming', 'music']
-
-function isStoredProfile(value: unknown): value is UserProfile {
-  if (!value || typeof value !== 'object') return false
-  const profile = value as Record<string, unknown>
-  if (
-    typeof profile.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(profile.id) ||
-    typeof profile.name !== 'string' || !profile.name.trim() || profile.name.length > 64 ||
-    typeof profile.avatarColor !== 'string' || !/^#[\da-f]{6}$/i.test(profile.avatarColor) ||
-    typeof profile.avatarIcon !== 'string' || !PROFILE_ICONS.includes(profile.avatarIcon as IconName) ||
-    typeof profile.isKids !== 'boolean' || typeof profile.createdAt !== 'number' ||
-    !Number.isFinite(profile.createdAt) || profile.createdAt < 0
-  ) return false
-
-  if (profile.pin === undefined) return true
-  if (typeof profile.pin !== 'string') return false
-  if (/^\d{4}$/.test(profile.pin)) return true
-  try {
-    const pin = JSON.parse(profile.pin) as Record<string, unknown>
-    return typeof pin.salt === 'string' && /^[\da-f]{32,128}$/i.test(pin.salt) &&
-      typeof pin.hash === 'string' && /^[\da-f]{64}$/i.test(pin.hash) &&
-      (pin.version === undefined || pin.version === 1 ||
-        (pin.version === 2 && pin.algorithm === 'pbkdf2-sha256' &&
-          typeof pin.iterations === 'number' && Number.isInteger(pin.iterations) &&
-          pin.iterations >= 1 && pin.iterations <= 1_000_000))
-  } catch {
-    return false
-  }
-}
-
 const ProfileContext = createContext<ProfileContextType | null>(null)
 
+const readRegistry=():ProfileRegistryRead=>{
+  try{return readStoredProfileRegistry(localStorage)}
+  catch{return {status:'unavailable'}}
+}
+function allKinoraRecordsAbsent():boolean{
+  try{
+    const length=localStorage.length
+    for(let i=0;i<length;i++){const key=localStorage.key(i);if(key===null||key.startsWith('kinora.'))return false}
+    return localStorage.length===length
+  }catch{return false}
+}
 export function ProfileProvider({ children }: { children: ReactNode }) {
-  const [profiles, setProfiles] = useState<UserProfile[]>(() => {
-    try {
-      const saved = localStorage.getItem(PROFILES_KEY)
-      if (saved) {
-        const parsed: unknown = JSON.parse(saved)
-        if (Array.isArray(parsed)) {
-          const seen = new Set<string>()
-          const valid = parsed.filter((profile): profile is UserProfile => {
-            if (!isStoredProfile(profile) || seen.has(profile.id)) return false
-            seen.add(profile.id)
-            return true
-          })
-          if (valid.length > 0) return valid
-        }
-      }
-    } catch {
-      // Storage unavailable
-    }
-    return DEFAULT_PROFILES
-  })
-
-  const [activeId, setActiveId] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem(ACTIVE_PROFILE_KEY)
-      if (saved) return saved
-    } catch {
-      // Storage unavailable
-    }
-    return 'default'
-  })
-
-  const [parentalPin, setParentalPinState] = useState(readParentalPin)
-  const parentalPinHash = parentalPin.hash
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles))
-    } catch {}
-  }, [profiles])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(ACTIVE_PROFILE_KEY, activeId)
-    } catch {}
-  }, [activeId])
-
-  const setParentalPin = (pin: string | null): { success: boolean; error?: string } => {
-    let hashed: StoredPinHash | null = null
-    if (pin !== null) {
-      if (!isValidPinFormat(pin)) {
-        return { success: false, error: 'PIN must be exactly 4 numeric digits.' }
-      }
-      hashed = hashPin(pin)
-    }
-
-    try {
-      const previousSecure = localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
-      const previousLegacy = localStorage.getItem(PARENTAL_PIN_KEY)
-      try {
-        if (hashed) localStorage.setItem(PARENTAL_PIN_SECURE_KEY, JSON.stringify(hashed))
-        else localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
-        localStorage.removeItem(PARENTAL_PIN_KEY)
-      } catch {
-        try {
-          if (previousSecure === null) localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
-          else localStorage.setItem(PARENTAL_PIN_SECURE_KEY, previousSecure)
-          if (previousLegacy === null) localStorage.removeItem(PARENTAL_PIN_KEY)
-          else localStorage.setItem(PARENTAL_PIN_KEY, previousLegacy)
-        } catch {
-          // Keep the in-memory PIN unchanged when storage cannot complete the update.
-        }
-        return { success: false, error: 'Could not save parental PIN settings. Check browser storage and try again.' }
-      }
-    } catch {
-      return { success: false, error: 'Could not access parental PIN settings. Check browser storage and try again.' }
-    }
-
-    setParentalPinState({ hash: hashed, invalid: false })
-    return { success: true }
+  const [registry,setRegistry]=useState(readRegistry)
+  // A vanished previously-admitted registry is not a new installation. Only
+  // positive first admission or the exact authorized reset handshake permits
+  // a new default. Recovery Retry otherwise needs the original valid data.
+  const allowBootstrap=useRef<'first'|'factory'|null>(registry.status==='initialize'?'first':null)
+  const retry=()=>{
+    if(activeRestoreLease){setRegistry({status:'unavailable'});return}
+    try{
+      const current=readRegistry()
+      const canInitialize=allowBootstrap.current==='first'||(allowBootstrap.current==='factory'&&allKinoraRecordsAbsent())
+      const next=current.status==='initialize'?(canInitialize?initializeProfileRegistry(localStorage,{...DEFAULT_PROFILES[0]!,createdAt:Date.now()}):{status:'unavailable' as const}):current
+      if(next.status==='ready')allowBootstrap.current=null
+      setRegistry(next)
+    }catch{setRegistry({status:'unavailable'})}
   }
-
-  const verifyParentalPin = (pin: string): boolean => {
-    if (parentalPin.invalid) return false
-    if (!parentalPinHash) return true
-    if (isPinVerificationLockedOut()) return false
-
-    const matches = verifyPin(pin, parentalPinHash)
-    if (matches) {
-      recordPinSuccess()
-      return true
-    } else {
-      recordPinFailure()
-      return false
+  useEffect(()=>{
+    if(registry.status==='initialize')retry()
+  },[registry.status])
+  useEffect(()=>{
+    const changed=(event:StorageEvent)=>{
+      // External profile authority changes are never silently adopted.
+      if(event.storageArea===localStorage&&(event.key===null||event.key===PROFILES_KEY||event.key===ACTIVE_PROFILE_KEY))setRegistry({status:'unavailable'})
     }
-  }
+    window.addEventListener('storage',changed)
+    return ()=>window.removeEventListener('storage',changed)
+  },[])
+  if(registry.status==='initialize')return <ProfileRegistryOpening/>
+  if(registry.status!=='ready')return <ProfileRegistryUnavailable onRetry={retry}/>
+  return <ProfileRegistryPodcastBootstrap receipt={registry} onRetry={retry}>
+    <ProfileOwnerProvider initial={registry} onUnavailable={()=>setRegistry({status:'unavailable'})} onFactoryReset={()=>{allowBootstrap.current='factory';setRegistry({status:'initialize'})}}>{children}</ProfileOwnerProvider>
+  </ProfileRegistryPodcastBootstrap>
+}
 
-  const activeProfile: UserProfile = profiles.find((p) => p.id === activeId) ?? profiles[0] ?? DEFAULT_PROFILES[0]!
+function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{initial:Extract<ProfileRegistryRead,{status:'ready'}>;onUnavailable:()=>void;onFactoryReset:()=>void;children:ReactNode}){
+  const [ownerState,setOwnerState]=useState({profiles:initial.profiles,activeId:initial.activeId})
+  const {profiles,activeId}=ownerState
+  const registryReceipt=useRef(initial)
+  const registryInvalid=useRef(false)
+  const factoryResetLease=useRef<ProfileRestoreLease|null>(null)
+  const factoryEraseAuthorized=useRef<ProfileRestoreLease|null>(null)
+  const [parentalPin,setParentalPinState]=useState(readParentalPin)
+  const parentalPinHash=parentalPin.hash
 
-  const requiresPinToSwitch = (targetProfileId: string): boolean => {
-    const target = profiles.find((p) => p.id === targetProfileId)
-    if (!target) return false
-
-    // If currently in Kids Mode and switching to an adult profile, requires PIN if set
-    if (activeProfile.isKids && !target.isKids && (parentalPinHash || parentalPin.invalid)) {
-      return true
-    }
-
-    // If target profile has its own PIN
-    if (target.pin) {
-      return true
-    }
-
-    return false
-  }
-
-  const switchProfileWithPin = (
-    id: string,
-    enteredPin?: string,
-  ): { success: boolean; requiresPin?: boolean; error?: string } => {
-    const target = profiles.find((p) => p.id === id)
-    if (!target) return { success: false, error: 'Profile not found' }
-    if (activeProfile.isKids && !target.isKids && parentalPin.invalid) {
-      return { success: false, requiresPin: true, error: 'Stored parental PIN data is unreadable. Restore valid PIN data before switching profiles.' }
-    }
-
-    if (requiresPinToSwitch(id)) {
-      if (isPinVerificationLockedOut()) {
-        const remaining = getPinLockoutRemainingSeconds()
-        return { success: false, requiresPin: true, error: `Locked out. Try again in ${remaining}s.` }
-      }
-
-      if (!enteredPin) {
-        return { success: false, requiresPin: true }
-      }
-
-      if (!isValidPinFormat(enteredPin)) {
-        return { success: false, requiresPin: true, error: 'PIN must be exactly 4 numeric digits.' }
-      }
-
-      let verified = false
-      if (target.pin) {
-        if (target.pin.length === 4 && /^\d{4}$/.test(target.pin)) {
-          verified = enteredPin.trim() === target.pin.trim()
-        } else {
-          try {
-            const parsed = JSON.parse(target.pin) as StoredPinHash
-            verified = verifyPin(enteredPin, parsed)
-          } catch {
-            verified = enteredPin.trim() === target.pin.trim()
-          }
-        }
-      } else if (parentalPinHash) {
-        verified = verifyPin(enteredPin, parentalPinHash)
-      } else {
-        verified = true
-      }
-
-      if (!verified) {
-        const fail = recordPinFailure()
-        if (fail.lockedOut) {
-          return { success: false, requiresPin: true, error: 'Too many incorrect attempts. Locked out for 30s.' }
-        }
-        return { success: false, requiresPin: true, error: `Incorrect PIN. ${fail.remainingAttempts} attempts remaining.` }
-      }
-
-      recordPinSuccess()
-    }
-
-    setActiveId(id)
-    return { success: true }
-  }
-
-  const switchProfile = (id: string) => {
-    const res = switchProfileWithPin(id)
-    if (!res.success && res.requiresPin) {
-      return
-    }
-  }
-
+  // Synchronous refs and durable snapshots guard every async receipt against
+  // profile/target/PIN changes, other edits and stale UI or provider instances.
   const latestProfiles = useRef(profiles)
   latestProfiles.current = profiles
+  const latestActive = useRef(activeId)
+  latestActive.current = activeId
+  const latestParental = useRef(parentalPin)
+  latestParental.current = parentalPin
+  const pinOperation = useRef<symbol|null>(null)
+  const ownerEpoch=useRef(0)
+  const deletingProfile=useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current=true
+    return () => { mounted.current=false; pinOperation.current=null }
+  }, [])
+
+  // An admitted owner always has its exact active member. Never choose an
+  // alternate profile to repair a missing or unreadable marker.
+  const activeProfile:UserProfile=profiles.find(p=>p.id===activeId)!
+  const currentProfile=()=>latestProfiles.current.find(p=>p.id===latestActive.current)!
+  const lockRegistry=()=>{
+    if(registryInvalid.current)return
+    registryInvalid.current=true
+    queueMicrotask(()=>{if(mounted.current)onUnavailable()})
+  }
+  const isProfileOwnershipCurrent=()=>{
+    if(!mounted.current||registryInvalid.current)return false
+    const current=readRegistry()
+    if(!sameProfileRegistryReceipt(registryReceipt.current,current)){
+      // The single authorized erase phase intentionally removes its own
+      // registry. Retire ordinary callbacks immediately, but let that exact
+      // operation confirm absence before deciding the next admission.
+      if(current.status==='initialize'&&factoryEraseAuthorized.current===activeRestoreLease&&activeRestoreLease!==null)return false
+      lockRegistry();return false
+    }
+    return true
+  }
+  const protectedKids=()=>currentProfile().isKids&&Boolean(latestParental.current.hash||latestParental.current.invalid)
+  const adultRequired=()=>new ProfilePermissionError('Unlock an adult profile before changing household profile protection.')
+  const needsPin=(target:UserProfile)=>Boolean(
+    currentProfile().isKids&&!target.isKids&&(latestParental.current.hash||latestParental.current.invalid)||target.pin)
+  const requiresPinToSwitch=(id:string)=>{
+    if(!isProfileOwnershipCurrent())return true
+    const target=latestProfiles.current.find(p=>p.id===id)
+    return target?needsPin(target):false
+  }
+  const stale=():PinActionResult=>({success:false,requiresPin:true,error:'Profile or PIN settings changed. Try again.'})
+  const unavailable=():PinActionResult=>({success:false,requiresPin:true,error:'Secure PIN verification is unavailable. Try again.'})
+  const busy=():PinActionResult=>({success:false,requiresPin:true,error:'PIN verification is already in progress. Try again.'})
+  const locked=():PinActionResult=>({success:false,requiresPin:true,error:`Locked out. Try again in ${getPinLockoutRemainingSeconds()}s.`})
+  const wrong=():PinActionResult=>{
+    const fail=recordPinFailure()
+    return {success:false,requiresPin:true,error:fail.lockedOut?'Too many incorrect attempts. Locked out for 30s.':`Incorrect PIN. ${fail.remainingAttempts} attempts remaining.`}
+  }
+  const snapshotKeys=[PROFILES_KEY,ACTIVE_PROFILE_KEY,PARENTAL_PIN_SECURE_KEY,PARENTAL_PIN_KEY] as const
+  const readSnapshot=()=>snapshotKeys.map(key=>localStorage.getItem(key))
+  const assertCurrentProfileOwner=()=>{
+    if(!isProfileOwnershipCurrent())throw Error('Profile registry unavailable.')
+    const durable=readSnapshot()
+    if(durable[0]!==registryReceipt.current.registryRaw||durable[1]!==latestActive.current||
+      JSON.stringify(readParentalPin())!==JSON.stringify(latestParental.current))throw new Error('Profile owner changed. Reopen settings and try again.')
+  }
+  const acquireProfileRestoreLease=(expected:ProfileOwnershipSnapshot|null):ProfileRestoreLease|null=>{
+    if(!expected||pinOperation.current||deletingProfile.current||!mounted.current)return null
+    try{
+      assertCurrentProfileOwner()
+      const durable=readSnapshot()
+      return acquireSharedRestoreLease(()=>{
+        try{return isProfileOwnershipCurrent()&&currentProfile().id===expected.profileId&&ownerEpoch.current===expected.epoch&&
+          !pinOperation.current&&!deletingProfile.current&&readSnapshot().every((value,i)=>value===durable[i])}
+        catch{return false}
+      })
+    }catch{return null}
+  }
+  const acquireFactoryResetLease=(expected:ProfileOwnershipSnapshot|null):ProfileRestoreLease|null=>{
+    // An adult's explicitly confirmed factory reset is distinct from an
+    // ordinary backup restore and may not be invoked by a Kids profile.
+    if(!isLocalOnlyFactoryResetSupported()||!isProfileOwnershipCurrent()||currentProfile().isKids)return null
+    const lease=acquireProfileRestoreLease(expected)
+    if(lease){factoryResetLease.current=lease;factoryEraseAuthorized.current=null}
+    return lease
+  }
+  const authorizeFactoryResetErase=(lease:ProfileRestoreLease):boolean=>{
+    if(!isLocalOnlyFactoryResetSupported()||factoryResetLease.current!==lease||factoryEraseAuthorized.current!==null||activeRestoreLease!==lease||!lease.isCurrent())return false
+    factoryEraseAuthorized.current=lease
+    return true
+  }
+  const completeFactoryReset=(lease:ProfileRestoreLease):boolean=>{
+    // The original lease necessarily becomes non-current when its own
+    // registry is erased. Check its exact identity, not a new owner or a
+    // generic missing-record recovery path.
+    if(!isLocalOnlyFactoryResetSupported()||!mounted.current||registryInvalid.current||factoryResetLease.current!==lease||factoryEraseAuthorized.current!==lease||activeRestoreLease!==lease)return false
+    try{
+      if(readRegistry().status!=='initialize'||!allKinoraRecordsAbsent())return false
+    }catch{return false}
+    factoryResetLease.current=null
+    factoryEraseAuthorized.current=null
+    registryInvalid.current=true // old callbacks cannot publish during remount
+    lease.release()
+    onFactoryReset()
+    return true
+  }
+  const abortFactoryReset=(lease:ProfileRestoreLease)=>{
+    if(factoryResetLease.current!==lease)return
+    factoryResetLease.current=null;factoryEraseAuthorized.current=null
+    lease.release()
+    isProfileOwnershipCurrent() // lock immediately if a failed erase changed authority
+  }
+  const beginPinOperation=(isCurrent:()=>boolean)=>{
+    if(activeRestoreLease||pinOperation.current||deletingProfile.current||!isProfileOwnershipCurrent()||!isCurrent())return null
+    const token=Symbol()
+    const profileSnapshot=latestProfiles.current,activeSnapshot=latestActive.current,parentalSnapshot=latestParental.current
+    const durable=readSnapshot()
+    const epoch=ownerEpoch.current
+    if(durable[0]!==registryReceipt.current.registryRaw||durable[1]!==activeSnapshot||
+      JSON.stringify(readParentalPin())!==JSON.stringify(parentalSnapshot))throw Error('Profile owner changed.')
+    pinOperation.current=token
+    return {
+      current:()=>mounted.current&&pinOperation.current===token&&isCurrent()&&
+        ownerEpoch.current===epoch&&!deletingProfile.current&&latestProfiles.current===profileSnapshot&&latestActive.current===activeSnapshot&&
+        latestParental.current===parentalSnapshot&&isProfileOwnershipCurrent()&&readSnapshot().every((v,i)=>v===durable[i]),
+      finish:()=>{if(pinOperation.current===token)pinOperation.current=null},
+    }
+  }
+  const persistParental=(hash:StoredPinHash|null)=>{
+    const previousSecure=localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
+    const previousLegacy=localStorage.getItem(PARENTAL_PIN_KEY)
+    try {
+      if(hash)localStorage.setItem(PARENTAL_PIN_SECURE_KEY,JSON.stringify(hash))
+      else localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
+      localStorage.removeItem(PARENTAL_PIN_KEY)
+    }catch(error){
+      try{
+        if(previousSecure===null)localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
+        else localStorage.setItem(PARENTAL_PIN_SECURE_KEY,previousSecure)
+        if(previousLegacy===null)localStorage.removeItem(PARENTAL_PIN_KEY)
+        else localStorage.setItem(PARENTAL_PIN_KEY,previousLegacy)
+      }catch{/* A failed write never grants authority. Keep in-memory state unchanged. */}
+      throw error
+    }
+    const next={hash,invalid:false}
+    ownerEpoch.current++
+    latestParental.current=next
+    setParentalPinState(next)
+  }
+  const persistRegistryTransition=(next:UserProfile[],nextActive:string)=>{
+    if(!isProfileOwnershipCurrent())throw Error('Profile registry unavailable.')
+    const result=writeProfileRegistry(localStorage,registryReceipt.current,next,nextActive)
+    if(!result.saved||result.receipt.status!=='ready'){
+      if(result.receipt.status!=='ready')lockRegistry()
+      throw Error('Could not confirm profile registry write.')
+    }
+    registryReceipt.current=result.receipt
+    ownerEpoch.current++
+    // Both refs/state are published only from the exact durable receipt.
+    latestProfiles.current=result.receipt.profiles
+    latestActive.current=result.receipt.activeId
+    setOwnerState({profiles:result.receipt.profiles,activeId:result.receipt.activeId})
+  }
+  const activate=(id:string):PinActionResult=>{
+    if(activeRestoreLease)return {success:false,error:RESTORE_BUSY}
+    try {
+      persistRegistryTransition(registryReceipt.current.profiles,id)
+      return {success:true}
+    }catch{return {success:false,error:'Could not save the active profile. Try again.'}}
+  }
+  // This compatibility entry point intentionally handles only trusted no-PIN
+  // switching and PIN preflight. It cannot authorize a protected target.
+  const switchProfileWithPin=(id:string,_enteredPin?:string):PinActionResult=>{
+    if(activeRestoreLease)return {success:false,error:RESTORE_BUSY}
+    if(!isProfileOwnershipCurrent())return {...unavailable(),requiresPin:false}
+    const target=latestProfiles.current.find(p=>p.id===id)
+    if(!target)return {success:false,error:'Profile not found'}
+    if(needsPin(target)){
+      if(currentProfile().isKids&&!target.isKids&&latestParental.current.invalid)
+        return {success:false,requiresPin:true,error:'Stored parental PIN data is unreadable. Restore valid PIN data before switching profiles.'}
+      return {success:false,requiresPin:true}
+    }
+    try{
+      const durable=readSnapshot()
+      if(durable[0]!==registryReceipt.current.registryRaw||durable[1]!==latestActive.current||
+        JSON.stringify(readParentalPin())!==JSON.stringify(latestParental.current)||deletingProfile.current)return {...stale(),requiresPin:false}
+    }catch{return {...unavailable(),requiresPin:false}}
+    return activate(id)
+  }
+  const switchProfile=(id:string)=>{switchProfileWithPin(id)}
+
+  const unlockProfile=async(id:string,enteredPin:string,isCurrent=currentByDefault):Promise<PinActionResult>=>{
+    if(activeRestoreLease)return {success:false,error:RESTORE_BUSY}
+    if(!isProfileOwnershipCurrent())return unavailable()
+    const target=latestProfiles.current.find(p=>p.id===id)
+    if(!target)return stale()
+    if(!needsPin(target))return isCurrent()?switchProfileWithPin(id):stale()
+    const parental=latestParental.current
+    if(currentProfile().isKids&&!target.isKids&&parental.invalid)
+      return {success:false,requiresPin:true,error:'Stored parental PIN data is unreadable. Restore valid PIN data before switching profiles.'}
+    if(isPinVerificationLockedOut())return locked()
+    if(!isValidPinFormat(enteredPin))return {success:false,requiresPin:true,error:'PIN must be exactly 4 numeric digits.'}
+    let owner:ReturnType<typeof beginPinOperation>=null
+    try{
+      owner=beginPinOperation(isCurrent)
+      if(!owner)return busy()
+      let stored:unknown=parental.hash
+      if(target.pin){
+        stored=target.pin
+        if(!/^\d{4}$/.test(target.pin)){
+          try{stored=JSON.parse(target.pin)}catch{return unavailable()}
+        }
+      }
+      const result=await verifyProfilePin(enteredPin,stored)
+      if(!owner.current())return stale()
+      if(result.status==='incorrect')return wrong()
+      if(result.status!=='valid')return unavailable()
+      if(result.upgradedPin){
+        if(target.pin)persistProfileEdit(latestProfiles.current.map(p=>p.id===id?{...p,pin:JSON.stringify(result.upgradedPin)}:p))
+        else persistParental(result.upgradedPin)
+      }
+      const activated=activate(id)
+      if(!activated.success)return {...activated,requiresPin:true}
+      recordPinSuccess()
+      return activated
+    }catch{return {success:false,requiresPin:true,error:'Could not verify or save the PIN settings. Try again.'}}
+    finally{owner?.finish()}
+  }
+
+  const verifyParentalPin=async(pin:string,isCurrent=currentByDefault):Promise<boolean>=>{
+    if(activeRestoreLease||!isProfileOwnershipCurrent())return false
+    if(latestParental.current.invalid||isPinVerificationLockedOut())return false
+    if(JSON.stringify(readParentalPin())!==JSON.stringify(latestParental.current))return false
+    const stored=latestParental.current.hash
+    if(!stored)return isCurrent()
+    let owner:ReturnType<typeof beginPinOperation>=null
+    try{
+      owner=beginPinOperation(isCurrent)
+      if(!owner)return false
+      const result=await verifyProfilePin(pin,stored)
+      if(!owner.current())return false
+      if(result.status==='incorrect'){wrong();return false}
+      if(result.status!=='valid')return false
+      if(result.upgradedPin)persistParental(result.upgradedPin)
+      recordPinSuccess()
+      return true
+    }catch{return false}
+    finally{owner?.finish()}
+  }
+
+  // Verification and change/remove must be one owned operation, not a verified
+  // boolean that could be replayed after the current PIN or profile changes.
+  const setParentalPin=async(pin:string|null,currentPin?:string,isCurrent=currentByDefault):Promise<PinActionResult>=>{
+    if(activeRestoreLease)return {success:false,error:RESTORE_BUSY}
+    if(!isProfileOwnershipCurrent())return unavailable()
+    if(pin!==null&&!isValidPinFormat(pin))return {success:false,error:'PIN must be exactly 4 numeric digits.'}
+    const previous=latestParental.current
+    if(previous.invalid)return {success:false,error:'Stored parental PIN data is unreadable.'}
+    if(previous.hash&&isPinVerificationLockedOut())return locked()
+    let owner:ReturnType<typeof beginPinOperation>=null
+    try{
+      owner=beginPinOperation(isCurrent)
+      if(!owner)return busy()
+      if(previous.hash){
+        if(!currentPin||!isValidPinFormat(currentPin))return {success:false,error:'Current PIN is required.'}
+        const result=await verifyProfilePin(currentPin,previous.hash)
+        if(!owner.current())return stale()
+        if(result.status==='incorrect')return wrong()
+        if(result.status!=='valid')return unavailable()
+      }
+      const hashed=pin===null?null:await createProfilePin(pin)
+      if(!owner.current())return stale()
+      if(pin!==null&&!hashed)return {success:false,error:'Secure PIN protection is unavailable. Try again.'}
+      persistParental(hashed)
+      recordPinSuccess()
+      return {success:true}
+    }catch{return {success:false,error:'Could not save parental PIN settings. Check browser storage and try again.'}}
+    finally{owner?.finish()}
+  }
 
   // Write first so a failed create or edit never becomes visible as a saved profile.
   const persistProfileEdit = (next: UserProfile[]) => {
-    localStorage.setItem(PROFILES_KEY, JSON.stringify(next))
-    latestProfiles.current = next
-    setProfiles(next)
+    persistRegistryTransition(next,latestActive.current)
   }
 
   const addProfile = (
@@ -326,18 +481,18 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     avatarIcon: IconName = 'user',
     pin?: string,
   ): UserProfile => {
+    if(activeRestoreLease)throw new ProfilePermissionError(RESTORE_BUSY)
+    if(pin!==undefined)throw new ProfilePermissionError('Profile PIN setup is unavailable from this action.')
+    if(deletingProfile.current)throw new Error('A profile is being removed. Try again.')
+    assertCurrentProfileOwner()
+    if(protectedKids()&&!isKids)throw adultRequired()
     const id = `profile-${crypto.randomUUID()}`
-    let storedPin: string | undefined = undefined
-    if (pin && isValidPinFormat(pin)) {
-      storedPin = JSON.stringify(hashPin(pin))
-    }
     const newProfile: UserProfile = {
       id,
       name: name.trim() || 'User',
       avatarColor,
       avatarIcon,
       isKids,
-      pin: storedPin,
       createdAt: Date.now(),
     }
     persistProfileEdit([...latestProfiles.current, newProfile])
@@ -345,49 +500,81 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   }
 
   const updateProfile = (id: string, updates: Partial<UserProfile>) => {
-    const sanitized = { ...updates }
-    if (sanitized.pin !== undefined) {
-      if (sanitized.pin && isValidPinFormat(sanitized.pin)) {
-        sanitized.pin = JSON.stringify(hashPin(sanitized.pin))
-      } else if (sanitized.pin === '') {
-        sanitized.pin = undefined
-      }
-    }
-    const current = latestProfiles.current
-    if (!current.some((profile) => profile.id === id)) throw new Error('Household profile is no longer available.')
+    if(activeRestoreLease)throw new ProfilePermissionError(RESTORE_BUSY)
+    if(Object.prototype.hasOwnProperty.call(updates,'pin'))
+      throw new ProfilePermissionError('Profile PIN changes require a separate secure setup flow.')
+    if(deletingProfile.current)throw new Error('A profile is being removed. Try again.')
+    assertCurrentProfileOwner()
+    const current=latestProfiles.current
+    const target=current.find(profile=>profile.id===id)
+    if(!target)throw new Error('Household profile is no longer available.')
+    if(protectedKids()&&(!target.isKids||updates.isKids===false))throw adultRequired()
+    // Only the actual editable presentation/role fields are accepted. Do not
+    // let an update overwrite immutable identity, creation time or protection.
+    const sanitized:Partial<UserProfile>={}
+    if(updates.name!==undefined)sanitized.name=updates.name
+    if(updates.avatarColor!==undefined)sanitized.avatarColor=updates.avatarColor
+    if(updates.avatarIcon!==undefined)sanitized.avatarIcon=updates.avatarIcon
+    if(updates.isKids!==undefined)sanitized.isKids=updates.isKids
     persistProfileEdit(current.map((profile) => (
       profile.id === id ? { ...profile, ...sanitized, id: profile.id } : profile
     )))
   }
 
   const deleteProfile = async (id: string): Promise<boolean> => {
-    if (profiles.length <= 1 || !profiles.some((profile) => profile.id === id)) return false
+    if(activeRestoreLease)throw new ProfilePermissionError(RESTORE_BUSY)
+    if(pinOperation.current||deletingProfile.current)return false
+    try{assertCurrentProfileOwner()}catch{return false}
+    const current=latestProfiles.current
+    const target=current.find(profile=>profile.id===id)
+    if(current.length<=1||!target)return false
+    const next=current.filter(profile=>profile.id!==id)
+    const deletingActive=latestActive.current===id
+    const fallback=next[0]!
+    if(protectedKids()&&!target.isKids)throw adultRequired()
+    if(deletingActive&&needsPin(fallback))throw new ProfilePermissionError('Switch to another unlocked profile before deleting this active profile.')
+    deletingProfile.current=true;ownerEpoch.current++
+    try{
     let scopedEntries: Array<[string, string]> = []
     try {
       const suffix = `.${id}`
       const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
         .filter((key): key is string => key !== null && key.startsWith('kinora.')
           && (key.endsWith(suffix) || (id === 'default' && PRIMARY_PROFILE_STORAGE_KEYS.has(key))))
-      scopedEntries = keys.map((key) => [key, localStorage.getItem(key) ?? ''])
-      for (const [key] of scopedEntries) localStorage.removeItem(key)
+      scopedEntries = keys.map(key=>{const value=localStorage.getItem(key);if(value===null)throw Error('Profile data changed.');return [key,value]})
+      for (const [key,value] of scopedEntries){
+        if(localStorage.getItem(key)!==value)throw Error('Profile data changed.')
+        localStorage.removeItem(key)
+        if(localStorage.getItem(key)!==null)throw Error('Profile data removal not confirmed.')
+      }
     } catch {
-      try { for (const [key, value] of scopedEntries) localStorage.setItem(key, value) } catch { /* Best-effort rollback after a storage failure. */ }
+      try { for (const [key, value] of scopedEntries) if(localStorage.getItem(key)===null)localStorage.setItem(key, value) } catch { /* Best-effort rollback after a storage failure. */ }
       return false
     }
     try {
+      assertCurrentProfileOwner()
       await clearTraktTokens(id)
+      assertCurrentProfileOwner()
       if (!await clearPodcastProfile(id)) throw new Error('Podcast data could not be cleared.')
+      assertCurrentProfileOwner()
       localStorage.removeItem(`kinora.trakt_config.v2.${id}`)
     } catch {
-      try { for (const [key, value] of scopedEntries) localStorage.setItem(key, value) } catch { /* Best-effort rollback after secure cleanup failure. */ }
+      try { for (const [key, value] of scopedEntries) if(localStorage.getItem(key)===null)localStorage.setItem(key, value) } catch { /* Best-effort rollback after secure cleanup failure. */ }
       return false
     }
 
-    const next = profiles.filter((profile) => profile.id !== id)
-    setProfiles(next)
-    if (activeId === id) setActiveId(next[0]?.id ?? 'default')
-
-    return true
+    try {
+      assertCurrentProfileOwner()
+      persistRegistryTransition(next,deletingActive?fallback.id:latestActive.current)
+      return true
+    }catch{
+      // Registry failure is not a completed profile deletion. Preserve local
+      // data where its exact removed slot is still empty; never clobber a
+      // concurrent replacement. Secure-vault rollback is a separate gate.
+      try{for(const [key,value] of scopedEntries)if(localStorage.getItem(key)===null)localStorage.setItem(key,value)}catch{/* Unconfirmed cleanup remains a failure. */}
+      return false
+    }
+    }finally{deletingProfile.current=false;ownerEpoch.current++}
   }
 
   return (
@@ -402,6 +589,14 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         requiresPinToSwitch,
         switchProfile,
         switchProfileWithPin,
+        unlockProfile,
+        getProfileOwnershipSnapshot:()=>isProfileOwnershipCurrent()?{profileId:currentProfile().id,epoch:ownerEpoch.current}:null,
+        isProfileOwnershipCurrent,
+        acquireProfileRestoreLease,
+        acquireFactoryResetLease,
+        authorizeFactoryResetErase,
+        completeFactoryReset,
+        abortFactoryReset,
         addProfile,
         updateProfile,
         deleteProfile,
@@ -417,11 +612,21 @@ const defaultProfileContext: ProfileContextType = {
   activeProfile: DEFAULT_PROFILES[0]!,
   isKidsMode: false,
   parentalPin: null,
-  setParentalPin: () => ({ success: true }),
-  verifyParentalPin: () => true,
+  setParentalPin: async () => ({ success: false, error:'Profile settings unavailable.' }),
+  verifyParentalPin: async () => false,
   requiresPinToSwitch: () => false,
   switchProfile: () => {},
-  switchProfileWithPin: () => ({ success: true }),
+  switchProfileWithPin: () => ({ success: false }),
+  unlockProfile: async () => ({success:false,requiresPin:true,error:'Profile settings unavailable.'}),
+  getProfileOwnershipSnapshot:()=>null,
+  isProfileOwnershipCurrent:()=>true,
+  // A standalone preview has no household ProfileProvider, but shares the
+  // renderer lock; its enclosing Store owner guard must still be current.
+  acquireProfileRestoreLease:expected=>expected===null?acquireSharedRestoreLease(()=>true):null,
+  acquireFactoryResetLease:()=>null,
+  authorizeFactoryResetErase:()=>false,
+  completeFactoryReset:()=>false,
+  abortFactoryReset:()=>{},
   addProfile: (name: string) => ({
     id: 'default',
     name,

@@ -1,12 +1,23 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const vault = vi.hoisted(() => ({ value: null as string | null, failWrites: false }))
+const vault = vi.hoisted(() => ({
+  value: null as string | null, failWrites: false,
+  reads: [] as string[], writes: [] as string[],
+  holdRead: null as null | (() => Promise<void>),
+  holdWrite: null as null | (() => Promise<void>),
+}))
 vi.mock('../lib/native', async (load) => ({
   ...(await load<typeof import('../lib/native')>()),
   inNativeShell: () => true,
-  loadPodcastProfileVault: async () => vault.value,
-  savePodcastProfileVault: async (_profileId: string, value: string) => {
+  loadPodcastProfileVault: async (profileId: string) => {
+    vault.reads.push(profileId)
+    if (vault.holdRead) await vault.holdRead()
+    return vault.value
+  },
+  savePodcastProfileVault: async (profileId: string, value: string) => {
+    vault.writes.push(profileId)
+    if (vault.holdWrite) await vault.holdWrite()
     if (vault.failWrites) return false
     vault.value = value
     return true
@@ -16,6 +27,7 @@ vi.mock('../lib/native', async (load) => ({
 
 import {
   getPodcastEpisodes,
+  hasConfirmedRetiredPodcastLegacy,
   getPodcastQueue,
   getPodcastQueueRevision,
   getPodcastSubscriptions,
@@ -24,6 +36,13 @@ import {
   savePodcastQueue,
   savePodcastSubscription,
 } from './podcastSubscriptions'
+
+function seedRegistry(...ids: string[]) {
+  localStorage.setItem('kinora.profiles.v1', JSON.stringify(ids.map(id => ({
+    id, name: id, avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1,
+  }))))
+  localStorage.setItem('kinora.active_profile.v1', ids[0]!)
+}
 
 describe('native podcast storage migration', () => {
   const feed = { id: 'show', feedUrl: 'https://feed.example/rss?token=private', title: 'Show', episodesCount: 1, subscribedAt: 'now', lastRefreshedAt: 'now' }
@@ -34,10 +53,112 @@ describe('native podcast storage migration', () => {
     localStorage.clear()
     vault.value = null
     vault.failWrites = false
+    vault.reads.length = 0
+    vault.writes.length = 0
+    vault.holdRead = null
+    vault.holdWrite = null
+  })
+
+  it.each(['{broken', '', '[]', '[{"id":"default"}]'])('does not invoke the native vault for an unreadable household registry %j', async raw => {
+    localStorage.setItem('kinora.profiles.v1', raw)
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    const data = JSON.stringify([feed])
+    localStorage.setItem('kinora.podcast.subscriptions.v1', data)
+    expect(await initializePodcastStorage()).toBe(false)
+    expect(vault.reads).toEqual([])
+    expect(vault.writes).toEqual([])
+    expect(localStorage.getItem('kinora.profiles.v1')).toBe(raw)
+    expect(localStorage.getItem('kinora.podcast.subscriptions.v1')).toBe(data)
+  })
+
+  it('does not admit a previously checked owner after the registry changes during a held native read', async () => {
+    seedRegistry('held-read-owner','held-read-peer')
+    const key='kinora.podcast.subscriptions.v1.held-read-owner'
+    const data=JSON.stringify([feed])
+    localStorage.setItem(key,data)
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    vault.holdRead=()=>held
+    const work=initializePodcastStorage()
+    expect(vault.reads).toEqual(['held-read-owner'])
+    localStorage.setItem('kinora.active_profile.v1','held-read-peer')
+    release()
+    expect(await work).toBe(false)
+    expect(vault.writes).toEqual([])
+    expect(localStorage.getItem(key)).toBe(data)
+    expect(vault.reads).toEqual(['held-read-owner'])
+  })
+
+  it('retains authored plaintext if a registry change retires a native migration already in flight', async () => {
+    seedRegistry('held-write-owner','held-write-peer')
+    const key='kinora.podcast.subscriptions.v1.held-write-owner'
+    const data=JSON.stringify([feed])
+    localStorage.setItem(key,data)
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    vault.holdWrite=()=>held
+    const work=initializePodcastStorage()
+    await vi.waitFor(()=>expect(vault.writes).toEqual(['held-write-owner']))
+    localStorage.setItem('kinora.profiles.v1','{retired')
+    release()
+    expect(await work).toBe(false)
+    expect(localStorage.getItem(key)).toBe(data)
+    expect(vault.reads).toEqual(['held-write-owner'])
+    // The started IPC may have committed; do not infer it was rolled back.
+    expect(vault.value).toContain('feed.example')
+  })
+
+  it('never clears changed legacy bytes after a held native read', async () => {
+    seedRegistry('legacy-changed-owner')
+    const key='kinora.podcast.subscriptions.v1.legacy-changed-owner'
+    localStorage.setItem(key,JSON.stringify([feed]))
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    vault.holdRead=()=>held
+    const work=initializePodcastStorage()
+    const newer=JSON.stringify([{...feed,title:'New receipt'}])
+    localStorage.setItem(key,newer)
+    release()
+    expect(await work).toBe(true)
+    expect(vault.writes).toEqual([])
+    expect(localStorage.getItem(key)).toBe(newer)
+  })
+
+  it('does not dispatch an ordinary queued native write after its mounted registry owner is retired',async()=>{
+    seedRegistry('queue-guard-owner')
+    await initializePodcastStorage()
+    vault.writes.length=0
+    let current=true
+    const pending=savePodcastQueue([track],'queue-guard-owner',undefined,()=>current)
+    current=false
+    await pending
+    expect(vault.writes).toEqual([])
+  })
+
+  it('does not publish the prior owner queue or clear plaintext after an already-started native write retires',async()=>{
+    seedRegistry('queue-held-owner')
+    await initializePodcastStorage()
+    vault.writes.length=0
+    const legacyKey='kinora.podcast.subscriptions.v1.queue-held-owner'
+    const newer=JSON.stringify([feed])
+    localStorage.setItem(legacyKey,newer)
+    let current=true
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    vault.holdWrite=()=>held
+    const pending=savePodcastQueue([track],'queue-held-owner',undefined,()=>current)
+    await vi.waitFor(()=>expect(vault.writes).toEqual(['queue-held-owner']))
+    current=false
+    release()
+    await pending
+    expect(localStorage.getItem(legacyKey)).toBe(newer)
+    expect(getPodcastQueue('queue-held-owner')).toEqual([])
+    // The in-flight IPC may have committed, not falsely asserted rolled back.
+    expect(JSON.parse(vault.value ?? '{}').queue).toEqual([track])
   })
 
   it('encrypts migrated feed, episode, and queue data before clearing plaintext', async () => {
-    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'default' }]))
+    seedRegistry('default')
     localStorage.setItem('kinora.podcast.subscriptions.v1', JSON.stringify([feed]))
     localStorage.setItem('kinora.podcast.episodes.v1', JSON.stringify({ show: [episode] }))
     localStorage.setItem('kinora.audio_queue.v1', JSON.stringify([track]))
@@ -54,7 +175,7 @@ describe('native podcast storage migration', () => {
   })
 
   it('leaves legacy plaintext intact when encrypted migration fails', async () => {
-    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'failed-profile' }]))
+    seedRegistry('failed-profile')
     vault.failWrites = true
     localStorage.setItem('kinora.podcast.subscriptions.v1.failed-profile', JSON.stringify([feed]))
     await initializePodcastStorage()
@@ -62,7 +183,7 @@ describe('native podcast storage migration', () => {
   })
 
   it('unblocks profile writes after a failed migration is recovered from the vault', async () => {
-    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'recovered-profile' }]))
+    seedRegistry('recovered-profile')
     localStorage.setItem('kinora.podcast.subscriptions.v1.recovered-profile', JSON.stringify([feed]))
     vault.failWrites = true
     await initializePodcastStorage()
@@ -78,25 +199,155 @@ describe('native podcast storage migration', () => {
   it('round-trips an optional opaque queue revision without changing private feed values', async () => {
     const profile = 'revision-profile'
     const revision = 'c'.repeat(32)
-    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: profile }]))
+    seedRegistry(profile)
     await initializePodcastStorage()
     await savePodcastSubscription({ id: 'show', feedUrl: feed.feedUrl, title: feed.title, description: '', categories: [], episodesCount: 1 }, [episode], profile)
     await savePodcastQueue([track], profile, revision)
     expect(JSON.parse(vault.value ?? '{}')).toMatchObject({ queueRevision: revision, queue: [track] })
     expect(vault.value).toContain(feed.feedUrl)
-    expect(localStorage.getItem('kinora.audio_queue.v1.' + profile)).not.toContain('token')
+    expect(localStorage.getItem('kinora.audio_queue.v1.' + profile)??'').not.toContain('token')
     expect(await reloadPodcastProfile(profile)).toBe(true)
     expect(getPodcastQueueRevision(profile)).toBe(revision)
 
     // A failed newer vault write cannot be used to validate new queue order.
     vault.failWrites = true
     await savePodcastQueue([], profile, 'd'.repeat(32))
+    expect(getPodcastQueueRevision(profile)).toBeNull()
+    expect(getPodcastQueue(profile)).toEqual([])
+    // The durable prior queue/revision is preserved, but not exposed as the
+    // current owner until a fresh exact vault read re-admits it.
+    expect(JSON.parse(vault.value ?? '{}')).toMatchObject({queueRevision:revision,queue:[track]})
+    vault.failWrites=false
+    expect(await reloadPodcastProfile(profile)).toBe(true)
     expect(getPodcastQueueRevision(profile)).toBe(revision)
     expect(getPodcastQueue(profile)).toEqual([track])
   })
 
+  it('reconciles an explicitly confirmed absent vault without resurrecting cached or legacy data', async () => {
+    const profile = 'restore-empty-profile'
+    const previous = JSON.stringify({ subscriptions: [feed], episodes: { show: [episode] }, queue: [track] })
+    vault.value = previous
+    expect(await reloadPodcastProfile(profile, previous)).toBe(true)
+    localStorage.setItem('kinora.podcast.subscriptions.v1.' + profile, JSON.stringify([feed]))
+    localStorage.setItem('kinora.podcast.episodes.v1.' + profile, JSON.stringify({ show: [episode] }))
+    const queueKey = 'kinora.audio_queue.v1.' + profile
+    const legacyQueue = JSON.stringify([track, { ...track, mediaType: 'music' }])
+    localStorage.setItem(queueKey, legacyQueue)
+    expect(await reloadPodcastProfile(profile, null)).toBe(false)
+    expect(getPodcastSubscriptions(profile)).toEqual([feed])
+    vault.value = null
+    expect(await reloadPodcastProfile(profile, null)).toBe(true)
+    expect(getPodcastSubscriptions(profile)).toEqual([])
+    expect(getPodcastEpisodes('show', profile)).toEqual([])
+    expect(getPodcastQueue(profile)).toEqual([])
+    expect(vault.value).toBeNull()
+    expect(localStorage.getItem('kinora.podcast.confirmed_empty.v1.' + profile)).toBe('1')
+    expect(hasConfirmedRetiredPodcastLegacy(profile)).toBe(true)
+    expect(localStorage.getItem(queueKey)).toBe(legacyQueue)
+    // Fresh module instance, no in-memory receipt. The owner's durable marker
+    // must suppress migration, while other owners retain normal behavior.
+    seedRegistry(profile)
+    const legacySubscriptions = localStorage.getItem('kinora.podcast.subscriptions.v1.' + profile)
+    const legacyEpisodes = localStorage.getItem('kinora.podcast.episodes.v1.' + profile)
+    // The admitted registry has only this owner. Never invent a default owner.
+    vi.resetModules()
+    const cold = await import('./podcastSubscriptions')
+    await cold.initializePodcastStorage()
+    expect(vault.value).toBeNull()
+    expect(vault.reads).not.toContain('default')
+    expect(cold.getPodcastSubscriptions(profile)).toEqual([])
+    expect(cold.getPodcastEpisodes('show', profile)).toEqual([])
+    expect(cold.getPodcastQueue(profile)).toEqual([])
+    expect(cold.hasConfirmedRetiredPodcastLegacy(profile)).toBe(true)
+    expect(localStorage.getItem('kinora.podcast.subscriptions.v1.' + profile)).toBe(legacySubscriptions)
+    expect(localStorage.getItem('kinora.podcast.episodes.v1.' + profile)).toBe(legacyEpisodes)
+    expect(localStorage.getItem(queueKey)).toBe(legacyQueue)
+  })
+
+  it('refuses an empty recovery receipt if the durable marker cannot be stored', async () => {
+    const profile = 'restore-empty-refusal'
+    vault.value = JSON.stringify({ subscriptions: [feed], episodes: {}, queue: [] })
+    expect(await reloadPodcastProfile(profile)).toBe(true)
+    vault.value = null
+    const markerKey = 'kinora.podcast.confirmed_empty.v1.' + profile
+    const setter = localStorage.setItem.bind(localStorage)
+    const refuse = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === markerKey) throw Error('Storage refused')
+      return setter(key, value)
+    })
+    try {
+      expect(await reloadPodcastProfile(profile, null)).toBe(false)
+      expect(getPodcastSubscriptions(profile)).toEqual([])
+      expect(vault.value).toBeNull()
+      expect(localStorage.getItem(markerKey)).toBeNull()
+    } finally { refuse.mockRestore() }
+  })
+
+  it('quarantines unknown native save, rejects further writes until fresh admission, and preserves externally changed legacy keys',async()=>{
+    const profile='queue-unknown-fixture'
+    seedRegistry(profile)
+    await initializePodcastStorage()
+    const key='kinora.podcast.subscriptions.v1.'+profile
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    vault.holdWrite=()=>held
+    vault.failWrites=true
+    const before=vault.writes.length
+    const pending=savePodcastQueue([track],profile)
+    await vi.waitFor(()=>expect(vault.writes.length).toBe(before+1))
+    const newer=JSON.stringify([{...feed,title:'Externally authored'}])
+    localStorage.setItem(key,newer)
+    release()
+    expect(await pending).toBe(false)
+    expect(getPodcastQueue(profile)).toEqual([])
+    expect(getPodcastSubscriptions(profile)).toEqual([])
+    expect(localStorage.getItem(key)).toBe(newer)
+    vault.failWrites=false;vault.holdWrite=null
+    expect(await savePodcastQueue([track],profile)).toBe(false)
+    expect(vault.writes.length).toBe(before+1)
+    expect(await reloadPodcastProfile(profile)).toBe(true)
+    expect(await savePodcastQueue([track],profile)).toBe(true)
+    expect(localStorage.getItem(key)).toBe(newer)
+  })
+
+  it('ordinary reload admits only a proven empty native marker',async()=>{
+    const profile='queue-confirmed-empty-fixture'
+    seedRegistry(profile)
+    expect(await reloadPodcastProfile(profile)).toBe(false)
+    localStorage.setItem('kinora.podcast.confirmed_empty.v1.'+profile,'1')
+    expect(await reloadPodcastProfile(profile)).toBe(true)
+    expect(getPodcastQueue(profile)).toEqual([])
+    expect(await savePodcastQueue([track],profile)).toBe(true)
+    expect(JSON.parse(vault.value??'{}').queue).toEqual([track])
+    const retired='queue-empty-marker-lost'
+    vault.value=null
+    seedRegistry(retired)
+    const marker='kinora.podcast.confirmed_empty.v1.'+retired
+    localStorage.setItem(marker,'1')
+    expect(await reloadPodcastProfile(retired)).toBe(true)
+    localStorage.removeItem(marker)
+    const before=vault.writes.length
+    expect(await savePodcastQueue([track],retired)).toBe(false)
+    expect(vault.writes.length).toBe(before)
+    expect(vault.value).toBeNull()
+  })
+
+  it('refuses an independently changed native full profile without overwriting it',async()=>{
+    const profile='queue-new-native-fixture'
+    seedRegistry(profile);await initializePodcastStorage()
+    const independent=JSON.stringify({subscriptions:[{...feed,title:'Newer durable'}],episodes:{},queue:[]})
+    vault.value=independent
+    const before=vault.writes.length
+    expect(await savePodcastQueue([track],profile)).toBe(false)
+    expect(vault.writes.length).toBe(before)
+    expect(vault.value).toBe(independent)
+    expect(getPodcastSubscriptions(profile)).toEqual([])
+    expect(await reloadPodcastProfile(profile)).toBe(true)
+    expect(getPodcastSubscriptions(profile)[0]?.title).toBe('Newer durable')
+  })
+
   it('persists queue updates through encrypted profile storage', async () => {
-    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'queue-profile' }]))
+    seedRegistry('queue-profile')
     await initializePodcastStorage()
     await savePodcastSubscription({ id: 'show', feedUrl: feed.feedUrl, title: 'Show', description: '', categories: [], episodesCount: 1 }, [episode], 'queue-profile')
     await savePodcastQueue([track], 'queue-profile')

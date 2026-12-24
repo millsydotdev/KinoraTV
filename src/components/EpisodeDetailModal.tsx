@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type TitleClassificationDisplay } from '../lib/titleClassification'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
+import { PersonCreditList } from './PersonCreditList'
+import { getArtworkSourcePreference, loadMetadataConfig, type ExternalProviderId, type MetadataPersonCredit } from '../data/metadataProviders'
 import { Art, ProgressBar, type RenderedArtwork } from './ui'
 import { XtreamArt } from './Tiles'
 import { progressOf, useStore } from '../state/store'
 import { useToast } from './Toast'
-import { AgeRatingBadge } from './AgeRatingBadge'
+import { useSavedMembershipAction } from './useSavedMembershipAction'
+import { TitleClassificationBadge } from './AgeRatingBadge'
 import { TechnicalBadge } from './TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
-import { artworkEngine } from '../data/artworkEngine'
+import { resolveRegistryEpisodeStill } from '../lib/artworkResolver'
+import { useArtworkRegistryRevision } from '../lib/useArtwork'
+import { useLocalEpisodeStill } from '../lib/useLocalEpisodeStill'
+import { localEpisodeRef } from '../data/refs'
 import { getCustomArtwork } from '../state/customArtwork'
 import { getTopOverlay } from '../lib/overlayFocus'
 import './EpisodeDetailModal.css'
@@ -21,18 +28,27 @@ export interface EpisodeModalItem {
   runtime?: number | null
   airDate?: string | null
   still?: string
+  localArtworkPath?: string | null
+  localCatalogueKey?: number | 'checking' | 'unavailable'
+  sampleArtwork?: string
   artworkKey?: string | null
 }
 
 export interface EpisodeDetailModalProps {
   open: boolean
   onClose: () => void
+  getReturnFocusFallback?: () => HTMLElement | null
   seriesId: string
   seriesTitle: string
   seriesBackdropUrl?: string
-  seriesCertificate?: string
+  seriesPosterUrl?: string
+  seriesClassification?: TitleClassificationDisplay | null
   seriesGenres?: string[]
   cast?: string[]
+  seriesPeople?: MetadataPersonCredit[]
+  seriesPeopleProvider?: ExternalProviderId
+  /** Exact independently matched series detail provider owner, never an episode/title-name guess. */
+  seriesPeopleTitleId?: number
   seasonNumber: number
   availableSeasonNumbers?: number[]
   episodesInSeason: EpisodeModalItem[]
@@ -46,12 +62,17 @@ export interface EpisodeDetailModalProps {
 export function EpisodeDetailModal({
   open,
   onClose,
+  getReturnFocusFallback,
   seriesId,
   seriesTitle,
   seriesBackdropUrl,
-  seriesCertificate,
+  seriesPosterUrl,
+  seriesClassification,
   seriesGenres,
   cast = [],
+  seriesPeople,
+  seriesPeopleProvider,
+  seriesPeopleTitleId,
   seasonNumber,
   availableSeasonNumbers = [seasonNumber],
   episodesInSeason,
@@ -61,11 +82,30 @@ export function EpisodeDetailModal({
   playable = false,
   sourceSwitch,
 }: EpisodeDetailModalProps) {
+  const [retryTarget, setRetryTarget] = useState<HTMLDivElement | null>(null)
   const store = useStore()
   const toast = useToast()
+  const membership = useSavedMembershipAction()
   const modalRef = useRef<HTMLDivElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const navFocus = useRef<{ button: HTMLElement; episodeId: string } | null>(null)
+  const pendingSeasonFocus = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (!open) {
+      pendingSeasonFocus.current = null
+      return
+    }
+    const dialog = modalRef.current
+    if (pendingSeasonFocus.current !== seasonNumber || !dialog) return
+    pendingSeasonFocus.current = null
+    if (getTopOverlay() !== dialog) return
+    // A season transition can replace the dialog DOM before the new episode arrives.
+    const seasonControl = dialog.querySelector<HTMLButtonElement>(`[data-episode-season="${seasonNumber}"]`)
+    if (document.activeElement !== seasonControl) {
+      (seasonControl ?? closeButtonRef.current)?.focus({ preventScroll: true })
+    }
+  }, [open, seasonNumber, currentEpisodeId])
+
   const selectAdjacentEpisode = useCallback((episodeId: string) => {
     const current = document.activeElement
     navFocus.current = current instanceof HTMLElement
@@ -88,6 +128,8 @@ export function EpisodeDetailModal({
     const fallback = dialog.querySelector<HTMLButtonElement>('button.episode-nav-link') ?? closeButtonRef.current
     fallback?.focus({ preventScroll: true })
   }, [open, currentEpisodeId])
+  const returnFocusFallback = useRef(getReturnFocusFallback)
+  returnFocusFallback.current = getReturnFocusFallback
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -116,7 +158,14 @@ export function EpisodeDetailModal({
     window.addEventListener('keydown', handleTab)
     return () => {
       window.removeEventListener('keydown', handleTab)
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+      if (previousFocus?.isConnected && !previousFocus.closest('[hidden], [inert], [aria-hidden="true"], :disabled')) previousFocus.focus({ preventScroll: true })
+      if (previousFocus && document.activeElement !== previousFocus && (document.activeElement === document.body || modalRef.current?.contains(document.activeElement))) {
+        // A season change can remove the original episode card while Details is open.
+        const fallback = returnFocusFallback.current?.()
+        if (fallback?.isConnected && !fallback.closest('[hidden], [inert], [aria-hidden="true"]')) {
+          fallback.focus({ preventScroll: true })
+        }
+      }
     }
   }, [open])
 
@@ -146,7 +195,8 @@ export function EpisodeDetailModal({
 
   if (!open || !episode) return null
 
-  const epRef = `episode:${seriesId}/${episode.id}`
+  const isLocal = seriesId.startsWith('local-series:') && episode.localArtworkPath !== undefined
+  const epRef = isLocal ? localEpisodeRef(episode.id) : `episode:${seriesId}/${episode.id}`
 
   const watched = store.library.watched.includes(epRef)
   const inWatchlist = store.library.watchlist.includes(epRef)
@@ -161,6 +211,7 @@ export function EpisodeDetailModal({
       className="episode-detail-backdrop"
       role="dialog"
       aria-modal="true"
+      data-preserve-route-focus={getReturnFocusFallback ? true : undefined}
       aria-label={`${epCode}: ${episode.title}`}
       tabIndex={-1}
       onClick={(e) => {
@@ -197,18 +248,20 @@ export function EpisodeDetailModal({
                   contentId={epRef}
                   artType="episode-still"
                   autoEnrich={false}
+                  retryControlTarget={retryTarget}
                   className="episode-detail-hero-media"
                   fallbackTitle={episode.title}
                   fallbackIcon="series"
                 />
               ) : (
                 <EpisodeStill
-                  key={epRef}
+                  key={JSON.stringify([epRef, episode.localCatalogueKey, episode.localArtworkPath])}
                   episode={episode}
                   episodeRef={epRef}
                   seriesId={seriesId}
                   seasonNumber={seasonNumber}
                   seriesBackdropUrl={seriesBackdropUrl}
+                  seriesPosterUrl={seriesPosterUrl}
                 />
               )}
 
@@ -216,11 +269,12 @@ export function EpisodeDetailModal({
             </div>
 
             <div className="episode-detail-summary">
+              <div ref={setRetryTarget} className="provider-artwork-retry-slot" />
               <div className="episode-detail-meta-row">
                 {episode.airDate && <span className="episode-meta-tag">{episode.airDate}</span>}
                 {episode.runtime != null && <span className="episode-meta-tag">{episode.runtime} min</span>}
-                {seriesCertificate && <AgeRatingBadge rating={seriesCertificate} />}
-                {deriveMediaBadges({ title: episode.title }).map((b) => (
+                {store.prefs.showMediaRatings && <TitleClassificationBadge display={seriesClassification} scope="series" />}
+                {(isLocal ? [] : deriveMediaBadges({ title: episode.title })).map((b) => (
                   <TechnicalBadge key={b} format={b} compact />
                 ))}
                 {watched && <span className="episode-meta-tag is-watched-tag"><Icon name="check" size={12} /> Watched</span>}
@@ -247,7 +301,7 @@ export function EpisodeDetailModal({
 
               {prog != null && (
                 <div className="episode-detail-progress">
-                  <ProgressBar value={prog} label={`${Math.round(prog * 100)}% ${store.demoTitles ? 'simulated progress' : 'watched'}`} />
+                  <ProgressBar value={prog} label={`${Math.round(prog * 100)}% ${store.demoTitles && !isLocal ? 'simulated progress' : 'watched'}`} />
                 </div>
               )}
 
@@ -255,8 +309,9 @@ export function EpisodeDetailModal({
                 <button
                   type="button"
                   className={`btn btn-secondary ${watched ? 'is-active' : ''}`}
+                  disabled={store.libraryAccess === 'unavailable'}
                   onClick={() => {
-                    store.setWatched([epRef], !watched)
+                    if (store.setWatched([epRef], !watched) === false) { toast('Could not save viewing status.'); return }
                     toast(watched ? `Marked ${epCode} as unwatched` : `Marked ${epCode} as watched`)
                   }}
                 >
@@ -267,10 +322,10 @@ export function EpisodeDetailModal({
                 <button
                   type="button"
                   className={`btn btn-secondary ${inWatchlist ? 'is-active' : ''}`}
-                  onClick={() => {
-                    store.toggleWatchlist(epRef)
-                    toast(inWatchlist ? `Removed ${episode.title} from watchlist` : `Added ${episode.title} to watchlist`)
-                  }}
+                  aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inWatchlist}
+                  disabled={membership.unavailable || membership.isPending('watchlist', epRef)}
+                  onClick={() => membership.change('watchlist', epRef, !inWatchlist,
+                    inWatchlist ? `Removed ${episode.title} from watchlist` : `Added ${episode.title} to watchlist`)}
                 >
                   <Icon name={inWatchlist ? 'check' : 'bookmark'} size={16} />
                   <span>{inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}</span>
@@ -289,24 +344,13 @@ export function EpisodeDetailModal({
           </div>
 
           <div className="episode-detail-body">
-            {/* CAST SECTION */}
-            {cast.length > 0 && (
+            {/* These are series-level credits, not a claim about this specific episode. */}
+            {(cast.length > 0 || Boolean(seriesPeople?.length)) && (
               <div className="episode-detail-cast-section">
-                <h3 className="episode-section-heading">Cast & Characters</h3>
-                <div className="episode-cast-tags">
-                  {cast.map((actor) => (
-                    <Link
-                      key={actor}
-                      to={`/search?q=${encodeURIComponent(actor)}`}
-                      className="episode-cast-pill"
-                      onClick={onClose}
-                      title={`Search for titles involving ${actor}`}
-                    >
-                      <Icon name="user" size={14} />
-                      <span>{actor}</span>
-                    </Link>
-                  ))}
-                </div>
+                <h3 className="episode-section-heading">Series Cast &amp; Crew</h3>
+                <PersonCreditList owner={`series:${seriesId}`} provider={seriesPeopleProvider} titleKind="series" titleId={seriesPeopleTitleId}
+                  people={seriesPeople} legacy={cast.map(name => ({name,role:'Cast'}))}
+                  onNavigate={onClose}/>
               </div>
             )}
 
@@ -320,7 +364,11 @@ export function EpisodeDetailModal({
                       key={sNum}
                       type="button"
                       className={`btn btn-small ${sNum === seasonNumber ? 'btn-primary' : 'btn-ghost'}`}
-                      onClick={() => onSelectSeason(sNum)}
+                      data-episode-season={sNum}
+                      onClick={() => {
+                        if (getReturnFocusFallback && sNum !== seasonNumber) pendingSeasonFocus.current = sNum
+                        onSelectSeason(sNum)
+                      }}
                     >
                       Season {sNum}
                     </button>
@@ -374,43 +422,68 @@ export function EpisodeDetailModal({
   )
 }
 
-function EpisodeStill({ episode, episodeRef, seriesId, seasonNumber, seriesBackdropUrl }: {
+function EpisodeStill({ episode, episodeRef, seriesId, seasonNumber, seriesBackdropUrl, seriesPosterUrl }: {
   episode: EpisodeModalItem
   episodeRef: string
   seriesId: string
   seasonNumber: number
   seriesBackdropUrl?: string
+  seriesPosterUrl?: string
 }) {
-  const [rendered, setRendered] = useState<RenderedArtwork>({ status: 'loading' })
-  const providedStill = episode.still !== seriesBackdropUrl ? episode.still : undefined
-  const matchedStill = !providedStill
-    ? artworkEngine.getArtwork(`episode:still:${seriesId}:${seasonNumber}:${episode.number}`, 'episode-still')
+  const isLocal = seriesId.startsWith('local-series:') && episode.localArtworkPath !== undefined
+  const localStill = useLocalEpisodeStill(isLocal ? episode.id : undefined, isLocal ? episode.localArtworkPath : undefined, undefined, episode.localCatalogueKey)
+  const supplied = isLocal ? localStill.src : episode.still
+  const providedStill = supplied !== seriesBackdropUrl && supplied !== seriesPosterUrl && supplied !== episode.sampleArtwork ? supplied : undefined
+  useArtworkRegistryRevision()
+  const cachedStill = !isLocal
+    ? resolveRegistryEpisodeStill({contentId: seriesId.startsWith('series:ms:') ? `episode:${seriesId.slice(7)}/${episode.id}` : episodeRef, title: episode.title, type: 'episode-still', seasonNumber, episodeNumber: episode.number})
     : null
-  const matchedEpisodeSource = matchedStill?.sourceUrl !== seriesBackdropUrl ? matchedStill?.sourceUrl : undefined
-  const episodeStill = providedStill || matchedEpisodeSource
+  const matchedStill = cachedStill
+  const matchedEpisodeSource = matchedStill?.src !== seriesBackdropUrl && matchedStill?.src !== seriesPosterUrl && matchedStill?.src !== episode.sampleArtwork ? matchedStill?.src : undefined
+  const preferMetadata = getArtworkSourcePreference(loadMetadataConfig().artworkSourcePreference)!=='provider-first'
+  const matchedIsMetadata = matchedStill?.provider === 'metadata'
+  const chooseMetadataFirst = preferMetadata && matchedIsMetadata
+  const ordered = chooseMetadataFirst ? [matchedEpisodeSource,providedStill] : [providedStill,matchedEpisodeSource]
+  const episodeCandidates = [...new Set(ordered.filter((url): url is string => Boolean(url && url !== seriesBackdropUrl && url !== seriesPosterUrl && url !== episode.sampleArtwork)))]
   const customStill = getCustomArtwork(episodeRef, 'episode-still')?.dataUrl
+  const candidateKey = JSON.stringify([episodeRef, episode.localCatalogueKey, episodeCandidates, seriesBackdropUrl, seriesPosterUrl, episode.sampleArtwork, customStill])
+  const request = useMemo(() => ({key:candidateKey}), [candidateKey])
+  const [receipt, setReceipt] = useState<{request:{key:string}; result:RenderedArtwork} | null>(null)
+  const rememberRendered = useCallback((result:RenderedArtwork) => setReceipt({request,result}), [request])
+  const rendered = receipt && receipt.request===request ? receipt.result : {status:'loading' as const}
   const source = rendered.status === 'loaded' ? rendered.sourceUrl : null
-  const providerName = matchedStill?.sourceProvider === 'tvmaze' ? 'TVmaze'
-    : matchedStill?.sourceProvider === 'tmdb' ? 'TMDB'
-    : matchedStill?.sourceProvider === 'tvdb' ? 'TheTVDB'
+  const providerName = matchedStill?.registrySourceProvider === 'tvmaze' ? 'TVmaze'
+    : matchedStill?.registrySourceProvider === 'tmdb' ? 'TMDB'
+    : matchedStill?.registrySourceProvider === 'tvdb' ? 'TheTVDB'
     : null
-  const showProvider = Boolean(source && source === matchedEpisodeSource && providerName)
-  const showSeriesBackdrop = Boolean(source && source === seriesBackdropUrl && source !== episodeStill && source !== customStill)
+  const showProvider = Boolean(source && source !== customStill && source === matchedEpisodeSource && providerName && (chooseMetadataFirst || source !== providedStill))
+  const showBundled = Boolean(source && source !== customStill && source === matchedEpisodeSource && matchedStill?.provider === 'bundled' && source !== providedStill)
+  const showSupplied = Boolean(source && source !== customStill && source === providedStill && !isLocal && !showProvider)
+  const showSeriesBackdrop = Boolean(source && source === seriesBackdropUrl && !episodeCandidates.includes(source) && source !== customStill)
+  const showSeriesPoster = Boolean(source && source === seriesPosterUrl && !episodeCandidates.includes(source) && source !== customStill && !showSeriesBackdrop)
+  const showSample = Boolean(source && source === episode.sampleArtwork && !episodeCandidates.includes(source) && source !== customStill && !showSeriesBackdrop && !showSeriesPoster)
   const showUnavailable = rendered.status === 'unavailable'
+  const checking = localStill.checking && !episodeCandidates.length && !customStill
 
   return (
     <>
       <Art
-        src={episodeStill || seriesBackdropUrl || ''}
-        alt={episode.title}
+        key={candidateKey}
+        src={episodeCandidates[0] || seriesBackdropUrl || seriesPosterUrl || episode.sampleArtwork || ''}
+        alt=""
         contentId={episodeRef}
         artworkType="episode-still"
-        candidateSrcs={[episodeStill, seriesBackdropUrl].filter((url): url is string => Boolean(url))}
+        candidateSrcs={[...episodeCandidates, seriesBackdropUrl, seriesPosterUrl, episode.sampleArtwork].filter((url): url is string => Boolean(url))}
+        fitMode="backdrop"
+        requireLandscapeStill stillFallbackSources={[seriesBackdropUrl,seriesPosterUrl,episode.sampleArtwork].filter((src):src is string=>Boolean(src))}
         eager
         fallbackIcon="series"
         className="episode-detail-hero-media"
-        onArtworkState={setRendered}
+        onArtworkState={rememberRendered}
       />
+      {source && source === localStill.src && !showSeriesBackdrop && !showSeriesPoster && source !== customStill && (
+        <span className="episode-detail-artwork-source" aria-label="Artwork source">Local episode still</span>
+      )}
       {source && source === customStill && (
         <span className="episode-detail-artwork-source" aria-label="Artwork source">Your episode still</span>
       )}
@@ -419,10 +492,12 @@ function EpisodeStill({ episode, episodeRef, seriesId, seasonNumber, seriesBackd
           Artwork from {providerName}
         </span>
       )}
-      {(showSeriesBackdrop || showUnavailable) && (
+      {showBundled && <span className="episode-detail-artwork-source" aria-label="Artwork source">Bundled episode still</span>}
+      {showSupplied && <span className="episode-detail-artwork-source" aria-label="Artwork source">Source episode still</span>}
+      {checking ? <span className="episode-detail-fallback-badge">Loading episode still</span> : (showSeriesBackdrop || showSeriesPoster || showSample || showUnavailable) && (
         <span className={`episode-detail-fallback-badge${showUnavailable ? ' is-unavailable' : ''}`}>
           <Icon name="info" size={14} aria-hidden="true" />
-          <span>{showSeriesBackdrop ? 'Episode-specific still unavailable (series backdrop shown)' : 'Episode still unavailable'}</span>
+          <span>{showSeriesBackdrop ? 'Episode-specific still unavailable (series backdrop shown)' : showSeriesPoster ? 'Episode-specific still unavailable (series poster shown)' : showSample ? 'Episode-specific still unavailable (sample artwork shown)' : 'Episode still unavailable'}</span>
         </span>
       )}
     </>

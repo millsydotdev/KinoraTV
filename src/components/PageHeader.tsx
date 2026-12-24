@@ -1,11 +1,12 @@
 import { playProgrammeReminderSound } from '../lib/soundEffects'
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { startOfDay } from '../data/channels'
 import type { Channel, Programme } from '../data/types'
 import { clock, useNow } from '../lib/time'
+import { recordingFeedbackKey, recordingOutcomeFeedback, recordingOwners } from '../lib/recordingPlayback'
 import { useStore } from '../state/store'
 import type { GuideSource } from '../state/guides'
 import { useProfiles, type UserProfile } from '../state/profiles'
@@ -19,7 +20,6 @@ import { useCasting } from '../lib/casting/manager'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { VirtualKeyboard } from './VirtualKeyboard'
 import { QuickSearchModal } from './QuickSearchModal'
-import { OpticalSearchLayer } from './OpticalSearchLayer'
 import './PageHeader.css'
 
 export const NavMenuContext = createContext<() => void>(() => undefined)
@@ -34,6 +34,7 @@ function parseReminder(id: string, find: (id: string) => Channel | undefined, sc
 
 function NotificationsAndReminders() {
   const store = useStore()
+  const { activeProfile } = useProfiles()
   const navigate = useNavigate()
   const { unreadCount, openCenter, push } = useNotifications()
   const now = useNow()
@@ -44,39 +45,35 @@ function NotificationsAndReminders() {
     .map((id) => parseReminder(id, store.findChannel, store.schedule))
     .filter((r): r is NonNullable<typeof r> => !!r && r.start > now - 10 * 60 * 1000)
 
-  const recordingStateRef = useRef<Map<string, string>>(new Map())
+  const recordingStateRef = useRef<{ profile: string; rows: Map<string, string> }>({ profile: '', rows: new Map() })
   useEffect(() => {
-    const prevMap = recordingStateRef.current
+    const prevMap = recordingStateRef.current.profile === activeProfile.id ? recordingStateRef.current.rows : new Map<string, string>()
+    const owners = recordingOwners(store.recordings)
     if (store.prefs.recordingAlerts) {
-      for (const rec of store.recordings) {
+      for (const rec of owners.values()) {
+        if (!rec) continue
         const prev = prevMap.get(rec.id)
-        if (prev && prev !== rec.status) {
+        if (prev && prev !== recordingFeedbackKey(rec)) {
           if (rec.status === 'recording') {
             push(`Recording started: ${rec.title}`, rec.channelName, {
               level: 'info',
               category: 'library',
               action: { label: 'Open Recordings', run: () => navigate('/recordings') },
             })
-          } else if (rec.status === 'completed') {
-            push(`Recording completed: ${rec.title}`, rec.channelName, {
-              level: 'success',
-              category: 'library',
-              action: { label: 'Watch Now', run: () => navigate('/recordings') },
-            })
-          } else if (rec.status === 'failed') {
-            push(`Recording failed: ${rec.title}`, rec.errorMessage || rec.channelName, {
-              level: 'error',
-              category: 'library',
-              action: { label: 'View Recordings', run: () => navigate('/recordings') },
+          } else {
+            const outcome = recordingOutcomeFeedback(rec)
+            if (outcome) push(outcome.title, outcome.body, {
+              level: outcome.level, category: 'library',
+              action: { label: outcome.actionLabel, run: () => navigate(outcome.href) },
             })
           }
         }
       }
     }
     const nextMap = new Map<string, string>()
-    for (const rec of store.recordings) nextMap.set(rec.id, rec.status)
-    recordingStateRef.current = nextMap
-  }, [store.recordings, store.prefs.recordingAlerts, push, navigate])
+    for (const rec of owners.values()) if (rec) nextMap.set(rec.id, recordingFeedbackKey(rec))
+    recordingStateRef.current = { profile: activeProfile.id, rows: nextMap }
+  }, [activeProfile.id, store.recordings, store.prefs.recordingAlerts, push, navigate])
 
   const sourceRefreshRef = useRef<Map<string, string>>(new Map())
   const guideRefreshRef = useRef<Map<string, GuideSource>>(new Map())
@@ -186,12 +183,30 @@ function NotificationsAndReminders() {
 }
 
 function HeaderProfileMenu() {
-  const { profiles, activeProfile, switchProfileWithPin, requiresPinToSwitch, isKidsMode } = useProfiles()
+  const { profiles, activeProfile, switchProfileWithPin, unlockProfile, requiresPinToSwitch, isKidsMode } = useProfiles()
   const [open, setOpen] = useState(false)
   const [pinTargetId, setPinTargetId] = useState<string | null>(null)
   const [enteredPin, setEnteredPin] = useState('')
   const [pinError, setPinError] = useState<string | null>(null)
   const [pinVkOpen, setPinVkOpen] = useState(false)
+  const [pinPending,setPinPending]=useState(false)
+  const [switchError,setSwitchError]=useState('')
+  const pinRequest=useRef<symbol|null>(null)
+  const pinPanelRef=useRef<HTMLDivElement>(null)
+  const pinInputRef=useRef<HTMLInputElement>(null)
+  const pinKeypadRef=useRef<HTMLButtonElement>(null)
+  const pinDescriptionId=useId()
+  const pinErrorId=useId()
+  const cancelPin=()=>{
+    pinRequest.current=null
+    setPinPending(false)
+    setPinTargetId(null)
+    setEnteredPin('')
+    setPinError(null)
+    setPinVkOpen(false)
+    triggerRef.current?.focus()
+  }
+  useEffect(()=>()=>{pinRequest.current=null},[])
   const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 64, right: 20 })
   const menuRef = useRef<HTMLDivElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -237,20 +252,36 @@ function HeaderProfileMenu() {
   useEffect(() => {
     if (!pinTargetId) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // The nested keypad owns Escape while it is open; do not also
+      // cancel the parent PIN request. Only Tab boundaries are trapped.
+      if (e.key === 'Escape' && !pinVkOpen) {
         e.preventDefault()
         e.stopPropagation()
-        setPinTargetId(null)
-        setPinError(null)
-        setPinVkOpen(false)
-        triggerRef.current?.focus()
+        cancelPin()
+        return
+      }
+      if(e.key!=='Tab'||e.defaultPrevented)return
+      const scope=pinVkOpen
+        ? document.querySelector<HTMLElement>('.virtual-kb-backdrop[aria-label="Enter Parental PIN"]')
+        : pinPanelRef.current
+      if(!scope)return
+      const controls=[...scope.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),[tabindex="0"]')]
+        .filter(el=>!el.closest('[hidden],[inert],[aria-hidden="true"]'))
+      const first=controls[0],last=controls.at(-1)
+      if(!first||!last){e.preventDefault();return}
+      const active=document.activeElement
+      if(!scope.contains(active)||!controls.includes(active as HTMLElement)||(e.shiftKey?active===first:active===last)){
+        e.preventDefault()
+        e.stopPropagation()
+        ;(e.shiftKey?last:first).focus()
       }
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [pinTargetId])
+  }, [pinTargetId,pinVkOpen])
 
   const handleSelectProfile = (p: UserProfile) => {
+    setSwitchError('')
     if (p.id === activeProfile.id) {
       setOpen(false)
       triggerRef.current?.focus()
@@ -265,24 +296,34 @@ function HeaderProfileMenu() {
       return
     }
 
-    switchProfileWithPin(p.id)
+    const result=switchProfileWithPin(p.id)
+    if(!result.success){
+      if(!result.requiresPin){setSwitchError(result.error??'Could not switch profiles. Try again.');return}
+      setPinTargetId(p.id)
+      setEnteredPin('')
+      setPinError(result.error??'Could not switch profiles. Try again.')
+    }
     setOpen(false)
     triggerRef.current?.focus()
   }
 
-  const handlePinSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!pinTargetId) return
-    const res = switchProfileWithPin(pinTargetId, enteredPin)
-    if (res.success) {
-      setPinTargetId(null)
-      setEnteredPin('')
-      setPinError(null)
-      triggerRef.current?.focus()
-    } else {
-      setPinError(res.error ?? 'Incorrect PIN. Please try again.')
+  const submitPin=async()=>{
+    if(!pinTargetId||pinRequest.current||!enteredPin.trim())return
+    const ticket=Symbol()
+    pinRequest.current=ticket
+    setPinPending(true)
+    setPinError(null)
+    const current=()=>pinRequest.current===ticket
+    try{
+      const result=await unlockProfile(pinTargetId,enteredPin,current)
+      if(!current())return
+      if(result.success){cancelPin();return}
+      setPinError(result.error??'Incorrect PIN. Please try again.')
+    }finally{
+      if(current()){pinRequest.current=null;setPinPending(false)}
     }
   }
+  const handlePinSubmit=(e:React.FormEvent)=>{e.preventDefault();void submitPin()}
 
   const targetProfile = profiles.find((p) => p.id === pinTargetId)
 
@@ -292,7 +333,7 @@ function HeaderProfileMenu() {
         ref={triggerRef}
         type="button"
         className="header-profile-pill"
-        onClick={() => setOpen(!open)}
+        onClick={() => {setSwitchError('');setOpen(!open)}}
         aria-label={`Profile: ${activeProfile.name}${isKidsMode ? ' (Kids Mode)' : ''}`}
         title={`Profile: ${activeProfile.name}`}
       >
@@ -343,6 +384,7 @@ function HeaderProfileMenu() {
             <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{activeProfile.name}</div>
             <div className="muted" style={{ fontSize: '0.75rem' }}>{isKidsMode ? 'Kids Profile' : 'Household Member'}</div>
           </div>
+          {switchError&&<p role="alert" className="field-error" style={{padding:'4px 12px',margin:0}}>{switchError}</p>}
           <div className="ds-context-list" style={{ padding: '4px 0' }}>
             {profiles.map((p) => (
               <button
@@ -405,6 +447,8 @@ function HeaderProfileMenu() {
           role="dialog"
           aria-modal="true"
           aria-label="Parental Lock PIN Verification"
+          aria-describedby={pinDescriptionId}
+          className="header-profile-pin-overlay"
           style={{
             position: 'fixed',
             inset: 0,
@@ -416,13 +460,12 @@ function HeaderProfileMenu() {
           }}
         >
           <div
+            ref={pinPanelRef}
+            className="header-profile-pin-panel"
             style={{
               background: 'var(--surface-modal, var(--surface))',
               border: '1px solid var(--line-strong)',
               borderRadius: '12px',
-              padding: '24px',
-              maxWidth: '360px',
-              width: '90%',
               boxShadow: 'var(--shadow-modal)',
             }}
           >
@@ -430,17 +473,22 @@ function HeaderProfileMenu() {
               <Icon name="lock" size={20} />
               <h3 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text)' }}>Parental PIN Required</h3>
             </div>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-2)', marginBottom: '16px' }}>
+            <p id={pinDescriptionId} style={{ fontSize: '0.875rem', color: 'var(--text-2)', marginBottom: '16px' }}>
               Switching from Kids Mode to <strong>{targetProfile?.name ?? 'profile'}</strong> requires the parental lock PIN.
             </p>
             <form onSubmit={handlePinSubmit}>
               <input
+                ref={pinInputRef}
+                aria-label="Enter parental PIN"
+                aria-invalid={!!pinError}
+                aria-describedby={pinError?pinErrorId:undefined}
                 type="password"
                 maxLength={8}
                 pattern="[0-9]*"
                 inputMode="numeric"
                 autoFocus
                 placeholder="Enter PIN"
+                disabled={pinPending}
                 value={enteredPin}
                 onChange={(e) => {
                   setEnteredPin(e.target.value)
@@ -460,15 +508,17 @@ function HeaderProfileMenu() {
                 }}
               />
               {pinError && (
-                <div style={{ color: 'var(--bad)', fontSize: '0.8rem', marginBottom: '12px', textAlign: 'center' }}>
+                <div id={pinErrorId} role="alert" style={{ color: 'var(--bad)', fontSize: '0.8rem', marginBottom: '12px', textAlign: 'center' }}>
                   {pinError}
                 </div>
               )}
-              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', alignItems: 'center' }}>
+              <div className="header-profile-pin-actions">
                 <button
+                  ref={pinKeypadRef}
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={() => setPinVkOpen(true)}
+                  disabled={pinPending}
                   title="Open On-Screen Number Keypad"
                 >
                   <Icon name="keyboard" size={14} />
@@ -477,15 +527,12 @@ function HeaderProfileMenu() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
-                  onClick={() => {
-                    setPinTargetId(null)
-                    setPinError(null)
-                  }}
+                  onClick={cancelPin}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary btn-small" disabled={!enteredPin.trim()}>
-                  Unlock & Switch
+                <button type="submit" className="btn btn-primary btn-small" disabled={pinPending||!enteredPin.trim()}>
+                  {pinPending?'Verifying…':'Unlock & Switch'}
                 </button>
               </div>
             </form>
@@ -504,19 +551,13 @@ function HeaderProfileMenu() {
           }}
           onSubmit={() => {
             setPinVkOpen(false)
-            if (pinTargetId && enteredPin.trim()) {
-              const res = switchProfileWithPin(pinTargetId, enteredPin)
-              if (res.success) {
-                setPinTargetId(null)
-                setEnteredPin('')
-                setPinError(null)
-              } else {
-                setPinError(res.error ?? 'Invalid PIN')
-              }
-            }
+            pinInputRef.current?.focus({preventScroll:true})
+            void submitPin()
           }}
-          onClose={() => setPinVkOpen(false)}
+          onClose={() => {setPinVkOpen(false);pinKeypadRef.current?.focus({preventScroll:true})}}
           title="Enter Parental PIN"
+          masked
+          pinLength={4}
           placeholder="Enter 4-digit PIN..."
           urlMode={false}
         />,
@@ -710,8 +751,7 @@ function HeaderSearch({ placeholder, onOpenQuickSearch }: { placeholder: string;
 
   return (
     <div className="header-search-container" ref={containerRef}>
-      <form className="search-pill-form material-surface" data-material-surface="search" data-glass-host="" onSubmit={handleSubmit} role="search">
-        <OpticalSearchLayer />
+      <form className="search-pill-form material-surface" data-material-surface="search" onSubmit={handleSubmit} role="search">
         <label htmlFor="header-search-input" className="sr-only">Search</label>
         <Icon name="search" size={16} />
         <input

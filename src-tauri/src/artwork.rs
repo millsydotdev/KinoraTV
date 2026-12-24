@@ -13,7 +13,7 @@
 //! - Raster signature validation (PNG, JPEG, GIF, WebP); rejects HTML, SVG, unknown formats,
 //!   and region blocks (e.g. Imgur UK region block).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,6 +34,50 @@ const MAX_CACHE_FILES: usize = 5000;
 const PRUNE_EVERY_N_WRITES: usize = 64;
 const MAX_MEM_CACHE_ENTRIES: usize = 256;
 const MAX_MEM_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_LOGO_CACHE_BYTES: usize = 256 * 1024;
+const LOGO_OWNER_PREFIX: &str = "logo-owner-v2:";
+const XTREAM_OWNER_PREFIX: &str = "xtream-art-owner-v3:";
+const GUIDE_OWNER_PREFIX: &str = "guide-programme-art-owner-v1:";
+const PERSON_OWNER_PREFIX:&str="metadata-person-art-owner-v1:";
+
+// Renderer-visible provider handles are not generic artwork cache keys. A
+// distinct internal namespace also quarantines historical (potentially
+// generic-written) rows without deleting or trusting them.
+pub(crate) fn is_typed_xtream_artwork_handle(key: &str) -> bool {
+    if key.len()>256 { return false; }
+    let parts: Vec<_> = key.split(':').collect();
+    if parts.len() != 5 { return false; }
+    let (source,kind,item,role,hash)=(parts[0],parts[1],parts[2],parts[3],parts[4]);
+    source.starts_with("xt-") && source.len()>3 && source.len()<=48
+        && source.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'-')
+        && matches!(kind,"movie"|"series"|"episode"|"live")
+        && (role=="poster" || (role=="backdrop" && matches!(kind,"movie"|"series")))
+        && !item.is_empty() && item.len()<=128
+        && item.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'))
+        && hash.len()==24 && hash.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())
+}
+
+pub(crate) fn is_internal_provider_artwork_cache_key(key: &str) -> bool {
+    key.starts_with(XTREAM_OWNER_PREFIX)
+}
+
+pub(crate) fn is_internal_source_owned_artwork_cache_key(key:&str)->bool {
+    is_internal_provider_artwork_cache_key(key)||key.starts_with(GUIDE_OWNER_PREFIX)||key.starts_with(PERSON_OWNER_PREFIX)
+}
+pub(crate) fn is_reserved_person_artwork_key(key:&str)->bool{
+    key.starts_with("person-art-v1:")||key.starts_with("art:person:")||key.starts_with(PERSON_OWNER_PREFIX)
+}
+fn person_owned_artwork_cache_key(admission:&crate::person_artwork::PersonAdmission)->String{
+    let digest=admission.cache_identity();
+    format!("{PERSON_OWNER_PREFIX}{}",digest.iter().map(|b|format!("{b:02x}")).collect::<String>())
+}
+fn guide_owned_artwork_cache_key(admission:&crate::guides::ProgrammeArtworkAdmission)->String{
+    let digest=admission.cache_identity();
+    format!("{GUIDE_OWNER_PREFIX}{}",digest.iter().map(|b|format!("{b:02x}")).collect::<String>())
+}
+pub(crate) fn owned_artwork_cache_key(handle: &str) -> String {
+    format!("{XTREAM_OWNER_PREFIX}{handle}")
+}
 const FAILED_RETRY_TTL: Duration = Duration::from_secs(30);
 const IMAGE_ACCEPT_HEADER: &str =
     "image/avif,image/webp,image/png,image/jpeg,image/gif,image/bmp,image/x-icon,image/svg+xml,*/*;q=0.8";
@@ -380,9 +424,87 @@ fn fnv1a(s: &str, seed: u64) -> u64 {
 }
 
 pub fn cache_filename(key: &str) -> String {
+    if is_internal_source_owned_artwork_cache_key(key) {
+        let strong=openssl::sha::sha256(key.as_bytes()).iter().map(|b|format!("{b:02x}")).collect::<String>();
+        return if is_internal_provider_artwork_cache_key(key){format!("owned-v3-{strong}.bin")}
+            else if key.starts_with(PERSON_OWNER_PREFIX){format!("person-owned-v1-{strong}.bin")}
+            else{format!("guide-owned-v1-{strong}.bin")};
+    }
     let h1 = fnv1a(key, 0xcbf2_9ce4_8422_2325);
     let h2 = fnv1a(key, 0x8422_2325_cbf2_9ce4);
     format!("{h1:016x}{h2:016x}.bin")
+}
+
+/// Native logo cache/failure identity is the exact channel owner and declared
+/// remote URL, never a raw provider TVG identifier or another owner's URL alias.
+/// Length-delimiting the owner avoids ambiguous concatenated keys; v2 prevents
+/// recovery of unproven legacy channel/URL/TVG bytes.
+fn logo_owner_key(owner: &str, url: &str) -> Option<String> {
+    if owner.trim().is_empty() {
+        return None;
+    }
+    Some(format!("{LOGO_OWNER_PREFIX}{}:{owner}{url}", owner.len()))
+}
+
+fn cache_byte_limit(key: &str) -> usize {
+    if key.starts_with(LOGO_OWNER_PREFIX) {
+        MAX_LOGO_CACHE_BYTES
+    } else {
+        Policy::artwork().max_bytes
+    }
+}
+
+fn accepted_cache_mime(key: &str, bytes: &[u8]) -> Option<&'static str> {
+    if bytes.is_empty() || bytes.len() > cache_byte_limit(key) {
+        return None;
+    }
+    let mime = detect_raster_mime(bytes)?;
+    if key.starts_with(LOGO_OWNER_PREFIX) && !is_channel_logo_mime(mime) {
+        return None;
+    }
+    Some(mime)
+}
+
+fn is_channel_logo_mime(mime: &str) -> bool {
+    matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
+}
+
+/// Validate the descriptor before allocating or reading. The bounded actual
+/// read also covers growth after metadata. The cache directory is private;
+/// ignore a substituted symlink/FIFO leaf rather than following or blocking.
+fn read_bounded_cache_file(path: &std::path::Path, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let before = fs::symlink_metadata(path).ok()?;
+    if !before.is_file() || before.len() == 0 || before.len() > limit as u64 {
+        return None;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > limit as u64 {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return None;
+        }
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (!bytes.is_empty() && bytes.len() <= limit).then_some(bytes)
 }
 
 struct MemCache {
@@ -390,15 +512,196 @@ struct MemCache {
     total_bytes: usize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OwnedArtworkReplace {
+    Replaced(Artwork),
+    Changed(Artwork),
+    SameBytes,
+    Missing,
+    Refused,
+    // Rename occurred but durable readback/sync could not be established.
+    // Must not surface success or a claim that old bytes still exist.
+    RecoveryRequired,
+}
+
 pub struct ArtworkStore {
     dir: Option<PathBuf>,
+    // One synchronous bounded mutation/read fence; never held across await.
+    cache_mutation: Mutex<()>,
+    cache_epoch:AtomicUsize,
+    owner_operations: [tokio::sync::Mutex<()>;32],
+    owner_uncertain: Mutex<HashSet<String>>,
     pruning: Mutex<()>,
     writes_since_prune: AtomicUsize,
     mem_cache: Mutex<MemCache>,
     failed: Mutex<HashMap<String, CachedFailure>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OwnedArtworkInspection {
+    Matches, Changed(Artwork), Missing, Refused, RecoveryRequired,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OwnedArtworkFetchError {
+    OwnerRetired,
+    CacheChanged,
+    Unavailable(ArtworkFailureReason),
+}
+
+pub(crate) struct OwnedArtworkOperation<'a> {
+    store:&'a ArtworkStore,
+    key:String,
+    _guard:tokio::sync::MutexGuard<'a,()>,
+    epoch:usize,
+}
+impl OwnedArtworkOperation<'_> {
+    pub(crate) fn replace_if_digest(&self,expected:[u8;32],candidate:&[u8])->OwnedArtworkReplace{
+        self.store.replace_internal_cached_if_digest_epoch(&self.key,expected,candidate,Some(self.epoch))
+    }
+    pub(crate) fn read(&self)->Result<Option<Artwork>,IngestError>{
+        let key=&self.key;
+        let _mutation=self.store.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        if self.epoch!=self.store.cache_epoch.load(Ordering::SeqCst)||self.store.owner_fenced(&key){
+            return Err(IngestError::new(ErrorCode::Storage,"Provider artwork cache recovery is required."));
+        }
+        Ok(self.store.read_cached_unlocked(&key))
+    }
+    pub(crate) fn failed(&self)->bool{
+        self.store.is_failed(&self.key)
+    }
+    pub(crate) fn mark_failure(&self,reason:ArtworkFailureReason){
+        let _mutation=self.store.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        if self.epoch==self.store.cache_epoch.load(Ordering::SeqCst){
+            self.store.mark_failed(self.key.clone(),reason);
+        }
+    }
+    pub(crate) fn install_normal(&self,art:Artwork)->Result<Artwork,IngestError>{
+        let key=&self.key;
+        let _mutation=self.store.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        if self.epoch!=self.store.cache_epoch.load(Ordering::SeqCst)||self.store.owner_fenced(&key){
+            return Err(IngestError::new(ErrorCode::Storage,"Provider artwork cache changed before completion."));
+        }
+        if let Some(existing)=self.store.read_cached_unlocked(&key){return Ok(existing);}
+        // Rasterization can expand a small SVG beyond the final role bound.
+        // Never return bytes that the actual cache would refuse.
+        if accepted_cache_mime(&key,&art.bytes)!=Some(art.mime_type){
+            return Err(IngestError::new(ErrorCode::TooLarge,"Provider artwork exceeded its cache limits."));
+        }
+        self.store.install_new_owned_cache_unlocked(&key,&art)?;
+        self.store.failed.lock().unwrap_or_else(|p|p.into_inner()).remove(key);
+        Ok(art)
+    }
+    pub(crate) fn inspect_digest(&self,expected:[u8;32])->OwnedArtworkInspection{
+        use OwnedArtworkInspection::*;
+        #[cfg(not(unix))] {return Refused;}
+        let key=&self.key;
+        let _mutation=self.store.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        if self.epoch!=self.store.cache_epoch.load(Ordering::SeqCst){return Refused;}
+        let Some(dir)=self.store.dir.as_ref() else{return Refused;};
+        let path=dir.join(cache_filename(&key));
+        if self.store.owner_fenced_file(&path){return RecoveryRequired;}
+        if !fs::symlink_metadata(dir).is_ok_and(|m|m.is_dir()&&!m.file_type().is_symlink()){return Refused;}
+        match fs::symlink_metadata(&path){
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+                if self.store.mem_cache.lock().unwrap_or_else(|p|p.into_inner()).entries.contains_key(key){return Refused;}
+                return Missing;
+            },
+            Ok(m) if m.is_file()&&!m.file_type().is_symlink()=>{},
+            _=>return Refused,
+        }
+        let Some(old)=read_bounded_cache_file(&path,cache_byte_limit(&key))else{return Refused;};
+        let Some(mime)=accepted_cache_mime(&key,&old)else{return Refused;};
+        let memory=self.store.mem_cache.lock().unwrap_or_else(|p|p.into_inner()).entries.get(key).cloned();
+        if memory.as_ref().is_some_and(|m|m.bytes!=old||m.mime_type!=mime){return Refused;}
+        if openssl::sha::sha256(&old)==expected{Matches}else{Changed(Artwork{mime_type:mime,bytes:old})}
+    }
+    pub(crate) fn dispatch_current(&self)->bool{
+        let _mutation=self.store.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        self.epoch==self.store.cache_epoch.load(Ordering::SeqCst)
+            && !self.store.owner_fenced(&self.key)
+    }
+    /// Network phase only. Re-admit the exact owner after the potentially
+    /// long permit wait, immediately before dispatch. No owner/cache lock is
+    /// held across network await; the caller re-admits at commit as well.
+    pub(crate) async fn fetch_only(
+        &self,address:&str,policy:&Policy,
+        admit:impl FnOnce()->Result<(),OwnedArtworkFetchError>,
+    )->Result<Artwork,OwnedArtworkFetchError>{
+        self.fetch_only_impl(address,policy,admit,true).await
+    }
+    pub(crate) async fn fetch_raster_only(
+        &self,address:&str,policy:&Policy,
+        admit:impl FnOnce()->Result<(),OwnedArtworkFetchError>,
+    )->Result<Artwork,OwnedArtworkFetchError>{
+        self.fetch_only_impl(address,policy,admit,false).await
+    }
+    async fn fetch_only_impl(
+        &self,address:&str,policy:&Policy,
+        admit:impl FnOnce()->Result<(),OwnedArtworkFetchError>,allow_svg:bool,
+    )->Result<Artwork,OwnedArtworkFetchError>{
+        use OwnedArtworkFetchError::Unavailable;
+        let checked=fetch::check_url(address,policy).map_err(|e|Unavailable(failure_reason(&e)))?;
+        let _permit=REQUESTS.acquire().await.map_err(|_|Unavailable(ArtworkFailureReason::ProviderUnreachable))?;
+        admit()?;
+        let (raw,_)=fetch::download_bytes(checked.as_str(),policy,IMAGE_ACCEPT_HEADER).await.map_err(|e|Unavailable(failure_reason(&e)))?;
+        if is_region_block(checked.host_str(),&raw){return Err(Unavailable(ArtworkFailureReason::RegionRestricted));}
+        let key=&self.key;
+        let art=if let Some(mime_type)=detect_raster_mime(&raw){Some(Artwork{mime_type,bytes:raw})}
+        else if allow_svg&&is_svg(&raw){
+            sanitize_and_validate_svg(&raw).ok().and_then(|svg|rasterize_svg_to_png(svg,512))
+                .map(|bytes|Artwork{mime_type:"image/png",bytes})
+        }else{None};
+        let art=art.ok_or(Unavailable(ArtworkFailureReason::InvalidImage))?;
+        if art.bytes.len()>cache_byte_limit(&key){return Err(Unavailable(ArtworkFailureReason::TooLarge));}
+        if accepted_cache_mime(&key,&art.bytes)!=Some(art.mime_type){return Err(Unavailable(ArtworkFailureReason::InvalidImage));}
+        Ok(art)
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn hold_artwork_request_permits_for_test()->tokio::sync::SemaphorePermit<'static>{
+    REQUESTS.acquire_many(24).await.expect("artwork semaphore never closes")
+}
+
 impl ArtworkStore {
+    pub(crate) async fn begin_owned_artwork_operation<'a>(&'a self,handle:&str)->Option<OwnedArtworkOperation<'a>>{
+        if !is_typed_xtream_artwork_handle(handle){return None;}
+        Some(self.begin_internal_artwork_operation(owned_artwork_cache_key(handle)).await)
+    }
+    pub(crate) async fn begin_guide_artwork_operation<'a>(&'a self,admission:&crate::guides::ProgrammeArtworkAdmission)->OwnedArtworkOperation<'a>{
+        self.begin_internal_artwork_operation(guide_owned_artwork_cache_key(admission)).await
+    }
+    pub(crate) async fn begin_person_artwork_operation<'a>(&'a self,admission:&crate::person_artwork::PersonAdmission)->OwnedArtworkOperation<'a>{
+        self.begin_internal_artwork_operation(person_owned_artwork_cache_key(admission)).await
+    }
+    async fn begin_internal_artwork_operation(&self,key:String)->OwnedArtworkOperation<'_>{
+        let stripe=(openssl::sha::sha256(key.as_bytes())[0] as usize)%self.owner_operations.len();
+        let guard=self.owner_operations[stripe].lock().await;
+        let epoch=self.cache_epoch.load(Ordering::SeqCst);
+        OwnedArtworkOperation{store:self,key,_guard:guard,epoch}
+    }
+
+    fn owner_fenced_file(&self,path:&std::path::Path)->bool{
+        let Some(name)=path.file_name().and_then(|n|n.to_str()) else{return false;};
+        if !name.starts_with("owned-v3-")&&!name.starts_with("guide-owned-v1-")&&!name.starts_with("person-owned-v1-"){return false;}
+        self.owner_uncertain.lock().unwrap_or_else(|p|p.into_inner()).contains(name)
+            || match fs::symlink_metadata(path.with_extension("intent")) {
+                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>false,
+                _=>true,
+            }
+    }
+
+    fn owner_fenced(&self,key:&str)->bool{
+        is_internal_source_owned_artwork_cache_key(key)
+            && self.dir.as_ref().is_some_and(|dir|self.owner_fenced_file(&dir.join(cache_filename(key))))
+    }
+
+    fn fence_owned_file(&self,path:&std::path::Path) {
+        if let Some(name)=path.file_name().and_then(|n|n.to_str()){
+            self.owner_uncertain.lock().unwrap_or_else(|p|p.into_inner()).insert(name.to_owned());
+        }
+    }
     pub fn new(app_dir: Option<PathBuf>) -> Self {
         let dir = app_dir.map(|d| d.join("artwork"));
         if let Some(ref path) = dir {
@@ -408,6 +711,10 @@ impl ArtworkStore {
         }
         Self {
             dir,
+            cache_mutation: Mutex::new(()),
+            cache_epoch:AtomicUsize::new(0),
+            owner_operations: std::array::from_fn(|_|tokio::sync::Mutex::new(())),
+            owner_uncertain: Mutex::new(HashSet::new()),
             pruning: Mutex::new(()),
             writes_since_prune: AtomicUsize::new(0),
             mem_cache: Mutex::new(MemCache {
@@ -491,6 +798,8 @@ impl ArtworkStore {
     }
 
     pub fn clear_cache(&self) -> u64 {
+        let _mutation=self.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        self.cache_epoch.fetch_add(1,Ordering::SeqCst);
         self.clear_failed();
         {
             let mut mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
@@ -505,7 +814,7 @@ impl ArtworkStore {
         let mut freed = 0u64;
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("bin") {
+            if path.extension().and_then(|e| e.to_str()) == Some("bin") && !self.owner_fenced_file(&path) {
                 if let Ok(meta) = entry.metadata() {
                     freed = freed.saturating_add(meta.len());
                 }
@@ -535,31 +844,42 @@ impl ArtworkStore {
     }
 
     pub fn read_cached(&self, key: &str) -> Option<Artwork> {
+        let _mutation=self.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        self.read_cached_unlocked(key)
+    }
+    fn read_cached_unlocked(&self,key:&str)->Option<Artwork>{
+        if self.owner_fenced(key){return None;}
         {
             let mem = self.mem_cache.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(hit) = mem.entries.get(key) {
-                return Some(hit.clone());
+                if accepted_cache_mime(key, &hit.bytes) == Some(hit.mime_type) {
+                    return Some(hit.clone());
+                }
             }
         }
         let dir = self.dir.as_ref()?;
         let path = dir.join(cache_filename(key));
-        let bytes = fs::read(&path).ok()?;
-        let mime_type = detect_raster_mime(&bytes)?;
+        let bytes = read_bounded_cache_file(&path, cache_byte_limit(key))?;
+        let mime_type = accepted_cache_mime(key, &bytes)?;
         let art = Artwork { mime_type, bytes };
         self.put_mem_cache(key, art.clone());
         Some(art)
     }
 
     pub fn write_cached(&self, key: &str, bytes: &[u8]) {
-        if let Some(mime_type) = detect_raster_mime(bytes) {
-            self.put_mem_cache(
-                key,
-                Artwork {
-                    mime_type,
-                    bytes: bytes.to_vec(),
-                },
-            );
-        }
+        let _mutation=self.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        self.write_cached_unlocked(key,bytes);
+    }
+    fn write_cached_unlocked(&self,key:&str,bytes:&[u8]){
+        if self.owner_fenced(key){return;}
+        let Some(mime_type) = accepted_cache_mime(key, bytes) else { return };
+        self.put_mem_cache(
+            key,
+            Artwork {
+                mime_type,
+                bytes: bytes.to_vec(),
+            },
+        );
         let Some(dir) = self.dir.as_ref() else { return };
         let filename = cache_filename(key);
         let _ = sources::write_atomically(dir, &filename, bytes);
@@ -567,6 +887,191 @@ impl ArtworkStore {
         if count.is_multiple_of(PRUNE_EVERY_N_WRITES) {
             self.prune_if_needed();
         }
+    }
+
+    /// Checked initial provider install. Unlike the generic opportunistic
+    /// cache write, never report a cached result when disk admission failed.
+    /// Existing/suspicious leaves are not overwritten. On Unix a durable
+    /// intent fences interrupted installs, as for exact-digest replacement.
+    fn install_new_owned_cache_unlocked(&self,key:&str,art:&Artwork)->Result<(),IngestError>{
+        use std::io::Write;
+        let storage=||IngestError::new(ErrorCode::Storage,"Provider artwork could not be saved and verified.");
+        let dir=self.dir.as_ref().ok_or_else(storage)?;
+        if !fs::symlink_metadata(dir).is_ok_and(|m|m.is_dir()&&!m.file_type().is_symlink()){return Err(storage());}
+        let path=dir.join(cache_filename(key));
+        if !matches!(fs::symlink_metadata(&path),Err(e) if e.kind()==std::io::ErrorKind::NotFound){return Err(storage());}
+        let mut random=[0u8;16];getrandom::fill(&mut random).map_err(|_|storage())?;
+        let suffix=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let tmp=dir.join(format!(".owned-art-install-{suffix}.tmp"));
+        let mut created=false;
+        let stage=(||->std::io::Result<()>{
+            let mut options=fs::OpenOptions::new();options.write(true).create_new(true);
+            #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC);}
+            let mut file=options.open(&tmp)?;created=true;
+            file.write_all(&art.bytes)?;file.sync_all()?;drop(file);
+            if read_bounded_cache_file(&tmp,cache_byte_limit(key)).as_deref()!=Some(art.bytes.as_slice()){
+                return Err(std::io::Error::other("staged artwork readback refused"));
+            }
+            Ok(())
+        })();
+        if stage.is_err(){if created{let _=fs::remove_file(&tmp);}return Err(storage());}
+        #[cfg(unix)]
+        {
+            let marker=path.with_extension("intent");
+            let sync_dir=||fs::File::open(dir).and_then(|f|f.sync_all());
+            let mut marker_created=false;
+            let intent=(||->std::io::Result<()>{
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut file=fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC).open(&marker)?;
+                marker_created=true;
+                file.write_all(b"kinora-owned-art-install-pending-v1")?;file.sync_all()?;drop(file);
+                sync_dir()
+            })();
+            if intent.is_err(){
+                let _=fs::remove_file(&tmp);
+                if marker_created{self.fence_owned_file(&path);}
+                return Err(storage());
+            }
+            let release_marker=||fs::remove_file(&marker).and_then(|_|sync_dir());
+            // hard_link is atomic no-clobber admission, unlike rename.
+            if fs::hard_link(&tmp,&path).is_err(){
+                let _=fs::remove_file(&tmp);
+                if release_marker().is_err(){self.fence_owned_file(&path);}
+                return Err(storage());
+            }
+            if fs::remove_file(&tmp).is_err()||sync_dir().is_err()
+                ||read_bounded_cache_file(&path,cache_byte_limit(key)).as_deref()!=Some(art.bytes.as_slice()){
+                self.fence_owned_file(&path);return Err(storage());
+            }
+            if release_marker().is_err(){self.fence_owned_file(&path);return Err(storage());}
+        }
+        #[cfg(not(unix))]
+        {
+            // Normal readback works on platforms with no portable directory
+            // fsync; do not treat this as a crash-durable CAS receipt.
+            if fs::hard_link(&tmp,&path).is_err(){let _=fs::remove_file(&tmp);return Err(storage());}
+            if fs::remove_file(&tmp).is_err()||read_bounded_cache_file(&path,cache_byte_limit(key)).as_deref()!=Some(art.bytes.as_slice()){
+                self.fence_owned_file(&path);return Err(storage());
+            }
+        }
+        let count=self.writes_since_prune.fetch_add(1,Ordering::Relaxed)+1;
+        if count.is_multiple_of(PRUNE_EVERY_N_WRITES){self.prune_if_needed();}
+        // A budget prune may remove this new leaf (e.g. persistent fenced
+        // data consumes the quota). Never turn that into a cache receipt.
+        if read_bounded_cache_file(&path,cache_byte_limit(key)).as_deref()!=Some(art.bytes.as_slice()){
+            return Err(storage());
+        }
+        self.put_mem_cache(key,art.clone());
+        Ok(())
+    }
+
+    /// Provider-only compare-and-replace prerequisite. Caller must hold the
+    /// exact current native source generation admission during this synchronous
+    /// call; no renderer-selected path, URL, generic key or deletion operation.
+    /// Fetch candidate bytes separately before calling. This function does not
+    /// claim raster decoding, only exact cache transaction evidence.
+    #[cfg(test)]
+    fn replace_owned_cached_if_digest(&self,handle:&str,expected:[u8;32],candidate:&[u8])->OwnedArtworkReplace{
+        self.replace_owned_cached_if_digest_epoch(handle,expected,candidate,None)
+    }
+    #[cfg(test)]
+    fn replace_owned_cached_if_digest_epoch(
+        &self, handle:&str, expected:[u8;32], candidate:&[u8],epoch:Option<usize>,
+    )->OwnedArtworkReplace {
+        if !is_typed_xtream_artwork_handle(handle){return OwnedArtworkReplace::Refused;}
+        self.replace_internal_cached_if_digest_epoch(&owned_artwork_cache_key(handle),expected,candidate,epoch)
+    }
+    fn replace_internal_cached_if_digest_epoch(
+        &self,key:&str,expected:[u8;32],candidate:&[u8],epoch:Option<usize>,
+    )->OwnedArtworkReplace{
+        use std::io::Write;
+        use OwnedArtworkReplace::*;
+        if !is_internal_source_owned_artwork_cache_key(key){return Refused;}
+        let Some(new_mime)=accepted_cache_mime(&key,candidate) else{return Refused;};
+        let _mutation=self.cache_mutation.lock().unwrap_or_else(|p|p.into_inner());
+        if epoch.is_some_and(|e|e!=self.cache_epoch.load(Ordering::SeqCst)){return Refused;}
+        let Some(dir)=self.dir.as_ref() else{return Refused;};
+        // Refuse a replaced directory or leaf rather than follow it.
+        if !fs::symlink_metadata(dir).is_ok_and(|m|m.is_dir()&&!m.file_type().is_symlink()){return Refused;}
+        let path=dir.join(cache_filename(&key));
+        if self.owner_fenced_file(&path){return RecoveryRequired;}
+        // No portable checked directory durability fence is available here.
+        #[cfg(not(unix))] {return Refused;}
+        match fs::symlink_metadata(&path){
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+                if self.mem_cache.lock().unwrap_or_else(|p|p.into_inner()).entries.contains_key(key){return Refused;}
+                return Missing;
+            },
+            Ok(m) if m.is_file()&&!m.file_type().is_symlink()=>{},
+            _=>return Refused,
+        }
+        let Some(old)=read_bounded_cache_file(&path,cache_byte_limit(&key)) else{return Refused;};
+        let Some(old_mime)=accepted_cache_mime(&key,&old) else{return Refused;};
+        let memory=self.mem_cache.lock().unwrap_or_else(|p|p.into_inner()).entries.get(key).cloned();
+        if memory.as_ref().is_some_and(|m|m.bytes!=old||m.mime_type!=old_mime){return Refused;}
+        if openssl::sha::sha256(&old)!=expected{
+            return Changed(Artwork{mime_type:old_mime,bytes:old});
+        }
+        if candidate==old.as_slice(){return SameBytes;}
+        // Unique newly created private leaf, never an existing .tmp file.
+        let mut random=[0u8;16];if getrandom::fill(&mut random).is_err(){return Refused;}
+        let suffix=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let tmp=dir.join(format!(".owned-art-replace-{suffix}.tmp"));
+        let mut created=false;
+        let staged=(||->std::io::Result<()>{
+            let mut options=fs::OpenOptions::new();options.write(true).create_new(true);
+            #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC);}
+            let mut file=options.open(&tmp)?;created=true;
+            file.write_all(candidate)?;file.sync_all()?;drop(file);
+            if read_bounded_cache_file(&tmp,cache_byte_limit(&key)).as_deref()!=Some(candidate){
+                return Err(std::io::Error::other("staged artwork readback refused"));
+            }
+            if read_bounded_cache_file(&path,cache_byte_limit(&key)).as_deref()!=Some(old.as_slice()){
+                return Err(std::io::Error::other("prior artwork changed"));
+            }
+            Ok(())
+        })();
+        if staged.is_err(){if created{let _=fs::remove_file(&tmp);}return Refused;}
+        // Durable exact-key intent before replacement. Cold readers treat any
+        // present/suspicious marker as quarantined, never infer success.
+        let marker=path.with_extension("intent");
+        let sync_dir=||fs::File::open(dir).and_then(|f|f.sync_all());
+        let mut marker_created=false;
+        let intent=(||->std::io::Result<()>{
+            let mut options=fs::OpenOptions::new();options.write(true).create_new(true);
+            #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC);}
+            let mut file=options.open(&marker)?;marker_created=true;
+            file.write_all(b"kinora-owned-art-retry-pending-v1")?;file.sync_all()?;drop(file);
+            sync_dir()?;
+            Ok(())
+        })();
+        if intent.is_err(){
+            let _=fs::remove_file(&tmp);
+            if marker_created {self.fence_owned_file(&path);return RecoveryRequired;}
+            return Refused;
+        }
+        let release_marker=||fs::remove_file(&marker).and_then(|_|sync_dir());
+        if read_bounded_cache_file(&path,cache_byte_limit(&key)).as_deref()!=Some(old.as_slice())
+            || fs::rename(&tmp,&path).is_err() {
+            let _=fs::remove_file(&tmp);
+            if release_marker().is_err(){self.fence_owned_file(&path);return RecoveryRequired;}
+            return Refused;
+        }
+        if sync_dir().is_err()||read_bounded_cache_file(&path,cache_byte_limit(&key)).as_deref()!=Some(candidate){
+            // The already durable marker survives process restart. Do not
+            // remove it or blindly rollback; precise recovery is required.
+            self.fence_owned_file(&path);
+            return RecoveryRequired;
+        }
+        // Data has been synced and checked; if marker cleanup durability fails,
+        // this process remains fenced; cold marker presence fails closed. A
+        // cold absent marker after cleanup can only expose already verified data.
+        if release_marker().is_err(){self.fence_owned_file(&path);return RecoveryRequired;}
+        let art=Artwork{mime_type:new_mime,bytes:candidate.to_vec()};
+        self.put_mem_cache(&key,art.clone());
+        self.failed.lock().unwrap_or_else(|p|p.into_inner()).remove(key);
+        Replaced(art)
     }
 
     fn prune_if_needed(&self) {
@@ -577,18 +1082,20 @@ impl ArtworkStore {
         };
         let mut files = Vec::new();
         let mut total_bytes = 0u64;
+        let mut total_files=0usize;
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("bin") {
                 if let Ok(meta) = entry.metadata() {
                     let len = meta.len();
+                    total_files+=1;
                     let modified = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                     total_bytes = total_bytes.saturating_add(len);
-                    files.push((path, modified, len));
+                    if !self.owner_fenced_file(&path){files.push((path, modified, len));}
                 }
             }
         }
-        if total_bytes > MAX_CACHE_BYTES || files.len() > MAX_CACHE_FILES {
+        if total_bytes > MAX_CACHE_BYTES || total_files > MAX_CACHE_FILES {
             files.sort_by_key(|(_, modified, _)| *modified);
             for (path, _, len) in files {
                 let _ = fs::remove_file(path);
@@ -604,79 +1111,70 @@ impl ArtworkStore {
         &self,
         url: Option<&str>,
         channel_key: Option<&str>,
-        tvg_id: Option<&str>,
+        _tvg_id: Option<&str>,
     ) -> Result<Option<Artwork>, IngestError> {
-        if let Some(u) = url {
-            let cache_key = format!("url:{u}");
-            let channel_cache_key = channel_key.map(|key| format!("channel:{key}:url:{u}"));
-            if let Some(cached) = self.read_cached(&cache_key) {
-                if let Some(key) = channel_cache_key.as_deref() {
-                    self.write_cached(key, &cached.bytes);
-                }
-                if let Some(id) = tvg_id {
-                    self.write_cached(&format!("tvg:{id}"), &cached.bytes);
-                }
+        // Keep the existing IPC signature, but raw TVG IDs are metadata, not
+        // image ownership. Honor the renderer's existing size/MIME contract.
+        let mut policy = Policy::logo();
+        policy.max_bytes = MAX_LOGO_CACHE_BYTES;
+        self.get_or_fetch_logo_impl(url, channel_key, &policy).await
+    }
+
+    async fn get_or_fetch_logo_impl(
+        &self,
+        url: Option<&str>,
+        channel_key: Option<&str>,
+        policy: &Policy,
+    ) -> Result<Option<Artwork>, IngestError> {
+        // No declared logo means neutral fallback, including if this owner
+        // had a logo in an earlier source revision. No legacy migration.
+        let Some(u) = url else { return Ok(None) };
+        let Ok(checked) = fetch::check_url(u, policy) else { return Ok(None) };
+        let key = channel_key.and_then(|owner| logo_owner_key(owner, u));
+        if let Some(key) = key.as_deref() {
+            if let Some(cached) = self.read_cached(key) {
                 return Ok(Some(cached));
             }
-            if let Some(key) = channel_cache_key.as_deref() {
-                if let Some(cached) = self.read_cached(key) {
-                    return Ok(Some(cached));
-                }
+            if self.is_failed(key) {
+                return Ok(None);
             }
-
-            if !self.is_failed(&cache_key) {
-                let policy = Policy::logo();
-                if let Ok(checked) = fetch::check_url(u, &policy) {
-                    let _permit = REQUESTS.acquire().await.map_err(|_| {
-                        IngestError::new(ErrorCode::Busy, "Logo loading is busy. Try again later.")
-                    })?;
-                    if let Ok((raw_bytes, _)) =
-                        fetch::download_bytes(checked.as_str(), &policy, IMAGE_ACCEPT_HEADER).await
+        }
+        // An explicit URL with no owner may still be fetched under the same
+        // guard, but is not admitted to an owner cache or a global alias.
+        let _permit = REQUESTS.acquire().await.map_err(|_| {
+            IngestError::new(ErrorCode::Busy, "Logo loading is busy. Try again later.")
+        })?;
+        if let Ok((raw_bytes, _)) =
+            fetch::download_bytes(checked.as_str(), policy, IMAGE_ACCEPT_HEADER).await
+        {
+            if !is_region_block(checked.host_str(), &raw_bytes) &&
+                raw_bytes.len() <= MAX_LOGO_CACHE_BYTES
+            {
+                let decoded = if let Some(raster_mime) = detect_raster_mime(&raw_bytes) {
+                    Some((raw_bytes, raster_mime))
+                } else if is_svg(&raw_bytes) {
+                    sanitize_and_validate_svg(&raw_bytes)
+                        .ok()
+                        .and_then(|svg_str| rasterize_svg_to_png(svg_str, 128))
+                        .map(|png_bytes| (png_bytes, "image/png"))
+                } else {
+                    None
+                };
+                if let Some((bytes, mime_type)) = decoded {
+                    if !bytes.is_empty() && bytes.len() <= MAX_LOGO_CACHE_BYTES &&
+                        is_channel_logo_mime(mime_type)
                     {
-                        if !is_region_block(checked.host_str(), &raw_bytes) {
-                            let decoded = if let Some(raster_mime) = detect_raster_mime(&raw_bytes)
-                            {
-                                Some((raw_bytes, raster_mime))
-                            } else if is_svg(&raw_bytes) {
-                                sanitize_and_validate_svg(&raw_bytes)
-                                    .ok()
-                                    .and_then(|svg_str| rasterize_svg_to_png(svg_str, 128))
-                                    .map(|png_bytes| (png_bytes, "image/png"))
-                            } else {
-                                None
-                            };
-
-                            if let Some((bytes, mime_type)) = decoded {
-                                self.write_cached(&cache_key, &bytes);
-                                if let Some(key) = channel_cache_key.as_deref() {
-                                    self.write_cached(key, &bytes);
-                                }
-                                if let Some(id) = tvg_id {
-                                    self.write_cached(&format!("tvg:{id}"), &bytes);
-                                }
-                                return Ok(Some(Artwork { mime_type, bytes }));
-                            }
+                        if let Some(key) = key.as_deref() {
+                            self.write_cached(key, &bytes);
                         }
+                        return Ok(Some(Artwork { mime_type, bytes }));
                     }
                 }
-                self.mark_failed(cache_key, ArtworkFailureReason::InvalidImage);
-            }
-        } else if let Some(key) = channel_key {
-            if let Some(cached) = self.read_cached(&format!("channel:{key}")) {
-                return Ok(Some(cached));
             }
         }
-
-        if let Some(id) = tvg_id {
-            let cache_key = format!("tvg:{id}");
-            if let Some(cached) = self.read_cached(&cache_key) {
-                return Ok(Some(cached));
-            }
-            if let Some(matched) = conservative_logo_for_id(id) {
-                return Ok(Some(matched));
-            }
+        if let Some(key) = key {
+            self.mark_failed(key, ArtworkFailureReason::InvalidImage);
         }
-
         Ok(None)
     }
 
@@ -706,7 +1204,52 @@ impl ArtworkStore {
         remote_url: Option<&str>,
         force_refresh: bool,
     ) -> Result<ArtworkFetchResult, IngestError> {
-        let url_key = remote_url.map(|u| format!("url:{u}"));
+        self.get_or_fetch_artwork_impl(artwork_key, remote_url, force_refresh, true, &Policy::artwork())
+            .await
+    }
+
+    /// Source-owner-scoped cache. Never alias bytes or failures through a global URL.
+    #[cfg(test)]
+    pub async fn get_or_fetch_owned_artwork(
+        &self,
+        artwork_key: &str,
+        remote_url: &str,
+    ) -> Result<Option<Artwork>, IngestError> {
+        self.get_or_fetch_owned_artwork_with_policy(artwork_key,remote_url,&Policy::artwork()).await
+    }
+
+    #[cfg(test)]
+    async fn get_or_fetch_owned_artwork_with_policy(
+        &self,artwork_key:&str,remote_url:&str,policy:&Policy,
+    )->Result<Option<Artwork>,IngestError>{
+        let _operation=self.begin_owned_artwork_operation(artwork_key).await.ok_or_else(||
+            IngestError::new(ErrorCode::Blocked,"An exact provider-owned artwork handle is required."))?;
+        self.get_or_fetch_artwork_impl(&owned_artwork_cache_key(artwork_key),Some(remote_url),false,false,policy)
+            .await.map(|result|result.artwork)
+    }
+
+    async fn get_or_fetch_artwork_impl(
+        &self,
+        artwork_key: &str,
+        remote_url: Option<&str>,
+        force_refresh: bool,
+        share_url_cache: bool,
+        policy: &Policy,
+    ) -> Result<ArtworkFetchResult, IngestError> {
+        // Generic artwork callers supply their own key; they must not read,
+        // refresh, alias or poison the provider-logo-only owner namespace.
+        if artwork_key.starts_with(LOGO_OWNER_PREFIX)
+            || (share_url_cache && (is_reserved_person_artwork_key(artwork_key)||is_internal_source_owned_artwork_cache_key(artwork_key)
+                || is_typed_xtream_artwork_handle(artwork_key)))
+        {
+            return Err(IngestError::new(
+                ErrorCode::Blocked,
+                "This artwork key is reserved for source-owned artwork.",
+            ));
+        }
+        if self.owner_fenced(artwork_key){return Err(IngestError::new(ErrorCode::Storage,"Provider artwork cache recovery is required."));}
+        let failure_url = if share_url_cache { remote_url } else { None };
+        let url_key = failure_url.map(|u| format!("url:{u}"));
 
         if !force_refresh {
             if let Some(cached) = self.read_cached(artwork_key) {
@@ -754,8 +1297,7 @@ impl ArtworkStore {
                 failure: None,
             });
         };
-        let policy = Policy::artwork();
-        let checked = match fetch::check_url(u, &policy) {
+        let checked = match fetch::check_url(u, policy) {
             Ok(url) => url,
             Err(error) => {
                 let reason = failure_reason(&error);
@@ -763,14 +1305,14 @@ impl ArtworkStore {
                 if let Some(uk) = url_key {
                     self.mark_failed(uk, reason);
                 }
-                return Ok(self.failed_result(artwork_key, remote_url));
+                return Ok(self.failed_result(artwork_key, failure_url));
             }
         };
         let _permit = REQUESTS.acquire().await.map_err(|_| {
             IngestError::new(ErrorCode::Busy, "Artwork loading is busy. Try again later.")
         })?;
         let download_result =
-            fetch::download_bytes(checked.as_str(), &policy, IMAGE_ACCEPT_HEADER).await;
+            fetch::download_bytes(checked.as_str(), policy, IMAGE_ACCEPT_HEADER).await;
         let (raw_bytes, _) = match download_result {
             Ok(res) => res,
             Err(error) => {
@@ -779,7 +1321,7 @@ impl ArtworkStore {
                 if let Some(uk) = url_key {
                     self.mark_failed(uk, reason);
                 }
-                return Ok(self.failed_result(artwork_key, remote_url));
+                return Ok(self.failed_result(artwork_key, failure_url));
             }
         };
         if is_region_block(checked.host_str(), &raw_bytes) {
@@ -790,7 +1332,7 @@ impl ArtworkStore {
             if let Some(uk) = url_key {
                 self.mark_failed(uk, ArtworkFailureReason::RegionRestricted);
             }
-            return Ok(self.failed_result(artwork_key, remote_url));
+            return Ok(self.failed_result(artwork_key, failure_url));
         }
         let (bytes, mime_type) = if let Some(raster_mime) = detect_raster_mime(&raw_bytes) {
             (raw_bytes, raster_mime)
@@ -803,18 +1345,19 @@ impl ArtworkStore {
                             artwork_key.to_string(),
                             ArtworkFailureReason::InvalidImage,
                         );
-                        return Ok(self.failed_result(artwork_key, remote_url));
+                        return Ok(self.failed_result(artwork_key, failure_url));
                     }
                 },
                 Err(_) => {
                     self.mark_failed(artwork_key.to_string(), ArtworkFailureReason::InvalidImage);
-                    return Ok(self.failed_result(artwork_key, remote_url));
+                    return Ok(self.failed_result(artwork_key, failure_url));
                 }
             }
         } else {
             self.mark_failed(artwork_key.to_string(), ArtworkFailureReason::InvalidImage);
-            return Ok(self.failed_result(artwork_key, remote_url));
+            return Ok(self.failed_result(artwork_key, failure_url));
         };
+        if self.owner_fenced(artwork_key){return Err(IngestError::new(ErrorCode::Storage,"Provider artwork cache recovery is required."));}
         self.write_cached(artwork_key, &bytes);
         if let Some(ref uk) = url_key {
             if uk != artwork_key {
@@ -870,6 +1413,7 @@ fn failure_reason(error: &IngestError) -> ArtworkFailureReason {
 /// Conservative matching against known verified broadcasters by tvg-id.
 /// Kinora never hardcodes third-party broadcaster trademark/logo URLs; logos come
 /// only from a user's own playlist or local cache, falling back to typographic initials.
+#[allow(dead_code)]
 pub fn conservative_logo_for_id(_id: &str) -> Option<Artwork> {
     None
 }
@@ -925,6 +1469,131 @@ mod tests {
         );
         assert_eq!(detect_raster_mime(b"<!doctype html>"), None);
         assert_eq!(detect_raster_mime(b""), None);
+    }
+
+    #[test]
+    fn owned_poster_fetch_does_not_read_unowned_url_alias() {
+        let store = ArtworkStore::new(None);
+        let url = "https://images.example.com/fixture.png";
+        let scoped = "xt-fixture:movie:1:poster:0123456789abcdef01234567";
+        store.write_cached(&format!("url:{url}"), TEST_PNG);
+        // Mark only the owner-scoped key failed: this must return without DNS,
+        // and may not silently succeed by borrowing unrelated global URL bytes.
+        store.mark_failed(owned_artwork_cache_key(scoped), ArtworkFailureReason::ProviderUnreachable);
+        let result =
+            crate::fetch::test_support::run(store.get_or_fetch_owned_artwork(scoped, url)).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn generic_typed_artwork_cannot_poison_or_read_provider_owner_cache() {
+        let tmp = TempDir::new("reserved-provider-art-namespace");
+        let store=ArtworkStore::new(Some(tmp.0.clone()));
+        let url="https://images.example.com/owned.png";
+        let different="https://images.example.com/other.png";
+        let poster="xt-fixture:movie:1:poster:0123456789abcdef01234567";
+        let backdrop="xt-fixture:movie:1:backdrop:0123456789abcdef01234567";
+        let decoy=b"GIF89a-legacy-unverified-decoy";
+        store.write_cached(&format!("url:{different}"),decoy);
+        crate::fetch::test_support::run(async {
+            for handle in [poster,backdrop] {
+                let internal=owned_artwork_cache_key(handle);
+                // Historic ordinary key bytes are deliberately preserved but never trusted.
+                store.write_cached(handle,decoy);
+                store.mark_failed(internal.clone(),ArtworkFailureReason::ProviderUnreachable);
+                assert!(store.get_or_fetch_owned_artwork(handle,url).await.unwrap().is_none());
+                assert!(store.read_cached(&internal).is_none());
+                for key in [handle,internal.as_str()] {
+                    assert_eq!(store.get_or_fetch_artwork(key,Some(different)).await.unwrap_err().code,ErrorCode::Blocked);
+                    assert_eq!(store.get_or_fetch_artwork_diagnostic_opts(key,Some(different),true).await.unwrap_err().code,ErrorCode::Blocked);
+                }
+                store.write_cached(&internal,TEST_PNG);
+                for key in [handle,internal.as_str()] {
+                    assert_eq!(store.get_or_fetch_artwork_opts(key,None,false).await.unwrap_err().code,ErrorCode::Blocked);
+                }
+                assert_eq!(store.get_or_fetch_owned_artwork(handle,url).await.unwrap().unwrap().bytes,TEST_PNG);
+                let cold=ArtworkStore::new(Some(tmp.0.clone()));
+                assert_eq!(cold.get_or_fetch_owned_artwork(handle,url).await.unwrap().unwrap().bytes,TEST_PNG);
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_cache_compare_replace_checks_digest_durable_bytes_and_preserves_peers() {
+        use OwnedArtworkReplace::*;
+        let tmp=TempDir::new("owned-cache-replace");
+        let store=ArtworkStore::new(Some(tmp.0.clone()));
+        let handle="xt-fixture:movie:1:poster:0123456789abcdef01234567";
+        let key=owned_artwork_cache_key(handle);
+        let old=&TEST_PNG[..24];let digest=openssl::sha::sha256(old);
+        let other="art:unrelated";store.write_cached(other,TEST_PNG);store.write_cached(&key,old);
+        assert_eq!(store.replace_owned_cached_if_digest(handle,[0;32],TEST_PNG),Changed(Artwork{mime_type:"image/png",bytes:old.to_vec()}));
+        assert_eq!(store.replace_owned_cached_if_digest(handle,digest,old),SameBytes);
+        assert_eq!(store.replace_owned_cached_if_digest("art:unrelated",digest,TEST_PNG),Refused);
+        assert_eq!(store.read_cached(&key).unwrap().bytes,old);
+        assert_eq!(store.replace_owned_cached_if_digest(handle,digest,TEST_PNG),Replaced(Artwork{mime_type:"image/png",bytes:TEST_PNG.to_vec()}));
+        assert_eq!(store.read_cached(&key).unwrap().bytes,TEST_PNG);
+        assert_eq!(store.read_cached(other).unwrap().bytes,TEST_PNG);
+        let cold=ArtworkStore::new(Some(tmp.0.clone()));assert_eq!(cold.read_cached(&key).unwrap().bytes,TEST_PNG);
+        assert_eq!(store.replace_owned_cached_if_digest(handle,digest,old),Changed(Artwork{mime_type:"image/png",bytes:TEST_PNG.to_vec()}));
+        let memory=ArtworkStore::new(None);memory.write_cached(&key,old);
+        assert_eq!(memory.replace_owned_cached_if_digest(handle,digest,TEST_PNG),Refused);
+        assert_eq!(memory.read_cached(&key).unwrap().bytes,old);
+        let path=tmp.0.join("artwork").join(cache_filename(&key));fs::write(&path,old).unwrap();
+        // Warm memory and durable bytes disagree: preserve both and refuse.
+        assert_eq!(store.replace_owned_cached_if_digest(handle,digest,TEST_PNG),Refused);
+        assert_eq!(fs::read(&path).unwrap(),old);assert_eq!(store.read_cached(&key).unwrap().bytes,TEST_PNG);
+        #[cfg(unix)] {
+            use std::os::unix::fs::symlink;
+            let peer=tmp.0.join("peer");fs::write(&peer,old).unwrap();fs::remove_file(&path).unwrap();symlink(&peer,&path).unwrap();
+            assert_eq!(store.replace_owned_cached_if_digest(handle,digest,TEST_PNG),Refused);
+            assert_eq!(fs::read(&peer).unwrap(),old);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor="current_thread")]
+    async fn owned_inflight_fetch_and_exact_retry_share_gate_and_cold_intent_refuses() {
+        use std::sync::Arc;
+        use OwnedArtworkReplace::*;
+        let tmp=TempDir::new("owned-serialized-recovery");
+        let store=Arc::new(ArtworkStore::new(Some(tmp.0.clone())));
+        let handle="xt-fixture:movie:1:poster:0123456789abcdef01234567";
+        let key=owned_artwork_cache_key(handle);let old=&TEST_PNG[..24];
+        let (port,hits)=crate::fetch::test_support::server(move|_,_,_|
+            crate::fetch::test_support::http_bytes("200 OK","Content-Type: image/png\r\n",old));
+        let url=format!("http://127.0.0.1:{port}/slow/fixture.png");
+        let policy=Policy{allow_loopback:true,..Policy::artwork()};
+        let cloned=store.clone();let addr=url.clone();
+        let first=tokio::spawn(async move{cloned.get_or_fetch_owned_artwork_with_policy(handle,&addr,&policy).await.unwrap().unwrap()});
+        tokio::time::timeout(Duration::from_secs(2),async{
+            while hits.load(Ordering::SeqCst)==0 {tokio::time::sleep(Duration::from_millis(10)).await;}
+        }).await.unwrap();
+        // The normal guarded request is genuinely pending upstream. Retry
+        // cannot enter the exact owner's transaction before it completes.
+        assert!(tokio::time::timeout(Duration::from_millis(50),store.begin_owned_artwork_operation(handle)).await.is_err());
+        assert_eq!(first.await.unwrap().bytes,old);
+        let operation=store.begin_owned_artwork_operation(handle).await.unwrap();
+        assert_eq!(operation.replace_if_digest(openssl::sha::sha256(old),TEST_PNG),Replaced(Artwork{mime_type:"image/png",bytes:TEST_PNG.to_vec()}));
+        drop(operation);
+        let cold=ArtworkStore::new(Some(tmp.0.clone()));
+        assert_eq!(cold.read_cached(&key).unwrap().bytes,TEST_PNG);
+        let path=tmp.0.join("artwork").join(cache_filename(&key));
+        assert!(path.file_name().unwrap().to_str().unwrap().starts_with("owned-v3-"));
+        assert_ne!(cache_filename(&key),cache_filename(handle));
+        // Simulated crash after durable exact-key intent, before replacement.
+        fs::write(path.with_extension("intent"),b"kinora-owned-art-retry-pending-v1").unwrap();
+        let cold=ArtworkStore::new(Some(tmp.0.clone()));
+        assert!(cold.read_cached(&key).is_none());
+        cold.write_cached(&key,old);assert_eq!(fs::read(&path).unwrap(),TEST_PNG);
+        let op=cold.begin_owned_artwork_operation(handle).await.unwrap();
+        assert_eq!(op.replace_if_digest(openssl::sha::sha256(TEST_PNG),old),RecoveryRequired);
+        drop(op);
+        assert_eq!(cold.get_or_fetch_owned_artwork(handle,&url).await.unwrap_err().code,ErrorCode::Storage);
+        cold.clear_cache();assert_eq!(fs::read(&path).unwrap(),TEST_PNG);assert!(path.with_extension("intent").exists());
+        assert!(ArtworkStore::new(Some(tmp.0.clone())).read_cached(&key).is_none());
+        assert_eq!(hits.load(Ordering::SeqCst),1);
     }
 
     const TEST_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
@@ -1075,53 +1744,41 @@ mod tests {
     }
 
     #[test]
-    fn explicit_logo_url_beats_shared_channel_and_tvg_caches() {
-        let tmp = TempDir::new("logo-url-precedence");
+    fn legacy_global_url_channel_and_tvg_caches_do_not_supply_owned_logo() {
+        let tmp = TempDir::new("logo-legacy-refusal");
         let store = ArtworkStore::new(Some(tmp.0.clone()));
         let url = "https://images.example/source-b.png";
-        let source_b = b"GIF89aB";
         store.write_cached("channel:source-b~channel", TEST_PNG);
         store.write_cached("tvg:shared.channel", TEST_PNG);
-        store.write_cached(&format!("url:{url}"), source_b);
-
-        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+        store.write_cached(&format!("url:{url}"), TEST_PNG);
+        store.write_cached(&format!("channel:source-b~channel:url:{url}"), TEST_PNG);
+        let key = logo_owner_key("source-b~channel", url).unwrap();
+        // Current owner has a known failure, so no network is necessary.
+        store.mark_failed(key, ArtworkFailureReason::ProviderUnreachable);
+        let result = crate::fetch::test_support::run(store.get_or_fetch_logo(
             Some(url),
             Some("source-b~channel"),
             Some("shared.channel"),
-        ))
-        .expect("cached logo should resolve");
-        let art = result.expect("explicit source art should win");
-
-        assert_eq!(art.mime_type, "image/gif");
-        assert_eq!(art.bytes, source_b);
-        assert_eq!(
-            store
-                .read_cached(&format!("channel:source-b~channel:url:{url}"))
-                .expect("URL-scoped channel cache should be populated")
-                .bytes,
-            source_b,
-        );
+        )).unwrap();
+        assert!(result.is_none());
     }
 
     #[test]
-    fn explicit_logo_url_uses_its_channel_cache_before_tvg_fallback() {
-        let tmp = TempDir::new("logo-url-channel-cache");
+    fn explicit_logo_uses_only_its_current_versioned_owner_and_url() {
+        let tmp = TempDir::new("logo-owner-url-cache");
         let store = ArtworkStore::new(Some(tmp.0.clone()));
         let url = "https://images.example/source-b.png";
         let source_b = b"GIF89aB";
-        store.write_cached(&format!("channel:source-b~channel:url:{url}"), source_b);
+        store.write_cached(&logo_owner_key("source-b~channel", url).unwrap(), source_b);
         store.write_cached("tvg:shared.channel", TEST_PNG);
-
-        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+        store.write_cached(&format!("url:{url}"), TEST_PNG);
+        let result = crate::fetch::test_support::run(store.get_or_fetch_logo(
             Some(url),
             Some("source-b~channel"),
             Some("shared.channel"),
-        ))
-        .expect("URL-scoped channel cache should resolve");
-        let art = result.expect("URL-scoped channel art should be returned");
-
-        assert_eq!(art.mime_type, "image/gif");
-        assert_eq!(art.bytes, source_b);
+        )).unwrap().unwrap();
+        assert_eq!(result.mime_type, "image/gif");
+        assert_eq!(result.bytes, source_b);
     }
 
     #[test]
@@ -1130,7 +1787,7 @@ mod tests {
         let store = ArtworkStore::new(Some(tmp.0.clone()));
         store.write_cached("channel:source-a~channel", TEST_PNG);
 
-        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+        let result = crate::fetch::test_support::run(store.get_or_fetch_logo(
             Some("http://127.0.0.1:9/changed.png"),
             Some("source-a~channel"),
             None,
@@ -1145,7 +1802,7 @@ mod tests {
     {
         let tmp = TempDir::new("no-hardcoded-fallback");
         let store = ArtworkStore::new(Some(tmp.0.clone()));
-        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
+        let result = crate::fetch::test_support::run(store.get_or_fetch_logo(
             Some("http://127.0.0.1:9/blocked.png"),
             Some("pl-1~bbc1"),
             Some("BBCOne.uk@HD"),
@@ -1155,21 +1812,177 @@ mod tests {
     }
 
     #[test]
-    fn blocked_or_unusable_primary_logo_falls_back_to_tvg_id_cache() {
-        let tmp = TempDir::new("fallback-flow");
+    fn blocked_or_absent_primary_logo_ignores_global_tvg_id_cache() {
+        let tmp = TempDir::new("fallback-refusal");
         let store = ArtworkStore::new(Some(tmp.0.clone()));
         store.write_cached("tvg:5USA.uk@SD", TEST_PNG);
+        store.write_cached("channel:pl-1~5usa", TEST_PNG);
+        for url in [Some("http://127.0.0.1:9/blocked.png"), None] {
+            let result = crate::fetch::test_support::run(store.get_or_fetch_logo(
+                url, Some("pl-1~5usa"), Some("5USA.uk@SD"),
+            )).unwrap();
+            assert!(result.is_none());
+        }
+    }
 
-        // Even when a primary logo URL is invalid or blocked, get_or_fetch_logo falls back to the tvg_id logo
-        let result = tauri::async_runtime::block_on(store.get_or_fetch_logo(
-            Some("http://127.0.0.1:9/blocked.png"),
-            Some("pl-1~5usa"),
-            Some("5USA.uk@SD"),
-        ))
-        .expect("should not error");
-        let art = result.expect("should resolve fallback logo");
-        assert_eq!(art.mime_type, "image/png");
-        assert_eq!(art.bytes, TEST_PNG);
+    #[test]
+    fn actual_logo_owners_keep_distinct_rasters_across_fetch_cold_cache_and_refusal() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use crate::fetch::test_support::{http, http_bytes, server, run};
+        use std::io::Write;
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        // Authored complete red and blue PNGs, distinguishable by size and pixels.
+        let red = STANDARD.decode(concat!(
+            "iVBORw0KGgoAAAANSUhEUgAAAAkAAAAHCAIAAABV+fA3AAAAFElEQVR4nGOcKaHBgAMw4ZIYZHIA",
+            "qwMA57TYDGwAAAAASUVORK5CYII=",
+        )).unwrap();
+        let blue = STANDARD.decode(concat!(
+            "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAJCAIAAACe+MrKAAAAFUlEQVR4nGPkcrvEgAqYGDDAoBAC",
+            "AMVYATQvdS+2AAAAAElFTkSuQmCC",
+        )).unwrap();
+        let served = Arc::new(AtomicUsize::new(0));
+        let (red_body, blue_body, sequence) = (red.clone(), blue.clone(), served.clone());
+        let (port, hits) = server(move |path, _, _| {
+            match path {
+                // A single exact URL returns different source-specific revisions.
+                "/logo.png" => {
+                    let body = if sequence.fetch_add(1, Ordering::SeqCst) == 0 { &red_body } else { &blue_body };
+                    http_bytes("200 OK", "Content-Type: image/png\r\n", body)
+                }
+                "/missing.png" => http("404 Not Found", "", "unavailable"),
+                _ => http("200 OK", "Content-Type: text/html\r\n", "<html>not art</html>"),
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/logo.png");
+        let missing = format!("http://127.0.0.1:{port}/missing.png");
+        let invalid = format!("http://127.0.0.1:{port}/invalid.png");
+        let owner_a = "pl-source-a~raw-shared";
+        let owner_b = "pl-source-b~raw-shared";
+        let tvg_id = "raw-shared";
+        let tmp = TempDir::new("actual-logo-owner");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        // Same unqualified TVG ID and legacy aliases never become authority.
+        store.write_cached(&format!("tvg:{tvg_id}"), &red);
+        store.write_cached(&format!("url:{url}"), &red);
+        store.write_cached(&format!("channel:{owner_b}"), &red);
+        let mut policy = Policy::logo();
+        policy.max_bytes = MAX_LOGO_CACHE_BYTES;
+        policy.allow_loopback = true; // test-only, existing guarded fixture mechanism
+        let output = std::env::var_os("KINORA_BE_MEDIA008_LOGO_OUTPUT").map(PathBuf::from);
+        let emit = |name: &str, bytes: &[u8]| {
+            if let Some(dir) = &output {
+                assert!(dir.is_dir());
+                fs::OpenOptions::new().write(true).create_new(true)
+                    .open(dir.join(format!("{name}.png"))).unwrap().write_all(bytes).unwrap();
+            }
+        };
+        run(async {
+            for (owner, expected, label) in [(owner_a, &red, "a-fetch"), (owner_b, &blue, "b-fetch")] {
+                let art = store.get_or_fetch_logo_impl(Some(&url), Some(owner), &policy).await.unwrap().unwrap();
+                assert_eq!(art.mime_type, "image/png");
+                assert_eq!(&art.bytes, expected);
+                emit(label, &art.bytes);
+            }
+            assert_eq!(hits.load(Ordering::SeqCst), 2, "owner B must not alias owner A's URL");
+            assert_eq!(served.load(Ordering::SeqCst), 2);
+            let cold = ArtworkStore::new(Some(tmp.0.clone()));
+            for (owner, expected, label) in [(owner_a, &red, "a-cold"), (owner_b, &blue, "b-cold")] {
+                let art = cold.get_or_fetch_logo_impl(Some(&url), Some(owner), &policy).await.unwrap().unwrap();
+                assert_eq!(&art.bytes, expected);
+                emit(label, &art.bytes);
+            }
+            assert_eq!(hits.load(Ordering::SeqCst), 2, "exact owner cache survives cold restart");
+            assert!(cold.get_or_fetch_logo(None, Some(owner_b), Some(tvg_id)).await.unwrap().is_none());
+            assert!(cold.get_or_fetch_logo(Some(&url), Some(owner_b), Some(tvg_id)).await.unwrap().is_none(),
+                "production blocked loopback is not allowed even if a test-only cache exists");
+            assert!(cold.get_or_fetch_logo_impl(Some(&missing), Some(owner_b), &policy).await.unwrap().is_none());
+            assert!(cold.get_or_fetch_logo_impl(Some(&invalid), Some(owner_b), &policy).await.unwrap().is_none());
+            assert!(cold.get_or_fetch_logo_impl(Some(&missing), Some(owner_b), &policy).await.unwrap().is_none());
+            assert_eq!(hits.load(Ordering::SeqCst), 4, "only exact owner/url failure is throttled");
+            assert!(cold.get_or_fetch_logo_impl(Some(&missing), Some(owner_a), &policy).await.unwrap().is_none());
+            assert_eq!(hits.load(Ordering::SeqCst), 5, "owner A cannot inherit B failure");
+            let still_a = cold.get_or_fetch_logo_impl(Some(&url), Some(owner_a), &policy).await.unwrap().unwrap();
+            assert_eq!(still_a.bytes, red);
+            assert_eq!(hits.load(Ordering::SeqCst), 5);
+        });
+    }
+
+    #[test]
+    fn generic_artwork_cannot_access_or_poison_the_reserved_logo_owner_namespace() {
+        let tmp = TempDir::new("reserved-logo-namespace");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        let owner = "pl-a~raw";
+        let declared = "https://example.invalid/logo-a.png";
+        let different = "https://example.invalid/logo-b.png";
+        let key = logo_owner_key(owner, declared).unwrap();
+        let decoy = b"GIF89a-generic-cache-decoy";
+        store.write_cached(&format!("url:{different}"), decoy);
+        crate::fetch::test_support::run(async {
+            // Without an existing logo, generic URL aliasing must not seed it.
+            let result = store.get_or_fetch_artwork(&key, Some(different)).await;
+            assert_eq!(result.unwrap_err().code, ErrorCode::Blocked);
+            assert!(store.read_cached(&key).is_none());
+            // With an admitted exact logo, generic reads and force refreshes
+            // must not obtain, replace or mark failed that owner's bytes.
+            store.write_cached(&key, TEST_PNG);
+            let result = store.get_or_fetch_artwork_opts(&key, None, false).await;
+            assert_eq!(result.unwrap_err().code, ErrorCode::Blocked);
+            let result = store.get_or_fetch_artwork_diagnostic_opts(
+                &key, Some(different), true,
+            ).await;
+            assert_eq!(result.unwrap_err().code, ErrorCode::Blocked);
+            let result = store.get_or_fetch_owned_artwork(&key, different).await;
+            assert_eq!(result.unwrap_err().code, ErrorCode::Blocked);
+            assert!(!store.is_failed(&key));
+            let art = store.get_or_fetch_logo(Some(declared), Some(owner), Some("shared"))
+                .await.unwrap().unwrap();
+            assert_eq!(art.bytes, TEST_PNG);
+            let cold = ArtworkStore::new(Some(tmp.0.clone()));
+            assert_eq!(cold.get_or_fetch_logo(Some(declared), Some(owner), None)
+                .await.unwrap().unwrap().bytes, TEST_PNG);
+        });
+    }
+
+    #[test]
+    fn bounded_logo_and_generic_disk_cache_reject_invalid_and_sparse_oversize() {
+        let tmp = TempDir::new("cache-bounds");
+        let disk = tmp.0.join("artwork");
+        let store = ArtworkStore::new(Some(tmp.0.clone()));
+        let logo_key = logo_owner_key("pl-a~raw", "https://example.invalid/a.png").unwrap();
+        let generic_key = "movie:poster:fixture";
+        for key in [logo_key.as_str(), generic_key] {
+            let limit = cache_byte_limit(key);
+            let path = disk.join(cache_filename(key));
+            fs::write(&path, b"not a raster").unwrap();
+            assert!(store.read_cached(key).is_none());
+            fs::write(&path, TEST_PNG).unwrap();
+            let sparse = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            sparse.set_len(limit as u64 + 1).unwrap();
+            drop(sparse);
+            assert!(store.read_cached(key).is_none());
+            fs::remove_file(&path).unwrap();
+            let mut oversized = TEST_PNG.to_vec();
+            oversized.resize(limit + 1, 0);
+            store.write_cached(key, &oversized);
+            assert!(store.read_cached(key).is_none());
+            assert!(!path.exists());
+            store.write_cached(key, b"not a raster");
+            assert!(!path.exists());
+        }
+        // Native logo MIME must be one of the renderer's four accepted kinds.
+        store.write_cached(&logo_key, b"BMunsupported-logo");
+        assert!(store.read_cached(&logo_key).is_none());
+        assert!(!disk.join(cache_filename(&logo_key)).exists());
+        // Deliberately same concatenated bytes without the owner delimiter.
+        assert_ne!(logo_owner_key("ab","c"), logo_owner_key("a","bc"));
+        #[cfg(unix)]
+        {
+            let outside = tmp.0.join("outside.png");
+            fs::write(&outside, TEST_PNG).unwrap();
+            let path = disk.join(cache_filename(&logo_key));
+            std::os::unix::fs::symlink(&outside, &path).unwrap();
+            assert!(store.read_cached(&logo_key).is_none());
+        }
     }
 
     #[test]
@@ -1265,7 +2078,7 @@ mod tests {
     #[test]
     fn artwork_failure_diagnostics_are_typed_and_do_not_include_source_urls() {
         let store = ArtworkStore::new(None);
-        let result = tauri::async_runtime::block_on(store.get_or_fetch_artwork_diagnostic_opts(
+        let result = crate::fetch::test_support::run(store.get_or_fetch_artwork_diagnostic_opts(
             "art:movie:private",
             Some("http://192.168.1.9:9/image.jpg?token=private"),
             false,

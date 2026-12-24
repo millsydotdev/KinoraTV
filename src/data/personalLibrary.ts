@@ -9,6 +9,13 @@ export type VerificationStatus =
   | 'unsupported'
   | 'requires-configuration'
 
+// A live endpoint observation is separate from historical directory metadata,
+// media decoding, content rights and account authorization.
+export type ResourceEndpointCheck = {
+  status: 'checking' | 'desktop-required' | 'responded' | 'auth-required' | 'blocked' | 'failed' | 'unknown'
+  checkedAt?: number
+}
+
 export type ResourceType =
   | 'stream'
   | 'm3u'
@@ -96,17 +103,17 @@ export const VERIFICATION_STATUS_META: Record<VerificationStatus, { label: strin
   working: {
     label: 'Working',
     tone: 'var(--positive, #2ebd60)',
-    description: 'Reachable, verified, and operational within Kinora or via standard media protocols.',
+    description: 'Historically listed as working; current endpoint, playback and rights are not established by this label.',
   },
   verified: {
     label: 'Verified',
     tone: 'var(--info, #38bdf8)',
-    description: 'Authoritative origin, valid documentation, and active upstream service confirmed.',
+    description: 'Historically listed as verified; not a current provider or playback receipt.',
   },
   'partially-working': {
     label: 'Partially Working',
     tone: 'var(--warn, #f59e0b)',
-    description: 'Catalogue or metadata available, but certain streams or regional endpoints may have restrictions.',
+    description: 'Historically listed as partially working; current access and restrictions require separate evidence.',
   },
   'requires-configuration': {
     label: 'Needs Config',
@@ -126,6 +133,6 @@ export const VERIFICATION_STATUS_META: Record<VerificationStatus, { label: strin
   unavailable: {
     label: 'Unavailable',
     tone: 'var(--negative, #ef4444)',
-    description: 'Currently offline, discontinued, or unreachable during last verification.',
+    description: 'Previously recorded unavailable; current availability has not been inferred.',
   },
 }

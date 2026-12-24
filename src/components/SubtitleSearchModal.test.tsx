@@ -140,6 +140,66 @@ describe('SubtitleSearchModal', () => {
     expect(handleClose).toHaveBeenCalled()
   })
 
+  it('keeps a refused download open, revokes only the refused blob, and allows retry', async () => {
+    const result: openSubtitles.SubtitleSearchResult = {
+      id: 'refused', fileName: 'New title.srt', language: 'en', format: 'srt',
+      downloadCount: 1, hearingImpaired: false, downloadUrl: 'https://dl.opensubtitles.org/refused.srt',
+    }
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValueOnce([result])
+    vi.mocked(openSubtitles.downloadSubtitleText).mockResolvedValue('1\n00:00:01,000 --> 00:00:04,000\nReal cue\n')
+    const apply = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const close = vi.fn()
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    try {
+      await act(async () => { root.render(<SubtitleSearchModal open onClose={close} mediaTitle="New title" onApplySubtitle={apply} />) })
+      const button = host.querySelector<HTMLButtonElement>('.subtitle-card button')!
+      await act(async () => { button.click() })
+      const refusedBlob = apply.mock.calls[0]![0]
+      expect(close).not.toHaveBeenCalled()
+      expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not apply the subtitle')
+      expect(button.disabled).toBe(false)
+      expect(revoke).toHaveBeenCalledTimes(1)
+      expect(revoke).toHaveBeenCalledWith(refusedBlob)
+      await act(async () => { button.click() })
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(apply.mock.calls[1]![0]).not.toBe(refusedBlob)
+      expect(revoke).toHaveBeenCalledTimes(1)
+    } finally { revoke.mockRestore() }
+  })
+
+  it('keeps a refused local file open, revokes its blob, and can retry the same file', async () => {
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValueOnce([])
+    const apply = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const close = vi.fn()
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    try {
+      await act(async () => { root.render(<SubtitleSearchModal open onClose={close} mediaTitle="New title" onApplySubtitle={apply} />) })
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+      const file = new File(['WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nReal cue\n'], 'retry.vtt', { type: 'text/vtt' })
+      const upload = async () => {
+        Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+        await act(async () => {
+          input.dispatchEvent(new Event('change', { bubbles: true }))
+          await new Promise(resolve => setTimeout(resolve, 50))
+        })
+      }
+      await upload()
+      expect(apply).toHaveBeenCalledWith(expect.stringContaining('blob:'), 'Custom: retry')
+      const refusedBlob = apply.mock.calls[0]![0]
+      expect(close).not.toHaveBeenCalled()
+      expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not apply the subtitle')
+      expect(input.value).toBe('')
+      expect(revoke).toHaveBeenCalledTimes(1)
+      expect(revoke).toHaveBeenCalledWith(refusedBlob)
+      await upload()
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(apply.mock.calls[1]![0]).not.toBe(refusedBlob)
+      expect(revoke).toHaveBeenCalledTimes(1)
+    } finally { revoke.mockRestore() }
+  })
+
   it('ignores an older search that resolves after a newer media title search', async () => {
     let resolveFirst!: (results: openSubtitles.SubtitleSearchResult[]) => void
     let resolveSecond!: (results: openSubtitles.SubtitleSearchResult[]) => void

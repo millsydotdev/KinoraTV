@@ -37,12 +37,33 @@
   object-fit: contain !important;
   object-position: right center !important;
 }
+.local-title-artwork-status { display: none; margin: 4px 0; color: rgb(255 255 255 / 0.9); font-size: var(--text-sm, 14px); }
+.local-title-artwork-status > span { display: none; }
+.detail-hero:has(> .detail-backdrop[data-artwork-role="artwork-loading"]) .local-title-artwork-status,
+.detail-hero:has(> .detail-backdrop[data-artwork-role="source-portrait-fallback"]) .local-title-artwork-status,
+.detail-hero:has(> .detail-backdrop[data-artwork-role="source-poster-fallback"]) .local-title-artwork-status,
+.detail-hero:has(> .detail-backdrop[data-artwork-role="artwork-unavailable"]) .local-title-artwork-status { display: block; }
+.detail-hero:has(> .detail-backdrop[data-artwork-role="artwork-loading"]) .local-title-artwork-loading,
+.detail-hero:has(> .detail-backdrop[data-artwork-role="source-portrait-fallback"]) .local-title-artwork-poster,
+.detail-hero:has(> .detail-backdrop[data-artwork-role="source-poster-fallback"]) .local-title-artwork-poster,
+.detail-hero:has(> .detail-backdrop[data-artwork-role="artwork-unavailable"]) .local-title-artwork-unavailable { display: inline; }
 .detail-backdrop::after {
   content: ''; position: absolute; inset: 0;
   background:
     linear-gradient(90deg, rgba(8, 10, 16, 0.94) 0%, rgba(8, 10, 16, 0.78) 36%, rgba(8, 10, 16, 0.24) 68%, rgba(8, 10, 16, 0.05) 90%),
     linear-gradient(0deg, rgba(8, 10, 16, 0.92) 0%, rgba(8, 10, 16, 0) 36%),
     linear-gradient(180deg, rgba(8, 10, 16, 0.52) 0%, rgba(8, 10, 16, 0) 24%);
+}
+@media (min-width: 641px) {
+  .detail-series.is-series-poster-fallback .detail-backdrop::after {
+    background:
+      linear-gradient(90deg, rgb(var(--scrim) / 0.93) 0%, rgb(var(--scrim) / 0.84) 38%, rgb(var(--scrim) / 0.76) 70%, rgb(var(--scrim) / 0.12) 100%),
+      linear-gradient(0deg, rgb(var(--scrim) / 0.9) 0%, rgb(var(--scrim) / 0.56) 42%, transparent 78%),
+      linear-gradient(180deg, rgb(var(--scrim) / 0.46), transparent 28%);
+  }
+  .detail-series.is-series-poster-fallback .detail-progress .faint {
+    color: rgb(255 255 255 / 0.9);
+  }
 }
 .detail-hero-content { max-width: min(980px, 100%); display: grid; gap: 12px; justify-items: start; }
 .detail-hero .btn-ghost {
@@ -230,6 +251,8 @@
 
 .detail-body { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: clamp(28px, 4vw, 64px); padding: 24px var(--gutter) 0; }
 .detail-story { display: grid; gap: 16px; justify-items: start; align-content: start; }
+/* Cast cards use their own responsive column grid; do not shrink-wrap the list like story prose. */
+.detail-story > .person-credit-list { justify-self: stretch; min-width: 0; }
 .detail-story p { color: var(--text-2); font-size: 1rem; max-width: 64ch; line-height: 1.7; margin: 0; }
 .detail-facts { margin: 0; display: grid; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); padding: 6px 20px; }
 .detail-facts div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); min-width: 0; }
@@ -270,6 +293,22 @@
 .episodes-head .btn { margin-bottom: 8px; }
 .episode-list { display: grid; gap: 14px; list-style: none; padding: 0; margin: 0; }
 .episodes-skeleton { display: grid; gap: 14px; }
+.server-episodes-status-slot {
+  min-block-size: 1.45em;
+  line-height: 1.45;
+  margin-block-end: 6px;
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+.server-episodes-section > .episodes-skeleton { row-gap: 0; }
+.server-episodes-section .episodes-skeleton-tabs {
+  padding-bottom: 0;
+  border-bottom: 0;
+  margin-bottom: 16px;
+}
+@media (pointer: coarse) {
+  .server-episodes-section .episodes-skeleton-tab { height: 44px; }
+}
 .episodes-skeleton-label { margin: 0; font-size: 0.875rem; color: var(--text-2); }
 .episodes-skeleton-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .episodes-skeleton-tab { width: 96px; height: 36px; border-radius: 9999px; }
@@ -351,6 +390,8 @@
   border-radius: var(--r-s);
   letter-spacing: 0.04em;
 }
+.episode-still-status { display: contents; }
+.episode-still-status > .episode-fallback-tag { pointer-events: none; }
 .episode-fallback-tag {
   position: absolute;
   top: 8px;
@@ -735,7 +776,27 @@
     gap: 10px;
   }
   .detail-series .episode-still-badge { display: none; }
-  .detail-series .episode-fallback-tag { inset: auto 3px 3px; text-align: center; }
+  /* Keep the 16:9 action in its original compact column. Put the one
+     exact artwork description on a full-width second row, never in the
+     clipped thumbnail. Hidden descriptions still preserve aria-describedby. */
+  .detail-series .episode-still-container:has(> .episode-still-status) { display: contents; }
+  .detail-series .episode-still-container:has(> .episode-still-status) > .episode-still { grid-column: 1; grid-row: 1; align-self: center; }
+  .detail-series .episode-card:has(> .episode-still-container > .episode-still-status) > .episode-card-content { grid-column: 2; grid-row: 1; }
+  /* Native provider art owns its own nested loading badge; preserve its
+     original thumbnail inset and grid wrapper. */
+  .detail-series .episode-still .episode-fallback-tag { inset: auto 3px 3px; text-align: center; }
+  .detail-series .episode-still-status > .episode-fallback-tag {
+    position: static;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
+    text-align: start;
+  }
   .detail-series .episode-card-btn-row { flex-wrap: wrap; gap: 6px; }
 }
 :root[data-mode='tv'] .detail-series :is(.series-hero-actions .btn, .episodes-head .tab, .episodes-head .btn) {
@@ -744,4 +805,55 @@
 @media (forced-colors: active) {
   .detail-series .detail-backdrop { display: none; }
   .detail-series .detail-hero { border-color: CanvasText; }
+}
+
+/* An independently verified portrait poster is a single fitted artwork, not a duplicate backdrop still. */
+.detail-editorial-movie.is-open-title-poster-fallback .detail-backdrop {
+  /* Keep bright portrait pixels below the desktop header controls. */
+  inset: calc(var(--head-h, 64px) + 32px) 20px 16px auto;
+  width: 42%;
+}
+.detail-editorial-movie.is-open-title-poster-fallback .detail-backdrop .art-ambient-blur { display: none; }
+.detail-editorial-movie.is-open-title-poster-fallback .detail-backdrop img {
+  object-fit: contain !important;
+  object-position: center !important;
+}
+.detail-editorial-movie.is-open-title-poster-fallback .detail-hero-meta-col { max-width: 58%; }
+@media (max-width: 760px) {
+  .detail-editorial-movie.is-open-title-poster-fallback .detail-hero {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0 0 16px;
+    min-height: 0;
+  }
+  .detail-editorial-movie.is-open-title-poster-fallback .detail-hero > .page-header.is-overlay {
+    position: relative;
+    inset: auto;
+    order: 0;
+    flex: none;
+  }
+  .detail-editorial-movie.is-open-title-poster-fallback .detail-hero > .detail-backdrop {
+    position: relative !important;
+    inset: auto;
+    z-index: 0;
+    order: 1;
+    width: 100%;
+    height: clamp(124px, 38vw, 160px);
+    flex: none;
+    margin-block: 6px 12px;
+  }
+  .detail-editorial-movie.is-open-title-poster-fallback .detail-backdrop::after { display: none; }
+  .detail-editorial-movie.is-open-title-poster-fallback .detail-hero > .detail-backdrop:has(.art-fallback):not(:has(img.is-loaded)) { display: none; }
+  .detail-editorial-movie.is-open-title-poster-fallback .detail-hero-content { order: 2; padding: 0 12px; margin-top: 0; width: 100%; min-width: 0; }
+  .detail-editorial-movie.is-open-title-poster-fallback .detail-hero-meta-col { max-width: 100%; }
+  .detail-editorial-movie .detail-hero .breadcrumbs-nav {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: visible;
+    white-space: normal;
+  }
+  .detail-editorial-movie .detail-hero .breadcrumbs-nav > ol { flex-wrap: wrap; max-width: 100%; }
+  .detail-editorial-movie .detail-hero .breadcrumb-item { min-width: 0; max-width: 100%; }
+  .detail-editorial-movie .detail-hero .breadcrumb-current { overflow-wrap: anywhere; }
 }

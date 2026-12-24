@@ -2,7 +2,7 @@
 // Shows the pairing PIN, QR code, local Wi-Fi URL, connected devices, and audit log.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { Icon } from './Icon'
 import { writeClipboardText } from '../lib/clipboard'
@@ -22,6 +22,10 @@ import {
 import { generateQrMatrix, qrMatrixToSvgPath } from '../lib/qrCode'
 import './RemoteControlModal.css'
 
+type RemoteRead<T> =
+  | { status: 'pending' | 'unavailable' }
+  | { status: 'ready'; value: T[] }
+
 export interface RemoteControlModalProps {
   open: boolean
   onClose: () => void
@@ -39,8 +43,15 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<RemoteServerStatus | null>(null)
   const [checkingStatus, setCheckingStatus] = useState(nativeAvailable)
   const readGeneration = useRef(0)
-  const [devices, setDevices] = useState<TrustedDevice[]>([])
-  const [auditLog, setAuditLog] = useState<AuditedAction[]>([])
+  const deviceReadGeneration = useRef(0)
+  const auditReadGeneration = useRef(0)
+  // Do not expose an old actionable device card after a failed or pending read.
+  const [deviceRead, setDeviceRead] = useState<RemoteRead<TrustedDevice>>({ status: 'pending' })
+  const [auditRead, setAuditRead] = useState<RemoteRead<AuditedAction>>({ status: 'pending' })
+  const devices = deviceRead.status === 'ready' ? deviceRead.value : []
+  const auditLog = auditRead.status === 'ready' ? auditRead.value : []
+  const mutationOwner = useRef(false)
+  const [deviceMutationPending, setDeviceMutationPending] = useState(false)
   const [activeTab, setActiveTab] = useState<'pairing' | 'devices' | 'audit'>('pairing')
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
@@ -49,34 +60,52 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
 
-  // Load status and data on open
+  const readDevices = useCallback(async (generation: number) => {
+    const operation = ++deviceReadGeneration.current
+    const current = () => generation === readGeneration.current && operation === deviceReadGeneration.current
+    setDeviceRead({ status: 'pending' })
+    // A fresh list could have changed trust; require a new selection after it arrives.
+    setEditingDeviceId(null)
+    setEditingName('')
+    try {
+      const value = await getTrustedDevices(true)
+      if (current()) setDeviceRead({ status: 'ready', value })
+    } catch {
+      if (current()) setDeviceRead({ status: 'unavailable' })
+    }
+  }, [])
+
+  const readAudit = useCallback(async (generation: number) => {
+    const operation = ++auditReadGeneration.current
+    const current = () => generation === readGeneration.current && operation === auditReadGeneration.current
+    setAuditRead({ status: 'pending' })
+    try {
+      const value = await getAuditLog(true)
+      if (current()) setAuditRead({ status: 'ready', value })
+    } catch {
+      if (current()) setAuditRead({ status: 'unavailable' })
+    }
+  }, [])
+
+  // Each stream is independently settled; a refused audit must not hide a
+  // successful device read, and old responses cannot replace a newer read.
   useEffect(() => {
     if (!nativeAvailable) return
-    let active = true
     const generation = ++readGeneration.current
-    const current = () => active && generation === readGeneration.current
-
-    async function load() {
-      const res = await getRemoteServerStatus().catch(() => null)
-      if (!current()) return
+    void readDevices(generation)
+    void readAudit(generation)
+    void getRemoteServerStatus().catch(() => null).then((res) => {
+      if (generation !== readGeneration.current) return
       setStatus(res)
       setOperationError(res ? '' : 'Could not read remote server status.')
       setCheckingStatus(false)
-
-      const devList = await getTrustedDevices()
-      if (!current()) return
-      setDevices(devList)
-
-      const audits = await getAuditLog()
-      if (current()) setAuditLog(audits)
-    }
-
-    load()
+    })
     return () => {
-      active = false
       readGeneration.current++
+      deviceReadGeneration.current++
+      auditReadGeneration.current++
     }
-  }, [nativeAvailable])
+  }, [nativeAvailable, readDevices, readAudit])
 
   // Generate QR code SVG
   const qrSvgData = useMemo(() => {
@@ -136,7 +165,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   }
 
   const handleRefreshData = async () => {
-    if (loading || checkingStatus) return
+    if (loading || checkingStatus || mutationOwner.current) return
     const generation = ++readGeneration.current
     // Pairing details require a current status receipt, not a previously known PIN or address.
     setCheckingStatus(true)
@@ -144,16 +173,13 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
     setOperationError('')
     setCopied(false)
     setCopyFailed(false)
-    const extra = Promise.allSettled([getTrustedDevices(), getAuditLog()] as const)
+    void readDevices(generation)
+    void readAudit(generation)
     const res = await getRemoteServerStatus().catch(() => null)
     if (generation !== readGeneration.current) return
     setStatus(res)
     setOperationError(res ? '' : 'Could not read remote server status.')
     setCheckingStatus(false)
-    const [deviceResult, auditResult] = await extra
-    if (generation !== readGeneration.current) return
-    if (deviceResult.status === 'fulfilled') setDevices(deviceResult.value)
-    if (auditResult.status === 'fulfilled') setAuditLog(auditResult.value)
   }
 
   const handleCopyUrl = async () => {
@@ -165,11 +191,20 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   }
 
   const handleRevokeDevice = async (deviceId: string) => {
-    const ok = await revokeTrustedDevice(deviceId)
-    if (ok) {
-      setDevices(devices.map((d) => (d.id === deviceId ? { ...d, revoked: true } : d)))
-      const audits = await getAuditLog()
-      setAuditLog(audits)
+    if (mutationOwner.current || deviceRead.status !== 'ready' || !devices.some((d) => d.id === deviceId && !d.revoked)) return
+    mutationOwner.current = true
+    setDeviceMutationPending(true)
+    const generation = readGeneration.current
+    try {
+      const ok = await revokeTrustedDevice(deviceId)
+      if (generation !== readGeneration.current) return
+      if (ok) {
+        setDeviceRead((current) => current.status === 'ready' ? { status: 'ready', value: current.value.map((d) => d.id === deviceId ? { ...d, revoked: true } : d) } : current)
+        void readAudit(generation)
+      }
+    } finally {
+      mutationOwner.current = false
+      if (generation === readGeneration.current) setDeviceMutationPending(false)
     }
   }
 
@@ -180,13 +215,22 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
 
   const handleSaveRename = async (deviceId: string) => {
     const trimmed = editingName.trim()
-    if (!trimmed) return
-    const ok = await renameTrustedDevice(deviceId, trimmed)
-    if (ok) {
-      setDevices(devices.map((d) => (d.id === deviceId ? { ...d, name: trimmed } : d)))
+    if (!trimmed || mutationOwner.current || deviceRead.status !== 'ready' || !devices.some((d) => d.id === deviceId && !d.revoked)) return
+    mutationOwner.current = true
+    setDeviceMutationPending(true)
+    const generation = readGeneration.current
+    try {
+      const ok = await renameTrustedDevice(deviceId, trimmed)
+      if (generation !== readGeneration.current) return
+      if (ok) {
+        setDeviceRead((current) => current.status === 'ready' ? { status: 'ready', value: current.value.map((d) => d.id === deviceId ? { ...d, name: trimmed } : d) } : current)
+      }
+      setEditingDeviceId(null)
+      setEditingName('')
+    } finally {
+      mutationOwner.current = false
+      if (generation === readGeneration.current) setDeviceMutationPending(false)
     }
-    setEditingDeviceId(null)
-    setEditingName('')
   }
 
   const isRunning = status?.running ?? false
@@ -219,10 +263,11 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
           </div>
         ) : (
           <>
-        <nav className="remote-tab-bar">
+        <nav className="remote-tab-bar" aria-label="Remote control sections">
           <button
             type="button"
             className={`remote-tab-btn ${activeTab === 'pairing' ? 'active' : ''}`}
+            aria-pressed={activeTab === 'pairing'}
             onClick={() => setActiveTab('pairing')}
           >
             Pairing & QR Code
@@ -230,13 +275,15 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className={`remote-tab-btn ${activeTab === 'devices' ? 'active' : ''}`}
+            aria-pressed={activeTab === 'devices'}
             onClick={() => setActiveTab('devices')}
           >
-            Trusted Devices ({activeDevices.length})
+            Trusted Devices{deviceRead.status === 'ready' ? ` (${activeDevices.length})` : ''}
           </button>
           <button
             type="button"
             className={`remote-tab-btn ${activeTab === 'audit' ? 'active' : ''}`}
+            aria-pressed={activeTab === 'audit'}
             onClick={() => setActiveTab('audit')}
           >
             Audit Log
@@ -289,6 +336,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                         <input
                           type="text"
                           className="remote-url-input"
+                          aria-label="Browser address"
                           value={status.serverUrl}
                           readOnly
                         />
@@ -330,7 +378,11 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
             </>
           ) : activeTab === 'devices' ? (
             <div className="remote-devices-list">
-              {devices.length === 0 ? (
+              {deviceRead.status === 'pending' ? (
+                <p className="remote-read-feedback" role="status">Checking trusted devices…</p>
+              ) : deviceRead.status === 'unavailable' ? (
+                <p className="remote-read-feedback" role="alert">Could not read trusted devices. The current trusted device list is unavailable. Select Refresh to try again.</p>
+              ) : devices.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--text-muted)' }}>
                   No trusted devices are paired. Scan the code with Kinora Remote to pair a phone or tablet.
                 </div>
@@ -342,15 +394,15 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                         {editingDeviceId === dev.id ? (
                           <input
                             type="text"
-                            className="remote-url-input"
+                            className="remote-url-input remote-device-name-input"
                             aria-label="New device name"
+                            disabled={deviceMutationPending}
                             value={editingName}
                             onChange={(e) => setEditingName(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') void handleSaveRename(dev.id)
                               if (e.key === 'Escape') setEditingDeviceId(null)
                             }}
-                            style={{ maxWidth: '180px', padding: '4px 8px', fontSize: '0.85rem' }}
                             autoFocus
                           />
                         ) : (
@@ -365,13 +417,14 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                       </div>
                     </div>
                     {!dev.revoked && (
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <div className="remote-device-actions">
                         {editingDeviceId === dev.id ? (
                           <>
                             <button
                               type="button"
                               className="btn btn-primary btn-small"
                               onClick={() => void handleSaveRename(dev.id)}
+                              disabled={deviceMutationPending}
                               title="Save device name"
                             >
                               Save
@@ -380,6 +433,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                               type="button"
                               className="btn btn-ghost btn-small"
                               onClick={() => setEditingDeviceId(null)}
+                              disabled={deviceMutationPending}
                             >
                               Cancel
                             </button>
@@ -390,6 +444,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                               type="button"
                               className="btn btn-ghost btn-small"
                               onClick={() => handleStartRename(dev)}
+                              disabled={deviceMutationPending}
                               title="Rename device"
                             >
                               Rename
@@ -398,6 +453,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                               type="button"
                               className="btn btn-ghost btn-small"
                               onClick={() => handleRevokeDevice(dev.id)}
+                              disabled={deviceMutationPending}
                               style={{ color: '#ef4444' }}
                               title="Revoke device access"
                             >
@@ -413,28 +469,32 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
             </div>
           ) : (
             <div className="remote-audit-container">
-              {auditLog.length === 0 ? (
+              {auditRead.status === 'pending' ? (
+                <p className="remote-read-feedback" role="status">Checking audit log…</p>
+              ) : auditRead.status === 'unavailable' ? (
+                <p className="remote-read-feedback" role="alert">Could not read audit log. Recent actions are unavailable. Select Refresh to try again.</p>
+              ) : auditLog.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--text-muted)' }}>
                   No audit actions recorded in this session.
                 </div>
               ) : (
-                <table className="audit-table">
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Device</th>
-                      <th>Action</th>
-                      <th>Status</th>
+                <table className="audit-table" role="table" aria-label="Recent remote audit actions">
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th role="columnheader" scope="col">Time</th>
+                      <th role="columnheader" scope="col">Device</th>
+                      <th role="columnheader" scope="col">Action</th>
+                      <th role="columnheader" scope="col">Status</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody role="rowgroup">
                     {auditLog.slice(-15).reverse().map((a) => (
-                      <tr key={a.id}>
-                        <td>{new Date(a.timestamp * 1000).toLocaleTimeString()}</td>
-                        <td>{a.deviceName}</td>
-                        <td>{a.action}</td>
-                        <td style={{ color: a.status === 'success' || a.status === 'dispatched' ? '#10b981' : '#f59e0b' }}>
-                          {a.status}
+                      <tr key={a.id} role="row">
+                        <td role="cell"><span className="audit-cell-label" aria-hidden="true">Time</span><span className="audit-cell-value">{new Date(a.timestamp * 1000).toLocaleTimeString()}</span></td>
+                        <td role="cell"><span className="audit-cell-label" aria-hidden="true">Device</span><span className="audit-cell-value">{a.deviceName}</span></td>
+                        <td role="cell"><span className="audit-cell-label" aria-hidden="true">Action</span><span className="audit-cell-value">{a.action}</span></td>
+                        <td role="cell" style={{ color: a.status === 'success' || a.status === 'dispatched' ? '#10b981' : '#f59e0b' }}>
+                          <span className="audit-cell-label" aria-hidden="true">Status</span><span className="audit-cell-value">{a.status}</span>
                         </td>
                       </tr>
                     ))}
@@ -446,7 +506,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="remote-modal-footer">
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className="remote-footer-actions">
             <button
               type="button"
               className="btn btn-ghost btn-small"
@@ -460,7 +520,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
               type="button"
               className="btn btn-ghost btn-small"
               onClick={handleRefreshData}
-              disabled={loading || checkingStatus}
+              disabled={loading || checkingStatus || deviceMutationPending}
               title="Refresh server status, connected devices and audit log"
             >
               Refresh

@@ -116,6 +116,14 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     vi.restoreAllMocks()
   })
 
+  // Deterministic component-only decoder event emulation. The compiled browser
+  // operator separately proves trusted real decoder events and actual media.
+  const decoderSeeked = (audio: HTMLAudioElement, trusted = true) => act(async () => {
+    const event = new Event('seeked')
+    Object.defineProperty(event, 'isTrusted', { value: trusted })
+    audio.dispatchEvent(event)
+  })
+
   const settle = async () => {
     for (let i = 0; i < 6; i++) {
       await act(async () => {
@@ -511,9 +519,10 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
     const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
     Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
-    const render = (active: AudioTrackState | null, profileId = 'default') => act(async () => root.render(
-      <AudioPlayerBar track={active} isPlaying={false} profileId={profileId}
-        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    const toggle = vi.fn()
+    const render = (active: AudioTrackState | null, profileId = 'default', playing = false) => act(async () => root.render(
+      <AudioPlayerBar track={active} isPlaying={playing} profileId={profileId}
+        volume={0.8} onTogglePlay={toggle} onStop={() => {}} onVolumeChange={() => {}} />,
     ))
     try {
       await render(track)
@@ -528,9 +537,14 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
         act(async () => { handler({ action, seekOffset }) })
 
       const forward = handlers.get('seekforward')!
+      const oldPlay = handlers.get('play')!, oldPause = handlers.get('pause')!
       audio.currentTime = 20
       await move('seekforward', 2.75)
       expect(audio.currentTime).toBe(22.75)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      await decoderSeeked(audio, false)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      await decoderSeeked(audio)
       expect(podcastProgress.save).toHaveBeenLastCalledWith('offset-episode', 22750, false, 'default')
       await move('seekbackward', 2.75)
       expect(audio.currentTime).toBe(20)
@@ -559,15 +573,21 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       await move('seekforward', 2.75, forward)
       expect(audio.currentTime).toBe(20)
       expect(podcastProgress.save).not.toHaveBeenCalled()
+      await act(async () => oldPlay({ action: 'play' }))
+      expect(toggle).not.toHaveBeenCalled()
       await move('seekforward', 2.75)
       expect(audio.currentTime).toBe(22.75)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      await decoderSeeked(audio)
       expect(podcastProgress.save).toHaveBeenLastCalledWith('offset-episode', 22750, false, 'different-profile')
 
       const replacementForward = handlers.get('seekforward')!
-      await render(sampleTrack, 'different-profile')
+      await render(sampleTrack, 'different-profile', true)
       await settle()
       expect(handlers.has('seekforward')).toBe(false)
       expect(handlers.has('seekbackward')).toBe(false)
+      await act(async () => oldPause({ action: 'pause' }))
+      expect(toggle).not.toHaveBeenCalled()
       podcastProgress.save.mockClear()
       audio.currentTime = 11
       await move('seekforward', 8, replacementForward)
@@ -595,6 +615,58 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
   })
 
+  it('shows complete ordered queue identities and targets exact repeated-title occurrences', async () => {
+    const first={...sampleTrack,id:'queue-first',name:'Retained ordinary programme: the first distinct edition'}
+    const second={...sampleTrack,id:'queue-second',name:'Retained ordinary programme: the second distinct edition'}
+    const duplicate={...sampleTrack,id:'same-track',name:'Same episode title'}
+    const queue=[first,second,duplicate,duplicate]
+    const remove=vi.fn(),move=vi.fn()
+    await act(async()=>root.render(<AudioPlayerBar track={sampleTrack} isPlaying queue={queue} onRemoveFromQueue={remove} onMoveInQueue={move}
+      volume={0.8} onTogglePlay={()=>{}} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Audio queue"]')!.click())
+    const rows=[...host.querySelectorAll('.audio-queue-list > li')]
+    expect(rows.map(row=>row.querySelector('.audio-queue-item-position')?.textContent)).toEqual(['1','2','3','4'])
+    expect(rows.map(row=>row.querySelector('.audio-queue-item-title')?.textContent)).toEqual(queue.map(item=>item.name))
+    const thirdRow=rows[2], fourthRow=rows[3]
+    if (!thirdRow || !fourthRow) throw new Error('Exact queue occurrences missing')
+    const fourth=fourthRow.querySelector<HTMLButtonElement>('[aria-label="Move Same episode title earlier (queue item 4)"]')!
+    await act(async()=>fourth.click())
+    expect(move).toHaveBeenCalledWith(queue,3,-1)
+    await act(async()=>thirdRow.querySelector<HTMLButtonElement>('[aria-label="Remove Same episode title from queue (queue item 3)"]')!.click())
+    expect(remove).toHaveBeenCalledWith(queue,2)
+    expect(remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains keyboard removal focus on exact nearest occurrence, then the queue opener when empty', async () => {
+    const first={...sampleTrack,id:'remove-first',name:'Same episode title'}
+    const second={...sampleTrack,id:'remove-second',name:'Same episode title'}
+    let refuse=true
+    function RemovalHarness(){
+      const [queue,setQueue]=useState([first,second])
+      return <AudioPlayerBar track={sampleTrack} isPlaying queue={queue} onRemoveFromQueue={(snapshot,index)=>{if(!refuse)setQueue(previous=>previous===snapshot?previous.filter((_,i)=>i!==index):previous)}}
+        volume={0.8} onTogglePlay={()=>{}} onStop={()=>{}} onVolumeChange={()=>{}}/>
+    }
+    await act(async()=>root.render(<RemovalHarness/>));await settle()
+    const opener=host.querySelector<HTMLButtonElement>('[aria-label="Audio queue"]')!
+    await act(async()=>opener.click())
+    const getRemove=(position:number)=>host.querySelector<HTMLButtonElement>(`[aria-label="Remove Same episode title from queue (queue item ${position})"]`)!
+    const secondRemove=getRemove(2)
+    await act(async()=>{secondRemove.focus();secondRemove.click()})
+    expect(document.activeElement).toBe(secondRemove)
+    expect(host.querySelectorAll('.audio-queue-item')).toHaveLength(2)
+    expect(host.querySelector('.audio-queue-drawer [role="status"]')?.textContent).toBe('')
+    refuse=false
+    await act(async()=>secondRemove.click())
+    expect(host.querySelectorAll('.audio-queue-item')).toHaveLength(1)
+    expect(document.activeElement).toBe(getRemove(1))
+    expect(host.querySelector('.audio-queue-drawer [role="status"]')?.textContent).toContain('from position 2. 1 item remains')
+    await act(async()=>getRemove(1).click())
+    expect(host.querySelectorAll('.audio-queue-item')).toHaveLength(0)
+    expect(document.activeElement).toBe(opener)
+    expect(host.querySelector('.audio-queue-drawer [role="status"]')?.textContent).toContain('from position 1. 0 items remain')
+  })
+
   it('handles Escape inside Up Next before route Back and restores the exact queue opener', async () => {
     const stop = vi.fn()
     const onGlobalKey = vi.fn()
@@ -606,7 +678,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       await settle()
       const opener = host.querySelector<HTMLButtonElement>('[aria-label="Audio queue"]')!
       await act(async () => { opener.click() })
-      const queued = host.querySelector<HTMLButtonElement>('[aria-label="Remove Other station from queue"]')!
+      const queued = host.querySelector<HTMLButtonElement>('[aria-label="Remove Other station from queue (queue item 1)"]')!
       queued.focus()
       const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
       await act(async () => { queued.dispatchEvent(escape) })
@@ -649,6 +721,60 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await act(async () => { host.querySelector('audio')!.dispatchEvent(new Event('waiting')) })
     expect(report).toHaveBeenLastCalledWith(sampleTrack, false)
     expect(createAnalyserSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('exposes a mixer rate only for confirmed playback in the current running audio graph', async () => {
+    let context: OwnedContext | undefined
+    class OwnedContext extends EventTarget {
+      state = 'suspended'
+      sampleRate = 48000
+      destination = {}
+      createMediaElementSource = createMediaElementSourceSpy
+      createBiquadFilter = createBiquadFilterSpy
+      createAnalyser = () => ({ ...(createAnalyserSpy as unknown as () => Record<string, unknown>)(), context: this })
+      resume = vi.fn(() => Promise.resolve())
+      close = closeAudioCtxSpy
+      constructor() {
+        super()
+        context = this
+      }
+    }
+    vi.stubGlobal('AudioContext', OwnedContext)
+    const render = (track: AudioTrackState, profileId = 'default') => act(async () => {
+      root.render(<AudioPlayerBar track={track} profileId={profileId} isPlaying
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />)
+    })
+    const event = (name: string) => act(async () => { host.querySelector('audio')?.dispatchEvent(new Event(name)) })
+    const state = (value: string) => act(async () => {
+      context!.state = value
+      context!.dispatchEvent(new Event('statechange'))
+    })
+    const tags = () => Array.from(document.querySelectorAll('.anp-format-badge'), badge => badge.textContent)
+    const mixer = 'Browser mixer: 48 kHz'
+    await render(sampleTrack)
+    await settle()
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Expand Now Playing visualizer"]')!.click())
+    expect(tags()).not.toContain(mixer)
+    await state('running')
+    expect(tags()).not.toContain(mixer)
+    await event('playing')
+    expect(tags()).toContain(mixer)
+    await state('suspended')
+    expect(tags()).not.toContain(mixer)
+    await state('running')
+    expect(tags()).toContain(mixer)
+    await event('waiting')
+    expect(tags()).not.toContain(mixer)
+    await event('playing')
+    expect(tags()).toContain(mixer)
+    const replacement = { ...sampleTrack, streamUrl: 'https://radio.example.com/new.mp3' }
+    await render(replacement)
+    expect(tags()).not.toContain(mixer)
+    await settle()
+    await event('playing')
+    expect(tags()).toContain(mixer)
+    await render(replacement, 'different-profile')
+    expect(tags()).not.toContain(mixer)
   })
 
   it('initializes Web Audio EQ and Analyser after track mounts from initial null state', async () => {
@@ -1257,6 +1383,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     range(0, 30)
     await emit('progress')
     expect(audio.currentTime).toBe(12.5)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await decoderSeeked(audio)
     audio.currentTime = 13
     await emit('timeupdate')
     expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 13000, false, 'scope-podcast')
@@ -1282,10 +1410,138 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       seek.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(audio.currentTime).toBe(4)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await decoderSeeked(audio)
     expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id, 4000, false, 'scope-podcast')
     Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => 30 }, configurable: true })
     await act(async () => { audio.dispatchEvent(new Event('progress')) })
     expect(audio.currentTime).toBe(4)
+  })
+
+  it.each(['podcast', 'audiobook'] as const)('only commits the latest exact trusted %s seek, bounds refusal and retries', async (mediaType) => {
+    const track: AudioTrackState = {
+      ...sampleTrack, id: 'decoder-ack', streamUrl: 'https://podcast.example.test/ack.wav', mediaType,
+    }
+    const progressId = mediaType === 'audiobook' ? 'audiobook:decoder-ack' : 'decoder-ack'
+    const render = (active = track, profileId = 'original-owner') => act(async () => root.render(
+      <AudioPlayerBar track={active} profileId={profileId} isPlaying={false} volume={0.8}
+        onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await render()
+    await settle()
+    const audio = host.querySelector('audio')!
+    let position = 2, seeking = false, refused = false, decoderOverride: string | null = null
+    Object.defineProperties(audio, {
+      currentTime: { get: () => position, set: (target: number) => {
+        if (refused) throw new DOMException('Decoder refused', 'InvalidStateError')
+        position = target; seeking = true
+      }, configurable: true },
+      seeking: { get: () => seeking, configurable: true },
+      currentSrc: { get: () => decoderOverride ?? (audio.getAttribute('src') || ''), configurable: true },
+      duration: { value: 80, configurable: true },
+      seekable: { value: { length: 1, start: () => 0, end: () => 80 }, configurable: true },
+    })
+    await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+    const request = (target: string) => act(async () => {
+      const slider = host.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(slider,target)
+      slider.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    await request('10')
+    await request('20')
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    seeking = false; position = 10
+    await decoderSeeked(audio)
+    await act(async () => audio.dispatchEvent(new Event('timeupdate')))
+    await act(async () => audio.dispatchEvent(new Event('pause')))
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    position = 20
+    await decoderSeeked(audio,false)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await decoderSeeked(audio)
+    expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(progressId,20000,false,'original-owner')
+    podcastProgress.save.mockClear()
+
+    vi.useFakeTimers()
+    try {
+      await request('30')
+      seeking = false;position = 29
+      await decoderSeeked(audio)
+      await act(async () => vi.advanceTimersByTimeAsync(5100))
+      expect(host.textContent).toContain('Audio seek was not confirmed')
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      await act(async () => host.querySelector<HTMLButtonElement>('.audio-player-info')!.click())
+      const expanded = document.querySelector('.audio-now-playing-overlay, dialog.audio-phone-sheet')!
+      expect(expanded.querySelector('.anp-seek-feedback [role="status"]')?.textContent).toContain('Audio seek was not confirmed')
+      expect(host.querySelector('.audio-player-status-row button')).toBeNull()
+      expect(document.querySelectorAll('.anp-seek-feedback')).toHaveLength(1)
+      refused = true
+      await act(async () => expanded.querySelector<HTMLButtonElement>('.anp-seek-feedback button')!.click())
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      refused = false
+      await act(async () => expanded.querySelector<HTMLButtonElement>('.anp-seek-feedback button')!.click())
+      expect(expanded.querySelector('.anp-seek-feedback [role="status"]')?.textContent).toBe('Seeking audio…')
+      expect(expanded.querySelector('.anp-seek-feedback button')).toBeNull()
+      seeking = false;position = 30
+      await decoderSeeked(audio)
+      expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(progressId,30000,false,'original-owner')
+      expect(expanded.querySelector('.anp-seek-feedback')).toBeNull()
+      await act(async () => expanded.querySelector<HTMLButtonElement>('.anp-close-btn, .audio-phone-sheet-close')!.click())
+      expect(host.textContent).not.toContain('Retry seek')
+      podcastProgress.save.mockClear()
+      await request('40')
+      seeking = false; position = 37
+      decoderOverride = 'https://wrong-decoder.invalid/wrong.wav'
+      await act(async () => audio.dispatchEvent(new Event('pause')))
+      await act(async () => audio.dispatchEvent(new Event('emptied')))
+      await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+      await act(async () => audio.dispatchEvent(new Event('timeupdate')))
+      await act(async () => vi.advanceTimersByTimeAsync(5100))
+      expect(host.textContent).toContain('Audio decoder changed before seek confirmation')
+      expect(host.textContent).toContain('Reload audio')
+      expect(host.textContent).not.toContain('Retry seek')
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      decoderOverride = null
+      position = 40
+      await decoderSeeked(audio)
+      await request('50')
+      expect(position).toBe(40)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      expect(host.textContent).toContain('Reload audio')
+      // A real owner reload must resume the pre-seek checkpoint rather than
+      // reuse the prior decoder's acknowledged resume key.
+      podcastProgress.get.mockReturnValue({ positionMs: 30000, isFinished: false })
+      native.openStream.mockResolvedValueOnce({ url: 'kstream://localhost/reloaded-audio-handle', session: 44, format: 'direct' })
+      seeking = false; position = 0
+      await act(async () => Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='Reload audio')!.click())
+      await settle()
+      expect(native.closeStream).toHaveBeenCalledWith(42)
+      await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+      expect(position).toBe(30)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      seeking = false; position = 29
+      await decoderSeeked(audio)
+      await act(async () => audio.dispatchEvent(new Event('timeupdate')))
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      position = 30
+      await decoderSeeked(audio)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      expect(host.textContent).not.toContain('Reload audio')
+      position = 31
+      await act(async () => audio.dispatchEvent(new Event('timeupdate')))
+      expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(progressId,31000,false,'original-owner')
+      podcastProgress.save.mockClear()
+      podcastProgress.get.mockReturnValue(null)
+      await request('40')
+      await render({...track,streamUrl:'https://podcast.example.test/replacement.wav'},'other-owner')
+      await settle()
+      seeking = false;position = 40
+      await decoderSeeked(audio)
+      await act(async () => vi.advanceTimersByTimeAsync(5100))
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      expect(host.textContent).not.toContain('Retry seek')
+      expect(host.textContent).not.toContain('Reload audio')
+    } finally { vi.useRealTimers() }
   })
 
   it('resumes an in-progress podcast after audio metadata loads', async () => {
@@ -1322,6 +1578,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     expect(podcastProgress.get).toHaveBeenCalledWith('ep-resume-fixture', expect.any(String))
     expect(audio.currentTime).toBe(125)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await decoderSeeked(audio)
 
     audio.currentTime = 130
     await act(async () => audio.dispatchEvent(new Event('timeupdate')))
@@ -1346,6 +1604,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await emit('loadedmetadata')
     expect(podcastProgress.get).toHaveBeenLastCalledWith(track.id, 'profile-listener')
     expect(audio.currentTime).toBe(12.267)
+    await decoderSeeked(audio)
 
     audio.currentTime = 12.349
     await render(track, 'profile-listener', false)
@@ -1368,6 +1627,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await settle()
     await emit('loadedmetadata')
     expect(podcastProgress.get).toHaveBeenLastCalledWith(track.id, 'profile-other')
+    await decoderSeeked(audio)
     audio.currentTime = 15.0065
     Object.defineProperty(audio, 'ended', { value: true, configurable: true })
     await emit('pause')
@@ -1430,6 +1690,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     expect(podcastProgress.get).toHaveBeenCalledWith('audiobook:shared-item-id', 'profile-reader')
     expect(audio.currentTime).toBe(596)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await decoderSeeked(audio)
 
     audio.currentTime = 597
     await act(async () => audio.dispatchEvent(new Event('timeupdate')))

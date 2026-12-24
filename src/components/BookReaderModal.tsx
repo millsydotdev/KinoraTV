@@ -21,6 +21,7 @@ export interface BookReaderModalProps {
   sourceName?: string
   chapters?: BookChapter[]
   initialBook?: ParsedBook | null
+  shelfAdmission?: { bookId: string; message: string }
 }
 
 const SAMPLE_TYPOGRAPHY_CHAPTERS: BookChapter[] = [
@@ -56,6 +57,7 @@ export function BookReaderModal({
   sourceName = 'Kinora Reader',
   chapters,
   initialBook = null,
+  shelfAdmission,
 }: BookReaderModalProps) {
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
@@ -65,7 +67,7 @@ export function BookReaderModal({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const localFileGeneration = useRef(0)
   const chapterRefs = useRef<(HTMLElement | null)[]>([])
-  const restorePositionRef = useRef<{ chapterIndex: number; paragraphIndex: number } | null>(null)
+  const restorePositionRef = useRef<{ chapterIndex: number; paragraphIndex: number; exactParagraph?: boolean } | null>(null)
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -211,10 +213,22 @@ export function BookReaderModal({
   useEffect(() => {
     const position = restorePositionRef.current
     if (!isOpen || pageOnly || !position || currentPage !== position.chapterIndex) return
-    const target = chapterRefs.current[position.chapterIndex]?.querySelector<HTMLElement>(`[data-reader-paragraph-index="${position.paragraphIndex}"]`)
-    if (target) {
-      if (readingMode !== 'continuous' && contentRef.current) contentRef.current.scrollTop = 0
-      target.scrollIntoView?.({ block: 'start' })
+    const chapter = chapterRefs.current[position.chapterIndex]
+    // Paragraph zero of a restored chapter is its reading start, including
+    // the heading. Only explicit search or a later saved paragraph should
+    // scroll directly to body text. Keep existing exact-paragraph behavior.
+    if (position.paragraphIndex === 0 && !position.exactParagraph) {
+      if (readingMode !== 'continuous' || position.chapterIndex === 0) {
+        if (contentRef.current) contentRef.current.scrollTop = 0
+      } else {
+        chapter?.scrollIntoView?.({ block: 'start' })
+      }
+    } else {
+      const target = chapter?.querySelector<HTMLElement>(`[data-reader-paragraph-index="${position.paragraphIndex}"]`)
+      if (target) {
+        if (readingMode !== 'continuous' && contentRef.current) contentRef.current.scrollTop = 0
+        target.scrollIntoView?.({ block: 'start' })
+      }
     }
     restorePositionRef.current = null
   }, [isOpen, pageOnly, currentPage, readingMode, effectiveChapters.length])
@@ -333,7 +347,7 @@ export function BookReaderModal({
       chapterRefs.current[chapterIndex]?.querySelector<HTMLElement>(`[data-reader-paragraph-index="${paragraphIndex}"]`)?.scrollIntoView?.({ block: 'start' })
       return
     }
-    restorePositionRef.current = { chapterIndex, paragraphIndex }
+    restorePositionRef.current = { chapterIndex, paragraphIndex, exactParagraph: true }
     setCurrentPage(chapterIndex)
     setParagraphIndex(paragraphIndex)
   }
@@ -522,6 +536,9 @@ export function BookReaderModal({
         </div>
       </header>
 
+      {shelfAdmission && loadedBook?.id === shelfAdmission.bookId && (
+        <p className="book-reader-admission-notice" role="status">{shelfAdmission.message}</p>
+      )}
       <div className="book-reader-status" role="status">{readerStatus}</div>
 
       {showSettings && !pageOnly && (

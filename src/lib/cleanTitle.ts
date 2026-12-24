@@ -57,6 +57,28 @@ const PRESERVE_UPPERCASE = new Set([
   'TSN', 'BT', 'DAZN', 'WNBA', 'PGA', 'NASCAR', 'MAX', 'CW', 'VOD', 'PPV',
 ])
 
+// Exact raw-name to cleaned-name primitives only. Full metadata objects and
+// badge arrays are deliberately never cached/shared across callers. A bounded
+// FIFO protects large or arbitrary imported names from unbounded retention.
+const CLEAN_TITLE_MAX_ENTRIES = 4096
+const CLEAN_TITLE_MAX_CODE_UNITS = 256 * 1024 // at most 512 KiB UTF-16 payload
+const CLEAN_TITLE_MAX_NAME = 512
+const cleanTitles = new Map<string, string>()
+let cleanTitleCodeUnits = 0
+
+function rememberCleanTitle(rawName: string, cleanTitle: string): void {
+  if (rawName.length > CLEAN_TITLE_MAX_NAME || cleanTitle.length > CLEAN_TITLE_MAX_NAME || cleanTitles.has(rawName)) return
+  const cost = rawName.length + cleanTitle.length
+  while (cleanTitles.size >= CLEAN_TITLE_MAX_ENTRIES || cleanTitleCodeUnits + cost > CLEAN_TITLE_MAX_CODE_UNITS) {
+    const first = cleanTitles.entries().next().value
+    if (!first) return
+    cleanTitles.delete(first[0])
+    cleanTitleCodeUnits -= first[0].length + first[1].length
+  }
+  cleanTitles.set(rawName, cleanTitle)
+  cleanTitleCodeUnits += cost
+}
+
 /** Replaces superscript characters like ⁶⁰ᶠᵖˢ with ASCII equivalents. */
 function normaliseSuperscript(s: string): string {
   return s.replace(/[\u2070\u00B9\u00B2\u00B3\u2074-\u2079\u1D50\u1D52\u1DA0\u1D56\u02E2]/g, (c) => SUPERSCRIPT_MAP[c] ?? c)
@@ -245,8 +267,12 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
   if (audio) badges.push({ label: audio, kind: 'audio' })
   if (isBackup) badges.push({ label: 'Backup', kind: 'badge' })
 
+  const cleanTitle = cleaned || rawName.trim() || 'Unnamed channel'
+  // toChannels already computes full per-channel metadata. Prime the exact
+  // display-name primitive for combineChannels/cards without sharing badges.
+  rememberCleanTitle(rawName, cleanTitle)
   return {
-    cleanTitle: cleaned || rawName.trim() || 'Unnamed channel',
+    cleanTitle,
     rawTitle: rawName,
     country,
     resolution,
@@ -261,5 +287,9 @@ export function parseChannelMetadata(rawName: string): ChannelMetadata {
 
 /** Strips noisy technical and regional tags from channel titles for display. */
 export function cleanChannelTitle(name: string): string {
+  if (typeof name === 'string') {
+    const cached = cleanTitles.get(name)
+    if (cached !== undefined) return cached
+  }
   return parseChannelMetadata(name).cleanTitle
 }

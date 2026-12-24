@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -172,9 +173,37 @@ fn derive_key(dir: &Path) -> Result<[u8; 32], IngestError> {
     Ok(key)
 }
 
-fn derive_source_url_key(dir: &Path) -> Result<[u8; 32], IngestError> {
+// The producer writes exactly 64 ASCII hex characters. Permit bounded
+// surrounding ASCII whitespace for existing files, never an unlimited read.
+fn read_source_url_salt(dir: &Path) -> Result<Vec<u8>, IngestError> {
+    const MAX_SALT_BYTES: u64 = 128;
+    let failed = || IngestError::new(ErrorCode::Storage, "Saved source URL key is unavailable.");
+    let file = sources::open_regular_receipt_file(&dir.join(SOURCE_URL_SALT_FILE), MAX_SALT_BYTES)
+        .map_err(|_| failed())?
+        .ok_or_else(failed)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SALT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| failed())?;
+    if bytes.len() as u64 > MAX_SALT_BYTES {
+        return Err(failed());
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| failed())?
+        .trim_matches(|c: char| c.is_ascii_whitespace());
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(failed());
+    }
+    hex_decode(text).map_err(|_| failed())
+}
+
+fn derive_source_url_key(dir: &Path, allow_create: bool) -> Result<[u8; 32], IngestError> {
     let machine_id = get_machine_identifier();
-    let salt = get_or_create_salt_file(dir, SOURCE_URL_SALT_FILE)?;
+    let salt = if allow_create {
+        get_or_create_salt_file(dir, SOURCE_URL_SALT_FILE)?
+    } else {
+        read_source_url_salt(dir)?
+    };
     let mut key = [0u8; 32];
     pbkdf2_hmac(
         &machine_id,
@@ -193,7 +222,7 @@ fn derive_source_url_key(dir: &Path) -> Result<[u8; 32], IngestError> {
 }
 
 pub(crate) fn seal_source_url(dir: &Path, id: &str, url: &str) -> Result<String, IngestError> {
-    let key = derive_source_url_key(dir)?;
+    let key = derive_source_url_key(dir, true)?;
     let mut nonce = [0u8; NONCE_LEN];
     rand_bytes(&mut nonce).map_err(|_| {
         IngestError::new(
@@ -244,7 +273,7 @@ pub(crate) fn open_source_url(dir: &Path, id: &str, value: &str) -> Result<Strin
     if nonce.len() != NONCE_LEN || tag.len() != TAG_LEN {
         return Err(fail());
     }
-    let key = derive_source_url_key(dir).map_err(|_| fail())?;
+    let key = derive_source_url_key(dir, false).map_err(|_| fail())?;
     let aad = format!("kinora-source-url-v1:{id}");
     let plaintext = decrypt_aead(
         Cipher::aes_256_gcm(),
@@ -425,6 +454,10 @@ impl MetadataVault {
         let mut guard = self.cached.lock().unwrap_or_else(|p| p.into_inner());
         *guard = Some(clean);
         Ok(())
+    }
+
+    pub fn media_server_tokens_are_persistent(&self) -> bool {
+        self.dir.is_some()
     }
 
     pub fn save_media_server_tokens(
@@ -706,6 +739,24 @@ mod tests {
         assert_eq!(fs::read(source_dir.join(SALT_FILE)).unwrap(), metadata_salt);
         assert!(source_dir.join(SOURCE_URL_SALT_FILE).exists());
         assert_eq!(MetadataVault::new(Some(dir.clone())).load(), credentials);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn media_server_token_persistence_requires_an_app_data_directory() {
+        let temporary = MetadataVault::new(None);
+        let tokens = BTreeMap::from([("srv-authored".into(), "authored-token".into())]);
+        temporary.save_media_server_tokens(tokens.clone()).unwrap();
+        assert!(!temporary.media_server_tokens_are_persistent());
+        assert_eq!(temporary.load_media_server_tokens(), tokens);
+        let dir = temp_dir("media-server-token-persistence");
+        let durable = MetadataVault::new(Some(dir.clone()));
+        durable.save_media_server_tokens(tokens.clone()).unwrap();
+        assert!(durable.media_server_tokens_are_persistent());
+        assert_eq!(
+            MetadataVault::new(Some(dir.clone())).load_media_server_tokens(),
+            tokens
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

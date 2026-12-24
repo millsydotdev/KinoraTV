@@ -2074,6 +2074,25 @@ async function checkPlayerHubFocus({ page, touch, hit, capture }) {
   await hub.waitFor({ state: 'hidden' })
   assert.equal(await active(infoTrigger), true, 'clicking Close must return to exact header Info trigger')
   await advance('Close restores header opener')
+  if (!touch && process.env.KINORA_204_SHORTCUT_FOCUS) {
+    assert.ok(['red', 'green'].includes(process.env.KINORA_204_SHORTCUT_FOCUS))
+    const items = [
+      ['g', page.getByRole('region', { name: 'Channel Broadcast Schedule', exact: true }), page.getByRole('button', { name: 'Quick TV Guide', exact: true })],
+      ['z', page.getByRole('dialog', { name: 'Quick channel selector', exact: true }), page.getByRole('button', { name: 'Quick Channels (Z)', exact: true })],
+    ]
+    for (const [key, drawer, matchingTrigger] of items) {
+      await page.evaluate(() => document.activeElement?.blur())
+      assert.equal(await page.evaluate(() => document.activeElement === document.body), true)
+      await page.keyboard.press(key)
+      await drawer.waitFor()
+      await page.waitForFunction(sel => document.querySelector(sel)?.contains(document.activeElement), key === 'g' ? '.player-drawer' : '.quick-channel-drawer')
+      await page.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+      const expected = process.env.KINORA_204_SHORTCUT_FOCUS === 'red' ? page.getByTestId('player-control-hub-btn') : matchingTrigger
+      await page.waitForFunction(node => node === document.activeElement, await expected.elementHandle())
+      await advance('Keyboard fallback focus after ' + key)
+    }
+  }
   let fullscreenReceipt
   if (process.env.KINORA_D11_LIVE === '1') {
     assert.equal(await page.getByTestId('vod-dual-timeline').count(),0,'live does not expose a fabricated VOD length')

@@ -1,15 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
+import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
 import { audioCatalogue, localMusicTrack } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
-import { groupLocalMusic, localAlbumSourceLabels, orderAlbumTracks } from '../lib/localMusicBrowse'
+import { groupLocalMusic, localAlbumArtworkRef, localArtistArtworkRef, localAlbumSourceLabels, orderAlbumTracks } from '../lib/localMusicBrowse'
 import { localMusicFavouriteRef } from '../lib/localMusicFavourites'
 import { inNativeShell, type LocalLibrary, type LocalMusicTrack } from '../lib/native'
 import { LocalMusicPlaylists } from './LocalMusicPlaylists'
 import { LocalSmartMusicPlaylists } from './LocalSmartMusicPlaylists'
 import { Icon } from '../components/Icon'
+import { Art } from '../components/ui'
+import { loadCustomArtworks } from '../state/customArtwork'
 import './LocalMusic.css'
 
 export function MusicScreen() {
@@ -118,6 +121,16 @@ export function MusicScreen() {
 
 type BrowseMode = 'tracks' | 'artists' | 'albums' | 'playlists' | 'favourites'
 const countLabel = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+function LocalMusicArtwork({ artworkKey, role, saved }: { artworkKey: string; role: 'album-artwork' | 'artist-artwork'; saved: ReturnType<typeof loadCustomArtworks> }) {
+  const ref = role === 'album-artwork' ? localAlbumArtworkRef(artworkKey) : localArtistArtworkRef(artworkKey)
+  const artwork = saved[ref]
+  const [failedImage, setFailedImage] = useState<string | null>(null)
+  if (!artwork || artwork.contentId !== ref || artwork.artworkType !== role
+    || !/^data:image\/(png|jpeg|webp|gif);base64,/.test(artwork.dataUrl) || failedImage === artwork.dataUrl) return null
+  const src = artwork.dataUrl
+  return <img className="local-music-album-cover" alt="" src={src} onError={() => setFailedImage(src)} />
+}
+
 const modeLabels: Record<BrowseMode, string> = { tracks: 'Tracks', artists: 'Artists', albums: 'Albums', playlists: 'Playlists', favourites: 'Favourites' }
 
 function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, catalogueUnavailable }: {
@@ -128,6 +141,13 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
   catalogueUnavailable: boolean
 }) {
   const { mediaLibrary, activeProfile } = useStore()
+  const [customArtwork, setCustomArtwork] = useState(loadCustomArtworks)
+  useEffect(() => {
+    const refresh = () => setCustomArtwork({ ...loadCustomArtworks() })
+    window.addEventListener('kinora:custom-artwork-changed', refresh)
+    return () => window.removeEventListener('kinora:custom-artwork-changed', refresh)
+  }, [])
+
   const filterId = useId()
   const [mode, setMode] = useState<BrowseMode>('tracks')
   const [allArtistTracks, setAllArtistTracks] = useState(false)
@@ -139,6 +159,9 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
   const favouritesOpener = useRef<HTMLButtonElement>(null)
   const filterInput = useRef<HTMLInputElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
+  const artistButtons = useRef(new Map<string, HTMLButtonElement>())
+  const artistBrowseOrigin = useRef<{ key: string; filter: string; limit: number } | null>(null)
+  const restoreArtistKey = useRef<string | null>(null)
   const albumButtons = useRef(new Map<string, HTMLButtonElement>())
   const albumBrowseOrigin = useRef<{ key: string; filter: string; limit: number } | null>(null)
   const restoreAlbumKey = useRef<string | null>(null)
@@ -183,7 +206,11 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
   const label = viewArtists ? 'artists' : viewAlbums ? 'albums' : 'tracks'
 
   useEffect(() => {
-    if (restoreAlbumKey.current) {
+    if (restoreArtistKey.current) {
+      const target = artistButtons.current.get(restoreArtistKey.current) ?? filterInput.current
+      restoreArtistKey.current = null
+      target?.focus()
+    } else if (restoreAlbumKey.current) {
       const target = albumButtons.current.get(restoreAlbumKey.current) ?? filterInput.current
       restoreAlbumKey.current = null
       target?.focus()
@@ -200,11 +227,14 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
       setLocalFilter(origin?.filter ?? '')
       setLocalLimit(origin?.limit ?? 50)
       setAlbumKey(null)
-    } else {
+    } else if (artist) {
+      const origin = artistBrowseOrigin.current
+      restoreArtistKey.current = origin?.key ?? artist.key
+      artistBrowseOrigin.current = null
+      setLocalFilter(origin?.filter ?? '')
+      setLocalLimit(origin?.limit ?? 50)
       setArtistKey(null)
       setAllArtistTracks(false)
-      resetList()
-      filterInput.current?.focus()
     }
   }
 
@@ -227,6 +257,8 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
           onClick={backFromDetails}>
           {album && artist ? 'Back to artist' : `Back to ${modeLabels[mode].toLowerCase()}`}
         </button>
+        {album ? <LocalMusicArtwork key={album.key} artworkKey={album.key} role="album-artwork" saved={customArtwork} />
+          : artist && <LocalMusicArtwork key={artist.key} artworkKey={artist.key} role="artist-artwork" saved={customArtwork} />}
         <h3 ref={resultHeading} tabIndex={-1}>{album?.name ?? artist?.name}</h3>
         {albumSource && <span className="faint local-music-source">From {albumSource}</span>}
         {album && <button type="button" className="btn btn-secondary btn-small"
@@ -252,11 +284,20 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
           <ul className="local-music-tracks">
             {visibleArtists.slice(0, localLimit).map((item) => (
               <li key={item.key}>
+                <LocalMusicArtwork artworkKey={item.key} role="artist-artwork" saved={customArtwork} />
                 <div className="local-music-track-copy"><strong>{item.name}</strong>
                   <span className="faint">{countLabel(item.tracks.length, 'track')} · {countLabel(item.albums, 'album')}</span>
                 </div>
                 <button type="button" className="btn btn-secondary btn-small" aria-label={`Browse artist ${item.name}`}
-                  onClick={() => { setArtistKey(item.key); resetList() }}>Browse artist</button>
+                  ref={(button) => {
+                    if (button) artistButtons.current.set(item.key, button)
+                    else artistButtons.current.delete(item.key)
+                  }}
+                  onClick={() => {
+                    artistBrowseOrigin.current = { key: item.key, filter: localFilter, limit: localLimit }
+                    setArtistKey(item.key)
+                    resetList()
+                  }}>Browse artist</button>
               </li>
             ))}
             {visibleAlbums.slice(0, localLimit).map((item) => {
@@ -264,6 +305,7 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
               const label = `Browse album ${item.name}${item.artist ? ` by ${item.artist}` : ''}${source ? ` from ${source}` : ''}`
               return (
                 <li key={item.key}>
+                  <LocalMusicArtwork artworkKey={item.key} role="album-artwork" saved={customArtwork} />
                   <div className="local-music-track-copy"><strong>{item.name}</strong>
                     <span className="faint">{item.artist ?? 'Unknown artist'} · {countLabel(item.tracks.length, 'track')}</span>
                     {source && <span className="faint">From {source}</span>}
@@ -290,10 +332,13 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
               const canSaveFavourite = musicLibraryNames.has(track.libraryId) && localMusicFavouriteRef(track.id)
               return (
                 <li key={track.id}>
-                  <div className="local-music-track-copy">
-                    <strong>{track.trackNumber ? `${track.trackNumber}. ` : ''}{track.title}</strong>
-                    <span className="faint">{info || 'No artist or album'}</span>
-                    {source && <span className="faint">From {source}</span>}
+                  <div className="local-music-track-identity">
+                    <LocalTrackCover track={track} />
+                    <div className="local-music-track-copy">
+                      <strong>{track.trackNumber ? `${track.trackNumber}. ` : ''}{track.title}</strong>
+                      <span className="faint">{info || 'No artist or album'}</span>
+                      {source && <span className="faint">From {source}</span>}
+                    </div>
                   </div>
                   <div className="local-music-track-actions">
                     {canSaveFavourite && <button type="button" className="btn btn-secondary btn-small local-music-favourite"
@@ -324,4 +369,13 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
         </>}
     </>}
   </>
+}
+
+
+function LocalTrackCover({track}:{track:LocalMusicTrack}) {
+  const {ref,visible,focused}=useVisibleCover()
+  const artwork=useAudioTrackArtwork(localMusicTrack(track),visible,focused?'focus':'browse')
+  return <span ref={ref} hidden={!artwork.src&&!track.embeddedCoverSha256} className={artwork.src || track.embeddedCoverSha256 ? 'local-music-track-art' : undefined} aria-hidden="true">
+    {(artwork.src || track.embeddedCoverSha256) && <Art key={artwork.imageKey} src={artwork.src} candidateSrcs={artwork.candidateSrcs} fallbackIcon="music" />}
+  </span>
 }

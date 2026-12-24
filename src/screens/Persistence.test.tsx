@@ -123,6 +123,8 @@ const loaded = (sources: SavedSource[], notice: StorageNotice | null = null, gui
 
 beforeEach(() => {
   localStorage.clear()
+  localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Primary User',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}]))
+  localStorage.setItem('kinora.active_profile.v1','default')
   for (const fn of Object.values(native)) fn.mockReset()
   native.inNativeShell.mockReturnValue(true)
   native.clearPodcastProfileVault.mockResolvedValue(true)
@@ -278,6 +280,28 @@ describe('saving', () => {
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ favourites: ['movie:harbour-lights'], history: [] })
   })
 
+  it('cannot undo a saved-channel removal after the source itself has been removed', async () => {
+    const ref = `channel:${channelId('pl-file1', 'tvg:local')}`
+    const key = 'kinora.library.v2'
+    localStorage.setItem(key, JSON.stringify({ favourites: [ref, 'movie:harbour-lights'] }))
+    native.loadSources.mockResolvedValue(loaded([savedFileSource]))
+    await mount('/sources')
+    let undo: (() => 'saved' | 'storage' | 'stale') | undefined
+    await act(async () => {
+      const result = storeProbe.setSavedMembershipChecked('favourites', ref, false)
+      expect(result.status).toBe('saved')
+      if (result.status === 'saved') undo = result.undo
+    })
+    expect(storeProbe.library.favourites).not.toContain(ref)
+    await click([...document.querySelectorAll('.source-main')].find(row => row.textContent?.includes('File lineup'))!)
+    await click(button('Remove'))
+    await click(button('Remove source'))
+    await settle()
+    expect(lastSave()).toEqual([])
+    expect(undo?.()).toBe('stale')
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ favourites:['movie:harbour-lights'] })
+  })
+
   it.each([false, true])('keeps later source edits and acts only on the originating profile (deleted: %s)', async (deleteActor) => {
     const ref = `channel:${channelId('pl-file1', 'tvg:local')}`
     const profile = (id: string, name: string) => ({ id, name, avatarColor: '#2266ee', avatarIcon: 'user', isKids: false, createdAt: 1 })
@@ -310,6 +334,44 @@ describe('saving', () => {
     const previousBytes = localStorage.getItem('kinora.library.v2.actor-fixture')
     if (deleteActor) expect(previousBytes).toBeNull()
     else expect(JSON.parse(previousBytes!)).toMatchObject({ favourites: [] })
+  })
+
+  it('preserves unreadable inactive actor bytes when its held source removal is acknowledged', async () => {
+    const ref = `channel:${channelId('pl-file1', 'tvg:local')}`
+    const profile = (id: string, name: string) => ({ id, name, avatarColor: '#2266ee', avatarIcon: 'user', isKids: false, createdAt: 1 })
+    const actor = 'kinora.library.v2.actor-fixture', sibling = 'kinora.library.v2'
+    const unknown = '{unreadable-actor-fixture'
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([profile('default', 'Default'), profile('actor-fixture', 'Original actor')]))
+    localStorage.setItem('kinora.active_profile.v1', 'actor-fixture')
+    localStorage.setItem(actor, JSON.stringify({ favourites: [ref] }))
+    localStorage.setItem(sibling, ' { "favourites": ["movie:harbour-lights"] } ')
+    native.loadSources.mockResolvedValue(loaded([savedFileSource]))
+    await mount('/sources')
+    const pending = deferred<void>()
+    native.saveSources.mockClear()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    let result: ReturnType<typeof storeProbe.removePlaylist>
+    try {
+      await act(async () => { result = storeProbe.removePlaylist(savedFileSource.id) })
+      expect(lastSave()).toEqual([])
+      await act(async () => profilesProbe.switchProfile('default'))
+      await settle()
+      expect(profilesProbe.activeProfile.id).toBe('default')
+      localStorage.setItem(actor, unknown)
+      const siblingBefore = localStorage.getItem(sibling)
+      const writes = vi.spyOn(localStorage, 'setItem')
+      try {
+        expect(native.saveSources).toHaveBeenCalledTimes(1)
+        await act(async () => { pending.resolve() })
+        await settle()
+        expect(await result!).toBe('saved')
+        expect(lastSave()).toEqual([])
+        expect(localStorage.getItem(actor)).toBe(unknown)
+        expect(localStorage.getItem(sibling)).toBe(siblingBefore)
+        expect(writes.mock.calls.some(([key]) => key === actor || key === sibling)).toBe(false)
+        expect(storeProbe.library.favourites).toEqual(['movie:harbour-lights'])
+      } finally { writes.mockRestore() }
+    } finally { pending.resolve() }
   })
 
   it('a saved file written by a newer Kinora is left alone: a notice, and no saves', async () => {

@@ -27,6 +27,7 @@ function MontageTile({ item }: { item: Resolved }) {
       <div className="montage-tile">
         <XtreamArt
           artworkKey={(item as { artworkKey: string }).artworkKey}
+          contentId={item.ref}
           alt={item.title}
           className="montage-tile-img"
         />

@@ -42,7 +42,7 @@ const report = {
   sourceDiffSha256: sha(execFileSync('git', ['-C', root, 'diff', '--binary', 'HEAD', '--', 'src', 'src-tauri/src', 'index.html', 'package*.json', 'vite.config.*'])),
   indexSha256: sha(await readFile(path.join(root, 'dist', 'index.html'))), clipSha256: clips.map(sha), records: [], failures: [],
 }
-const scenes = retireDirectMode ? ['direct-retirement'] : calibrationMode || inventoryMode ? ['sidecar-offset'] : hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset'].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
+const scenes = retireDirectMode ? ['direct-retirement'] : calibrationMode || inventoryMode ? ['sidecar-offset'] : hubMode || focusMode || inactivityMode ? ['picker-next'] : ['sidecar-next', 'sidecar-off', 'picker-next', 'sidecar-offset', ...(process.env.KINORA_079_SCENE === 'sidecar-feedback' ? ['sidecar-feedback'] : [])].filter((s) => !process.env.KINORA_079_SCENE || process.env.KINORA_079_SCENE === s)
 const sizes = [[1440, 900], [390, 844]].filter(([w]) => width === 0 || width === w)
 assert.ok(scenes.length && sizes.length)
 const seriesId = 'ls_caption_owned'
@@ -159,6 +159,7 @@ try {
     const hit = async (control) => w < 600 ? control.tap() : control.click()
     const capture = async (name) => page.screenshot({ path: path.join(output, w + '-' + scene + '-' + name + '.png'), animations: 'disabled' })
     const readyA = gate()
+    let feedbackRequests = 0
     const heldA = gate()
     const deliveredA = gate()
     const receipts = [], faults = []
@@ -180,6 +181,9 @@ try {
       const i = Number(fixture[1])
       assert.equal(route.request().method(), 'GET')
       receipts.push(url.pathname)
+      if (scene === 'sidecar-feedback' && i === 0 && fixture[2] === 'vtt' && ++feedbackRequests === 1) {
+        return route.fulfill({status: 200, contentType: 'text/vtt', headers: {'cache-control':'no-store'}, body: 'WEBVTT\n\n'})
+      }
       if (retireDirectMode && i === 0 && fixture[2] === 'webm') {
         startedDirect.release()
         await heldDirect.proof
@@ -597,6 +601,28 @@ try {
         continue
       }
       let b, final
+      if (scene === 'sidecar-feedback') {
+        const name = 'Alpha authored CC (Sidecar)'
+        await captionSelect(name)
+        const before = a
+        if (red) {
+          await page.getByText(/Applied subtitles: Alpha authored CC/).first().waitFor()
+          await sample({last: before.time, identity: true, whenEmpty: true})
+        } else {
+          await page.getByText('No subtitle cues found in the selected track.', { exact: true }).waitFor()
+          assert.equal(await page.getByText(/Applied subtitles: Alpha authored CC/).count(), 0)
+          assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('kinora.prefs.v2') || '{}').subtitles), false)
+          const failed = await sample({last: before.time, identity: true, whenEmpty: true})
+          await captionSelect(name)
+          const accepted = await sample({cue: sidecarMarkers[0], last: failed.time, identity: true})
+          assert.ok(accepted.frames > failed.frames && accepted.sameVideo)
+          await page.getByText(/Applied subtitles: Alpha authored CC/).first().waitFor()
+        }
+        assert.deepEqual(receipts.filter(r=>r.endsWith('.webm')), [clipUrls[episodeIds[0]]])
+        assert.deepEqual(faults, [])
+        report.records.push({w,h,scene,red,feedbackRequests,identity:true,receipts})
+        continue
+      }
       if (scene === 'sidecar-offset') {
         await captionSelect('Alpha authored CC (Sidecar)')
         b = await sample({ cue: sidecarMarkers[0], startedAt: 0.5, identity: true })

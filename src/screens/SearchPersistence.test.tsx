@@ -88,6 +88,7 @@ describe('saved search persistence feedback', () => {
       { id: 'default', name: 'Migration owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
       { id: 'child', name: 'Migration guest', avatarColor: '#10b981', avatarIcon: 'heart', isKids: false, createdAt: 2 },
     ]))
+    localStorage.setItem('kinora.active_profile.v1','default')
     localStorage.setItem('kinora.library.v2', JSON.stringify({ ...emptyLibrary, recentSearches: owner }))
     localStorage.setItem('kinora.library.v2.child', JSON.stringify({ ...emptyLibrary, recentSearches: guest }))
     const host = document.body.appendChild(document.createElement('div'))
@@ -148,6 +149,7 @@ describe('saved search persistence feedback', () => {
   it('keeps searches for the same words in different result types separate', async () => {
     const nativeSetItem = Storage.prototype.setItem.bind(localStorage)
     vi.spyOn(localStorage, 'setItem').mockImplementation(nativeSetItem)
+    nativeSetItem('kinora.active_profile.v1','default')
     nativeSetItem('kinora.saved_searches.v1', JSON.stringify([
       { id: 'saved-books', query: 'orbit', type: 'books', savedAt: 1 },
     ]))
@@ -275,13 +277,16 @@ describe('saved search persistence feedback', () => {
       { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
       { id: 'child', name: 'Child', avatarColor: '#10b981', avatarIcon: 'heart', isKids: true, createdAt: 2 },
     ]))
+    // A valid current registry and active marker are independent of saved-search read access.
+    nativeSetItem('kinora.active_profile.v1', 'default')
     nativeSetItem('kinora.saved_searches.v1', JSON.stringify([
       { id: 'private-search', query: 'private adult query', savedAt: 1 },
     ]))
     const getItem = localStorage.getItem.bind(localStorage)
     let failChildRead = true
+    let deniedChildReads = 0
     vi.spyOn(localStorage, 'getItem').mockImplementation((key) => {
-      if (failChildRead && key === 'kinora.saved_searches.v1.child') throw new Error('Storage unavailable')
+      if (failChildRead && key === 'kinora.saved_searches.v1.child') { deniedChildReads++; throw new Error('Storage unavailable') }
       return getItem(key)
     })
     const host = document.body.appendChild(document.createElement('div'))
@@ -298,7 +303,10 @@ describe('saved search persistence feedback', () => {
       })
       expect(host.textContent).toContain('private adult query')
 
-      await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+      expect(getItem('kinora.active_profile.v1')).toBe('default')
+      await act(async () => { recentAction(host, 'Switch profile').click() })
+      expect(getItem('kinora.active_profile.v1')).toBe('child')
+      expect(deniedChildReads).toBeGreaterThan(0)
 
       expect(host.textContent).not.toContain('private adult query')
       expect(host.textContent).toContain('Saved searches for this profile could not be loaded.')
@@ -310,6 +318,9 @@ describe('saved search persistence feedback', () => {
       })
       expect(host.textContent).not.toContain('Saved searches for this profile could not be loaded.')
       expect(host.textContent).not.toContain('private adult query')
+      expect(getItem('kinora.active_profile.v1')).toBe('child')
+      expect(getItem('kinora.saved_searches.v1.child')).toBeNull()
+      expect(getItem('kinora.saved_searches.v1')).toContain('private adult query')
     } finally {
       await act(async () => { root.unmount() })
       host.remove()

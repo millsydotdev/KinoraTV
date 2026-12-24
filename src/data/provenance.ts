@@ -217,6 +217,18 @@ export function hasDirectResourcePlayback(resource: MediaResource): boolean {
     && (resource.playbackType === 'hls' || resource.playbackType === 'audio')
 }
 
+export function isExternalPodcastReference(resource: MediaResource): boolean {
+  return resource.category === 'podcasts' && resource.resourceType !== 'rss' && !hasDirectResourcePlayback(resource)
+}
+
+// Reference pages and API directories are not interchangeable with a readable
+// feed, manifest or direct stream. Provider authorisation has its own controls.
+export function canProbeResourceEndpoint(resource: MediaResource): boolean {
+  if (isSportsPublisherFeedRecord(resource) || isNewsPublisherFeedRecord(resource) || isExternalPodcastReference(resource)) return false
+  return hasDirectResourcePlayback(resource) || ['stream', 'm3u', 'xmltv', 'rss', 'opds'].includes(resource.resourceType)
+}
+
+
 /**
  * Classifies a MediaResource to determine its exact provenance and operational capability.
  */

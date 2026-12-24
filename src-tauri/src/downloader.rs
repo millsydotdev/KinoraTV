@@ -2,7 +2,7 @@
 // Supports chunked HTTP downloads, pause, resume, progress monitoring, and offline playback serving.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -124,18 +124,257 @@ fn checked_download_progress(current: u64, chunk: u64, total: u64) -> Option<u64
         .filter(|next| *next <= MAX_DOWNLOAD_SIZE_BYTES && (total == 0 || *next <= total))
 }
 
+const MAX_DOWNLOAD_EXTENSION_LEN: usize = 16;
+
+fn valid_download_id(value: &str) -> bool {
+    value.strip_prefix("dl-").is_some_and(|id| {
+        id.len() == 12
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+fn valid_download_extension(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_DOWNLOAD_EXTENSION_LEN
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn download_state_error(message: &'static str) -> IngestError {
+    IngestError::new(ErrorCode::Storage, message)
+}
+
+fn unsafe_download_path() -> IngestError {
+    download_state_error(
+        "Saved download path is not an owned download. No file was accessed or removed.",
+    )
+}
+
+fn download_directory_entry(path: &Path) -> Result<(), IngestError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(unsafe_download_path()),
+    }
+}
+
+fn download_file_entry(path: &Path, cleanup: bool) -> Result<(), IngestError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta)
+            if !meta.file_type().is_symlink() && (meta.is_file() || cleanup && meta.is_dir()) =>
+        {
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(unsafe_download_path()),
+    }
+}
+
+const GENERIC_DOWNLOAD_ADDRESS_ERROR: &str = "Credential-bearing or unrecognized private download addresses are not supported by this download queue. Use an authorized public-shaped direct file.";
+const LEGACY_DOWNLOAD_URL_REMOVED: &str = "This saved download address was not suitable for generic storage. Existing files are retained; re-downloading requires a supported secure source.";
+
+fn decode_download_segment(raw: &str) -> Option<String> {
+    fn nibble(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let mut decoded = Vec::with_capacity(raw.len());
+    let mut bytes = raw.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            decoded.push((nibble(bytes.next()?)? << 4) | nibble(bytes.next()?)?);
+        } else {
+            decoded.push(b);
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+// This is deliberately a conservative, syntactic admission for a generic
+// plaintext-address queue, not proof of public access, licence or absence of
+// an arbitrary secret disguised as a short ordinary path. Provider-specific
+// authenticated/signed transfers require a separate secure route.
+fn generic_download_address_allowed(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > 2048
+        || value.trim() != value
+        || value.chars().any(|ch| matches!(ch, '\\' | '#' | '@'))
+    {
+        return false;
+    }
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    if value.chars().any(char::is_control) || url.as_str() != value {
+        return false;
+    }
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let Some(raw_segments) = url.path_segments() else {
+        return false;
+    };
+    let mut segments = Vec::new();
+    for raw in raw_segments.filter(|raw| !raw.is_empty()) {
+        let Some(decoded) = decode_download_segment(raw) else {
+            return false;
+        };
+        if decoded.len() > 128
+            || decoded == "."
+            || decoded == ".."
+            || !decoded
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '.' | '_' | '-' | '~' | '+' | ' '))
+        {
+            return false;
+        }
+        let lower = decoded.to_ascii_lowercase();
+        const SENSITIVE: &[&str] = &[
+            "token",
+            "auth",
+            "password",
+            "pass",
+            "secret",
+            "session",
+            "signature",
+            "signed",
+            "key",
+            "api_key",
+            "apikey",
+            "access_token",
+            "refresh_token",
+            "jwt",
+            "ticket",
+            "bearer",
+            "credential",
+            "authorization",
+            "username",
+            "user",
+            "login",
+            "oauth",
+            "x-amz",
+            "x-goog",
+        ];
+        if SENSITIVE.iter().any(|word| {
+            lower == *word
+                || lower.strip_prefix(*word).is_some_and(|rest| {
+                    rest.as_bytes()
+                        .first()
+                        .is_some_and(|byte| matches!(*byte, b'-' | b'_' | b'.'))
+                })
+        }) {
+            return false;
+        }
+        let base = lower
+            .rsplit_once('.')
+            .map_or(lower.as_str(), |(base, _)| base);
+        if [lower.as_str(), base].iter().any(|part| {
+            part.len() >= 32
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        }) {
+            return false;
+        }
+        segments.push(lower);
+    }
+    if segments.is_empty() || segments.len() > 16 {
+        return false;
+    }
+    // Common credential-in-path provider shape: /movie/user/password/id.mp4.
+    if segments.iter().enumerate().any(|(index, segment)| {
+        matches!(
+            segment.as_str(),
+            "live" | "movie" | "series" | "timeshift" | "vod"
+        ) && segments.len().saturating_sub(index + 1) >= 3
+    }) {
+        return false;
+    }
+    let mut query_keys = HashSet::new();
+    for (key, content) in url.query_pairs() {
+        let key = key.to_ascii_lowercase();
+        if !matches!(key.as_str(), "id" | "hint")
+            || !query_keys.insert(key)
+            || content.is_empty()
+            || content.len() >= 32
+            || !content
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+const HISTORICAL_DOWNLOAD_ERROR: &str =
+    "Previous download error details were hidden. Check the source or retry if supported.";
+const DOWNLOAD_CLIENT_ERROR: &str =
+    "Could not initialize the download client. Check the connection and retry.";
+const DOWNLOAD_NETWORK_ERROR: &str =
+    "Network request failed: check the connection or source and retry.";
+const DOWNLOAD_STREAM_ERROR: &str =
+    "Stream read error: the download was interrupted. Check the connection and retry.";
+const DOWNLOAD_HTTP_ERROR: &str =
+    "HTTP server did not send a usable download. Check the source and retry.";
+
+fn safe_download_error(message: &str) -> &str {
+    match message {
+        GENERIC_DOWNLOAD_ADDRESS_ERROR | LEGACY_DOWNLOAD_URL_REMOVED | HISTORICAL_DOWNLOAD_ERROR
+        | DOWNLOAD_CLIENT_ERROR | DOWNLOAD_NETWORK_ERROR | DOWNLOAD_STREAM_ERROR | DOWNLOAD_HTTP_ERROR
+        | DOWNLOAD_MANIFEST_ERROR | DOWNLOAD_WEB_PAGE_ERROR
+        | "Saved download identifier is ambiguous; no file was accessed."
+        | "Saved download path is not owned or storage could not be verified."
+        | "The saved download is missing or incomplete. Retry the download to restore it."
+        | "The saved file is missing or incomplete. A supported secure source is required to download it again."
+        | "Download address migration could not be saved. Storage recovery is required; existing files were retained."
+        | "Previous transfer error details were hidden when a stored artwork address was removed."
+        | "Download state could not be saved. Check download storage and retry."
+        | "Saved download unavailable and state could not be saved. Check storage."
+        | "Download folder ownership could not be verified."
+        | "The server took too long to begin the download."
+        | "The source requires authentication (HTTP 401). Sign in again or use an authorized download."
+        | "The source denied download permission (HTTP 403). Check access or the provider's offline policy."
+        | "Download exceeds maximum permitted file size of 50 GB."
+        | "Download exceeded its declared or maximum size."
+        | "The server returned an empty download. Try again or check the source."
+        | "Download folder ownership changed before writing."
+        | "Could not reset the download resume record."
+        | "The partial file changed before resuming."
+        | "Download ended before its declared size."
+        | "Download storage is full. Free some space, then retry."
+        | "Kinora cannot write to the download folder. Check its permissions, then retry."
+        | "Kinora could not write the download. Check available storage, then retry."
+        => message,
+        _ => HISTORICAL_DOWNLOAD_ERROR,
+    }
+}
+
+fn generic_download_address_error() -> IngestError {
+    IngestError::new(ErrorCode::UnsupportedStream, GENERIC_DOWNLOAD_ADDRESS_ERROR)
+}
+
 fn is_adaptive_manifest_extension(ext: &str) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), "m3u8" | "mpd" | "m3u")
 }
 
 fn is_adaptive_manifest_url(url: &str) -> bool {
-    let path = url
-        .split('?')
-        .next()
-        .unwrap_or(url)
-        .trim()
-        .to_ascii_lowercase();
-    path.ends_with(".m3u8") || path.ends_with(".mpd")
+    reqwest::Url::parse(url).ok().is_some_and(|parsed| {
+        let path = parsed.path().to_ascii_lowercase();
+        [".m3u8", ".m3u", ".mpd"]
+            .iter()
+            .any(|suffix| path.ends_with(*suffix))
+    })
 }
 
 fn is_adaptive_manifest_content_type(content_type: &str) -> bool {
@@ -149,10 +388,178 @@ fn is_adaptive_manifest_content_type(content_type: &str) -> bool {
         mime.as_str(),
         "application/vnd.apple.mpegurl"
             | "application/x-mpegurl"
+            | "application/mpegurl"
+            | "audio/vnd.apple.mpegurl"
             | "audio/mpegurl"
             | "audio/x-mpegurl"
             | "application/dash+xml"
     )
+}
+
+fn is_html_response_content_type(content_type: &str) -> bool {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(mime.as_str(), "text/html" | "application/xhtml+xml")
+}
+
+const DOWNLOAD_PREFIX_LIMIT: usize = 4096;
+const DOWNLOAD_MANIFEST_ERROR: &str =
+    "Server returned an adaptive manifest or playlist rather than a downloadable single file.";
+const DOWNLOAD_WEB_PAGE_ERROR: &str = "Server returned a web page rather than a downloadable file. Check sign-in or the source's download permissions.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DownloadPrefix {
+    Clear,
+    NeedMore,
+    Manifest,
+    WebPage,
+}
+
+fn ascii_starts_with(value: &[u8], token: &[u8]) -> bool {
+    value
+        .get(..token.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(token))
+}
+
+fn ascii_partial_token(value: &[u8], token: &[u8]) -> bool {
+    value.len() < token.len() && token[..value.len()].eq_ignore_ascii_case(value)
+}
+
+fn token_boundary(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/' | b'?')
+}
+
+// Some(true) = complete token; None = plausible but incomplete; Some(false) = unrelated.
+fn delimited_prefix(value: &[u8], token: &[u8], eof: bool) -> Option<bool> {
+    if ascii_partial_token(value, token) {
+        return if eof { Some(false) } else { None };
+    }
+    if !ascii_starts_with(value, token) {
+        return Some(false);
+    }
+    match value.get(token.len()) {
+        Some(byte) => Some(token_boundary(*byte)),
+        None if eof => Some(true),
+        None => None,
+    }
+}
+
+// Detect only known offset-zero signatures. An inconclusive bounded prefix is
+// not proof of a media format, entitlement, or DRM status. Never apply this
+// test to nonzero, validator-confirmed Range bytes (they can contain anything).
+fn sniff_download_prefix(mut bytes: &[u8], eof: bool) -> DownloadPrefix {
+    use DownloadPrefix::*;
+    let pending = || if eof { Clear } else { NeedMore };
+    let bom = b"\xef\xbb\xbf";
+    if bytes.len() < bom.len() && bom.starts_with(bytes) {
+        return pending();
+    }
+    if let Some(rest) = bytes.strip_prefix(bom) {
+        bytes = rest;
+    }
+
+    // Skip an XML declaration and leading comments within the bounded probe.
+    loop {
+        bytes = bytes.trim_ascii_start();
+        if bytes.is_empty() {
+            return pending();
+        }
+        if ascii_partial_token(bytes, b"<?xml") || ascii_partial_token(bytes, b"<!--") {
+            return pending();
+        }
+        if ascii_starts_with(bytes, b"<?xml")
+            && bytes
+                .get(5)
+                .is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'?')
+        {
+            let Some(end) = bytes.windows(2).position(|part| part == b"?>") else {
+                return pending();
+            };
+            bytes = &bytes[end + 2..];
+            continue;
+        }
+        if bytes.starts_with(b"<!--") {
+            let Some(end) = bytes.windows(3).position(|part| part == b"-->") else {
+                return pending();
+            };
+            bytes = &bytes[end + 3..];
+            continue;
+        }
+        break;
+    }
+    match delimited_prefix(bytes, b"#EXTM3U", eof) {
+        Some(true) => return Manifest,
+        None => return NeedMore,
+        _ => {}
+    }
+
+    for tag in [b"<html".as_slice(), b"<head", b"<body", b"<form"] {
+        match delimited_prefix(bytes, tag, eof) {
+            Some(true) => return WebPage,
+            None => return NeedMore,
+            _ => {}
+        }
+    }
+    if ascii_partial_token(bytes, b"<!doctype") {
+        return pending();
+    }
+    if ascii_starts_with(bytes, b"<!doctype") {
+        let Some(separator) = bytes.get(9) else {
+            return pending();
+        };
+        if separator.is_ascii_whitespace() {
+            let rest = bytes[9..].trim_ascii_start();
+            match delimited_prefix(rest, b"html", eof) {
+                Some(true) => return WebPage,
+                None => return NeedMore,
+                _ => {}
+            }
+        }
+    }
+
+    match delimited_prefix(bytes, b"<MPD", eof) {
+        Some(true) => return Manifest,
+        None => return NeedMore,
+        _ => {}
+    }
+    // XML namespace prefixes are permitted on a DASH MPD root.
+    if let Some(tag) = bytes.strip_prefix(b"<") {
+        let name_length = tag
+            .iter()
+            .position(|byte| {
+                !byte.is_ascii_alphanumeric() && !matches!(*byte, b'_' | b'-' | b'.' | b':')
+            })
+            .unwrap_or(tag.len());
+        let name = &tag[..name_length];
+        if name.len() <= 128
+            && name
+                .first()
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+        {
+            if name_length == tag.len() && !eof {
+                return NeedMore;
+            }
+            let valid_end = tag
+                .get(name_length)
+                .is_some_and(|byte| token_boundary(*byte))
+                || eof && name_length == tag.len();
+            if valid_end
+                && name
+                    .iter()
+                    .position(|byte| *byte == b':')
+                    .is_some_and(|colon| {
+                        colon > 0 && name[colon + 1..].eq_ignore_ascii_case(b"MPD")
+                    })
+            {
+                return Manifest;
+            }
+        }
+    }
+    Clear
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +613,38 @@ pub enum DownloadStorageCapacity {
     Unsupported,
 }
 
+fn download_ids_unique(items: &[DownloadItem]) -> bool {
+    let mut ids = HashSet::new();
+    items
+        .iter()
+        .all(|item| ids.insert(item.id.to_ascii_lowercase()))
+}
+
+fn ambiguous_download_ids() -> IngestError {
+    download_state_error("Saved download identifiers are ambiguous. Storage was not changed; review the saved download records.")
+}
+
+// Before reading any queue JSON, verify the app-owned root and exact regular
+// metadata file. Symlink paths are not storage authority, even when they point
+// to syntactically valid DownloadItem arrays.
+fn read_download_metadata(dir: &Path) -> Result<Option<Vec<DownloadItem>>, IngestError> {
+    download_directory_entry(dir)?;
+    let path = dir.join(DOWNLOADS_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+            let data = fs::read(path)
+                .map_err(|_| download_state_error("Saved download metadata could not be read."))?;
+            let records = serde_json::from_slice(&data)
+                .map_err(|_| download_state_error("Saved download metadata is invalid."))?;
+            Ok(Some(records))
+        }
+        _ => Err(download_state_error(
+            "Saved download metadata path is not a regular owned file.",
+        )),
+    }
+}
+
 struct DownloadWorker {
     cancel: broadcast::Sender<()>,
     done: watch::Receiver<bool>,
@@ -213,6 +652,9 @@ struct DownloadWorker {
 
 pub struct DownloadEngine {
     data_dir: Option<PathBuf>,
+    // A refused initial inventory cannot be overwritten after a path suddenly
+    // becomes readable. Restart to establish a new authoritative admission.
+    inventory_known: bool,
     items: Mutex<Vec<DownloadItem>>,
     workers: Mutex<HashMap<String, DownloadWorker>>,
     lifecycle: AsyncMutex<()>,
@@ -228,28 +670,96 @@ impl DownloadEngine {
 
     fn new_with_policy(app_data_dir: Option<PathBuf>, policy: Policy) -> Arc<Self> {
         let downloads_dir = app_data_dir.as_ref().map(|d| d.join("downloads"));
-        let mut loaded_items = Vec::new();
-
-        if let Some(ref dir) = downloads_dir {
-            if let Ok(data) = fs::read(dir.join(DOWNLOADS_FILE)) {
-                if let Ok(mut items) = serde_json::from_slice::<Vec<DownloadItem>>(&data) {
-                    for item in &mut items {
-                        Self::restore_item(item, dir);
-                    }
-                    loaded_items = items;
+        let (mut loaded_items, inventory_known) =
+            match downloads_dir.as_deref().map(read_download_metadata) {
+                Some(Ok(items)) => (items.unwrap_or_default(), true),
+                _ => (Vec::new(), false),
+            };
+        let mut needs_migration = false;
+        for item in &mut loaded_items {
+            let unsafe_transfer =
+                !item.url.is_empty() && !generic_download_address_allowed(&item.url);
+            let unsafe_art = item
+                .artwork_url
+                .as_deref()
+                .is_some_and(|url| !generic_download_address_allowed(url));
+            if unsafe_transfer {
+                needs_migration = true;
+                item.url.clear();
+                if !matches!(
+                    item.status,
+                    DownloadStatus::Completed | DownloadStatus::Cancelled
+                ) {
+                    item.status = DownloadStatus::Failed;
+                }
+                item.speed_bps = 0;
+                item.eta_seconds = None;
+                item.error_message = Some(LEGACY_DOWNLOAD_URL_REMOVED.into());
+            }
+            if let Some(message) = item.error_message.as_deref() {
+                if safe_download_error(message) != message {
+                    needs_migration = true;
+                    item.error_message = Some(HISTORICAL_DOWNLOAD_ERROR.into());
+                }
+            }
+            if unsafe_art {
+                needs_migration = true;
+                item.artwork_url = None;
+                if !unsafe_transfer && item.error_message.is_some() {
+                    item.error_message = Some("Previous transfer error details were hidden when a stored artwork address was removed.".into());
                 }
             }
         }
-
-        Arc::new(Self {
+        let mut engine = Self {
             data_dir: downloads_dir,
-            items: Mutex::new(loaded_items),
+            inventory_known,
+            items: Mutex::new(Vec::new()),
             workers: Mutex::new(HashMap::new()),
             lifecycle: AsyncMutex::new(()),
             policy,
             persist_lock: Mutex::new(()),
             capacity_probe: Arc::new(Semaphore::new(1)),
-        })
+        };
+        if needs_migration && engine.persist_snapshot(&loaded_items).is_err() {
+            // Preserve original metadata and all file bytes on a refused
+            // sanitization commit. Only redacted failure receipts are exposed,
+            // and mutation/playback must wait for storage recovery.
+            engine.inventory_known = false;
+            for item in &mut loaded_items {
+                item.status = DownloadStatus::Failed;
+                item.speed_bps = 0;
+                item.eta_seconds = None;
+                item.error_message = Some("Download address migration could not be saved. Storage recovery is required; existing files were retained.".into());
+            }
+        }
+        if engine.inventory_known {
+            if let Some(ref dir) = engine.data_dir {
+                let mut seen = HashSet::new();
+                let mut duplicates = HashSet::new();
+                for item in &loaded_items {
+                    let folded = item.id.to_ascii_lowercase();
+                    if !seen.insert(folded.clone()) {
+                        duplicates.insert(folded);
+                    }
+                }
+                for item in &mut loaded_items {
+                    if duplicates.contains(&item.id.to_ascii_lowercase()) {
+                        // Retain the ambiguous records without selecting either
+                        // case variant to inspect, resume, serve or clean up.
+                        item.status = DownloadStatus::Failed;
+                        item.speed_bps = 0;
+                        item.eta_seconds = None;
+                        item.error_message = Some(
+                            "Saved download identifier is ambiguous; no file was accessed.".into(),
+                        );
+                    } else {
+                        Self::restore_item(item, dir);
+                    }
+                }
+            }
+        }
+        engine.items = Mutex::new(loaded_items);
+        Arc::new(engine)
     }
 
     pub async fn read_storage_capacity(
@@ -303,17 +813,7 @@ impl DownloadEngine {
     }
 
     fn owned_media_path(item: &DownloadItem, downloads_dir: &Path) -> Option<PathBuf> {
-        let valid_id = item
-            .id
-            .strip_prefix("dl-")
-            .is_some_and(|id| id.len() == 12 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        if !valid_id
-            || item.extension.is_empty()
-            || !item
-                .extension
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric())
-        {
+        if !valid_download_id(&item.id) || !valid_download_extension(&item.extension) {
             return None;
         }
         Some(
@@ -321,6 +821,44 @@ impl DownloadEngine {
                 .join(&item.id)
                 .join(format!("video.{}", item.extension)),
         )
+    }
+
+    // Derive the only path this engine owns. Stored paths are receipts, not
+    // filesystem authority. Existing symlinks/non-directory parents are refused.
+    // This is ordinary app-owned containment, not a hostile concurrent symlink
+    // swap guarantee; callers recheck around their own asynchronous operations.
+    fn checked_owned_path(
+        item: &DownloadItem,
+        downloads_dir: &Path,
+        cleanup: bool,
+    ) -> Result<PathBuf, IngestError> {
+        let expected =
+            Self::owned_media_path(item, downloads_dir).ok_or_else(unsafe_download_path)?;
+        if item
+            .file_path
+            .as_deref()
+            .is_some_and(|path| Path::new(path) != expected.as_path())
+        {
+            return Err(unsafe_download_path());
+        }
+        let parent = expected.parent().ok_or_else(unsafe_download_path)?;
+        download_directory_entry(downloads_dir)?;
+        download_directory_entry(parent)?;
+        download_file_entry(&expected, cleanup)?;
+        download_file_entry(&parent.join(RESUME_VALIDATOR_FILE), cleanup)?;
+        Ok(expected)
+    }
+
+    fn checked_item_path(
+        &self,
+        item: &DownloadItem,
+        cleanup: bool,
+    ) -> Result<PathBuf, IngestError> {
+        let dir = self
+            .data_dir
+            .as_deref()
+            .ok_or_else(|| download_state_error("Download directory unavailable."))?;
+        Self::checked_owned_path(item, dir, cleanup)
     }
 
     fn restore_item(item: &mut DownloadItem, downloads_dir: &Path) {
@@ -335,8 +873,19 @@ impl DownloadEngine {
 
         // Only inspect files that this downloader could have created in this app data folder.
         // An imported or legacy entry with a different path must not be touched at startup.
-        let Some(target_path) = Self::owned_media_path(item, downloads_dir) else {
-            return;
+        let target_path = match Self::checked_owned_path(item, downloads_dir, false) {
+            Ok(path) => path,
+            Err(_) => {
+                // Preserve the original record for inspection without following
+                // its unowned path. It cannot serve, resume or delete media.
+                item.status = DownloadStatus::Failed;
+                item.error_message = Some(
+                    "Saved download path is not owned or storage could not be verified.".into(),
+                );
+                item.speed_bps = 0;
+                item.eta_seconds = None;
+                return;
+            }
         };
         if item.file_path.as_deref().map(Path::new) != Some(target_path.as_path()) {
             return;
@@ -345,7 +894,15 @@ impl DownloadEngine {
         let stored_bytes = match fs::symlink_metadata(&target_path) {
             Ok(metadata) if metadata.is_file() => metadata.len(),
             Ok(_) => 0,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !target_path
+                    .parent()
+                    .is_some_and(|parent| fs::read_dir(parent).is_ok())
+                {
+                    return;
+                }
+                0
+            }
             Err(_) => return, // An unavailable filesystem is not evidence the file is gone.
         };
 
@@ -353,10 +910,12 @@ impl DownloadEngine {
             && (stored_bytes == 0 || stored_bytes != item.downloaded_bytes)
         {
             item.status = DownloadStatus::Failed;
-            item.error_message = Some(
+            item.error_message = Some(if item.url.is_empty() {
+                "The saved file is missing or incomplete. A supported secure source is required to download it again.".into()
+            } else {
                 "The saved download is missing or incomplete. Retry the download to restore it."
-                    .into(),
-            );
+                    .into()
+            });
             item.completed_at = None;
             item.file_path = None; // A Retry must replace these bytes, not trust an old validator.
         }
@@ -374,32 +933,99 @@ impl DownloadEngine {
             .as_secs() as i64
     }
 
-    fn rand_id() -> String {
+    fn rand_id() -> Result<String, IngestError> {
         let mut buf = [0u8; 6];
-        let _ = getrandom::fill(&mut buf);
+        getrandom::fill(&mut buf).map_err(|_| {
+            download_state_error("Could not allocate a secure download identifier.")
+        })?;
         let hex = buf.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        format!("dl-{}", hex)
+        Ok(format!("dl-{hex}"))
     }
 
-    fn persist(&self) {
-        let dir = match self.data_dir {
-            Some(ref d) => d,
-            None => return,
+    fn persist_snapshot(&self, items: &[DownloadItem]) -> Result<(), IngestError> {
+        if !self.inventory_known {
+            return Err(download_state_error("Saved download inventory was not verified. Restart Kinora after resolving storage."));
+        }
+        if !download_ids_unique(items) {
+            return Err(ambiguous_download_ids());
+        }
+        if items.iter().any(|item| {
+            (!item.url.is_empty() && !generic_download_address_allowed(&item.url))
+                || item
+                    .artwork_url
+                    .as_deref()
+                    .is_some_and(|url| !generic_download_address_allowed(url))
+                || item
+                    .error_message
+                    .as_deref()
+                    .is_some_and(|message| safe_download_error(message) != message)
+        }) {
+            return Err(generic_download_address_error());
+        }
+        let failed = || {
+            download_state_error("Could not save download state. Check download storage and retry.")
         };
-        let _commit = self.persist_lock.lock().unwrap_or_else(|p| p.into_inner());
-
-        let _ = fs::create_dir_all(dir);
-        let items = match self.items.lock() {
-            Ok(guard) => guard.clone(),
-            Err(_) => return,
-        };
-
-        if let Ok(bytes) = serde_json::to_vec_pretty(&items) {
-            let tmp = dir.join(format!("{}.tmp.{}", DOWNLOADS_FILE, Self::rand_id()));
-            if fs::write(&tmp, bytes).is_ok() {
-                let _ = fs::rename(&tmp, dir.join(DOWNLOADS_FILE));
+        let dir = self.data_dir.as_deref().ok_or_else(failed)?;
+        download_directory_entry(dir)?;
+        fs::create_dir_all(dir).map_err(|_| failed())?;
+        download_directory_entry(dir)?;
+        crate::sources::private(dir, 0o700).map_err(|_| failed())?;
+        let target = dir.join(DOWNLOADS_FILE);
+        if let Some(previous) = read_download_metadata(dir)? {
+            if !download_ids_unique(&previous) {
+                return Err(ambiguous_download_ids());
             }
         }
+        let bytes = serde_json::to_vec_pretty(items).map_err(|_| failed())?;
+        let tmp = dir.join(format!("{DOWNLOADS_FILE}.tmp.{}", Self::rand_id()?));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&tmp).map_err(|_| failed())?;
+        let written = crate::sources::private(&tmp, 0o600)
+            .and_then(|_| file.write_all(&bytes))
+            .and_then(|_| file.sync_all());
+        drop(file);
+        if written.is_err() || fs::rename(&tmp, &target).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return Err(failed());
+        }
+        #[cfg(unix)]
+        if let Ok(folder) = fs::File::open(dir) {
+            let _ = folder.sync_all();
+        }
+        Ok(())
+    }
+
+    // Lock order for all durable transitions: persist then items. The worker's
+    // progress-only memory updates take the items lock but never wait for disk.
+    fn commit_items<R>(
+        &self,
+        change: impl FnOnce(&mut Vec<DownloadItem>) -> Result<(R, bool), IngestError>,
+    ) -> Result<R, IngestError> {
+        let _commit = self.persist_lock.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.inventory_known {
+            return Err(download_state_error("Saved download inventory was not verified. Restart Kinora after resolving storage."));
+        }
+        let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
+        if !download_ids_unique(&items) {
+            return Err(ambiguous_download_ids());
+        }
+        let mut candidate = items.clone();
+        let (result, changed) = change(&mut candidate)?;
+        if changed {
+            self.persist_snapshot(&candidate)?;
+            *items = candidate;
+        }
+        Ok(result)
+    }
+
+    #[cfg(test)]
+    fn persist(&self) -> Result<(), IngestError> {
+        let _commit = self.persist_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let items = self.items.lock().unwrap_or_else(|p| p.into_inner());
+        self.persist_snapshot(&items)
     }
 
     pub fn list(&self) -> Vec<DownloadItem> {
@@ -407,7 +1033,16 @@ impl DownloadEngine {
     }
 
     pub fn get(&self, id: &str) -> Option<DownloadItem> {
-        self.items.lock().ok()?.iter().find(|i| i.id == id).cloned()
+        let items = self.items.lock().ok()?;
+        if !valid_download_id(id) {
+            return None;
+        }
+        let mut matching = items.iter().filter(|item| item.id.eq_ignore_ascii_case(id));
+        let item = matching.next()?;
+        if item.id != id || matching.next().is_some() {
+            return None;
+        }
+        Some(item.clone())
     }
 
     pub async fn start_download(
@@ -432,9 +1067,6 @@ impl DownloadEngine {
         extension: &str,
         artwork_url: Option<String>,
     ) -> Result<DownloadItem, IngestError> {
-        fetch::check_url(url, &self.policy)?;
-
-        let id = Self::rand_id();
         let safe_ext = extension
             .trim()
             .trim_start_matches('.')
@@ -445,6 +1077,12 @@ impl DownloadEngine {
             safe_ext
         };
 
+        if !valid_download_extension(&clean_ext) {
+            return Err(IngestError::new(
+                ErrorCode::UnsupportedStream,
+                "Invalid download file extension.",
+            ));
+        }
         if is_adaptive_manifest_extension(&clean_ext) || is_adaptive_manifest_url(url) {
             return Err(IngestError::new(
                 ErrorCode::UnsupportedStream,
@@ -452,76 +1090,109 @@ impl DownloadEngine {
             ));
         }
 
-        let item = DownloadItem {
-            id: id.clone(),
-            url: url.to_string(),
-            title: title.trim().to_string(),
-            kind: kind.trim().to_string(),
-            extension: clean_ext,
-            artwork_url,
-            status: DownloadStatus::Queued,
-            downloaded_bytes: 0,
-            total_bytes: 0,
-            speed_bps: 0,
-            eta_seconds: None,
-            error_message: None,
-            file_path: None,
-            created_at: Self::now_secs(),
-            completed_at: None,
-        };
-
-        {
-            let mut guard = self.items.lock().unwrap();
-            guard.push(item.clone());
+        if !generic_download_address_allowed(url) {
+            return Err(generic_download_address_error());
         }
-        self.persist();
-        Ok(item)
+        fetch::check_url(url, &self.policy)?;
+        let artwork_url = artwork_url.filter(|value| generic_download_address_allowed(value));
+        self.commit_items(|items| {
+            let dir = self
+                .data_dir
+                .as_deref()
+                .ok_or_else(|| download_state_error("Download directory unavailable."))?;
+            download_directory_entry(dir)?;
+            let mut id = None;
+            for _ in 0..8 {
+                let candidate = Self::rand_id()?;
+                if items
+                    .iter()
+                    .any(|item| item.id.eq_ignore_ascii_case(&candidate))
+                {
+                    continue;
+                }
+                match fs::symlink_metadata(dir.join(&candidate)) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        id = Some(candidate);
+                        break;
+                    }
+                    Ok(_) => continue,
+                    Err(_) => {
+                        return Err(download_state_error(
+                            "Could not verify a new download folder.",
+                        ))
+                    }
+                }
+            }
+            let id = id
+                .ok_or_else(|| download_state_error("Could not allocate a new download folder."))?;
+            let item = DownloadItem {
+                id,
+                url: url.to_string(),
+                title: title.trim().to_string(),
+                kind: kind.trim().to_string(),
+                extension: clean_ext,
+                artwork_url,
+                status: DownloadStatus::Queued,
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                speed_bps: 0,
+                eta_seconds: None,
+                error_message: None,
+                file_path: None,
+                created_at: Self::now_secs(),
+                completed_at: None,
+            };
+            items.push(item.clone());
+            Ok((item, true))
+        })
     }
 
     pub async fn pause_download(&self, id: &str) -> Result<DownloadItem, IngestError> {
         let _transition = self.lifecycle.lock().await;
-        {
-            let mut items = self.items.lock().unwrap();
+        let paused = self.commit_items(|items| {
             let item = items
                 .iter_mut()
-                .find(|i| i.id == id)
-                .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
+                .find(|item| item.id == id)
+                .ok_or_else(|| download_state_error("Download item not found."))?;
             if matches!(
                 item.status,
                 DownloadStatus::Completed | DownloadStatus::Cancelled
             ) {
-                return Ok(item.clone());
+                return Ok((item.clone(), false));
             }
+            self.checked_item_path(item, false)?;
             item.status = DownloadStatus::Paused;
             item.speed_bps = 0;
             item.eta_seconds = None;
+            Ok((item.clone(), true))
+        })?;
+        if paused.status != DownloadStatus::Paused {
+            return Ok(paused);
         }
-
         self.stop_worker(id).await;
-
-        // A write already in progress may have finished after the last UI update.
-        // Report the actual bytes held once the writer has closed the file.
-        {
-            let mut items = self.items.lock().unwrap();
-            if let Some(item) = items.iter_mut().find(|i| i.id == id) {
-                if let Some(len) = item
-                    .file_path
-                    .as_ref()
-                    .and_then(|path| fs::metadata(path).ok())
-                    .map(|m| m.len())
-                {
-                    item.downloaded_bytes = len;
+        self.commit_items(|items| {
+            let item = items
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or_else(|| download_state_error("Download item not found."))?;
+            let expected = self.checked_item_path(item, false)?;
+            if item.file_path.is_some() {
+                if let Ok(metadata) = fs::symlink_metadata(expected) {
+                    if metadata.is_file() && !metadata.file_type().is_symlink() {
+                        item.downloaded_bytes = metadata.len();
+                    }
                 }
             }
-        }
-        self.persist();
-        self.get(id)
-            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))
+            Ok((item.clone(), true))
+        })
     }
 
     pub async fn resume_download(self: &Arc<Self>, id: &str) -> Result<DownloadItem, IngestError> {
         let _transition = self.lifecycle.lock().await;
         if let Some(item) = self.get(id) {
+            if !generic_download_address_allowed(&item.url) {
+                return Err(generic_download_address_error());
+            }
             if matches!(
                 item.status,
                 DownloadStatus::Completed | DownloadStatus::Downloading | DownloadStatus::Queued
@@ -541,25 +1212,34 @@ impl DownloadEngine {
     }
 
     fn queue_resume(&self, id: &str) -> Result<(DownloadItem, bool), IngestError> {
-        let mut guard = self.items.lock().unwrap();
-        let item = guard
-            .iter_mut()
-            .find(|i| i.id == id)
-            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
-
-        if matches!(
-            item.status,
-            DownloadStatus::Completed | DownloadStatus::Downloading | DownloadStatus::Queued
-        ) {
-            return Ok((item.clone(), false));
-        }
-
-        item.status = DownloadStatus::Downloading;
-        item.error_message = None;
-        let result = item.clone();
-        drop(guard);
-        self.persist();
-        Ok((result, true))
+        self.commit_items(|items| {
+            let item = items
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or_else(|| download_state_error("Download item not found."))?;
+            if !generic_download_address_allowed(&item.url) {
+                return Err(generic_download_address_error());
+            }
+            if matches!(
+                item.status,
+                DownloadStatus::Completed | DownloadStatus::Downloading | DownloadStatus::Queued
+            ) {
+                return Ok(((item.clone(), false), false));
+            }
+            self.checked_item_path(item, false)?;
+            fetch::check_url(&item.url, &self.policy)?;
+            if is_adaptive_manifest_extension(&item.extension)
+                || is_adaptive_manifest_url(&item.url)
+            {
+                return Err(IngestError::new(
+                    ErrorCode::UnsupportedStream,
+                    "Adaptive streams cannot be downloaded as single files yet.",
+                ));
+            }
+            item.status = DownloadStatus::Downloading;
+            item.error_message = None;
+            Ok(((item.clone(), true), true))
+        })
     }
 
     pub async fn cancel_download(&self, id: &str) -> Result<(), IngestError> {
@@ -572,109 +1252,75 @@ impl DownloadEngine {
         id: &str,
         allow_completed: bool,
     ) -> Result<(), IngestError> {
-        {
-            let mut items = self.items.lock().unwrap();
+        // Commit a cancellation fence BEFORE stopping or removing media. If
+        // persistence is refused, the previous item and bytes remain intact.
+        self.commit_items(|items| {
             let item = items
                 .iter_mut()
-                .find(|i| i.id == id)
-                .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
+                .find(|item| item.id == id)
+                .ok_or_else(|| download_state_error("Download item not found."))?;
             if item.status == DownloadStatus::Completed && !allow_completed {
-                return Err(IngestError::new(
-                    ErrorCode::Storage,
+                return Err(download_state_error(
                     "This download already finished. Use Delete to remove the saved file.",
                 ));
             }
+            self.checked_item_path(item, true)?;
             item.status = DownloadStatus::Cancelled;
             item.speed_bps = 0;
             item.eta_seconds = None;
-        }
-
-        self.persist();
+            Ok(((), true))
+        })?;
         self.stop_worker(id).await;
-        if let Some(dir) = &self.data_dir {
-            remove_if_present(&dir.join(id).join(RESUME_VALIDATOR_FILE)).map_err(|_| {
-                IngestError::new(
-                    ErrorCode::Storage,
-                    "Could not remove the download resume record.",
-                )
-            })?;
-        }
-        let file_path = self.get(id).and_then(|item| {
-            item.file_path.as_ref().map(PathBuf::from).or_else(|| {
-                self.data_dir
-                    .as_ref()
-                    .and_then(|dir| Self::owned_media_path(&item, dir))
-            })
-        });
-        if let Some(path) = file_path {
-            remove_if_present(&path).map_err(|_| {
-                IngestError::new(
-                    ErrorCode::Storage,
-                    "Could not remove the partial download file.",
-                )
-            })?;
-        }
-        {
-            let mut items = self.items.lock().unwrap();
-            if let Some(item) = items.iter_mut().find(|i| i.id == id) {
-                item.downloaded_bytes = 0;
-                item.total_bytes = 0;
-                item.completed_at = None;
-                item.error_message = None;
-            }
-        }
-        self.persist();
-        Ok(())
+        let item = self
+            .get(id)
+            .ok_or_else(|| download_state_error("Download item not found."))?;
+        let expected = self.checked_item_path(&item, true)?;
+        let parent = expected.parent().ok_or_else(unsafe_download_path)?;
+        remove_if_present(&parent.join(RESUME_VALIDATOR_FILE))
+            .map_err(|_| download_state_error("Could not remove the download resume record."))?;
+        remove_if_present(&expected)
+            .map_err(|_| download_state_error("Could not remove the partial download file."))?;
+        // If this receipt cannot be saved after the authorized deletion,
+        // retain the cancelled record for retry and report error, not success.
+        self.commit_items(|items| {
+            let item = items
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or_else(|| download_state_error("Download item not found."))?;
+            item.downloaded_bytes = 0;
+            item.total_bytes = 0;
+            item.completed_at = None;
+            item.error_message = None;
+            item.file_path = None;
+            Ok(((), true))
+        })
     }
 
     pub async fn delete_download(&self, id: &str) -> Result<(), IngestError> {
         let _transition = self.lifecycle.lock().await;
         self.cancel_in_transition(id, true).await?;
-
-        let mut guard = self.items.lock().unwrap();
-        let idx = guard
-            .iter()
-            .position(|i| i.id == id)
-            .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Download item not found."))?;
-
-        let item = guard[idx].clone();
-
-        if let Some(ref path) = item.file_path {
-            let p = Path::new(path);
-            if let Err(error) = fs::remove_file(p) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(IngestError::new(
-                        ErrorCode::Storage,
-                        "Could not delete the downloaded file.",
-                    ));
-                }
-            }
-            if let Some(parent) = p.parent() {
-                if let Err(error) = fs::remove_dir(parent) {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        return Err(IngestError::new(
-                            ErrorCode::Storage,
-                            "Could not remove the download folder.",
-                        ));
-                    }
-                }
-            }
-        } else if let Some(ref dir) = self.data_dir {
-            let item_dir = dir.join(id);
-            if let Err(error) = fs::remove_dir_all(item_dir) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(IngestError::new(
-                        ErrorCode::Storage,
-                        "Could not remove the download folder.",
-                    ));
-                }
+        let item = self
+            .get(id)
+            .ok_or_else(|| download_state_error("Download item not found."))?;
+        let expected = self.checked_item_path(&item, true)?;
+        let parent = expected.parent().ok_or_else(unsafe_download_path)?;
+        // Never recursively delete an item directory: unexpected contents may
+        // be user files. Report refusal and keep cancelled metadata for retry.
+        if let Err(error) = fs::remove_dir(parent) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(download_state_error(
+                    "Could not remove the download folder; it may contain other files.",
+                ));
             }
         }
-
-        guard.remove(idx);
-        drop(guard);
-        self.persist();
-        Ok(())
+        self.commit_items(|items| {
+            let index = items
+                .iter()
+                .position(|item| item.id == id)
+                .ok_or_else(|| download_state_error("Download item not found."))?;
+            items.remove(index);
+            Ok(((), true))
+        })
     }
 
     async fn stop_worker(&self, id: &str) {
@@ -720,23 +1366,29 @@ impl DownloadEngine {
         if item.status == DownloadStatus::Paused || item.status == DownloadStatus::Cancelled {
             return;
         }
-
-        let data_dir = match engine.data_dir {
-            Some(ref d) => d.clone(),
-            None => {
-                engine.mark_failed(&id, "Download directory unavailable.");
-                return;
-            }
-        };
-
-        let item_dir = data_dir.join(&id);
-        if let Err(e) = fs::create_dir_all(&item_dir) {
-            engine.mark_failed(&id, download_storage_error(&e));
+        if !generic_download_address_allowed(&item.url) {
+            engine.mark_failed(&id, GENERIC_DOWNLOAD_ADDRESS_ERROR);
             return;
         }
 
-        let file_name = format!("video.{}", item.extension);
-        let target_path = item_dir.join(&file_name);
+        let target_path = match engine.checked_item_path(&item, false) {
+            Ok(path) => path,
+            Err(error) => {
+                engine.mark_failed(&id, &error.message);
+                return;
+            }
+        };
+        let item_dir = target_path
+            .parent()
+            .expect("owned path has an item directory");
+        if let Err(error) = fs::create_dir_all(item_dir) {
+            engine.mark_failed(&id, download_storage_error(&error));
+            return;
+        }
+        if engine.checked_item_path(&item, false).is_err() {
+            engine.mark_failed(&id, "Download folder ownership could not be verified.");
+            return;
+        }
         let target_path_str = target_path.to_string_lossy().to_string();
 
         let validator_path = item_dir.join(RESUME_VALIDATOR_FILE);
@@ -752,16 +1404,18 @@ impl DownloadEngine {
         };
         let original_url = reqwest::Url::parse(&item.url).ok();
 
-        engine.update_status(
+        if !engine.update_status(
             &id,
             DownloadStatus::Downloading,
             Some(target_path_str.clone()),
-        );
+        ) {
+            return;
+        }
 
         let client = match fetch::guarded_client(&self.policy) {
             Ok(c) => c,
-            Err(e) => {
-                engine.mark_failed(&id, &format!("Client error: {e}"));
+            Err(_) => {
+                engine.mark_failed(&id, DOWNLOAD_CLIENT_ERROR);
                 return;
             }
         };
@@ -780,11 +1434,8 @@ impl DownloadEngine {
             };
             let res = match response {
                 Ok(Ok(response)) => response,
-                Ok(Err(error)) => {
-                    engine.mark_failed(
-                        &id,
-                        &format!("Network request failed: {}", error.without_url()),
-                    );
+                Ok(Err(_)) => {
+                    engine.mark_failed(&id, DOWNLOAD_NETWORK_ERROR);
                     return;
                 }
                 Err(_) => {
@@ -827,24 +1478,34 @@ impl DownloadEngine {
                 continue;
             }
 
-            engine.mark_failed(
-                &id,
-                &format!("HTTP server did not send a usable download: {status}"),
-            );
+            match status {
+                reqwest::StatusCode::UNAUTHORIZED => engine.mark_failed(
+                    &id, "The source requires authentication (HTTP 401). Sign in again or use an authorized download."),
+                reqwest::StatusCode::FORBIDDEN => engine.mark_failed(
+                    &id, "The source denied download permission (HTTP 403). Check access or the provider's offline policy."),
+                _ => engine.mark_failed(&id, DOWNLOAD_HTTP_ERROR),
+            }
             return;
         };
 
-        if let Some(ct) = res
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-        {
-            if is_adaptive_manifest_content_type(ct) {
-                engine.mark_failed(
-                    &id,
-                    "Server returned an HLS/DASH manifest rather than a progressive media file.",
-                );
-                return;
+        if is_adaptive_manifest_url(res.url().as_str()) {
+            engine.mark_failed(&id, DOWNLOAD_MANIFEST_ERROR);
+            return;
+        }
+        if !generic_download_address_allowed(res.url().as_str()) {
+            engine.mark_failed(&id, GENERIC_DOWNLOAD_ADDRESS_ERROR);
+            return;
+        }
+        for value in res.headers().get_all(reqwest::header::CONTENT_TYPE).iter() {
+            if let Ok(content_type) = value.to_str() {
+                if is_adaptive_manifest_content_type(content_type) {
+                    engine.mark_failed(&id, DOWNLOAD_MANIFEST_ERROR);
+                    return;
+                }
+                if is_html_response_content_type(content_type) {
+                    engine.mark_failed(&id, DOWNLOAD_WEB_PAGE_ERROR);
+                    return;
+                }
             }
         }
 
@@ -858,37 +1519,81 @@ impl DownloadEngine {
         }
         let total_bytes = partial_total.or(content_len).unwrap_or(0);
         let is_partial = partial_total.is_some();
-        // A 200 can replace the existing partial only after it supplies actual media.
-        // Empty or aborted replacements must not destroy bytes and their validator.
-        let mut first_chunk = if is_partial {
-            None
-        } else {
+        // A full 200 response can replace existing bytes only after a small
+        // offset-zero probe excludes known manifests/web pages. Preserve all
+        // original chunks and replay them exactly if admitted. Never wait for
+        // the entire window when a non-signature binary prefix is already clear.
+        let mut first_chunks = VecDeque::new();
+        if !is_partial {
+            let mut prefix = Vec::with_capacity(DOWNLOAD_PREFIX_LIMIT);
+            let mut buffered_bytes = 0u64;
             loop {
                 let chunk = tokio::select! {
                     biased;
                     _ = rx.recv() => return,
                     chunk = res.chunk() => chunk,
                 };
-                match chunk {
+                let eof = match chunk {
                     Ok(Some(bytes)) if bytes.is_empty() => continue,
-                    Ok(Some(bytes)) => break Some(bytes),
-                    Ok(None) => {
+                    Ok(Some(bytes)) => {
+                        let Some(next) = checked_download_progress(
+                            buffered_bytes,
+                            bytes.len() as u64,
+                            total_bytes,
+                        ) else {
+                            engine.mark_failed(
+                                &id,
+                                "Download exceeded its declared or maximum size.",
+                            );
+                            return;
+                        };
+                        buffered_bytes = next;
+                        let inspect = (DOWNLOAD_PREFIX_LIMIT - prefix.len()).min(bytes.len());
+                        prefix.extend_from_slice(&bytes[..inspect]);
+                        first_chunks.push_back(bytes);
+                        false
+                    }
+                    Ok(None) if first_chunks.is_empty() => {
                         engine.mark_failed(
                             &id,
                             "The server returned an empty download. Try again or check the source.",
                         );
                         return;
                     }
-                    Err(error) => {
-                        engine.mark_failed(
-                            &id,
-                            &format!("Stream read error: {}", error.without_url()),
-                        );
+                    Ok(None) => true,
+                    Err(_) => {
+                        engine.mark_failed(&id, DOWNLOAD_STREAM_ERROR);
                         return;
                     }
+                };
+                match sniff_download_prefix(&prefix, eof) {
+                    DownloadPrefix::Manifest => {
+                        engine.mark_failed(&id, DOWNLOAD_MANIFEST_ERROR);
+                        return;
+                    }
+                    DownloadPrefix::WebPage => {
+                        engine.mark_failed(&id, DOWNLOAD_WEB_PAGE_ERROR);
+                        return;
+                    }
+                    DownloadPrefix::Clear => break,
+                    DownloadPrefix::NeedMore if prefix.len() < DOWNLOAD_PREFIX_LIMIT && !eof => {
+                        continue
+                    }
+                    // Bounded sniffing cannot establish a format beyond this
+                    // window; admission is not a positive media/rights verdict.
+                    DownloadPrefix::NeedMore => break,
                 }
             }
+        }
+        let Some(current_item) = engine.get(&id) else {
+            return;
         };
+        if current_item.status != DownloadStatus::Downloading
+            || engine.checked_item_path(&current_item, false).is_err()
+        {
+            engine.mark_failed(&id, "Download folder ownership changed before writing.");
+            return;
+        }
         if !is_partial {
             existing_bytes = 0;
             // Invalidate first. After truncation the old tag must never describe new bytes,
@@ -942,7 +1647,7 @@ impl DownloadEngine {
                     return;
                 }
                 chunk = async {
-                    if let Some(bytes) = first_chunk.take() {
+                    if let Some(bytes) = first_chunks.pop_front() {
                         Ok(Some(bytes))
                     } else {
                         res.chunk().await
@@ -996,9 +1701,9 @@ impl DownloadEngine {
                             engine.mark_completed(&id, &target_path_str, current_downloaded);
                             return;
                         }
-                        Err(e) => {
+                        Err(_) => {
                             let _ = file.flush();
-                            engine.mark_transfer_failed(&id, &file, current_downloaded, total_bytes, &format!("Stream read error: {}", e.without_url()));
+                            engine.mark_transfer_failed(&id, &file, current_downloaded, total_bytes, DOWNLOAD_STREAM_ERROR);
                             return;
                         }
                     }
@@ -1007,26 +1712,54 @@ impl DownloadEngine {
         }
     }
 
-    fn update_status(&self, id: &str, status: DownloadStatus, file_path: Option<String>) {
-        let mut guard = match self.items.lock() {
-            Ok(g) => g,
-            Err(_) => return,
-        };
-        if let Some(item) = guard.iter_mut().find(|i| i.id == id) {
-            if item.status == DownloadStatus::Cancelled || item.status == DownloadStatus::Completed
-            {
+    fn note_unpersisted_failure(&self, id: &str, progress: Option<(u64, u64)>) {
+        let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
+        if !download_ids_unique(&items) {
+            return;
+        }
+        if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+            if matches!(
+                item.status,
+                DownloadStatus::Cancelled | DownloadStatus::Completed | DownloadStatus::Paused
+            ) {
                 return;
             }
-            if item.status == DownloadStatus::Paused && status == DownloadStatus::Downloading {
-                return;
-            }
-            item.status = status;
-            if let Some(p) = file_path {
-                item.file_path = Some(p);
+            item.status = DownloadStatus::Failed;
+            item.error_message =
+                Some("Download state could not be saved. Check download storage and retry.".into());
+            item.speed_bps = 0;
+            item.eta_seconds = None;
+            if let Some((actual, total)) = progress {
+                item.downloaded_bytes = actual;
+                item.total_bytes = total;
             }
         }
-        drop(guard);
-        self.persist();
+    }
+
+    fn update_status(&self, id: &str, status: DownloadStatus, file_path: Option<String>) -> bool {
+        match self.commit_items(|items| {
+            let Some(item) = items.iter_mut().find(|item| item.id == id) else {
+                return Ok((false, false));
+            };
+            if matches!(
+                item.status,
+                DownloadStatus::Cancelled | DownloadStatus::Completed
+            ) || (item.status == DownloadStatus::Paused && status == DownloadStatus::Downloading)
+            {
+                return Ok((false, false));
+            }
+            item.status = status;
+            if let Some(path) = file_path {
+                item.file_path = Some(path);
+            }
+            Ok((true, true))
+        }) {
+            Ok(changed) => changed,
+            Err(_) => {
+                self.note_unpersisted_failure(id, None);
+                false
+            }
+        }
     }
 
     fn update_progress(
@@ -1041,6 +1774,9 @@ impl DownloadEngine {
             Ok(g) => g,
             Err(_) => return,
         };
+        if !download_ids_unique(&guard) {
+            return;
+        }
         if let Some(item) = guard.iter_mut().find(|i| i.id == id) {
             if item.status != DownloadStatus::Downloading {
                 return;
@@ -1053,27 +1789,30 @@ impl DownloadEngine {
     }
 
     fn mark_completed(&self, id: &str, file_path: &str, total_bytes: u64) {
-        let mut guard = match self.items.lock() {
-            Ok(g) => g,
-            Err(_) => return,
-        };
-        if let Some(item) = guard.iter_mut().find(|i| i.id == id) {
-            if matches!(
-                item.status,
-                DownloadStatus::Cancelled | DownloadStatus::Completed | DownloadStatus::Paused
-            ) {
-                return;
-            }
-            item.status = DownloadStatus::Completed;
-            item.file_path = Some(file_path.to_string());
-            item.downloaded_bytes = total_bytes;
-            item.total_bytes = total_bytes;
-            item.speed_bps = 0;
-            item.eta_seconds = None;
-            item.completed_at = Some(Self::now_secs());
+        if self
+            .commit_items(|items| {
+                let Some(item) = items.iter_mut().find(|item| item.id == id) else {
+                    return Ok(((), false));
+                };
+                if matches!(
+                    item.status,
+                    DownloadStatus::Cancelled | DownloadStatus::Completed | DownloadStatus::Paused
+                ) {
+                    return Ok(((), false));
+                }
+                item.status = DownloadStatus::Completed;
+                item.file_path = Some(file_path.to_owned());
+                item.downloaded_bytes = total_bytes;
+                item.total_bytes = total_bytes;
+                item.speed_bps = 0;
+                item.eta_seconds = None;
+                item.completed_at = Some(Self::now_secs());
+                Ok(((), true))
+            })
+            .is_err()
+        {
+            self.note_unpersisted_failure(id, Some((total_bytes, total_bytes)));
         }
-        drop(guard);
-        self.persist();
     }
 
     fn mark_transfer_failed(
@@ -1096,43 +1835,62 @@ impl DownloadEngine {
     }
 
     fn fail_with_progress(&self, id: &str, error: &str, progress: Option<(u64, u64)>) {
-        let mut guard = match self.items.lock() {
-            Ok(g) => g,
-            Err(_) => return,
-        };
-        if let Some(item) = guard.iter_mut().find(|i| i.id == id) {
-            if matches!(
-                item.status,
-                DownloadStatus::Completed | DownloadStatus::Cancelled | DownloadStatus::Paused
-            ) {
-                return;
-            }
-            if let Some((actual_bytes, total)) = progress {
-                item.downloaded_bytes = actual_bytes;
-                item.total_bytes = total;
-            }
-            item.status = DownloadStatus::Failed;
-            item.error_message = Some(error.to_string());
-            item.speed_bps = 0;
-            item.eta_seconds = None;
+        if self
+            .commit_items(|items| {
+                let Some(item) = items.iter_mut().find(|item| item.id == id) else {
+                    return Ok(((), false));
+                };
+                if matches!(
+                    item.status,
+                    DownloadStatus::Completed | DownloadStatus::Cancelled | DownloadStatus::Paused
+                ) {
+                    return Ok(((), false));
+                }
+                if let Some((actual, total)) = progress {
+                    item.downloaded_bytes = actual;
+                    item.total_bytes = total;
+                }
+                item.status = DownloadStatus::Failed;
+                item.error_message = Some(safe_download_error(error).to_owned());
+                item.speed_bps = 0;
+                item.eta_seconds = None;
+                Ok(((), true))
+            })
+            .is_err()
+        {
+            self.note_unpersisted_failure(id, progress);
         }
-        drop(guard);
-        self.persist();
     }
 
     fn reconcile_offline_file(&self, observed: &DownloadItem) {
-        let Some(dir) = &self.data_dir else { return };
-        let updated = {
-            let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
-            let Some(current) = items.iter_mut().find(|current| &**current == observed) else {
-                // A new download, cancellation or other change owns the current state.
-                return;
-            };
-            Self::restore_item(current, dir);
-            current.status == DownloadStatus::Failed
+        let Some(dir) = self.data_dir.as_ref() else {
+            return;
         };
-        if updated {
-            self.persist();
+        if self
+            .commit_items(|items| {
+                let Some(current) = items.iter_mut().find(|current| &**current == observed) else {
+                    return Ok(((), false));
+                };
+                Self::restore_item(current, dir);
+                Ok(((), current.status == DownloadStatus::Failed))
+            })
+            .is_err()
+        {
+            // A verified missing file is still not playable even if metadata
+            // persistence fails; give a truthful in-memory failure receipt.
+            let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
+            if !download_ids_unique(&items) {
+                return;
+            }
+            if let Some(current) = items.iter_mut().find(|current| &**current == observed) {
+                Self::restore_item(current, dir);
+                if current.status == DownloadStatus::Failed {
+                    current.error_message = Some(
+                        "Saved download unavailable and state could not be saved. Check storage."
+                            .into(),
+                    );
+                }
+            }
         }
     }
 
@@ -1173,6 +1931,14 @@ impl DownloadEngine {
             };
         }
 
+        if !self.inventory_known {
+            return DownloadReply {
+                status: 503,
+                headers: headers_cors,
+                body: b"Download storage recovery required".to_vec(),
+            };
+        }
+
         // Expected path: /downloads/<id>/<filename>
         let trimmed = path.trim_start_matches('/');
         let segments: Vec<&str> = trimmed.split('/').collect();
@@ -1202,6 +1968,14 @@ impl DownloadEngine {
             };
         }
 
+        if segments.len() != 3 {
+            return DownloadReply {
+                status: 404,
+                headers: headers_cors,
+                body: b"Not Found".to_vec(),
+            };
+        }
+
         let item = match self.get(id) {
             Some(i) => i,
             None => {
@@ -1221,14 +1995,19 @@ impl DownloadEngine {
             };
         }
 
-        let file_path = match item.file_path {
-            Some(ref p) => PathBuf::from(p),
-            None => {
+        let file_path = match self.checked_item_path(&item, false) {
+            Ok(path)
+                if item.file_path.is_some()
+                    && path.file_name().and_then(|name| name.to_str()) == Some(file_name) =>
+            {
+                path
+            }
+            _ => {
                 return DownloadReply {
-                    status: 404,
+                    status: 403,
                     headers: headers_cors,
-                    body: b"File Not Available".to_vec(),
-                };
+                    body: b"Download path not verified".to_vec(),
+                }
             }
         };
 
@@ -1416,6 +2195,216 @@ mod tests {
     }
 
     #[test]
+    fn download_admission_refuses_non_file_extensions_before_queueing() {
+        let temp = TempDir::new("unsafe-extension");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        for ext in [
+            "mp4/../../authored",
+            "mp4\\outside",
+            "../",
+            "mp4:alternate",
+            "abcdefghijklmnopq",
+        ] {
+            assert!(engine
+                .queue_download(
+                    "https://example.com/fixture",
+                    "Authored",
+                    "movie",
+                    ext,
+                    None
+                )
+                .is_err());
+        }
+        assert!(engine.list().is_empty());
+        let valid = engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                ".WAV",
+                None,
+            )
+            .unwrap();
+        assert_eq!(valid.extension, "wav");
+    }
+
+    #[tokio::test]
+    async fn download_offline_serving_refuses_unowned_persisted_path_and_wrong_route() {
+        let temp = TempDir::new("foreign-offline");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "movie",
+                "mp4",
+                None,
+            )
+            .unwrap();
+        let outside = temp.path().join("authored-outside.txt");
+        fs::write(&outside, b"private authored fixture").unwrap();
+        engine.mark_completed(&item.id, &outside.to_string_lossy(), 24);
+        drop(engine);
+        let restored = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let route = format!("/downloads/{}/video.mp4", item.id);
+        let reply = restored.serve("GET", &route, None, &[]).await;
+        assert!(matches!(reply.status, 403 | 404));
+        assert!(!reply
+            .body
+            .windows(24)
+            .any(|bytes| bytes == b"private authored fixture"));
+        assert_eq!(fs::read(&outside).unwrap(), b"private authored fixture");
+
+        let valid = restored
+            .queue_download("https://example.com/fixture", "Owned", "movie", "mp4", None)
+            .unwrap();
+        let dir = temp.path().join("downloads").join(&valid.id);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("video.mp4");
+        fs::write(&file, b"owned bytes").unwrap();
+        restored.mark_completed(&valid.id, &file.to_string_lossy(), 11);
+        assert_eq!(
+            restored
+                .serve(
+                    "GET",
+                    &format!("/downloads/{}/video.mp4", valid.id),
+                    None,
+                    &[]
+                )
+                .await
+                .body,
+            b"owned bytes"
+        );
+        for route in [
+            format!("/downloads/{}/video.wav", valid.id),
+            format!("/downloads/{}/video.mp4/extra", valid.id),
+        ] {
+            let reply = restored.serve("GET", &route, None, &[]).await;
+            assert!(matches!(reply.status, 403 | 404));
+        }
+    }
+
+    #[tokio::test]
+    async fn download_cleanup_refuses_forged_persisted_path_without_touching_foreign_fixture() {
+        let temp = TempDir::new("foreign-delete");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let outside = temp.path().join("authored-keep.txt");
+        fs::write(&outside, b"outside bytes").unwrap();
+        engine.mark_completed(&item.id, &outside.to_string_lossy(), 13);
+        drop(engine);
+        let restored = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        assert!(restored.delete_download(&item.id).await.is_err());
+        assert_eq!(fs::read(&outside).unwrap(), b"outside bytes");
+        assert!(restored.get(&item.id).is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn download_cleanup_refuses_symlinked_item_directory_without_touching_foreign_fixture() {
+        let temp = TempDir::new("symlink-delete");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let outside = temp.path().join("authored-outside");
+        fs::create_dir(&outside).unwrap();
+        let outside_media = outside.join("video.wav");
+        fs::write(&outside_media, b"outside bytes").unwrap();
+        fs::write(outside.join(RESUME_VALIDATOR_FILE), b"authored marker").unwrap();
+        let item_dir = temp.path().join("downloads").join(&item.id);
+        std::os::unix::fs::symlink(&outside, &item_dir).unwrap();
+        engine.mark_completed(&item.id, &item_dir.join("video.wav").to_string_lossy(), 13);
+        assert!(matches!(
+            engine
+                .serve(
+                    "GET",
+                    &format!("/downloads/{}/video.wav", item.id),
+                    None,
+                    &[]
+                )
+                .await
+                .status,
+            403 | 404
+        ));
+        assert!(engine.delete_download(&item.id).await.is_err());
+        assert_eq!(fs::read(&outside_media).unwrap(), b"outside bytes");
+        assert_eq!(
+            fs::read(outside.join(RESUME_VALIDATOR_FILE)).unwrap(),
+            b"authored marker"
+        );
+        assert!(fs::symlink_metadata(&item_dir)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
+    fn download_queue_refuses_unwritable_metadata_without_false_admission() {
+        let temp = TempDir::new("unwritable-admission");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let downloads = temp.path().join("downloads");
+        fs::write(&downloads, b"authored blocker").unwrap();
+        assert!(engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert!(engine.list().is_empty());
+        assert_eq!(fs::read(&downloads).unwrap(), b"authored blocker");
+    }
+
+    #[tokio::test]
+    async fn download_delete_refuses_unavailable_metadata_before_removing_saved_bytes() {
+        let temp = TempDir::new("unwritable-delete");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let downloads = temp.path().join("downloads");
+        let item_dir = downloads.join(&item.id);
+        fs::create_dir(&item_dir).unwrap();
+        let file = item_dir.join("video.wav");
+        fs::write(&file, b"owned bytes").unwrap();
+        engine.mark_completed(&item.id, &file.to_string_lossy(), 11);
+        let previous = engine.get(&item.id).unwrap();
+        let saved = downloads.join(DOWNLOADS_FILE);
+        let moved = downloads.join("authored-prior.json");
+        fs::rename(&saved, &moved).unwrap();
+        let prior_bytes = fs::read(&moved).unwrap();
+        fs::create_dir(&saved).unwrap();
+        assert!(engine.delete_download(&item.id).await.is_err());
+        assert_eq!(engine.get(&item.id), Some(previous));
+        assert_eq!(fs::read(&file).unwrap(), b"owned bytes");
+        assert_eq!(fs::read(&moved).unwrap(), prior_bytes);
+        assert!(saved.is_dir());
+    }
+
+    #[test]
     fn item_creation_persistence_and_listing() {
         let temp = TempDir::new("persist");
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
@@ -1467,7 +2456,7 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
             started_tx.send(()).unwrap();
-            worker_engine.persist();
+            worker_engine.persist().unwrap();
             done_tx.send(()).unwrap();
         });
         started_rx.recv().unwrap();
@@ -2629,6 +3618,317 @@ mod tests {
     }
 
     #[test]
+    fn download_response_prefix_probe_distinguishes_fragmented_signatures_and_binary() {
+        use DownloadPrefix::*;
+        for bytes in [
+            b"\xef".as_slice(),
+            b"\xef\xbb",
+            b"\xef\xbb\xbf  #EX",
+            b"<",
+            b"<!DOC",
+            b"<?xml version=\"1.0\"",
+            b"<!--fixture",
+            b"<dash:MP",
+            b"<html",
+        ] {
+            assert_eq!(sniff_download_prefix(bytes, false), NeedMore, "{bytes:?}");
+        }
+        for bytes in [
+            b"#EXTM3U\n".as_slice(),
+            b"\xef\xbb\xbf #EXTM3U\n",
+            b"<MPD >",
+            b"<?xml version=\"1.0\"?><dash:MPD xmlns:dash=\"urn:mpeg:dash:schema:mpd:2011\">",
+        ] {
+            assert_eq!(sniff_download_prefix(bytes, false), Manifest, "{bytes:?}");
+        }
+        for bytes in [
+            b"<!DOCTYPE html>".as_slice(),
+            b"<HTML lang=\"en\">",
+            b"<head>",
+            b"<!--fixture--><form>",
+        ] {
+            assert_eq!(sniff_download_prefix(bytes, false), WebPage, "{bytes:?}");
+        }
+        for bytes in [
+            b"abc".as_slice(),
+            b"RIF",
+            b"\0\x01<MPD",
+            b"<MPDfake >",
+            b"<htmlish >",
+            b"<?xml version=\"1.0\"?><book>",
+        ] {
+            assert_eq!(sniff_download_prefix(bytes, false), Clear, "{bytes:?}");
+        }
+        assert_eq!(sniff_download_prefix(b"#EXTM3U", true), Manifest);
+        assert_eq!(sniff_download_prefix(b"<html", true), WebPage);
+        assert_eq!(sniff_download_prefix(b"<", true), Clear);
+    }
+
+    #[tokio::test]
+    async fn download_extensionless_binary_wave_replays_all_admitted_chunks_exactly() {
+        use tokio::io::AsyncWriteExt;
+        let temp = TempDir::new("extensionless-binary-wave");
+        let engine = loopback_engine(&temp);
+        let (listener, fixture_url) = fixture_listener().await;
+        let url = fixture_url.replace("/video.mp4", "/enclosure");
+        let queued = engine
+            .start_download(&url, "Authored PCM", "audio", "wav", None)
+            .await
+            .unwrap();
+        let mut wave = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x08\0\0\0".to_vec();
+        wave.extend_from_slice(&[1, 0, 2, 0, 3, 0, 4, 0]);
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut response).await;
+        response.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n", wave.len()).as_bytes()).await.unwrap();
+        response.write_all(&wave[..3]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        response.write_all(&wave[3..]).await.unwrap();
+        drop(response);
+        let completed = wait_download_terminal(&engine, &queued.id).await;
+        assert_eq!(completed.status, DownloadStatus::Completed);
+        assert_eq!(completed.downloaded_bytes, wave.len() as u64);
+        assert_eq!(fs::read(completed.file_path.unwrap()).unwrap(), wave);
+    }
+
+    #[test]
+    fn generic_download_address_screen_refuses_obvious_credentials_and_allows_bounded_benign_query()
+    {
+        let temp = TempDir::new("credential-address-admission");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        for denied in [
+            "https://example.com/video.mp4?token=authored-private",
+            "https://example.com/video.mp4?X-Amz-Signature=authored-private",
+            "https://example.com/video.mp4?unknown=short",
+            "https://example.com/video.mp4?id=one&ID=two",
+            "https://example.com/video.mp4?hint=a%2Fb",
+            "https://example.com/movie/fixture-user/fixture-pass/25.mp4",
+            "https://example.com/%74oken/authored-private/video.mp4",
+            "https://example.com/public%2Fprivate/video.mp4",
+            "https://example.com/token/authored-private/../../video.mp4",
+            "https://example.com/token/authored-private/%2e%2e/%2E%2E/video.mp4",
+            "https://example.com/tok\nen/authored-private/../../video.mp4",
+            "https://example.com/vi\tdeo.mp4",
+            "https://example.com/%00video.mp4",
+            "https://example.com/video.mp4#authored-private",
+            "https://fixture-user:fixture-pass@example.com/video.mp4",
+            "https://example.com/0123456789abcdef0123456789abcdef/video.mp4",
+        ] {
+            assert!(!generic_download_address_allowed(denied));
+            let err = engine
+                .queue_download(denied, "Authored", "movie", "mp4", None)
+                .unwrap_err();
+            assert_eq!(err.message, GENERIC_DOWNLOAD_ADDRESS_ERROR);
+            assert!(!err.message.contains("authored-private"));
+        }
+        assert!(engine.list().is_empty());
+        assert!(!temp.path().join("downloads").join(DOWNLOADS_FILE).exists());
+        let allowed = "https://example.com/enclosure?id=disc-090&hint=playlist.m3u8";
+        assert!(generic_download_address_allowed(allowed));
+        let item = engine
+            .queue_download(
+                allowed,
+                "Authored",
+                "audio",
+                "wav",
+                Some("https://example.com/poster.jpg?token=authored-private".into()),
+            )
+            .unwrap();
+        assert_eq!(item.url, allowed);
+        assert!(item.artwork_url.is_none());
+        let persisted =
+            fs::read_to_string(temp.path().join("downloads").join(DOWNLOADS_FILE)).unwrap();
+        assert!(!persisted.contains("authored-private"));
+        assert!(persisted.contains("disc-090"));
+    }
+
+    #[tokio::test]
+    async fn generic_download_legacy_addresses_migrate_without_exposing_or_removing_saved_bytes() {
+        let temp = TempDir::new("legacy-address-scrub");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let one = engine
+            .queue_download(
+                "https://example.com/audio.wav",
+                "Retained",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let two = engine
+            .queue_download(
+                "https://example.com/partial.wav",
+                "Partial",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let downloads = temp.path().join("downloads");
+        let dir = downloads.join(&one.id);
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("video.wav");
+        fs::write(&file, b"retained owned bytes").unwrap();
+        engine.mark_completed(&one.id, &file.to_string_lossy(), 20);
+        let mut completed = engine.get(&one.id).unwrap();
+        completed.url = "https://example.com/movie/fixture-user/fixture-pass/25.wav".into();
+        completed.artwork_url =
+            Some("https://example.com/art.jpg?token=old-authored-private".into());
+        let mut paused = engine.get(&two.id).unwrap();
+        paused.url = "https://example.com/partial.wav?signature=old-authored-private".into();
+        paused.status = DownloadStatus::Paused;
+        paused.error_message = Some("Previous request had old-authored-private".into());
+        let metadata = downloads.join(DOWNLOADS_FILE);
+        fs::write(
+            &metadata,
+            serde_json::to_vec_pretty(&vec![completed, paused]).unwrap(),
+        )
+        .unwrap();
+        drop(engine);
+
+        let restarted = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let all = restarted.list();
+        assert_eq!(all.len(), 2);
+        assert!(all
+            .iter()
+            .all(|item| item.url.is_empty() && item.artwork_url.is_none()));
+        let public = serde_json::to_string(&all).unwrap();
+        for token in ["fixture-user", "fixture-pass", "old-authored-private"] {
+            assert!(!public.contains(token));
+            assert!(!fs::read_to_string(&metadata).unwrap().contains(token));
+        }
+        assert_eq!(
+            restarted.get(&one.id).unwrap().status,
+            DownloadStatus::Completed
+        );
+        assert_eq!(
+            restarted.get(&two.id).unwrap().status,
+            DownloadStatus::Failed
+        );
+        assert!(restarted.resume_download(&one.id).await.is_err());
+        assert!(restarted.resume_download(&two.id).await.is_err());
+        let route = format!("/downloads/{}/video.wav", one.id);
+        assert_eq!(
+            restarted.serve("GET", &route, None, &[]).await.body,
+            b"retained owned bytes"
+        );
+        assert_eq!(fs::read(file).unwrap(), b"retained owned bytes");
+    }
+
+    #[test]
+    fn generic_download_historical_errors_are_scrubbed_even_for_safe_current_addresses() {
+        let temp = TempDir::new("legacy-error-scrub");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let address = "https://example.com/audio.wav?id=disc-090&hint=playlist.m3u8";
+        let row = engine
+            .queue_download(address, "Authored", "audio", "wav", None)
+            .unwrap();
+        let safe = engine
+            .queue_download(
+                "https://example.com/other.wav",
+                "Other",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let mut historical = engine.get(&row.id).unwrap();
+        historical.status = DownloadStatus::Failed;
+        historical.error_message = Some("Network request failed: redirect to https://example.com/audio.wav?token=old-authored-private".into());
+        let mut valid = engine.get(&safe.id).unwrap();
+        valid.status = DownloadStatus::Failed;
+        valid.error_message = Some(DOWNLOAD_STREAM_ERROR.into());
+        let metadata = temp.path().join("downloads").join(DOWNLOADS_FILE);
+        fs::write(
+            &metadata,
+            serde_json::to_vec_pretty(&vec![historical, valid]).unwrap(),
+        )
+        .unwrap();
+        drop(engine);
+        let restarted = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = restarted.get(&row.id).unwrap();
+        assert_eq!(item.status, DownloadStatus::Failed);
+        assert_eq!(item.url, address);
+        assert_eq!(
+            item.error_message.as_deref(),
+            Some(HISTORICAL_DOWNLOAD_ERROR)
+        );
+        assert_eq!(
+            restarted.get(&safe.id).unwrap().error_message.as_deref(),
+            Some(DOWNLOAD_STREAM_ERROR)
+        );
+        assert!(!serde_json::to_string(&restarted.list())
+            .unwrap()
+            .contains("old-authored-private"));
+        assert!(!fs::read_to_string(&metadata)
+            .unwrap()
+            .contains("old-authored-private"));
+    }
+
+    #[tokio::test]
+    async fn generic_download_legacy_migration_refusal_retains_original_metadata_and_bytes_but_no_secret_receipts(
+    ) {
+        let temp = TempDir::new("legacy-refused-migration");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/audio.wav",
+                "Retained",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let downloads = temp.path().join("downloads");
+        let dir = downloads.join(&item.id);
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("video.wav");
+        fs::write(&file, b"retained owned bytes").unwrap();
+        engine.mark_completed(&item.id, &file.to_string_lossy(), 20);
+        let mut old = engine.get(&item.id).unwrap();
+        old.url = "https://example.com/audio.wav?token=old-authored-private".into();
+        old.artwork_url = Some("https://example.com/art.jpg?signature=old-authored-private".into());
+        let raw = serde_json::to_vec_pretty(&vec![old.clone(), old]).unwrap();
+        let metadata = downloads.join(DOWNLOADS_FILE);
+        fs::write(&metadata, &raw).unwrap(); // Duplicate identity forces real checked migration refusal.
+        drop(engine);
+        let refused = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let public = refused.list();
+        assert_eq!(public.len(), 2);
+        assert!(public
+            .iter()
+            .all(|item| item.status == DownloadStatus::Failed
+                && item.url.is_empty()
+                && item.artwork_url.is_none()
+                && item
+                    .error_message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("recovery"))));
+        assert!(!serde_json::to_string(&public)
+            .unwrap()
+            .contains("old-authored-private"));
+        assert!(refused.get(&item.id).is_none());
+        assert_eq!(
+            refused
+                .serve(
+                    "GET",
+                    &format!("/downloads/{}/video.wav", item.id),
+                    None,
+                    &[]
+                )
+                .await
+                .status,
+            503
+        );
+        assert!(refused.resume_download(&item.id).await.is_err());
+        assert!(refused.delete_download(&item.id).await.is_err());
+        assert_eq!(fs::read(&metadata).unwrap(), raw);
+        assert_eq!(fs::read(file).unwrap(), b"retained owned bytes");
+    }
+
+    #[test]
     fn queue_download_rejects_adaptive_manifests() {
         let temp = TempDir::new("reject-hls");
         let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
@@ -2660,5 +3960,548 @@ mod tests {
         ));
         assert!(is_adaptive_manifest_content_type("application/dash+xml"));
         assert!(!is_adaptive_manifest_content_type("video/mp4"));
+    }
+
+    #[test]
+    fn download_completion_receipt_refusal_never_reports_completed_and_keeps_bytes() {
+        let temp = TempDir::new("completion-state-refusal");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let downloads = temp.path().join("downloads");
+        let item_dir = downloads.join(&item.id);
+        fs::create_dir(&item_dir).unwrap();
+        let file = item_dir.join("video.wav");
+        fs::write(&file, b"owned bytes").unwrap();
+        assert!(engine.update_status(
+            &item.id,
+            DownloadStatus::Downloading,
+            Some(file.to_string_lossy().into_owned())
+        ));
+        let saved = downloads.join(DOWNLOADS_FILE);
+        let previous = downloads.join("authored-prior.json");
+        fs::rename(&saved, &previous).unwrap();
+        fs::create_dir(&saved).unwrap();
+        engine.mark_completed(&item.id, &file.to_string_lossy(), 11);
+        let failed = engine.get(&item.id).unwrap();
+        assert_eq!(failed.status, DownloadStatus::Failed);
+        assert_eq!(failed.downloaded_bytes, 11);
+        assert!(failed.error_message.unwrap().contains("could not be saved"));
+        assert_eq!(fs::read(&file).unwrap(), b"owned bytes");
+        fs::remove_dir(&saved).unwrap();
+        fs::rename(previous, saved).unwrap();
+        let restored = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let retained = restored.get(&item.id).unwrap();
+        assert_eq!(retained.status, DownloadStatus::Paused);
+        assert_eq!(retained.downloaded_bytes, 11);
+    }
+
+    #[tokio::test]
+    async fn download_delete_does_not_recursively_remove_unexpected_contents() {
+        let temp = TempDir::new("unexpected-contents");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let dir = temp.path().join("downloads").join(&item.id);
+        fs::create_dir(&dir).unwrap();
+        let unrelated = dir.join("authored-keep.txt");
+        fs::write(&unrelated, b"keep").unwrap();
+        assert!(engine.delete_download(&item.id).await.is_err());
+        assert_eq!(fs::read(&unrelated).unwrap(), b"keep");
+        assert_eq!(
+            engine.get(&item.id).unwrap().status,
+            DownloadStatus::Cancelled
+        );
+        fs::remove_file(unrelated).unwrap();
+        engine.delete_download(&item.id).await.unwrap();
+        assert!(engine.get(&item.id).is_none());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn download_queue_never_overwrites_unreadable_prior_metadata() {
+        let temp = TempDir::new("corrupt-before-admission");
+        let downloads = temp.path().join("downloads");
+        fs::create_dir(&downloads).unwrap();
+        let record = downloads.join(DOWNLOADS_FILE);
+        fs::write(&record, b"authored corrupt JSON").unwrap();
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        assert!(engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Authored",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert!(engine.list().is_empty());
+        assert_eq!(fs::read(&record).unwrap(), b"authored corrupt JSON");
+    }
+
+    #[tokio::test]
+    async fn download_restart_duplicate_ids_are_ambiguous_and_never_touch_owned_bytes() {
+        let temp = TempDir::new("ambiguous-restart");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let item = engine
+            .queue_download(
+                "https://example.com/fixture-a",
+                "First",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let downloads = temp.path().join("downloads");
+        let dir = downloads.join(&item.id);
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("video.wav");
+        fs::write(&file, b"authored retained bytes").unwrap();
+        engine.mark_completed(&item.id, &file.to_string_lossy(), 23);
+        let existing = engine.get(&item.id).unwrap();
+        let mut decoy = existing.clone();
+        decoy.title = "Different source".into();
+        decoy.url = "https://example.com/fixture-b".into();
+        let raw = serde_json::to_vec_pretty(&vec![existing, decoy]).unwrap();
+        fs::write(downloads.join(DOWNLOADS_FILE), &raw).unwrap();
+        drop(engine);
+
+        let restarted = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let records = restarted.list();
+        assert_eq!(records.len(), 2);
+        assert!(records
+            .iter()
+            .all(|entry| entry.status == DownloadStatus::Failed
+                && entry
+                    .error_message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("ambiguous"))));
+        assert!(restarted.get(&item.id).is_none());
+        let route = format!("/downloads/{}/video.wav", item.id);
+        assert_eq!(restarted.serve("GET", &route, None, &[]).await.status, 404);
+        assert!(restarted.pause_download(&item.id).await.is_err());
+        assert!(restarted.resume_download(&item.id).await.is_err());
+        assert!(restarted.cancel_download(&item.id).await.is_err());
+        assert!(restarted.delete_download(&item.id).await.is_err());
+        assert!(restarted
+            .queue_download(
+                "https://example.com/fixture-c",
+                "Third",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert_eq!(restarted.list(), records);
+        assert_eq!(fs::read(downloads.join(DOWNLOADS_FILE)).unwrap(), raw);
+        assert_eq!(fs::read(file).unwrap(), b"authored retained bytes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn download_startup_refuses_symlinked_root_and_metadata_without_admitting_outside_json() {
+        let temp = TempDir::new("unsafe-startup-metadata");
+        let authored_app = temp.path().join("authored-outside");
+        let authored_engine = DownloadEngine::new(Some(authored_app.clone()));
+        let authored = authored_engine
+            .queue_download(
+                "https://example.com/fixture",
+                "Keep private",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let outside_root = authored_app.join("downloads");
+        let outside_metadata = outside_root.join(DOWNLOADS_FILE);
+        let raw = fs::read(&outside_metadata).unwrap();
+        drop(authored_engine);
+        let app = temp.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let root = app.join("downloads");
+        std::os::unix::fs::symlink(&outside_root, &root).unwrap();
+        let unverified = DownloadEngine::new(Some(app.clone()));
+        assert!(unverified.list().is_empty());
+        assert!(unverified.get(&authored.id).is_none());
+        assert!(unverified
+            .queue_download(
+                "https://example.com/fixture-b",
+                "Not admitted",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert_eq!(fs::read(&outside_metadata).unwrap(), raw);
+        assert!(fs::symlink_metadata(&root)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        fs::remove_file(&root).unwrap();
+        fs::create_dir(&root).unwrap();
+        let metadata = root.join(DOWNLOADS_FILE);
+        std::os::unix::fs::symlink(&outside_metadata, &metadata).unwrap();
+        let refused_file = DownloadEngine::new(Some(app.clone()));
+        assert!(refused_file.list().is_empty());
+        assert!(refused_file.get(&authored.id).is_none());
+        assert!(refused_file
+            .queue_download(
+                "https://example.com/fixture-b",
+                "Not admitted",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert_eq!(fs::read(&outside_metadata).unwrap(), raw);
+        assert!(fs::symlink_metadata(&metadata)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        // Making storage readable later does not authorize the engine that
+        // started without a verified inventory to replace newly restored data.
+        fs::remove_file(&metadata).unwrap();
+        fs::write(&metadata, &raw).unwrap();
+        assert!(unverified
+            .queue_download(
+                "https://example.com/fixture-c",
+                "Stale engine",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert!(refused_file
+            .queue_download(
+                "https://example.com/fixture-c",
+                "Stale engine",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert_eq!(fs::read(&metadata).unwrap(), raw);
+        let fresh = DownloadEngine::new(Some(app));
+        assert!(fresh.get(&authored.id).is_some());
+    }
+
+    #[tokio::test]
+    async fn download_restart_case_collision_refuses_both_variants_before_inspecting_files() {
+        let temp = TempDir::new("case-collision-restart");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let template = engine
+            .queue_download(
+                "https://example.com/fixture-a",
+                "First",
+                "audio",
+                "wav",
+                None,
+            )
+            .unwrap();
+        let downloads = temp.path().join("downloads");
+        let valid_id = "dl-aabbccddeeff";
+        let variant_id = "dl-AABBCCDDEEFF";
+        let dir = downloads.join(valid_id);
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("video.wav");
+        fs::write(&file, b"keep authored bytes").unwrap();
+        let mut lower = template;
+        lower.id = valid_id.into();
+        lower.status = DownloadStatus::Completed;
+        lower.file_path = Some(file.to_string_lossy().into_owned());
+        lower.downloaded_bytes = 100; // If inspected, this would look truncated.
+        let mut upper = lower.clone();
+        upper.id = variant_id.into();
+        upper.title = "Conflicting identity".into();
+        upper.url = "https://example.com/fixture-b".into();
+        let raw = serde_json::to_vec_pretty(&vec![lower, upper]).unwrap();
+        fs::write(downloads.join(DOWNLOADS_FILE), &raw).unwrap();
+        drop(engine);
+
+        assert!(valid_download_id(valid_id));
+        assert!(!valid_download_id(variant_id));
+        let restarted = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        let records = restarted.list();
+        assert_eq!(records.len(), 2);
+        assert!(records
+            .iter()
+            .all(|entry| entry.status == DownloadStatus::Failed
+                && entry.downloaded_bytes == 100
+                && entry
+                    .error_message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("ambiguous"))));
+        for id in [valid_id, variant_id] {
+            assert!(restarted.get(id).is_none());
+            assert_eq!(
+                restarted
+                    .serve("GET", &format!("/downloads/{id}/video.wav"), None, &[])
+                    .await
+                    .status,
+                404
+            );
+            assert!(restarted.resume_download(id).await.is_err());
+            assert!(restarted.delete_download(id).await.is_err());
+        }
+        assert!(restarted
+            .queue_download(
+                "https://example.com/fixture-c",
+                "Third",
+                "audio",
+                "wav",
+                None
+            )
+            .is_err());
+        assert_eq!(restarted.list(), records);
+        assert_eq!(fs::read(downloads.join(DOWNLOADS_FILE)).unwrap(), raw);
+        assert_eq!(fs::read(file).unwrap(), b"keep authored bytes");
+    }
+
+    async fn wait_download_terminal(engine: &DownloadEngine, id: &str) -> DownloadItem {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let item = engine.get(id).unwrap();
+                if matches!(
+                    item.status,
+                    DownloadStatus::Failed | DownloadStatus::Completed
+                ) {
+                    return item;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn extensionless_fixture_response(
+        engine: &Arc<DownloadEngine>,
+        body: &[u8],
+        content_type: &str,
+        split: usize,
+    ) -> DownloadItem {
+        use tokio::io::AsyncWriteExt;
+        let (listener, fixture_url) = fixture_listener().await;
+        let url = fixture_url.replace("/video.mp4", "/enclosure");
+        let queued = engine
+            .start_download(&url, "Authored fixture", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut stream).await;
+        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+        let split = split.min(body.len());
+        stream.write_all(&body[..split]).await.unwrap();
+        if split < body.len() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let _ = stream.write_all(&body[split..]).await;
+        }
+        drop(stream);
+        wait_download_terminal(engine, &queued.id).await
+    }
+
+    #[tokio::test]
+    async fn download_refuses_extensionless_hls_body_with_misleading_mime() {
+        let temp = TempDir::new("extensionless-hls");
+        let engine = loopback_engine(&temp);
+        let response = extensionless_fixture_response(
+            &engine,
+            b"\xef\xbb\xbf  #EXTM3U\n#EXT-X-VERSION:3\n",
+            "text/plain",
+            8,
+        )
+        .await;
+        assert_eq!(response.status, DownloadStatus::Failed);
+        assert!(response.error_message.unwrap().contains("manifest"));
+        assert_eq!(response.downloaded_bytes, 0);
+        assert!(!temp
+            .path()
+            .join("downloads")
+            .join(&response.id)
+            .join("video.mp4")
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn download_refuses_extensionless_dash_body_with_xml_prolog_and_comment() {
+        let temp = TempDir::new("extensionless-dash");
+        let engine = loopback_engine(&temp);
+        let response = extensionless_fixture_response(&engine, b"<?xml version=\"1.0\"?>\n<!--fixture-->\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"></MPD>", "application/octet-stream", 7).await;
+        assert_eq!(response.status, DownloadStatus::Failed);
+        assert!(response.error_message.unwrap().contains("manifest"));
+        assert_eq!(response.downloaded_bytes, 0);
+        assert!(!temp
+            .path()
+            .join("downloads")
+            .join(&response.id)
+            .join("video.mp4")
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn download_refuses_html_authorization_page_not_a_media_file() {
+        let temp = TempDir::new("html-auth-page");
+        let engine = loopback_engine(&temp);
+        let response = extensionless_fixture_response(
+            &engine,
+            b"<!doctype html><html><title>Sign in</title></html>",
+            "text/html; charset=utf-8",
+            4,
+        )
+        .await;
+        assert_eq!(response.status, DownloadStatus::Failed);
+        assert!(response.error_message.unwrap().contains("web page"));
+        assert_eq!(response.downloaded_bytes, 0);
+        assert!(!temp
+            .path()
+            .join("downloads")
+            .join(&response.id)
+            .join("video.mp4")
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn download_refuses_final_redirect_to_known_manifest_even_if_mime_is_generic() {
+        use tokio::io::AsyncWriteExt;
+        let temp = TempDir::new("redirect-manifest");
+        let engine = loopback_engine(&temp);
+        let (listener, fixture_url) = fixture_listener().await;
+        let url = fixture_url.replace("/video.mp4", "/enclosure");
+        let item = engine
+            .start_download(&url, "Authored", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut initial, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut initial).await;
+        initial.write_all(b"HTTP/1.1 302 Found\r\nLocation: /playlist.m3u8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        drop(initial);
+        let (mut redirected, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_request(&mut redirected)
+            .await
+            .contains("GET /playlist.m3u8"));
+        redirected.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
+        drop(redirected);
+        let response = wait_download_terminal(&engine, &item.id).await;
+        assert_eq!(response.status, DownloadStatus::Failed);
+        assert!(response.error_message.unwrap().contains("manifest"));
+        assert!(!temp
+            .path()
+            .join("downloads")
+            .join(&item.id)
+            .join("video.mp4")
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn download_refuses_html_full_replacement_without_losing_resumable_partial_or_validator()
+    {
+        use tokio::io::AsyncWriteExt;
+        let temp = TempDir::new("html-preserves-partial");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let paused = partial_fixture(&engine, &listener, &url, "\"stable\"").await;
+        let file = PathBuf::from(paused.file_path.as_ref().unwrap());
+        let validator = file.parent().unwrap().join(RESUME_VALIDATOR_FILE);
+        let previous_tag = fs::read(&validator).unwrap();
+        engine.resume_download(&paused.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_request(&mut response)
+            .await
+            .to_ascii_lowercase()
+            .contains("if-range: \"stable\""));
+        let body = b"  <!DOCTYPE html><html><form>Sign in</form></html>";
+        response.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+        response.write_all(&body[..5]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let _ = response.write_all(&body[5..]).await;
+        drop(response);
+        let refused = wait_download_terminal(&engine, &paused.id).await;
+        assert_eq!(refused.status, DownloadStatus::Failed);
+        assert!(refused.error_message.unwrap().contains("web page"));
+        assert_eq!(fs::read(&file).unwrap(), b"abc");
+        assert_eq!(fs::read(&validator).unwrap(), previous_tag);
+        assert_eq!(refused.downloaded_bytes, 3);
+
+        // The previous validator is still suitable for an actual same-resource continuation.
+        engine.resume_download(&paused.id).await.unwrap();
+        let (mut retry, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut retry).await.to_ascii_lowercase();
+        assert!(request.contains("range: bytes=3-\r\n"));
+        assert!(request.contains("if-range: \"stable\"\r\n"));
+        retry.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"stable\"\r\nConnection: close\r\n\r\ndef").await.unwrap();
+        drop(retry);
+        let completed = wait_download_terminal(&engine, &paused.id).await;
+        assert_eq!(completed.status, DownloadStatus::Completed);
+        assert_eq!(fs::read(file).unwrap(), b"abcdef");
+    }
+
+    #[tokio::test]
+    async fn download_http_access_refusal_identifies_authorization_without_claiming_entitlement() {
+        use tokio::io::AsyncWriteExt;
+        let temp = TempDir::new("http-access-refusal");
+        let engine = loopback_engine(&temp);
+        for (status, phrase) in [
+            ("401 Unauthorized", "authentication"),
+            ("403 Forbidden", "permission"),
+        ] {
+            let (listener, url) = fixture_listener().await;
+            let item = engine
+                .start_download(&url, "Authored", "movie", "mp4", None)
+                .await
+                .unwrap();
+            let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            read_request(&mut stream).await;
+            stream
+                .write_all(
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
+            drop(stream);
+            let response = wait_download_terminal(&engine, &item.id).await;
+            assert_eq!(response.status, DownloadStatus::Failed);
+            assert!(response.error_message.unwrap().contains(phrase));
+            assert!(!temp
+                .path()
+                .join("downloads")
+                .join(&item.id)
+                .join("video.mp4")
+                .exists());
+        }
     }
 }

@@ -3,7 +3,9 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { addDays, GUIDE_DAYS, startOfDay } from '../data/channels'
 import { channelRef } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
+import { missingEpgSlot, presentOwnedEpgWindow } from '../lib/epgWidgetPresentation'
 import { Dialog } from '../components/Dialog'
+import { NOW_NEXT_EPG_WIDGET } from '../lib/contentWidgetRegistry'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { ChannelMark, StateBlock } from '../components/ui'
@@ -102,7 +104,10 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
     const next = sameDay ?? (todayState === 'ready' && upcomingState === 'ready'
       ? schedule(channel, nextDay).filter(p => p.start >= nextDay && p.start < addDays(nextDay, 1)).sort((a, b) => a.start - b.start)[0]
       : undefined)
-    return { channel, current, next, todayState, nextState: sameDay || todayState !== 'ready' ? todayState : upcomingState }
+    return { channel, ...presentOwnedEpgWindow({
+      at: now, nextDay, todayState, tomorrowState: upcomingState,
+      currentCandidate: current, nextCandidate: next,
+    }) }
   }) : []
   const nowNextRows = allNowNextRows.filter(({ channel, current, next }) =>
     !needle || `${channel.name} ${channel.number} ${current?.title ?? ''} ${next?.title ?? ''}`.toLocaleLowerCase().includes(needle),
@@ -193,14 +198,10 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const tomorrowUnavailable = allNowNextRows.some(row => row.todayState === 'ready' && !row.next && row.nextState === 'unavailable')
   const lowerCoverage = tomorrowFailed || tomorrowLoading || tomorrowUnavailable
   const showRetry = totals.failed > 0 || tomorrowFailed
-  const missingSlot = (status: GuideWindowReadiness, slot: 'now' | 'next') => status === 'loading' ? 'Checking listings…'
-    : status === 'failed' ? 'Could not check this listing'
-      : status === 'unavailable' ? 'Guide listing unavailable'
-        : slot === 'now' ? 'Nothing scheduled now' : 'No next programme listed'
 
   return (
     <>
-      <PageHeader title={nowNext ? 'Now & Next' : 'What’s On'} search={false} />
+      <PageHeader title={nowNext ? NOW_NEXT_EPG_WIDGET.title : 'What’s On'} search={false} />
       <div className={`page whats-on${nowNext ? ' now-next' : ''}`}>
         <div className="whats-on-overview">
           <div>
@@ -275,7 +276,7 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
                 </div>
               )}
               {nowNext && nowNextRows.length > 0 && (
-                <ul className="whats-on-list now-next-list" aria-label="Now and next by channel">
+                <ul className="whats-on-list now-next-list" aria-label={NOW_NEXT_EPG_WIDGET.listLabel}>
                   {nowNextRows.map(({ channel, current, next, todayState, nextState }) => {
                     const name = cleanChannelTitle(channel.name)
                     const actuallyPlaying = ready && playbackState.status === 'playing' &&
@@ -306,7 +307,7 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
                               </span>
                               <Icon name="right" size={14} />
                             </button>
-                          ) : <span className="faint">{missingSlot(status, slot)}</span>}
+                          ) : <span className="faint">{missingEpgSlot(status, slot)}</span>}
                         </div>
                       ))}
                     </li>

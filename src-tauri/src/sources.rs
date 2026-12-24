@@ -536,6 +536,54 @@ impl Store {
         loaded
     }
 
+    /// A backup receipt never prunes programme caches, migrates schemas,
+    /// creates a salt, discards a temp file or moves a damaged file aside.
+    pub fn read_receipt(&self) -> Result<Loaded, IngestError> {
+        let failed = || storage_error("Saved source configuration could not be verified.");
+        if *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
+            || self
+                .notice
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some()
+        {
+            return Err(failed());
+        }
+        let dir = self.dir.as_ref().ok_or_else(failed)?;
+        let _one_at_a_time = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        // lstat distinguishes absent data from a dangling symlink or a
+        // special file. In particular a FIFO cannot block a receipt read.
+        match fs::symlink_metadata(dir) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Loaded {
+                    saved: Saved::default(),
+                    notice: None,
+                })
+            }
+            _ => return Err(failed()),
+        }
+        let path = dir.join(FILE_NAME);
+        let Some(file) = open_regular_receipt_file(&path, MAX_FILE_BYTES)? else {
+            return Ok(Loaded {
+                saved: Saved::default(),
+                notice: None,
+            });
+        };
+        let parsed: SavedFile =
+            serde_json::from_reader(BufReader::new(file)).map_err(|_| failed())?;
+        if parsed.version != SCHEMA_VERSION {
+            return Err(failed());
+        }
+        let mut saved = parsed.into_saved();
+        open_saved_urls(dir, &mut saved).map_err(|_| failed())?;
+        validate(&saved).map_err(|_| failed())?;
+        Ok(Loaded {
+            saved,
+            notice: None,
+        })
+    }
+
     fn read(&self) -> Loaded {
         let empty = |notice| Loaded {
             saved: Saved::default(),
@@ -687,6 +735,44 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// Side-effect-free bounded read admission shared by configuration receipts
+/// and their source URL salt. Absence is distinct from special/unreadable files.
+pub(crate) fn open_regular_receipt_file(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Option<File>, IngestError> {
+    let failed = || storage_error("Saved source configuration could not be verified.");
+    match fs::symlink_metadata(path) {
+        Ok(metadata)
+            if metadata.is_file()
+                && !metadata.file_type().is_symlink()
+                && metadata.len() <= max_bytes => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => return Err(failed()),
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        // Do not follow a substituted symlink or block if a regular path
+        // becomes a FIFO between lstat and open.
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT
+        options.custom_flags(0x00200000);
+    }
+    let file = options.open(path).map_err(|_| failed())?;
+    let opened = file.metadata().map_err(|_| failed())?;
+    if !opened.is_file() || opened.file_type().is_symlink() || opened.len() > max_bytes {
+        return Err(failed());
+    }
+    Ok(Some(file))
 }
 
 pub(crate) fn temp_name(name: &str) -> String {
@@ -986,6 +1072,131 @@ mod tests {
             store.save(&Saved::default()).unwrap_err().code,
             ErrorCode::Storage
         );
+    }
+
+    #[test]
+    fn backup_receipt_does_not_recover_or_delete_disk_artifacts() {
+        let tmp = TempDir::new("backup-receipt");
+        let dir = tmp.store_dir();
+        let store = Store::new(Some(dir.clone()));
+        store.save(&only(vec![file_source("pl-b2")])).unwrap();
+        let temporary = dir.join(temp_name(FILE_NAME));
+        fs::write(&temporary, b"interrupted fixture").unwrap();
+        assert_eq!(
+            store.read_receipt().unwrap().saved,
+            only(vec![file_source("pl-b2")])
+        );
+        assert_eq!(fs::read(&temporary).unwrap(), b"interrupted fixture");
+        fs::write(dir.join(FILE_NAME), b"invalid fixture").unwrap();
+        assert!(store.read_receipt().is_err());
+        assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), b"invalid fixture");
+        assert!(temporary.exists());
+    }
+
+    #[test]
+    fn backup_receipt_distinguishes_missing_configuration_from_directory() {
+        let tmp = TempDir::new("backup-receipt-path");
+        let dir = tmp.store_dir();
+        let store = Store::new(Some(dir.clone()));
+        assert_eq!(store.read_receipt().unwrap().saved, Saved::default());
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(store.read_receipt().unwrap().saved, Saved::default());
+        fs::create_dir(dir.join(FILE_NAME)).unwrap();
+        assert!(store.read_receipt().is_err());
+        assert!(dir.join(FILE_NAME).is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_receipt_refuses_dangling_and_valid_symlinks_and_fifo() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        let tmp = TempDir::new("backup-receipt-special");
+        let dir = tmp.store_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let store = Store::new(Some(dir.clone()));
+        let path = dir.join(FILE_NAME);
+        let target = dir.join("not-the-source-owner.json");
+        symlink(&target, &path).unwrap();
+        assert!(store.read_receipt().is_err());
+        assert!(!target.exists());
+        fs::write(&target, b"unrelated fixture").unwrap();
+        assert!(store.read_receipt().is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"unrelated fixture");
+        fs::remove_file(&path).unwrap();
+        let fifo = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a live NUL-terminated test-only temp location.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(store.read_receipt().is_err());
+    }
+
+    #[test]
+    fn backup_receipt_refuses_oversize_or_invalid_source_url_salt_without_recreation() {
+        let tmp = TempDir::new("backup-receipt-salt-bytes");
+        let dir = tmp.store_dir();
+        let store = Store::new(Some(dir.clone()));
+        let saved = only(vec![source("pl-a1")]);
+        store.save(&saved).unwrap();
+        let salt = dir.join(".source-url.salt");
+        let exact = fs::read(&salt).unwrap();
+        assert_eq!(exact.len(), 64);
+        let padded = [b" \r\n".as_slice(), exact.as_slice(), b"\t\n".as_slice()].concat();
+        fs::write(&salt, &padded).unwrap();
+        assert_eq!(store.read_receipt().unwrap().saved, saved);
+        assert_eq!(fs::read(&salt).unwrap(), padded);
+        let source_bytes = fs::read(dir.join(FILE_NAME)).unwrap();
+        for malformed in [vec![b'a'; 1024], vec![b'x'; 64], vec![b'0'; 63]] {
+            fs::write(&salt, &malformed).unwrap();
+            assert!(store.read_receipt().is_err());
+            assert_eq!(fs::read(&salt).unwrap(), malformed);
+            assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), source_bytes);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_receipt_refuses_source_salt_symlinks_and_fifo() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        let tmp = TempDir::new("backup-receipt-special-salt");
+        let dir = tmp.store_dir();
+        let store = Store::new(Some(dir.clone()));
+        store.save(&only(vec![source("pl-a1")])).unwrap();
+        let salt = dir.join(".source-url.salt");
+        let original = fs::read(&salt).unwrap();
+        let source_bytes = fs::read(dir.join(FILE_NAME)).unwrap();
+        fs::remove_file(&salt).unwrap();
+        let target = dir.join("not-the-source-key");
+        symlink(&target, &salt).unwrap();
+        assert!(store.read_receipt().is_err());
+        assert!(!target.exists());
+        fs::write(&target, &original).unwrap();
+        assert!(store.read_receipt().is_err());
+        assert_eq!(fs::read(&target).unwrap(), original);
+        assert!(fs::symlink_metadata(&salt)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        fs::remove_file(&salt).unwrap();
+        let fifo = std::ffi::CString::new(salt.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a live NUL-terminated test-only temp location.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(store.read_receipt().is_err());
+        assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), source_bytes);
+    }
+
+    #[test]
+    fn backup_receipt_does_not_create_missing_source_url_salt() {
+        let tmp = TempDir::new("backup-receipt-salt");
+        let dir = tmp.store_dir();
+        let store = Store::new(Some(dir.clone()));
+        let saved = only(vec![source("pl-a1")]);
+        store.save(&saved).unwrap();
+        assert_eq!(store.read_receipt().unwrap().saved, saved);
+        let salt = dir.join(".source-url.salt");
+        fs::remove_file(&salt).unwrap();
+        let before = fs::read(dir.join(FILE_NAME)).unwrap();
+        assert!(store.read_receipt().is_err());
+        assert!(!salt.exists());
+        assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), before);
     }
 
     #[test]

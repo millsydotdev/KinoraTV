@@ -1,4 +1,5 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, type Ref } from 'react'
+import { isPairedArtworkContentId } from '../lib/pairedXtreamArtwork'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, type Ref, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { DropdownSelect } from '../components/design-system'
 import { localEpisodeRef, localMovieRef, localSeriesRef, resolve, type Resolved } from '../data/refs'
@@ -7,8 +8,14 @@ import { Dialog } from '../components/Dialog'
 import { ContextualTip } from '../components/ContextualTip'
 import { Icon, resolveIconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
+import { LibraryAccessNotice } from '../components/LibraryAccessNotice'
 import { PosterCard, Section, WideCard, XtreamArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
+import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
+import { useArtwork } from '../lib/useArtwork'
+import { xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef } from '../lib/native'
+import { toCustomArtworkType } from '../lib/artworkResolver'
+import { type ArtworkType } from '../data/artworkEngine'
 import { Art, ChannelMark, StateBlock } from '../components/ui'
 import { isRefKidSafe } from '../lib/kidsMode'
 import { continueWatching } from '../lib/library'
@@ -33,6 +40,7 @@ import { ViewingHabitsTab } from './ViewingHabitsTab'
 import { CollectionCoverMontage } from '../components/CollectionCoverMontage'
 import { SmartCollectionModal } from '../components/SmartCollectionModal'
 import { useLocalMedia } from '../state/localMedia'
+import { useSampleEpisodeArtwork } from '../lib/sampleEpisodeArtwork'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
   buildUnifiedMediaCatalog,
@@ -62,8 +70,8 @@ type Kind = 'all' | 'channel' | 'movie' | 'series'
 const resolveAll = (
   refs: string[], now: number, find: (id: string) => Channel | undefined, at: (c: Channel, t: number) => Programme | undefined,
   titles: boolean,
-  findMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; extension: string } | undefined,
-  findSeries?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null } | undefined,
+  findMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string; extension: string } | undefined,
+  findSeries?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string } | undefined,
 ) =>
   refs.map((r) => resolve(r, now, find, at, titles, findMovie, findSeries)).filter((r): r is Resolved => !!r)
 
@@ -73,8 +81,20 @@ export function Library() {
   const store = useStore()
   const { mediaLibrary } = store
   const [params, setParams] = useSearchParams()
-  const [selectedResource, setSelectedResource] = useState<MediaResource | null>(null)
+  const [manualResource, setManualResource] = useState<{owner:string;id:string} | null>(null)
+  const linkedResourceId = params.get('resource')
+  const selectionId = linkedResourceId ?? (manualResource?.owner === store.activeProfile.id ? manualResource.id : null)
+  const selectedResource = selectionId === null ? null :
+    mediaLibrary.allResources.find(resource => resource.id === selectionId) ??
+    mediaLibrary.mySources.find(item => item.resourceId === selectionId)?.resource ?? null
+  const setSelectedResource = (resource: MediaResource | null) => setManualResource(resource ? {owner:store.activeProfile.id,id:resource.id} : null)
+  const closeResource = () => {
+    setManualResource(null)
+    if (linkedResourceId !== null) setParams(current => { const next = new URLSearchParams(current); next.delete('resource'); return next }, {replace:true})
+  }
   const tab = (tabs.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'overview') as TabId
+  const unavailable = store.libraryAccess === 'unavailable'
+  const requiresLibrary = ['overview', 'watchlist', 'favourites', 'collections', 'history', 'insights'].includes(tab)
   const go = (id: TabId) => setParams(id === 'overview' ? {} : { tab: id }, { replace: true })
   const tabsRef = useRef<HTMLDivElement>(null)
 
@@ -153,7 +173,10 @@ export function Library() {
     />
     <div className="page library">
       {store.demoTitles && <p className="library-sample-note"><Icon name="info" size={15} /> Sample activity is separate from your personal library.</p>}
+      <LibraryAccessNotice inLibrary />
+      {linkedResourceId !== null && !selectedResource && <StateBlock icon="sources" title="Source unavailable" action={<button type="button" className="btn btn-secondary" onClick={closeResource}>Dismiss</button>}>This source is not available in the current profile or directory.</StateBlock>}
       <div id="lib-panel" role="tabpanel" aria-labelledby={`lib-tab-${tab}`} className="lib-panel">
+        {unavailable && requiresLibrary ? <p className="faint">Saved activity is unavailable, not empty. Retry access to view or change it.</p> : <>
         {tab === 'overview' && <Overview go={go} onSelectResource={setSelectedResource} />}
         {tab === 'local' && <LocalMediaTab />}
         {tab === 'artwork' && <ArtworkLibraryScreen embedded />}
@@ -165,23 +188,26 @@ export function Library() {
         {tab === 'history' && <History />}
         {tab === 'insights' && <ViewingHabitsTab />}
         {tab === 'hidden' && <HiddenTab />}
+        </>}
       </div>
     </div>
     <ResourceDetailModal
+      key={`${store.activeProfile.id}:${selectedResource?.id ?? 'none'}`}
       resource={selectedResource}
+          endpointCheck={selectedResource ? store.mediaLibrary.getEndpointCheck?.(selectedResource.id) : undefined}
       inLibrary={inLib}
       isFavourite={isFav}
       userNotes={notes}
       isEnabled={selectedResource ? mediaLibrary.isSourceEnabled(selectedResource.id) : true}
-      onClose={() => setSelectedResource(null)}
+      onClose={closeResource}
       onToggleLibrary={() => {
         if (!selectedResource) return
-        if (inLib) mediaLibrary.removeFromPersonalLibrary(selectedResource.id)
-        else mediaLibrary.addToPersonalLibrary(selectedResource.id)
+        return inLib ? mediaLibrary.removeFromPersonalLibrary(selectedResource.id)
+          : mediaLibrary.addToPersonalLibrary(selectedResource.id)
       }}
-      onToggleFavourite={() => selectedResource && mediaLibrary.toggleResourceFavourite(selectedResource.id)}
-      onToggleEnabled={() => selectedResource && mediaLibrary.toggleSourceEnabled(selectedResource.id)}
-      onSaveNotes={(n) => selectedResource && mediaLibrary.updateResourceNotes(selectedResource.id, n)}
+      onToggleFavourite={() => selectedResource ? mediaLibrary.toggleResourceFavourite(selectedResource.id) : undefined}
+      onToggleEnabled={() => selectedResource ? mediaLibrary.toggleSourceEnabled(selectedResource.id) : undefined}
+      onSaveNotes={(n) => selectedResource ? mediaLibrary.updateResourceNotes(selectedResource.id, n) : false}
       onSaveConfig={(updates) => selectedResource && mediaLibrary.updateSourceConfig(selectedResource.id, updates)}
       onVerifyNow={(id) => mediaLibrary.verifyResourceNow(id)}
       onPlay={mediaLibrary.toggleResourcePlayback}
@@ -263,7 +289,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
           ) : (
             <div className="grid-cards library-overview-shelf">
               {resume.map((r, index) => (
-                <WideCard key={r.ref} to={store.demoTitles ? r.href : r.play} title={r.title} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} backdropUrl={sampleStill(r.art)} focus={r.focus} progress={r.progress} playable={!store.demoTitles} captionBelow eager={index < 4} />
+                <WideCard key={r.ref} to={store.demoTitles ? r.href : r.play} title={r.title} artworkRef={r.ref} art={r.art} sub={`${r.kind === 'episode' ? r.meta : 'Movie'} · ${minutesLeft(0, r.secondsLeft)} min left`} backdropUrl={sampleStill(r.art)} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} backdropArtworkKey={'backdropArtworkKey' in r ? r.backdropArtworkKey : undefined} focus={r.focus} progress={r.progress} playable={!store.demoTitles} captionBelow eager={index < 4} />
               ))}
             </div>
           )}
@@ -279,7 +305,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
             }}>View all<Icon name="right" size={16} /></button>
           </div>
           <div className="grid-cards library-overview-shelf">
-            {savedPreview.map((r) => <WideCard key={r.ref} to={r.href} title={r.title} sub={r.meta} backdropUrl={sampleStill(r.art)} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} captionBelow />)}
+            {savedPreview.map((r) => <WideCard key={r.ref} to={r.href} title={r.title} artworkRef={r.ref} art={r.art} sub={r.meta} backdropUrl={sampleStill(r.art)} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} backdropArtworkKey={'backdropArtworkKey' in r ? r.backdropArtworkKey : undefined} focus={r.focus} captionBelow />)}
           </div>
         </section>
       )}
@@ -296,7 +322,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
       )}
       {shows.length > 0 && (
         <Section icon="series" title="Your Series" grid="grid-cards">
-          {shows.map((r) => <WideCard key={r.ref} to={r.href} title={r.title} sub={r.meta} art={r.art} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} />)}
+          {shows.map((r) => <WideCard key={r.ref} to={r.href} title={r.title} artworkRef={r.ref} sub={r.meta} art={r.art} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} backdropArtworkKey={'backdropArtworkKey' in r ? r.backdropArtworkKey : undefined} focus={r.focus} />)}
         </Section>
       )}
       {mediaLibrary.mySources.length > 0 && (
@@ -312,6 +338,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
                 resource={item.resource}
                 variant="wide"
                 inLibrary={true}
+                isEnabled={mediaLibrary.isSourceEnabled(item.resourceId)}
                 isFavourite={item.isFavourite}
                 onToggleLibrary={() => mediaLibrary.removeFromPersonalLibrary(item.resourceId)}
                 onToggleFavourite={() => mediaLibrary.toggleResourceFavourite(item.resourceId)}
@@ -325,7 +352,7 @@ function Overview({ go, onSelectResource }: { go: (t: TabId) => void; onSelectRe
       )}
       {recent.length > 0 && (
         <Section icon="history" title={demoTitles ? 'Sample history' : 'Recently Watched'} grid="grid-cards">
-          {recent.map((r) => <WideCard key={r.ref} to={demoTitles ? r.href : r.kind === 'channel' ? r.play : r.href} title={r.title} sub={r.meta} art={r.art} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} />)}
+          {recent.map((r) => <WideCard key={r.ref} to={demoTitles ? r.href : r.kind === 'channel' ? r.play : r.href} title={r.title} artworkRef={r.ref} sub={r.meta} art={r.art} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} backdropArtworkKey={'backdropArtworkKey' in r ? r.backdropArtworkKey : undefined} focus={r.focus} />)}
         </Section>
       )}
       {library.collections.length > 0 && (
@@ -526,7 +553,7 @@ function ItemGrid({
                 />
               </label>
             )}
-            <WideCard to={r.kind === 'channel' ? r.play : r.href} title={r.title} itemRef={bindSavedItemIdentity ? r.ref : undefined} sub={`${{ movie: 'Movie', series: 'Series', episode: 'Episode', channel: 'Channel', catchup: 'Catch-up', recording: 'Recording' }[r.kind]} · ${r.meta}`} backdropUrl={demoTitles ? bundledEditorialStill(r.art) : undefined} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} focus={r.focus} captionBelow />
+            <WideCard to={r.kind === 'channel' ? r.play : r.href} title={r.title} artworkRef={r.ref} art={r.art} itemRef={bindSavedItemIdentity ? r.ref : undefined} sub={`${{ movie: 'Movie', series: 'Series', episode: 'Episode', channel: 'Channel', catchup: 'Catch-up', recording: 'Recording' }[r.kind]} · ${r.meta}`} backdropUrl={demoTitles ? bundledEditorialStill(r.art) : undefined} artworkKey={'artworkKey' in r ? r.artworkKey ?? undefined : undefined} backdropArtworkKey={'backdropArtworkKey' in r ? r.backdropArtworkKey : undefined} focus={r.focus} captionBelow />
             {onReorder && (
               <div className="reorder-btns" style={{ position: 'absolute', top: 8, right: 38, display: 'flex', gap: 2, zIndex: 5 }}>
                 <button
@@ -573,10 +600,12 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const { catalogue } = useLocalMedia()
   const { isKidsMode } = useProfiles()
   const toast = useToast()
+  const membership = useSavedMembershipAction()
   const [kind, setKind] = useState<Kind>('all')
   const [sort, setSort] = useState<'added' | 'title'>('added')
   const [selectMode, setSelectMode] = useState(false)
   const [selectedRefs, setSelectedRefs] = useState<string[]>([])
+  useEffect(() => setSelectedRefs([]), [store.activeProfile.id, store.demoTitles])
   const findMovie = (sId: string, id: string) => store.xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => store.xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
   const rawList = store.library[list]
@@ -623,9 +652,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
   const kinds: Kind[] = list === 'favourites' ? ['all', 'channel', 'movie', 'series'] : ['all', 'movie', 'series']
   const kindLabel: Record<Kind, string> = { all: 'All', channel: 'Channels', movie: 'Movies', series: 'TV Shows' }
   const remove = (r: Resolved) => {
-    const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
-    toggle(r.ref, 'remove')
-    toast(`Removed ${r.title}`, { label: 'Undo', run: () => toggle(r.ref, 'add') })
+    membership.change(list, r.ref, false, `Removed ${r.title}`, true)
   }
   const channels = items.filter((r) => r.kind === 'channel')
   const others = items.filter((r) => r.kind !== 'channel')
@@ -711,7 +738,7 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
             className="btn btn-secondary btn-small"
             disabled={markableSelection.length === 0}
             onClick={() => {
-              store.setWatched(markableSelection, true)
+              if (store.setWatched(markableSelection, true) === false) { toast('Could not save viewing status. Your selection was retained.'); return }
               toast(`Marked ${markableSelection.length} title${markableSelection.length === 1 ? '' : 's'} as watched`)
               setSelectedRefs((refs) => refs.filter((ref) => !visibleTitleRefs.has(ref)))
             }}
@@ -721,20 +748,11 @@ function SavedList({ list }: { list: 'watchlist' | 'favourites' }) {
           <button
             type="button"
             className="btn btn-ghost btn-small"
-            disabled={visibleSelection.length === 0}
+            disabled={visibleSelection.length === 0 || membership.isBatchPending(list)}
             onClick={() => {
-              const count = visibleSelection.length
-              const savedList = visibleSelection
-              const toggle = list === 'watchlist' ? store.toggleWatchlist : store.toggleFavourite
-              savedList.forEach((r) => toggle(r, 'remove'))
-              toast(`Removed ${count} item${count === 1 ? '' : 's'} from ${list}`, {
-                label: 'Undo',
-                run: () => {
-                  savedList.forEach((r) => toggle(r, 'add'))
-                  toast(`Restored ${count} item${count === 1 ? '' : 's'} to ${list}`)
-                },
-              })
-              setSelectedRefs([])
+              const { confirmed } = membership.changeBatch(list, visibleSelection, false, true)
+              const done = new Set(confirmed)
+              setSelectedRefs(current => current.filter(ref => !done.has(ref)))
             }}
           >
             <Icon name="trash" size={14} /> Remove
@@ -839,17 +857,22 @@ function resolveManualCollectionItems(
 }
 
 function CollectionCards({ collections, onOpen, listRef }: { collections: Collection[]; onOpen: (id: string) => void; listRef?: Ref<HTMLUListElement> }) {
+  const { isKidsMode } = useProfiles()
+  const { findChannel } = useStore()
   return (
     <ul ref={listRef} className="collection-cards">
-      {collections.map((c) => (
-        <li key={c.id}>
-          <button type="button" className="card collection-card" data-collection-card={c.id} data-preserve-route-focus onClick={() => onOpen(c.id)}>
-            <CollectionCoverMontage items={c.items} />
-            <strong>{c.name}</strong>
-            <span className="faint">{c.items.length} {c.items.length === 1 ? 'title' : 'titles'}</span>
-          </button>
-        </li>
-      ))}
+      {collections.map((c) => {
+        const items = isKidsMode ? c.items.filter(ref => isRefKidSafe(ref, true, findChannel, findCatalogTitle)) : c.items
+        return (
+          <li key={c.id}>
+            <button type="button" className="card collection-card" data-collection-card={c.id} data-preserve-route-focus onClick={() => onOpen(c.id)}>
+              <CollectionCoverMontage items={items} />
+              <strong>{c.name}</strong>
+              <span className="faint">{items.length} {items.length === 1 ? 'title' : 'titles'}</span>
+            </button>
+          </li>
+        )
+      })}
     </ul>
   )
 }
@@ -1093,8 +1116,10 @@ function Collections() {
               {unavailable} saved {unavailable === 1 ? 'title is' : 'titles are'} unavailable. They are still in this collection. {unavailableLocal > 0 ? 'Check the relevant local folders or sources.' : 'Check that their sources are connected.'}
             </StateBlock>
           ) : checkingLocal > 0 ? null : (
-            <StateBlock icon="folder" title="This collection is empty" action={<Link to="/movies" className="btn btn-ghost">Browse films</Link>}>
-              Open any film or series and use the folder button to add it here.
+            <StateBlock icon="folder"
+              title={isKidsMode ? 'No titles available for this profile' : 'This collection is empty'}
+              action={<Link to="/movies" className="btn btn-ghost">Browse films</Link>}>
+              {isKidsMode ? 'Browse films and series available for this profile to find titles to add.' : 'Open any film or series and use the folder button to add it here.'}
             </StateBlock>
           )
         ) : (
@@ -1280,13 +1305,57 @@ function Collections() {
   )
 }
 
+function LibraryOwnedThumbnail({r, renderHistory}: {
+  r: Resolved
+  renderHistory?: (thumbnail: ReactNode, sample?: { owner: string; role?: string; label?: string }) => ReactNode
+}) {
+  const type: ArtworkType = r.kind === 'series' ? 'series-poster' : r.kind === 'episode' ? 'episode-still' : r.kind === 'movie' ? 'movie-poster' : 'epg-programme-artwork'
+  const video = r.kind === 'movie' || r.kind === 'series' || r.kind === 'episode'
+  const year = (r.kind === 'movie' || r.kind === 'series') && 'year' in r.item ? r.item.year : undefined
+  const seasonNumber = r.kind === 'episode' ? ('season' in r.item ? r.item.season : r.item.seasonNumber) : undefined
+  const episodeNumber = r.kind === 'episode' ? r.item.number : undefined
+  const paired=isPairedArtworkContentId(r.ref)
+  const localOwner = r.ref.match(/^local-(?:movie|series|episode):(.+)$/)?.[1]
+  const { catalogueRevision, catalogueStatus } = useLocalMedia()
+  const localCatalogueKey = catalogueStatus === 'ready' ? catalogueRevision : catalogueStatus
+  const exactLocalStill = r.kind === 'episode' && 'still' in r.item ? r.item.still : undefined
+  const art = useArtwork({
+    contentId: paired ? undefined : r.ref, title: paired ? '' : r.title, type,
+    localMediaId: localOwner, localCatalogueKey: localOwner ? localCatalogueKey : undefined, localArt: localOwner ? (r.kind === 'episode' ? exactLocalStill : r.art) : undefined,
+    providerArt: paired || localOwner ? undefined : r.art, year, seasonNumber, episodeNumber, autoEnrich: false,
+  })
+  const { demoTitles } = useStore()
+  const sampleArtwork = useSampleEpisodeArtwork(demoTitles && r.kind === 'episode' ? r.ref : undefined, art.src, art.candidateSrcs)
+  const present = (thumbnail: ReactNode) => renderHistory ? renderHistory(thumbnail) : thumbnail
+  if (r.kind === 'channel') return present(<ChannelMark channel={r.item} size={48} />)
+  const expectedProviderOwner = xtreamArtworkRefContentId(r.ref)
+  if (video && (paired || expectedProviderOwner || ('artworkKey' in r && r.artworkKey))) return present(<XtreamArt artworkKey={ownedXtreamArtworkKeyForRef(r.ref,'artworkKey' in r?r.artworkKey:undefined,'poster')} contentId={paired?r.ref:expectedProviderOwner} allowMetadataFallback={Boolean(expectedProviderOwner)} artType={type} alt={r.title} className="history-thumb" fallbackIcon={r.kind==='movie'?'film':'series'} />)
+  if (sampleArtwork.fallback) {
+    const thumbnail = <Art key={sampleArtwork.key} src={sampleArtwork.src} candidateSrcs={sampleArtwork.candidates} contentId={r.ref} artworkType="episode-still" requireLandscapeStill stillFallbackSources={[sampleArtwork.fallback]}
+      alt="" focus={r.focus} className="history-thumb" fitMode="backdrop" fallbackIcon="series" onArtworkState={sampleArtwork.onArtworkState} />
+    // History owns a narrow thumbnail and a separate readable text column.
+    // Keep the provenance with the title, not squeezed into the image column.
+    if (renderHistory) return renderHistory(thumbnail, { owner: r.ref, role: sampleArtwork.role, label: sampleArtwork.label })
+    return <div className="sample-episode-thumb" data-sample-episode-art-owner={r.ref} data-sample-episode-art-role={sampleArtwork.role}>
+      {thumbnail}
+      {sampleArtwork.label && <span className="sample-episode-art-label">{sampleArtwork.label}</span>}
+    </div>
+  }
+  return present(<Art src={video ? art.src ?? '' : r.art} candidateSrcs={video?art.candidateSrcs:undefined} contentId={r.ref} artworkType={toCustomArtworkType(type)} requireLandscapeStill={r.kind==='episode'} alt={r.title} focus={r.focus} className="history-thumb" fitMode={r.kind==='episode'?'backdrop':'poster'} />)
+}
+
 function History() {
   const now = useNow()
   const store = useStore()
-  const { isKidsMode } = useProfiles()
+  const { isKidsMode, getProfileOwnershipSnapshot } = useProfiles()
   const toast = useToast()
   const [confirm, setConfirm] = useState(false)
   const [clearError, setClearError] = useState(false)
+  const historyToolbar = useRef<HTMLDivElement>(null)
+  const noticeFocus = () => {
+    const toolbar = historyToolbar.current
+    return toolbar?.querySelector<HTMLButtonElement>('button:not([disabled])') ?? toolbar
+  }
   const findMovie = (sId: string, id: string) => store.xtreamCatalogue.movies.find((m) => m.sourceId === sId && m.id === id)
   const findSeries = (sId: string, id: string) => store.xtreamCatalogue.series.find((s) => s.sourceId === sId && s.id === id)
   const findEpisode = (sourceId: string, seriesId: string, episodeId: string) =>
@@ -1306,7 +1375,7 @@ function History() {
 
   return (
     <>
-      <div className="lib-toolbar">
+      <div className="lib-toolbar" ref={historyToolbar} tabIndex={-1}>
         <p className="faint">{store.prefs.keepHistory ? 'Viewing history is saved on this device.' : 'Viewing history is paused in Settings.'}</p>
         <button type="button" className="btn btn-ghost btn-small" onClick={() => { setClearError(false); setConfirm(true) }} disabled={!canClear}><Icon name="trash" size={16} />Clear history</button>
       </div>
@@ -1325,31 +1394,50 @@ function History() {
             <ul>
               {list.map(({ h, r }) => (
                 <li key={h.ref} className="history-row">
-                  <Link to={store.demoTitles ? r.href : r.kind === 'channel' ? r.play : r.kind === 'episode' ? r.play : r.href} className="history-link">
-                    {r.kind === 'channel' ? <ChannelMark channel={r.item} size={48} /> : 'artworkKey' in r && r.artworkKey ? <XtreamArt artworkKey={r.artworkKey} alt={r.title} className="history-thumb" /> : <Art src={r.art} focus={r.focus} className="history-thumb" />}
-                    <span className="result-text">
-                      <strong>{r.title}</strong>
-                      <span>{r.meta}</span>
-                    </span>
-                    <span className="faint history-when">{relative(h.at, now)}</span>
-                  </Link>
+                  <LibraryOwnedThumbnail r={r} renderHistory={(thumbnail, sample) => (
+                    <Link to={store.demoTitles ? r.href : r.kind === 'channel' ? r.play : r.kind === 'episode' ? r.play : r.href} className="history-link"
+                      data-sample-episode-art-owner={sample?.owner} data-sample-episode-art-role={sample?.role}>
+                      <div className="history-media">{thumbnail}</div>
+                      <span className="history-copy">
+                        <strong className="history-title">{r.title}</strong>
+                        <span className="history-meta">{r.meta}</span>
+                        {sample?.label && <span className="sample-episode-art-label">{sample.label}</span>}
+                      </span>
+                      <span className="faint history-when">{relative(h.at, now)}</span>
+                    </Link>
+                  )} />
                   <button
                     type="button"
                     className="icon-btn"
                     aria-label={`Remove ${r.title} from history`}
                     onClick={() => {
+                      // Exact profile/sample domain and original history occurrence.
+                      // A later confirmed receipt supersedes only this visual
+                      // notice; its earlier failure remains in center history.
+                      const owner = getProfileOwnershipSnapshot()
+                      const transientKey = owner?.profileId === store.activeProfile.id
+                        ? JSON.stringify(['history-removal', owner.profileId, owner.epoch, store.demoTitles, h.ref, h.at])
+                        : undefined
+                      const dismissFocus = () => {
+                        const current = getProfileOwnershipSnapshot()
+                        return owner && current?.profileId === owner.profileId && current.epoch === owner.epoch ? noticeFocus() : null
+                      }
+                      const passive = { transientKey, dismissible: true, dismissFocus }
                       const result = store.removeHistoryWithUndo(h.ref)
                       if (result.status !== 'saved') {
-                        if (result.status === 'storage') toast('Could not remove this viewing history item. Check storage and try again.')
+                        if (result.status === 'storage') toast('Could not remove this viewing history item. Check storage and try again.', passive)
                         return
                       }
                       toast(`Removed ${r.title} from history`, {
-                        label: 'Undo',
-                        run: () => {
-                          const restored = result.undo()
-                          toast(restored === 'saved' ? `Restored ${r.title} to history` : restored === 'storage'
-                            ? 'Could not restore this viewing history item.'
-                            : 'This history removal can no longer be undone.')
+                        transientKey,
+                        action: {
+                          label: 'Undo',
+                          run: () => {
+                            const restored = result.undo()
+                            toast(restored === 'saved' ? `Restored ${r.title} to history` : restored === 'storage'
+                              ? 'Could not restore this viewing history item.'
+                              : 'This history removal can no longer be undone.', restored === 'saved' ? passive : { dismissible: true, dismissFocus })
+                          },
                         },
                       })
                     }}
@@ -1444,13 +1532,7 @@ function RatingsTab() {
           {filtered.map(({ ref, val, reason, r }) => (
             <li key={ref} className="lib-rating-row">
               <Link to={r.kind === 'channel' ? r.play : r.href} className="lib-rating-link">
-                {r.kind === 'channel' ? (
-                  <ChannelMark channel={r.item} size={44} />
-                ) : 'artworkKey' in r && r.artworkKey ? (
-                  <XtreamArt artworkKey={r.artworkKey} alt={r.title} className="history-thumb" />
-                ) : (
-                  <Art src={r.art} focus={r.focus} className="history-thumb" />
-                )}
+                {<LibraryOwnedThumbnail r={r} />}
                 <div className="lib-rating-info">
                   <strong>{r.title}</strong>
                   <span className="faint">{r.meta}</span>
@@ -1529,13 +1611,7 @@ function HiddenTab() {
           {resolved.map(({ ref, r }) => (
             <li key={ref} className="lib-rating-row">
               <div className="lib-rating-link">
-                {r && (r.kind === 'channel' ? (
-                  <ChannelMark channel={r.item} size={44} />
-                ) : 'artworkKey' in r && r.artworkKey ? (
-                  <XtreamArt artworkKey={r.artworkKey} alt={r.title} className="history-thumb" />
-                ) : (
-                  <Art src={r.art} focus={r.focus} className="history-thumb" />
-                ))}
+                {r && <LibraryOwnedThumbnail r={r} />}
                 <div className="lib-rating-info">
                   <strong>{r?.title ?? ref}</strong>
                   <span className="faint">{r?.meta ?? 'Hidden element'}</span>

@@ -30,6 +30,8 @@ import {
 
 export const MEDIA_SERVERS_STORAGE_KEY = 'kinora.media_servers.v1'
 export const MEDIA_SERVER_ITEMS_STORAGE_KEY = 'kinora.media_server_items.v1'
+const usableToken = (token: unknown): token is string => typeof token === 'string' && Boolean(token.trim()) && token.trim() !== '[PROTECTED]'
+const sameTokenMap = (actual: Record<string, string> | null, expected: Record<string, string>) => actual !== null && Object.keys(actual).length === Object.keys(expected).length && Object.entries(expected).every(([id, token]) => actual[id] === token)
 const accessKey = (id: string) => 'kinora.media_server_catalogue_access.v1.' + encodeURIComponent(id)
 export type MediaServerCatalogueAccessIssue = 401 | 403
 
@@ -68,6 +70,29 @@ export class MediaServerManager {
   private credentialTokens = new Map<string, string>()
   private credentialsReady: Promise<void> | null = null
   private sessionOnlyCredentials = false
+  private mutationQueue: Promise<void> = Promise.resolve()
+
+  private mutateServers<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.mutationQueue.then(operation)
+    this.mutationQueue = next.then(() => undefined, () => undefined)
+    return next
+  }
+
+  private isGuarded(row: MediaServerConfig): boolean {
+    return Boolean(row.requiresReauthentication || (row.sessionOnlyConnection && !this.credentialTokens.has(row.id)))
+  }
+
+  private readServersStrict(): MediaServerConfig[] {
+    const raw = localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)
+    if (raw === null) return []
+    const rows = JSON.parse(raw)
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || !row.id)) {
+      throw new Error('Saved media server configurations could not be read safely.')
+    }
+    if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Saved media server identities are ambiguous.')
+    return rows
+  }
+
 
   static getInstance(): MediaServerManager {
     if (!this.instance) {
@@ -90,7 +115,10 @@ export class MediaServerManager {
       if (configs.some((config) => typeof config.authToken === 'string' && config.authToken)) {
         void this.ensureCredentials().catch(() => undefined)
       }
-      return configs.map(({ authToken: _authToken, ...config }) => ({ ...config, authToken: '' }))
+      return configs.map((row) => {
+        const { authToken: _authToken, ...config } = row
+        return { ...config, authToken: '', ...(this.isGuarded(row) ? { requiresReauthentication: true } : {}) }
+      })
     } catch {
       return []
     }
@@ -129,19 +157,24 @@ export class MediaServerManager {
    * Saves or updates a media server configuration.
    */
   async saveServer(config: MediaServerConfig): Promise<void> {
+    return this.mutateServers(() => this.saveServerUnlocked(config))
+  }
+
+  private async saveServerUnlocked(config: MediaServerConfig): Promise<void> {
     await this.ensureCredentials()
-    const token = config.authToken || this.credentialTokens.get(config.id) || ''
-    const nextTokens = new Map(this.credentialTokens)
-    if (token) nextTokens.set(config.id, token)
-    await this.persistTokens(nextTokens)
     const servers = this.loadServers()
-    const { authToken: _authToken, ...safeConfig } = config
     const idx = servers.findIndex((s) => s.id === config.id)
-    if (idx >= 0) {
-      servers[idx] = { ...safeConfig, authToken: '' }
-    } else {
-      servers.push({ ...safeConfig, authToken: '' })
+    const guarded = config.requiresReauthentication || (idx >= 0 && servers[idx]?.requiresReauthentication)
+    const { authToken: _authToken, ...safeConfig } = config
+    if (!guarded) {
+      const token = usableToken(config.authToken) ? config.authToken : this.credentialTokens.get(config.id) || ''
+      const nextTokens = new Map(this.credentialTokens)
+      if (usableToken(token)) nextTokens.set(config.id, token)
+      await this.persistTokens(nextTokens)
     }
+    const toSave = { ...safeConfig, authToken: '', ...(guarded ? { requiresReauthentication: true } : {}) }
+    if (idx >= 0) servers[idx] = toSave
+    else servers.push(toSave)
     try {
       localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
     } catch {
@@ -150,12 +183,94 @@ export class MediaServerManager {
   }
 
   /**
+   * Creates a new authenticated connection without inheriting a historical ID or
+   * its credentials, catalogue, access marker, or playback state.
+   */
+  async saveNewServer(
+    input: Pick<MediaServerConfig, 'serverType' | 'name' | 'url' | 'authToken' | 'userId' | 'username' | 'transcodeQuality'>,
+    restored?: Pick<MediaServerConfig, 'id' | 'serverType' | 'url'>,
+  ): Promise<{ id: string; credentialPersistence: 'secure' | 'session-only'; retiredRestoredAddress: boolean }> {
+    return this.mutateServers(async () => {
+      await this.ensureCredentials()
+      if (!usableToken(input.authToken) || (input.serverType !== 'plex' && !input.userId?.trim())) {
+        throw new Error('Fresh, verified media-server credentials are required.')
+      }
+      const native = inNativeShell()
+      const previousVault = native ? await loadMediaServerTokensVault() : null
+      if (native && previousVault === null) throw new Error('Encrypted media-server credentials are unavailable.')
+      const matchesRestored = (row: MediaServerConfig) => Boolean(restored && row.id === restored.id &&
+        row.serverType === restored.serverType && row.url === restored.url && this.isGuarded(row))
+      const checkRestored = (rows: MediaServerConfig[]) => {
+        if (restored && (input.serverType !== restored.serverType || input.url !== restored.url || !rows.some(matchesRestored))) {
+          throw new Error('The restored media server changed. Reconnect it again from Sources.')
+        }
+      }
+      const available = (id: string) => {
+        const rows = this.readServersStrict()
+        checkRestored(rows)
+        const rawCache = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+        const cache: unknown = rawCache === null ? {} : JSON.parse(rawCache)
+        if (!cache || typeof cache !== 'object' || Array.isArray(cache)) throw new Error('Media-server cache identities could not be read safely.')
+        return !rows.some(row => row.id === id) && !this.credentialTokens.has(id) &&
+          !Object.hasOwn(previousVault ?? {}, id) && !Object.hasOwn(cache, id) &&
+          !this.catalogueAccess.has(id) && localStorage.getItem(accessKey(id)) === null
+      }
+      let id: string | undefined
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const candidate = `srv-${input.serverType}-${crypto.randomUUID()}`
+        if (available(candidate)) { id = candidate; break }
+      }
+      if (!id) throw new Error('Could not allocate a fresh media-server identity.')
+      let vaultAttempted = false
+      let secure = false
+      try {
+        if (native && previousVault !== null) {
+          vaultAttempted = true
+          const expectedVault = { ...previousVault, [id]: input.authToken }
+          secure = await saveMediaServerTokensVault(expectedVault)
+          const actualVault = await loadMediaServerTokensVault()
+          if (!secure || !sameTokenMap(actualVault, expectedVault)) throw new Error('Encrypted media-server credentials could not be saved.')
+        }
+        if (!available(id)) throw new Error('Media-server identity changed during saving.')
+        const latest = this.readServersStrict()
+        checkRestored(latest)
+        const row: MediaServerConfig = {
+          id, serverType: input.serverType, name: input.name, url: input.url,
+          authToken: '', userId: input.userId, username: input.username, transcodeQuality: input.transcodeQuality,
+          ...(!secure ? { sessionOnlyConnection: true } : {}),
+        }
+        const retiredRestoredAddress = secure && Boolean(restored)
+        const next = retiredRestoredAddress ? latest.map(saved => matchesRestored(saved) ? row : saved) : [...latest, row]
+        localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(next))
+        this.credentialTokens = new Map(this.credentialTokens).set(id, input.authToken)
+        this.sessionOnlyCredentials = this.sessionOnlyCredentials || !secure
+        return { id, credentialPersistence: secure ? 'secure' : 'session-only', retiredRestoredAddress }
+      } catch {
+        if (vaultAttempted && previousVault !== null) {
+          let rolledBack = false
+          try { rolledBack = await saveMediaServerTokensVault(previousVault) && sameTokenMap(await loadMediaServerTokensVault(), previousVault) } catch { /* no verified receipt */ }
+          if (!rolledBack) throw new Error('Could not save media server configuration; credential rollback could not be verified. No new server was configured.')
+        }
+        throw new Error('Could not save media server configuration. Check available storage and credentials, then try again.')
+      }
+    })
+  }
+
+  /**
    * Removes a media server configuration and purges its cached items.
    */
   async removeServer(serverId: string): Promise<void> {
+    return this.mutateServers(() => this.removeServerUnlocked(serverId))
+  }
+
+  private async removeServerUnlocked(serverId: string): Promise<void> {
     await this.ensureCredentials()
-    const servers = this.loadServers().filter((s) => s.id !== serverId)
+    const current = this.loadServers()
+    const guarded = current.find(s => s.id === serverId)?.requiresReauthentication
+    const servers = current.filter((s) => s.id !== serverId)
     localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
+    // A restored address never owned a token or catalogue, including orphaned ID state.
+    if (guarded) return
     const nextTokens = new Map(this.credentialTokens)
     nextTokens.delete(serverId)
     await this.persistTokens(nextTokens)
@@ -171,6 +286,7 @@ export class MediaServerManager {
    * Instantiates the appropriate adapter for a media server configuration.
    */
   getAdapter(config: MediaServerConfig): JellyfinAdapter | EmbyAdapter | PlexAdapter {
+    if (config.requiresReauthentication) throw new Error('Restored media server requires a fresh sign-in. Connect again in Sources before syncing or playback.')
     switch (config.serverType) {
       case 'jellyfin':
         return new JellyfinAdapter({
@@ -205,20 +321,35 @@ export class MediaServerManager {
     username?: string,
     password?: string,
   ): Promise<MediaServerConnectionTest> {
-    const mockConfig: MediaServerConfig = {
-      id: 'test',
-      serverType,
-      name: 'Test Server',
-      url,
-      authToken: authToken || '',
+    const token = usableToken(authToken) ? authToken.trim() : ''
+    if ((username && token) || (!username && password) || (authToken && !token) || (serverType === 'plex' && (username || password))) {
+      return { success: false, authenticated: false, serverName: 'Server', version: 'Unknown', message: 'Use either a username and password or an access token.' }
     }
-    const adapter = this.getAdapter(mockConfig)
-    if (serverType === 'jellyfin') {
-      return (adapter as JellyfinAdapter).testConnection(username, password)
-    } else if (serverType === 'emby') {
-      return (adapter as EmbyAdapter).testConnection(username, password)
-    } else {
-      return (adapter as PlexAdapter).testConnection()
+    const mockConfig: MediaServerConfig = {
+      id: 'test', serverType, name: 'Test Server', url, authToken: token,
+    }
+    try {
+      const adapter = this.getAdapter(mockConfig)
+      const result = adapter instanceof PlexAdapter
+        ? await adapter.testConnection()
+        : await adapter.testConnection(username, password)
+      if (!result.success) return { ...result, authenticated: false }
+      if (!token && !username) return {
+        ...result, authenticated: false, accessToken: undefined, userId: undefined,
+        message: 'Server found. Enter credentials and test again before saving.',
+      }
+      const verifiedToken = username ? result.accessToken : token
+      if (!usableToken(verifiedToken)) throw new Error('Media server did not return a usable access token.')
+      let userId = result.userId
+      if (!(adapter instanceof PlexAdapter)) {
+        if (!username) userId = await adapter.getCurrentUser()
+        if (typeof userId !== 'string' || !userId.trim()) throw new Error('Media server did not return an authenticated user.')
+      }
+      const verifiedAdapter = this.getAdapter({ ...mockConfig, authToken: verifiedToken, userId })
+      await verifiedAdapter.getLibraries()
+      return { ...result, authenticated: true, accessToken: verifiedToken, userId, message: `Authenticated to ${result.serverName} (${result.version}).` }
+    } catch {
+      return { success: false, authenticated: false, serverName: 'Server', version: 'Unknown', message: 'Could not verify media-server credentials and library access.' }
     }
   }
 
@@ -321,7 +452,7 @@ export class MediaServerManager {
       if (!raw) return []
       const map: Record<string, MediaServerItem[]> = JSON.parse(raw)
       const active = this.loadServers()
-      return active.filter((server) => serverId === undefined || server.id === serverId)
+      return active.filter((server) => !server.requiresReauthentication && (serverId === undefined || server.id === serverId))
         .flatMap((server) => {
           // A disabled library stops contributing immediately, even when a previous sync's cache remains.
           const disabledLibraries = new Set(Array.isArray(server.libraries) ? server.libraries.flatMap((library) =>
@@ -339,8 +470,8 @@ export class MediaServerManager {
     owner: MediaServerConfig,
     patch: Pick<Partial<MediaServerConfig>, 'libraries' | 'lastConnected'>,
   ): boolean {
-    const servers = this.loadServers()
-    const idx = servers.findIndex((saved) => sameCatalogueSource(saved, owner))
+    const servers = this.readServersStrict()
+    const idx = servers.findIndex((saved) => !this.isGuarded(saved) && sameCatalogueSource(saved, owner))
     if (idx < 0) return false
     servers[idx] = { ...servers[idx]!, ...patch }
     try {
@@ -408,15 +539,14 @@ export class MediaServerManager {
     serverId: string,
     patch: { transcodeQuality?: TranscodeQualityPreset; libraries?: MediaServerLibrary[] },
   ): Promise<MediaServerConfig | null> {
-    await this.ensureCredentials()
-    const server = this.loadServers().find((s) => s.id === serverId)
-    if (!server) return null
-    const updated: MediaServerConfig = {
-      ...server,
-      ...patch,
-    }
-    await this.saveServer(updated)
-    return updated
+    return this.mutateServers(async () => {
+      await this.ensureCredentials()
+      const server = this.loadServers().find((s) => s.id === serverId)
+      if (!server) return null
+      const updated: MediaServerConfig = { ...server, ...patch }
+      await this.saveServerUnlocked(updated)
+      return updated
+    })
   }
 
   /**
@@ -498,8 +628,9 @@ export class MediaServerManager {
       const parsed: unknown = rawServers ? JSON.parse(rawServers) : []
       const servers = Array.isArray(parsed) ? parsed : []
       const legacyTokens = new Map<string, string>()
+      const guardedIds = new Set(servers.filter(server => server?.requiresReauthentication && typeof server.id === 'string').map(server => server.id))
       for (const server of servers) {
-        if (server && typeof server.id === 'string' && typeof server.authToken === 'string' && server.authToken) {
+        if (server && typeof server.id === 'string' && !guardedIds.has(server.id) && usableToken(server.authToken)) {
           legacyTokens.set(server.id, server.authToken)
         }
       }
@@ -510,7 +641,7 @@ export class MediaServerManager {
           if (!legacyTokens.size) throw new Error('Could not load encrypted media-server credentials.')
           this.sessionOnlyCredentials = true
         } else {
-          this.credentialTokens = new Map(Object.entries(saved))
+          this.credentialTokens = new Map(Object.entries(saved).filter(([, token]) => usableToken(token)))
           for (const [id, token] of legacyTokens) this.credentialTokens.set(id, token)
           if (legacyTokens.size && !(await saveMediaServerTokensVault(Object.fromEntries(this.credentialTokens)))) {
             this.sessionOnlyCredentials = true
@@ -519,7 +650,7 @@ export class MediaServerManager {
       } else {
         this.credentialTokens = new Map(legacyTokens)
       }
-      if (legacyTokens.size) {
+      if (legacyTokens.size || servers.some(server => server && typeof server.authToken === 'string' && Boolean(server.authToken))) {
         localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers.map(({ authToken: _token, ...server }) => server)))
       }
       const rawItems = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)

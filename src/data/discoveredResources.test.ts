@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { DISCOVERED_RESOURCES } from './discoveredResources'
 
+describe('external source art ownership', () => {
+  it('never labels authored Kinora sample assets as discovered external source art', () => {
+    expect(DISCOVERED_RESOURCES.filter(r => r.artworkUrl && !r.artworkUrl.startsWith('https://'))).toEqual([])
+    for (const id of ['res-mov-internet-archive-features', 'res-mov-prelinger-archives', 'res-mov-open-culture', 'res-mov-loc-film-registry']) {
+      const record = DISCOVERED_RESOURCES.find(r => r.id === id)!
+      expect(record).toBeDefined()
+      expect(record.artworkUrl).toBeUndefined()
+    }
+  })
+})
+
 describe('discovered podcast sources', () => {
   it('keeps podcast source identity separate from catalogue verification notes', () => {
     const podcasts = DISCOVERED_RESOURCES.filter((resource) => resource.category === 'podcasts')

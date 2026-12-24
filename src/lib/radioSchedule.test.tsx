@@ -90,8 +90,8 @@ describe('opt-in radio schedule', () => {
       await render()
       let a = '', b = ''
       await act(async () => {
-        a = library.addCustomResource(station)
-        b = library.addCustomResource({ ...station, url: 'https://other.example/two.mp3', playbackUrl: 'https://other.example/two.mp3' })
+        a = library.addCustomResource(station) ?? ''
+        b = library.addCustomResource({ ...station, url: 'https://other.example/two.mp3', playbackUrl: 'https://other.example/two.mp3' }) ?? ''
       })
       const resolve = (id: string) => resolveRadioSchedule(id, library.mySources)
       await act(async () => {

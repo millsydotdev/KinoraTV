@@ -44,7 +44,7 @@ export function StreamCheckerModal({
     isRunning: false,
     isPaused: false,
   })
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null)
   const checkerRef = useRef<StreamHealthChecker | null>(null)
 
   useEffect(() => {
@@ -112,9 +112,9 @@ export function StreamCheckerModal({
 
     const dateStr = new Date().toISOString().slice(0, 10)
     const name = `Verified Channels (${dateStr})`
-    createBouquet(name, healthyIds, 'check', profileId)
+    if (!createBouquet(name, healthyIds, 'check', profileId)) { setNotice({ text: 'Could not save the verified bouquet. Try again.', error: true }); return }
     onBouquetCreated?.(name)
-    setNotice(`Created bouquet "${name}" with ${healthyIds.length} verified streams.`)
+    setNotice({ text: `Created bouquet "${name}" with ${healthyIds.length} verified streams.` })
   }
 
   const resultList = Array.from(results.values())
@@ -312,19 +312,20 @@ export function StreamCheckerModal({
 
         {notice && (
           <div
+            role={notice.error ? 'alert' : 'status'}
             style={{
               padding: '10px 24px',
-              background: 'rgba(16, 185, 129, 0.15)',
-              borderBottom: '1px solid rgba(16, 185, 129, 0.3)',
-              color: '#10b981',
+              background: notice.error ? 'var(--surface)' : 'rgba(16, 185, 129, 0.15)',
+              borderBottom: notice.error ? '1px solid var(--danger)' : '1px solid rgba(16, 185, 129, 0.3)',
+              color: notice.error ? 'var(--danger)' : '#10b981',
               fontSize: '0.8125rem',
               display: 'flex',
               alignItems: 'center',
               gap: 8,
             }}
           >
-            <Icon name="check" size={16} />
-            <span>{notice}</span>
+            <Icon name={notice.error ? "x" : "check"} size={16} />
+            <span>{notice.text}</span>
           </div>
         )}
 

@@ -24,7 +24,10 @@ export interface SubtitleSearchModalProps {
   mediaTitle: string
   season?: number
   episode?: number
-  onApplySubtitle: (vttBlobUrl: string, trackLabel: string) => void
+  // The modal owns its blob until the callback accepts it. A false return
+  // refuses ownership, keeps the modal open and lets the modal revoke it.
+  // Void remains compatible with existing synchronous acceptance callbacks.
+  onApplySubtitle: (vttBlobUrl: string, trackLabel: string) => boolean | void
 }
 
 const LANGUAGES = [
@@ -155,6 +158,7 @@ export function SubtitleSearchModal({
   }
 
   const handleDownloadAndApply = async (sub: SubtitleSearchResult) => {
+    ++fileGenerationRef.current
     const generation = ++downloadGenerationRef.current
     const requestedMedia = mediaKeyRef.current
     const isCurrent = () => openRef.current && mediaKeyRef.current === requestedMedia && downloadGenerationRef.current === generation
@@ -191,37 +195,58 @@ export function SubtitleSearchModal({
       const createdUrl = cuesToVttBlobUrl(cues)
       blobUrl = createdUrl
       const label = `${formatSubtitleLanguage(sub.language)} (${sub.format.toUpperCase()}${sub.hearingImpaired ? ', CC' : ''})`
-      onApplySubtitle(createdUrl, label)
+      if (onApplySubtitle(createdUrl, label) === false) {
+        if (isCurrent()) setError('Could not apply the subtitle. Check the current captions and retry.')
+        return
+      }
       applied = true
-      onClose()
+      if (isCurrent()) onClose()
     } catch (err) {
       if (isCurrent()) setError(err instanceof Error ? err.message : 'Could not download or apply the subtitle.')
-      if (blobUrl && !applied) URL.revokeObjectURL(blobUrl)
     } finally {
+      if (blobUrl && !applied) URL.revokeObjectURL(blobUrl)
       if (isCurrent()) setDownloadingId(null)
     }
   }
 
   const handleLocalFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
 
+    ++downloadGenerationRef.current
+    setDownloadingId(null)
+    setError(null)
     const generation = ++fileGenerationRef.current
     const requestedMedia = mediaKeyRef.current
+    const isCurrent = () => openRef.current && mediaKeyRef.current === requestedMedia && fileGenerationRef.current === generation
     const reader = new FileReader()
+    reader.onerror = () => {
+      if (isCurrent()) setError('Could not read the selected subtitle file. Try again.')
+    }
     reader.onload = (event) => {
-      if (!openRef.current || mediaKeyRef.current !== requestedMedia || fileGenerationRef.current !== generation) return
-      const content = event.target?.result as string
-      if (content) {
-        const cues = parseSubtitleText(content)
-        if (cues.length > 0) {
-          const blobUrl = cuesToVttBlobUrl(cues)
-          const fileName = file.name.replace(/\.[^/.]+$/, '')
-          onApplySubtitle(blobUrl, `Custom: ${fileName}`)
-          onClose()
-        } else {
+      if (!isCurrent()) return
+      let blobUrl: string | null = null
+      let applied = false
+      try {
+        const content = event.target?.result
+        const cues = typeof content === 'string' ? parseSubtitleText(content) : []
+        if (cues.length === 0) {
           setError('Selected file does not contain valid SRT or VTT subtitle cues.')
+          return
         }
+        blobUrl = cuesToVttBlobUrl(cues)
+        const fileName = file.name.replace(/\.[^/.]+$/, '')
+        if (onApplySubtitle(blobUrl, `Custom: ${fileName}`) === false) {
+          if (isCurrent()) setError('Could not apply the subtitle. Check the current captions and retry.')
+          return
+        }
+        applied = true
+        if (isCurrent()) onClose()
+      } catch (err) {
+        if (isCurrent()) setError(err instanceof Error ? err.message : 'Could not apply the selected subtitle.')
+      } finally {
+        if (blobUrl && !applied) URL.revokeObjectURL(blobUrl)
       }
     }
     reader.readAsText(file)
@@ -234,7 +259,7 @@ export function SubtitleSearchModal({
       aria-modal="true"
       aria-label="Find & Download Subtitles"
     >
-      <div ref={dialogRef} className="subtitle-modal-dialog">
+      <div ref={dialogRef} className="subtitle-modal-dialog material-surface" data-material-surface="dialog">
         {/* Header */}
         <header className="subtitle-modal-header">
           <div className="subtitle-modal-title-group">
@@ -353,6 +378,7 @@ export function SubtitleSearchModal({
 
         {error && (
           <div
+            role="alert"
             style={{
               padding: '10px 24px',
               background: 'rgba(239, 68, 68, 0.15)',

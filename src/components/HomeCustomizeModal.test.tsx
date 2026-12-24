@@ -6,7 +6,10 @@ import { HomeCustomizeModal } from './HomeCustomizeModal'
 import { ToastProvider } from './Toast'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { StoreProvider } from '../state/store'
-import { loadUserPreferences, normalizeHomeSections } from '../state/userPreferences'
+import {
+  homeHubScheduleSize, homeHubScheduleVisible, loadUserPreferences, normalizeHomeSections,
+  withHomeHubScheduleSize, withHomeHubScheduleVisibility, withHomeWidgetVisibility,
+} from '../state/userPreferences'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -22,6 +25,111 @@ describe('Home customization persistence feedback', () => {
     expect(normalizeHomeSections({ rails: [] })).toBeUndefined()
     expect(normalizeHomeSections([null, { id: 'trending-popular', order: 5 }])).toBeUndefined()
     expect(normalizeHomeSections([null, film, recent, { ...film, visible: true }])).toEqual([film, recent])
+  })
+
+  it('admits the independent boolean only for the known EPG rail and preserves other layout records', () => {
+    const films = { id: 'trending-popular', title: 'Saved Films caption', visible: true, order: 3 }
+    const epg = { id: 'live-tv-right-now', title: 'Saved Live caption', visible: false, order: 8 }
+    const original = [films, epg]
+    const removed = withHomeHubScheduleVisibility(original, false)
+    expect(homeHubScheduleVisible(original)).toBe(true)
+    expect(normalizeHomeSections(removed)).toEqual([films, { ...epg, sideHubVisible: false }])
+    expect(removed[0]).toBe(films)
+    expect(withHomeHubScheduleVisibility(removed, false)).toBe(removed)
+    expect(normalizeHomeSections([{ ...films, sideHubVisible: false }, { ...epg, sideHubVisible: 'false' }])).toEqual(original)
+    const partial = withHomeHubScheduleVisibility([films], false)
+    expect(partial.map(section => [section.id, section.visible])).toEqual([['trending-popular', true], ['live-tv-right-now', false]])
+    expect(homeHubScheduleVisible(partial)).toBe(false)
+  })
+
+  it('keeps supported size and placement independent without populating a partial layout', () => {
+    const films = { id: 'trending-popular', title: 'Owned Films', visible: true, order: 3 }
+    const original = [films]
+    const sized = withHomeHubScheduleSize(original, 'compact')
+    expect(homeHubScheduleSize(original)).toBe('standard')
+    expect(sized[1]).toMatchObject({ id: 'live-tv-right-now', visible: false, sideHubSize: 'compact' })
+    expect(withHomeHubScheduleSize(sized, 'unbounded')).toBe(sized)
+    expect(withHomeWidgetVisibility(sized, 'recently-added', true)).toBe(sized)
+    expect(withHomeWidgetVisibility(sized, 'live-tv-right-now', true)).toEqual([films, { ...sized[1], visible: true }])
+    expect(normalizeHomeSections([{ ...films, sideHubSize: 'compact' }])).toEqual(original)
+  })
+
+  it('refuses a panel-only write, then explicitly retries without enabling a missing Home rail or affecting Guest', async () => {
+    const key = 'kinora.userPreferences.v1.default'
+    const guestKey = 'kinora.userPreferences.v1.guest'
+    const profiles = ['default', 'guest'].map(id => ({
+      id, name: id, avatarColor: '#e50d24', avatarIcon: 'user', isKids: false, createdAt: 1,
+    }))
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify(profiles))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    const onlyFilms = [{ id: 'trending-popular', title: 'Saved Films caption', visible: true, order: 9 }]
+    const original = JSON.stringify({ version: 1, homeSectionsConfig: onlyFilms })
+    localStorage.setItem(key, original)
+    localStorage.setItem(guestKey, original)
+    const nativeSetItem = localStorage.setItem.bind(localStorage)
+    let refuse = true
+    vi.spyOn(localStorage, 'setItem').mockImplementation((storageKey, value) => {
+      if (storageKey === key && refuse) throw new Error('Storage unavailable')
+      nativeSetItem(storageKey, value)
+    })
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    function Ctl() {
+      const { switchProfile } = useProfiles()
+      return <>
+        <button id="switch-guest" onClick={() => switchProfile('guest')}>Switch to guest</button>
+        <HomeCustomizeModal open onClose={() => {}} />
+      </>
+    }
+    const panelButton = (enabled: boolean) => host.querySelector<HTMLButtonElement>(enabled
+      ? '[aria-label="Remove from Live & Library: Channel schedules"]'
+      : '[aria-label="Add to Live & Library: Channel schedules"]')
+    try {
+      await act(async () => root.render(<ProfileProvider><StoreProvider><ToastProvider><Ctl /></ToastProvider></StoreProvider></ProfileProvider>))
+      const gallery = host.querySelector('section[aria-label="Widget gallery"]')!
+      expect([...gallery.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label')))
+        .toEqual(['Continue Watching', 'Live TV Right Now'])
+      const size = gallery.querySelector<HTMLSelectElement>('select')!
+      const choose = () => act(async () => {
+        size.value = 'compact'
+        size.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(size.value).toBe('standard')
+      await choose()
+      expect(size.value).toBe('standard')
+      expect(localStorage.getItem(key)).toBe(original)
+      refuse = false
+      await choose()
+      expect(size.value).toBe('compact')
+      const compactBytes = localStorage.getItem(key)
+      refuse = true
+      expect(panelButton(true)).not.toBeNull()
+      await act(async () => panelButton(true)!.click())
+      expect(host.querySelector('[role="status"]')?.textContent).toContain('Save failed')
+      expect(panelButton(true)).not.toBeNull()
+      expect(localStorage.getItem(key)).toBe(compactBytes)
+      refuse = false
+      await act(async () => panelButton(true)!.click())
+      expect(panelButton(false)).not.toBeNull()
+      expect(size.disabled).toBe(true)
+      expect(loadUserPreferences().homeSectionsConfig).toEqual([
+        ...onlyFilms, { id: 'live-tv-right-now', title: 'Live TV Right Now', visible: false, order: 10, sideHubVisible: false, sideHubSize: 'compact' },
+      ])
+      await act(async () => panelButton(false)!.click())
+      expect(panelButton(true)).not.toBeNull()
+      expect(loadUserPreferences().homeSectionsConfig[1]).toMatchObject({ visible: false, sideHubVisible: true, sideHubSize: 'compact' })
+      expect(size.disabled).toBe(false)
+      expect(size.value).toBe('compact')
+      await act(async () => panelButton(true)!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('#switch-guest')!.click())
+      expect(panelButton(true)).not.toBeNull()
+      expect(localStorage.getItem(guestKey)).toBe(original)
+      expect(host.querySelector<HTMLSelectElement>('section[aria-label="Widget gallery"] select')?.value).toBe('standard')
+      expect(homeHubScheduleVisible(loadUserPreferences('default').homeSectionsConfig)).toBe(false)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
   })
 
   it('reopens with the active profile rails instead of copying another profile’s changes', async () => {
@@ -66,6 +174,60 @@ describe('Home customization persistence feedback', () => {
     }
   })
 
+  it('moves only saved members of a legacy partial layout through refusal and retry', async () => {
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Primary User',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    const key = 'kinora.userPreferences.v1.default'
+    const legacyKey = 'kinora.home_sections.v1.default'
+    const movies = { id: 'trending-popular', title: 'Owned Movies', visible: true, order: 10 }
+    const archives = { id: 'cultural-vault', title: 'Saved Archives', visible: false, order: 30 }
+    const original = JSON.stringify({ version: 1, cardDensity: 'spacious' })
+    const legacy = JSON.stringify([movies, archives])
+    localStorage.setItem(key, original)
+    localStorage.setItem(legacyKey, legacy)
+    const set = localStorage.setItem.bind(localStorage)
+    let refuse = true
+    vi.spyOn(localStorage, 'setItem').mockImplementation((target, value) => {
+      if (target === key && refuse) throw new Error('Storage unavailable')
+      set(target, value)
+    })
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const button = (name: string) => host.querySelector<HTMLButtonElement>('button[aria-label="' + name + '"]')!
+    const press = (name: string) => act(async () => button(name).click())
+    const names = () => [...host.querySelectorAll('.customize-rail-title')].map(node => node.textContent)
+    try {
+      await act(async () => root.render(
+        <ProfileProvider><StoreProvider><ToastProvider><HomeCustomizeModal open onClose={() => {}} /></ToastProvider></StoreProvider></ProfileProvider>,
+      ))
+      expect(names().slice(0, 2)).toEqual(['Owned Movies', 'Saved Archives'])
+      expect(button('Move Continue Watching up').disabled).toBe(true)
+      expect(button('Move Continue Watching down').disabled).toBe(true)
+      expect(button('Move Saved Archives down').disabled).toBe(true)
+      button('Move Saved Archives up').focus()
+      await press('Move Saved Archives up')
+      expect(host.querySelector('[role="status"]')?.textContent).toContain('Save failed')
+      expect(names().slice(0, 2)).toEqual(['Owned Movies', 'Saved Archives'])
+      expect(document.activeElement).toBe(button('Move Saved Archives up'))
+      expect(localStorage.getItem(key)).toBe(original)
+
+      refuse = false
+      await press('Move Saved Archives up')
+      expect(names().slice(0, 2)).toEqual(['Saved Archives', 'Owned Movies'])
+      expect(document.activeElement).toBe(button('Move Saved Archives down'))
+      expect(button('Move Owned Movies down').disabled).toBe(true)
+      expect(loadUserPreferences().homeSectionsConfig).toEqual([
+        { ...archives, order: 10 }, { ...movies, order: 30 },
+      ])
+      expect(loadUserPreferences().cardDensity).toBe('spacious')
+      expect(localStorage.getItem(legacyKey)).toBe(legacy)
+      expect(button('Add to Home: Continue Watching')).not.toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
   it('keeps focus on the moved rail when its original movement button becomes disabled', async () => {
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
@@ -87,6 +249,8 @@ describe('Home customization persistence feedback', () => {
   })
 
   it('keeps an old saved layout through refused toggle, move and reset, then commits each explicit retry', async () => {
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Primary User',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
     const name = 'kinora.userPreferences.v1.default'
     const legacyName = 'kinora.home_sections.v1.default'
     const legacy = [{ id: 'continue-watching', title: 'Continue Watching', visible: true, order: 1 },
@@ -113,15 +277,15 @@ describe('Home customization persistence feedback', () => {
         root.render(<ProfileProvider><StoreProvider><ToastProvider><HomeCustomizeModal open onClose={() => {}} /></ToastProvider></StoreProvider></ProfileProvider>)
       })
       const before = rails()
-      await press(control('Hide Continue Watching')!)
+      await press(control('Remove from Home: Continue Watching')!)
       expect(host.querySelector('[role="status"]')?.textContent).toContain('Save failed')
-      expect(control('Hide Continue Watching')).not.toBeNull()
+      expect(control('Remove from Home: Continue Watching')).not.toBeNull()
       expect(localStorage.getItem(name)).toBe(original)
       expect(localStorage.getItem(legacyName)).toBe(legacyBytes)
 
       refuse = false
-      await press(control('Hide Continue Watching')!)
-      expect(control('Show Continue Watching')).not.toBeNull()
+      await press(control('Remove from Home: Continue Watching')!)
+      expect(control('Add to Home: Continue Watching')).not.toBeNull()
       expect(loadUserPreferences().homeSectionsCommitted).toBe(true)
       expect(loadUserPreferences().hiddenItems).toEqual(['owned-title'])
       expect(loadUserPreferences().homeSectionsConfig[0]?.visible).toBe(false)
@@ -144,11 +308,11 @@ describe('Home customization persistence feedback', () => {
       await press(reset)
       expect(localStorage.getItem(name)).toBe(moved)
       expect(density()).toBe('Spacious')
-      expect(control('Show Continue Watching')).not.toBeNull()
+      expect(control('Add to Home: Continue Watching')).not.toBeNull()
       refuse = false
       await press(reset)
       expect(density()).toBe('Comfortable')
-      expect(control('Hide Continue Watching')).not.toBeNull()
+      expect(control('Remove from Home: Continue Watching')).not.toBeNull()
       expect(loadUserPreferences().homeSectionsConfig[0]?.id).toBe('continue-watching')
       expect(localStorage.getItem(legacyName)).toBe(legacyBytes)
     } finally {

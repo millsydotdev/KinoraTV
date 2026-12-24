@@ -131,3 +131,29 @@
   opacity: 0.25;
   cursor: not-allowed;
 }
+
+.widget-gallery-heading { margin: 0; }
+
+.widget-gallery-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.75rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.widget-gallery-item {
+  min-width: 0;
+  padding: 0.75rem;
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-low);
+}
+
+.widget-gallery-controls {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+}
+
+.widget-gallery-controls .ds-btn-label { white-space: normal; }

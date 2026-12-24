@@ -227,7 +227,9 @@ describe('International Discovery & Expanded Master Catalogue', () => {
       await click(details)
       const dialog = document.querySelector('dialog[open]')!
       expect(dialog.textContent).toContain(fixture.name)
-      expect(dialog.textContent).toContain('What this resource provides')
+      expect(dialog.textContent).toContain('What the catalogue says this resource provides')
+      expect(dialog.textContent).toContain('Compatible import format (desktop)')
+      expect(dialog.textContent).toContain('Not checked this session.')
       expect(dialog.textContent).toContain('Endpoints & Provenance')
 
       const importButton = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.includes('Import to Live TV'))!

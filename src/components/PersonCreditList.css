@@ -1,0 +1,50 @@
+.person-credit-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  gap: var(--gap, 12px);
+}
+.person-credit-item { min-width: 0; }
+.person-credit-link {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 16px;
+  grid-template-areas: "portrait text icon" "attribution attribution attribution";
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 44px;
+  height: 100%;
+  padding: 12px;
+  box-sizing: border-box;
+  border-radius: var(--r-m, 12px);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-1);
+  text-decoration: none;
+}
+.person-credit-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.person-credit-portrait {
+  grid-area: portrait;
+  position: relative;
+  display: block;
+  width: 56px;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--r-s, 8px);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+}
+.person-credit-art, .person-credit-neutral {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+}
+.person-credit-portrait:not([data-portrait-state="portrait"]) .person-credit-art { visibility: hidden; }
+.person-credit-art img:not(.art-ambient-blur) { width: 100%; height: 100%; object-fit: contain !important; }
+.person-credit-art .art-ambient-blur { display: none; }
+.person-credit-neutral { color: var(--text-2); }
+.person-credit-label { grid-area: text; display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.person-credit-link > svg { grid-area: icon; }
+.person-credit-attribution { grid-area: attribution; font-size: 0.6875rem; line-height: 1.3; }

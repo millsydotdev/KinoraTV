@@ -143,6 +143,9 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
 
   const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
     if (acquisitionInFlightRef.current) return
+    const matchingLinks = entry.acquisitionLinks.filter(link => link.href === href && link.type === type)
+    const refusal = matchingLinks.length !== 1 ? 'The catalogue did not identify a unique direct acquisition.' : opdsAcquisitionNotice(matchingLinks[0]!)
+    if (refusal) { toast(refusal); return }
     acquisitionInFlightRef.current = true
     setAcquiringHref(href)
     setAcquisitionError(null)
@@ -187,7 +190,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       if (inNativeShell()) {
         const ext = format === 'pdf' ? 'pdf' : 'epub'
         try {
-          const downloaded = await startDownload(href, entry.title, 'book', ext, entry.coverUrl ?? null)
+          const downloaded = await startDownload('provider-file', href, entry.title, 'book', ext, entry.coverUrl ?? null)
           if (downloaded) {
             onDownloadStarted?.(entry, downloaded)
             toast(`Download started: ${entry.title}`, {

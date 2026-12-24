@@ -1,12 +1,20 @@
 import { useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
-import { DEFAULT_HOME_SECTIONS } from '../state/userPreferences'
+import {
+  DEFAULT_HOME_SECTIONS, homeHubScheduleSize, homeHubScheduleVisible,
+  withHomeHubScheduleSize, withHomeHubScheduleVisibility, withHomeWidgetVisibility,
+} from '../state/userPreferences'
+import { findContentWidgetPlacement, listHomeContentWidgets } from '../lib/contentWidgetRegistry'
+import { Button } from './design-system/Button'
+import { Select } from './design-system/Select'
 import { useStore } from '../state/store'
 import { useProfiles } from '../state/profiles'
 import { useReorderFocus } from '../lib/useReorderFocus'
 import './HomeCustomizeModal.css'
 import { SaveIndicator } from './design-system/Feedback'
+
+const widgetGallery = listHomeContentWidgets()
 
 interface HomeCustomizeModalProps {
   open: boolean
@@ -25,11 +33,13 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
   const userPrefs = store.userPreferences
   const [failed, setFailed] = useState(false)
   const saved = userPrefs?.preferences.homeSectionsConfig ?? DEFAULT_HOME_SECTIONS
+  const orderedSaved = [...saved].sort((a, b) => a.order - b.order)
   const sections = [
-    ...[...saved].sort((a, b) => a.order - b.order),
+    ...orderedSaved,
     ...DEFAULT_HOME_SECTIONS.filter(def => !saved.some(item => item.id === def.id)),
   ].map((section, index) => ({ ...section, order: index + 1 }))
   const currentDensity = userPrefs?.preferences.cardDensity ?? 'comfortable'
+  const showHubSchedule = homeHubScheduleVisible(saved)
   const { list: railList, rememberFocus } = useReorderFocus()
 
   const handleToggle = (id: string) => {
@@ -39,15 +49,16 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
 
   const handleMove = (index: number, direction: 'up' | 'down') => {
     const targetIndex = direction === 'up' ? index - 1 : index + 1
-    if (targetIndex < 0 || targetIndex >= sections.length) return
+    if (index < 0 || index >= orderedSaved.length || targetIndex < 0 || targetIndex >= orderedSaved.length) return
 
-    const next = [...sections]
+    const next = [...orderedSaved]
     const temp = next[index]!
     next[index] = next[targetIndex]!
     next[targetIndex] = temp
 
-    // Update order property
-    const reordered = next.map((s, idx) => ({ ...s, order: idx + 1 }))
+    // Move only persisted members and retain their existing order slots.
+    // The appended picker rows and Home's fallback placements are not edits.
+    const reordered = next.map((section, idx) => ({ ...section, order: orderedSaved[idx]!.order }))
     const accepted = userPrefs?.setHomeSectionsConfig(reordered) === true
     if (accepted) rememberFocus(targetIndex, direction)
     setFailed(!accepted)
@@ -60,6 +71,43 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} title="Personalise Home Screen">
       <div className="home-customize-content">
+        <section className="customize-section" aria-label="Widget gallery">
+          <h3 className="customize-label widget-gallery-heading">Widget gallery</h3>
+          <ul className="widget-gallery-list">
+            {widgetGallery.map(({ home, sideHub }) => {
+              const homeVisible = saved.some(section => section.id === home.id && section.visible)
+              const homeAction = homeVisible ? 'Remove from Home' : 'Add to Home'
+              const hubAction = showHubSchedule ? 'Remove from Live & Library' : 'Add to Live & Library'
+              return (
+                <li key={home.id} className="widget-gallery-item">
+                  <div role="group" aria-label={home.pickerTitle} className="widget-gallery-controls">
+                    <strong>{home.pickerTitle}</strong>
+                    <p className="faint customize-hint">{home.subtitle}</p>
+                    <Button size="small"
+                      aria-label={homeAction + ': ' + home.pickerTitle}
+                      onClick={() => setFailed(!userPrefs?.setHomeSectionsConfig(withHomeWidgetVisibility(saved, home.id, !homeVisible)))}
+                    >
+                      {homeAction}
+                    </Button>
+                    {sideHub && <>
+                      <Button size="small"
+                        aria-label={hubAction + ': ' + sideHub.title}
+                        onClick={() => setFailed(!userPrefs?.setHomeSectionsConfig(withHomeHubScheduleVisibility(saved, !showHubSchedule)))}
+                      >
+                        {hubAction}
+                      </Button>
+                      <Select label="Schedule size" disabled={!showHubSchedule} value={homeHubScheduleSize(saved)}
+                        options={Object.entries(sideHub.sizes).map(([value, { label }]) => ({ value, label }))}
+                        onChange={event => setFailed(!userPrefs?.setHomeSectionsConfig(withHomeHubScheduleSize(saved, event.currentTarget.value)))}
+                      />
+                    </>}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+
         <section className="customize-section">
           <label className="customize-label">Card Display Density</label>
           <div className="density-toggle-group" role="group" aria-label="Card density">
@@ -94,28 +142,30 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
             </button>
           </div>
           <p className="faint customize-hint">
-            Reorder discovery rails or hide ones you do not wish to see on your Home screen.
+            Reorder rails already saved in this layout. Change widget placements in the gallery above.
           </p>
 
           <ul ref={railList} className="customize-rail-list">
             {sections.map((s, idx) => (
               <li key={s.id} className={`customize-rail-item ${!s.visible ? 'is-hidden' : ''}`}>
-                <button
-                  type="button"
-                  className="customize-visibility-btn"
-                  aria-label={s.visible ? `Hide ${s.title}` : `Show ${s.title}`}
-                  onClick={() => handleToggle(s.id)}
-                  title={s.visible ? 'Visible on Home' : 'Hidden from Home'}
-                >
-                  <Icon name={s.visible ? 'eye' : 'eyeOff'} size={18} />
-                </button>
+                {!findContentWidgetPlacement(s.id, 'home') && (
+                  <button
+                    type="button"
+                    className="customize-visibility-btn"
+                    aria-label={s.visible ? `Hide ${s.title}` : `Show ${s.title}`}
+                    onClick={() => handleToggle(s.id)}
+                    title={s.visible ? 'Visible on Home' : 'Hidden from Home'}
+                  >
+                    <Icon name={s.visible ? 'eye' : 'eyeOff'} size={18} />
+                  </button>
+                )}
                 <span className="customize-rail-title">{s.title}</span>
                 <div className="customize-move-btns">
                   <button
                     type="button"
                     className="icon-btn"
                     data-move-direction="up"
-                    disabled={idx === 0}
+                    disabled={idx === 0 || idx >= orderedSaved.length}
                     aria-label={`Move ${s.title} up`}
                     onClick={() => handleMove(idx, 'up')}
                   >
@@ -125,7 +175,7 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
                     type="button"
                     className="icon-btn"
                     data-move-direction="down"
-                    disabled={idx === sections.length - 1}
+                    disabled={idx >= orderedSaved.length - 1}
                     aria-label={`Move ${s.title} down`}
                     onClick={() => handleMove(idx, 'down')}
                   >

@@ -5,7 +5,16 @@ import { OPEN_MOVIES, OPEN_SERIES } from './openCatalogue'
 const art = (name: string) => `/art/${name}.jpg`
 const SUBS = ['English', 'English (SDH)', 'French', 'Spanish']
 
-export const curatedMovies: Movie[] = [
+/** Only the authored fictional catalogue owns sample classification labels.
+ * Real open-catalogue rows retain their parental-policy certificate, but no
+ * display classification is inferred from it. */
+function authoredSample<T extends Title>(rows: T[]): T[] {
+  return rows.map(row => row.certificate
+    ? { ...row, titleClassification: { origin: 'authored-sample' as const, value: row.certificate } }
+    : row)
+}
+
+export const curatedMovies: Movie[] = authoredSample<Movie>([
   {
     kind: 'movie', id: 'harbour-lights', title: 'Harbour Lights', year: 2024, runtime: 131,
     genres: ['Thriller', 'Crime'], certificate: '18', focus: 50, added: '2026-10-18',
@@ -157,33 +166,34 @@ export const curatedMovies: Movie[] = [
     synopsis: 'Four friends get locked in their town\'s arcade on its final night, and discover the high-score table has started keeping score of them.',
     art: art('midnight-arcade'), audio: ['English stereo'], subtitles: SUBS,
   },
-]
+])
 
 type EpisodeSeed = [title: string, synopsis: string, runtime: number]
 
-function buildSeasons(seriesId: string, stills: string[], seasons: EpisodeSeed[][]): Episode[][] {
+function buildSeasons(seriesId: string, sampleArt: string[], seasons: EpisodeSeed[][]): Episode[][] {
   const focuses = [50, 30, 70]
   return seasons.map((eps, s) =>
     eps.map(([title, synopsis, runtime], e) => {
       const i = s * 7 + e
       return {
         id: `s${s + 1}e${e + 1}`, seriesId, season: s + 1, number: e + 1, title, synopsis, runtime,
-        still: stills[i % stills.length] ?? stills[0] ?? '', stillFocus: focuses[i % focuses.length] ?? 50,
+        // Reused fictional illustrations have no episode-specific authority.
+        still: '', sampleArtwork: sampleArt[i % sampleArt.length] ?? sampleArt[0] ?? '', stillFocus: focuses[i % focuses.length] ?? 50,
       }
     }),
   )
 }
 
-const stills = (id: string) => [art(id), art(`${id}-2`), art(`${id}-3`)]
+const sampleIllustrations = (id: string) => [art(id), art(`${id}-2`), art(`${id}-3`)]
 
-export const curatedSeries: Series[] = [
+export const curatedSeries: Series[] = authoredSample<Series>([
   {
     kind: 'series', id: 'ninth-ward', title: 'The Ninth Ward', years: '2023 to present',
     genres: ['Crime', 'Drama'], certificate: '15', focus: 50, added: '2026-10-16',
     tagline: 'Every case leads back under the tracks.',
     synopsis: 'Detective Ines Calloway works the precinct nobody asks for, where the elevated line runs past every window and every crime seems to trace back to the same three blocks.',
     art: art('ninth-ward'),
-    seasons: buildSeasons('ninth-ward', stills('ninth-ward'), [
+    seasons: buildSeasons('ninth-ward', sampleIllustrations('ninth-ward'), [
       [
         ['Under the Line', 'A body under the elevated tracks pulls Calloway into a precinct she was meant to pass through.', 52],
         ['Night Fares', 'A cab dispatcher becomes the only witness willing to talk, for a price.', 49],
@@ -216,7 +226,7 @@ export const curatedSeries: Series[] = [
     tagline: 'Four kilometres down, nobody hears the surface.',
     synopsis: 'The eleven-person crew of a deep-sea research habitat lose contact with the surface the same day their sonar picks up something moving in the trench below.',
     art: art('fathom'),
-    seasons: buildSeasons('fathom', stills('fathom'), [
+    seasons: buildSeasons('fathom', sampleIllustrations('fathom'), [
       [
         ['Pressure', 'A routine supply drop never arrives, and the habitat goes quiet.', 47],
         ['Bioluminescence', 'A dive into the trench returns with footage nobody can explain.', 45],
@@ -241,7 +251,7 @@ export const curatedSeries: Series[] = [
     tagline: 'The moor keeps what it takes.',
     synopsis: 'In 1887, a young archivist is hired to catalogue the papers of a dying estate on the moor, and finds the family\'s records end abruptly on the same night every generation.',
     art: art('kingsmoor'),
-    seasons: buildSeasons('kingsmoor', stills('kingsmoor'), [
+    seasons: buildSeasons('kingsmoor', sampleIllustrations('kingsmoor'), [
       [
         ['The Archivist', 'Eleanor Vale arrives at Kingsmoor with a trunk, a contract and no idea why she was chosen.', 58],
         ['Correspondence', 'A letter in the library is addressed to Eleanor, dated forty years ago.', 56],
@@ -264,7 +274,7 @@ export const curatedSeries: Series[] = [
     tagline: 'The signal was never the problem.',
     synopsis: 'A network engineer at a national broadcaster discovers a pattern hidden in the interference on every channel, and a newsroom that would rather she had not.',
     art: art('static'),
-    seasons: buildSeasons('static', stills('static'), [
+    seasons: buildSeasons('static', sampleIllustrations('static'), [
       [
         ['Noise Floor', 'Mara Quist notices the same eight seconds of interference repeating across every feed.', 48],
         ['Carrier', 'An antenna on a city rooftop is broadcasting on a frequency nobody owns.', 46],
@@ -281,7 +291,7 @@ export const curatedSeries: Series[] = [
     tagline: 'One ridge. One crew. One summer.',
     synopsis: 'A volunteer fire crew in a dry mountain valley face the worst fire season on record while the town they protect argues over whether to rebuild.',
     art: art('wildfire-season'),
-    seasons: buildSeasons('wildfire-season', stills('wildfire-season'), [
+    seasons: buildSeasons('wildfire-season', sampleIllustrations('wildfire-season'), [
       [
         ['Red Flag', 'The first lightning strike of the summer catches the crew short-handed.', 49],
         ['Firebreak', 'A new recruit freezes on the line, and the captain covers for him.', 47],
@@ -304,7 +314,7 @@ export const curatedSeries: Series[] = [
     tagline: 'Ready to go on. Never asked.',
     synopsis: 'The understudies of a fading West End musical wait in the wings for a lead to fall ill, and occasionally consider helping fate along.',
     art: art('understudies'),
-    seasons: buildSeasons('understudies', stills('understudies'), [
+    seasons: buildSeasons('understudies', sampleIllustrations('understudies'), [
       [
         ['Half Hour', 'Opening week, and the understudies learn the leads have never missed a show.', 27],
         ['The Ghost Light', 'A late-night rehearsal on the empty stage goes very wrong, very quietly.', 25],
@@ -315,7 +325,7 @@ export const curatedSeries: Series[] = [
       ],
     ]),
   },
-]
+])
 
 export const movies: Movie[] = [...curatedMovies, ...OPEN_MOVIES]
 export const series: Series[] = [...curatedSeries, ...OPEN_SERIES]

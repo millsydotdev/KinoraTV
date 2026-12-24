@@ -122,3 +122,22 @@ it('can replace a last-good server listing with confirmed explicitly empty sourc
     host.remove()
   }
 })
+
+
+it('publishes separate exact typed poster and backdrop for same raw ID across movie/series/source',async()=>{
+  const host=document.body.appendChild(document.createElement('div')),root=createRoot(host)
+  const mirror={...active,id:'xt-published-mirror',name:'Mirror'}
+  const h='1'.repeat(24),k='2'.repeat(24)
+  const film={...item(active.id,'Owned movie'),artworkKey:`${active.id}:movie:101:poster:${h}`,backdropArtworkKey:`${active.id}:movie:101:backdrop:${k}`}
+  const show={...item(active.id,'Owned series'),kind:'series' as const,artworkKey:`${active.id}:series:101:poster:${h}`,backdropArtworkKey:`${active.id}:series:101:backdrop:${k}`}
+  const bad={...item(mirror.id,'Other source'),artworkKey:`${mirror.id}:movie:101`,backdropArtworkKey:film.backdropArtworkKey}
+  try{
+    await act(async()=>root.render(<StoreProvider initialXtreamSources={[active,mirror]} initialXtreamCatalogue={{movies:[film,bad],series:[show]}}><ProviderSwitch/></StoreProvider>))
+    expect(native.publish.mock.lastCall?.[0]).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:`${active.id}:101`,kind:'movie',artworkKey:film.artworkKey,backdropKey:film.backdropArtworkKey}),
+      expect.objectContaining({id:`${active.id}:101`,kind:'series',artworkKey:show.artworkKey,backdropKey:show.backdropArtworkKey}),
+      expect.objectContaining({id:`${mirror.id}:101`,kind:'movie',artworkKey:null,backdropKey:null}),
+    ]))
+    expect(native.publish.mock.lastCall?.[0].every(row=>!('streamUrl' in row))).toBe(true)
+  }finally{await act(async()=>root.unmount());host.remove()}
+})

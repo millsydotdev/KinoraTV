@@ -8,7 +8,7 @@ import type { Resolved } from '../data/refs'
 import { mediaServerMovieRef, mediaServerSeriesRef, movieRef, seriesRef, channelRef, stalkerVodRef, localMovieRef, localEpisodeRef } from '../data/refs'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { continueWatching } from './library'
-import { isResourceKidSafe, isExternalItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
+import { isResourceKidSafe, isExternalItemKidSafe, isMediaServerItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
 import {
   selectFeaturedSlides,
   hasGenuineProgrammeArt,
@@ -134,6 +134,7 @@ export interface HomeFeedData {
   liveChannels: LiveChannelFeedItem[]
   movies: MovieFeedItem[]
   series: SeriesFeedItem[]
+  personalServerCounts: { movies: number; series: number }
   culturalVault: CulturalVaultItem[]
   audioItems: MediaResource[]
   favouriteChannels: Channel[]
@@ -149,6 +150,24 @@ export interface HomeFeedData {
   }>
   recentlyAdded: Array<Movie | Series>
   exploreGenres: Array<{ genre: GenreDefinition; count: number }>
+}
+
+/** The Home widget counts catalogue entries, not carousel cards or playable sessions. */
+export function countHomePersonalServerVideo(
+  items: readonly MediaServerItem[],
+  { demoTitles, isKidsMode }: { demoTitles: boolean; isKidsMode: boolean },
+) {
+  const movies = new Set<string>()
+  const series = new Set<string>()
+  if (!demoTitles) {
+    for (const item of items) {
+      if (item.kind !== 'movie' && item.kind !== 'series') continue
+      if (isKidsMode && !isMediaServerItemKidSafe(item)) continue
+      const exactOwnerItem = JSON.stringify([item.serverId, item.id])
+      ;(item.kind === 'movie' ? movies : series).add(exactOwnerItem)
+    }
+  }
+  return { movies: movies.size, series: series.size }
 }
 
 /** Format remaining seconds into a concise display string. */
@@ -339,8 +358,8 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     xtreamCatalogue,
     mediaLibrary:
       mediaLibrary.mySources.length > 0
-        ? mediaLibrary.mySources.map((s) => s.resource)
-        : mediaLibrary.allResources,
+        ? mediaLibrary.mySources.map((s) => s.resource).filter(resource => mediaLibrary.isSourceEnabled?.(resource.id) !== false)
+        : mediaLibrary.allResources.filter(resource => mediaLibrary.isSourceEnabled?.(resource.id) !== false),
     favourites: library.favourites,
     timeFormat,
   })
@@ -572,7 +591,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     const msMovieFeedItems: MovieFeedItem[] = []
     for (const ms of inputs.mediaServerItems) {
       if (ms.kind !== 'movie') continue
-      if (isKidsMode && !isExternalItemKidSafe(ms.title, ms.rating, ms.overview)) continue
+      if (isKidsMode && !isMediaServerItemKidSafe(ms)) continue
       const ref = mediaServerMovieRef(ms.serverId, ms.id)
       const dKey = getMediaDedupeKey(ms.title, ms.year, 'movie')
       if (seenRefs.has(ref) || (dKey && seenDedupeKeys.has(dKey)) || hiddenItems.includes(ref)) {
@@ -639,6 +658,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
         ref,
         title: lm.title,
         to: `/watch/${encodeURIComponent(ref)}`,
+        art: lm.artPath ?? undefined,
         year: lm.year ?? undefined,
         genres: ['Local'],
         line: [lm.year, lm.resolution || 'Local Film'].filter(Boolean).join(' · '),
@@ -741,7 +761,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     const msSeriesFeedItems: SeriesFeedItem[] = []
     for (const ms of inputs.mediaServerItems) {
       if (ms.kind !== 'series') continue
-      if (isKidsMode && !isExternalItemKidSafe(ms.title, ms.rating, ms.overview)) continue
+      if (isKidsMode && !isMediaServerItemKidSafe(ms)) continue
       const ref = mediaServerSeriesRef(ms.serverId, ms.id)
       const dKey = getMediaDedupeKey(ms.title, ms.year, 'series')
       const sNorm = normalizeTitleForDedupe(ms.title)
@@ -793,7 +813,8 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
         id: ls.id,
         ref,
         title: ls.title,
-        to: '/library?tab=local',
+        to: `/series/${encodeURIComponent(ref)}`,
+        art: ls.artPath ?? undefined,
         year: ls.year ? String(ls.year) : undefined,
         genres: ['Local'],
         seasonsCount: ls.seasons.length,
@@ -924,6 +945,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     liveChannels,
     movies: movieItems,
     series: seriesItems,
+    personalServerCounts: countHomePersonalServerVideo(inputs.mediaServerItems ?? [], { demoTitles, isKidsMode }),
     culturalVault,
     audioItems,
     favouriteChannels,

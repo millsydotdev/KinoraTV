@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import test from 'node:test'
+import { plan, verifyReport } from './frontend-test-plan.mjs'
+
+const root = path.resolve('fixture-root')
+const heavy = 'src/screens/GuideFlows.test.tsx'
+const regular = 'src/lib/example.test.ts'
+const listing = [regular, heavy].map((file) => ({ file: path.join(root, file) }))
+const report = () => ({
+  success: true,
+  numTotalTests: 2,
+  testResults: [regular, heavy].map((file) => ({
+    name: path.join(root, file), status: 'passed',
+    assertionResults: [{ status: 'passed' }],
+  })),
+})
+
+test('all discovered files are partitioned once, with contention-prone files serial', () => {
+  const result = plan(root, listing)
+  assert.deepEqual(result.files, [regular, heavy])
+  assert.deepEqual(result.groups, [
+    { name: 'timing-sensitive', workers: 1, files: [heavy] },
+    { name: 'remaining', workers: 2, files: [regular] },
+  ])
+  assert.throws(() => plan(root, [...listing, listing[0]]), /Duplicate/)
+  assert.throws(() => plan(root, [{ file: '../outside.test.ts' }]), /escapes/)
+  assert.throws(() => plan(root, listing, 4), /workers/)
+})
+
+test('report must contain exactly the expected nonempty assertion inventory', () => {
+  assert.deepEqual(verifyReport(root, [regular, heavy], report()), {
+    accepted: true, counts: { passed: 2, failed: 0, skipped: 0, todo: 0, pending: 0 },
+  })
+  const missing = report()
+  missing.testResults.pop()
+  assert.throws(() => verifyReport(root, [regular, heavy], missing), /exact planned/)
+  const empty = report()
+  empty.testResults[0].assertionResults = []
+  assert.throws(() => verifyReport(root, [regular, heavy], empty), /No executed assertions/)
+  const duplicate = report()
+  duplicate.testResults.push(duplicate.testResults[0])
+  assert.throws(() => verifyReport(root, [regular, heavy], duplicate), /Duplicate/)
+  const wrongCount = report()
+  wrongCount.numTotalTests = 3
+  assert.throws(() => verifyReport(root, [regular, heavy], wrongCount), /disagrees/)
+})
+
+test('even a green Vitest summary does not accept skipped, pending, todo or failed assertions', () => {
+  for (const status of ['skipped', 'pending', 'todo', 'failed']) {
+    const incomplete = report()
+    incomplete.testResults[0].assertionResults[0].status = status
+    assert.equal(verifyReport(root, [regular, heavy], incomplete).accepted, false, status)
+  }
+})

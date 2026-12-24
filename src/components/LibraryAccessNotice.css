@@ -1,0 +1,22 @@
+.library-access-notice {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+  margin: 12px clamp(12px, 3vw, 28px);
+  padding: 14px;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border-standard);
+  border-radius: var(--r-m);
+  flex: none;
+}
+.library .library-access-notice { margin: 0 0 16px; }
+.library-access-notice > svg { flex: none; color: var(--accent); margin-top: 3px; }
+.library-access-notice > div { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
+.library-access-notice p { margin: 4px 0 0; color: var(--text-secondary); }
+.library-access-notice > button { flex: 0 1 auto; max-width: 100%; min-height: 44px; white-space: normal; }
+@media (max-width: 480px) {
+  .library-access-notice > button { flex-basis: 100%; }
+}

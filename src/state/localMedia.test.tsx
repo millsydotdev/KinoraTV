@@ -103,6 +103,39 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     host.remove()
   })
 
+  it('fences overlapping native scans before index mutation and admits only the final checked generation', async () => {
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer(){captured=useLocalMedia();return null}
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+    let first!: (value:null)=>void, second!: (value:null)=>void
+    let retired!: (value:unknown)=>void
+    mocks.scanLocalLibrary.mockReset()
+      .mockImplementationOnce(()=>new Promise(resolve=>{first=resolve}))
+      .mockImplementationOnce(()=>new Promise(resolve=>{second=resolve}))
+    try {
+      await act(async()=>root.render(<LocalMediaProvider><Consumer/></LocalMediaProvider>))
+      const revision=captured!.catalogueRevision
+      mocks.getLocalMediaCatalogue.mockImplementationOnce(()=>new Promise(resolve=>{retired=resolve}))
+      let read!:Promise<void>,a!:Promise<unknown>,b!:Promise<unknown>
+      await act(async()=>{read=captured!.refreshCatalogue();await Promise.resolve()})
+      await act(async()=>{a=captured!.scanLibrary('a');b=captured!.scanLibrary('b');await Promise.resolve()})
+      expect(captured!.catalogueStatus).toBe('checking')
+      await act(async()=>{retired({movies:[{id:'old'}],series:[],totalMediaBytes:0});await read})
+      expect(captured!.catalogueStatus).toBe('checking')
+      expect(captured!.catalogueRevision).toBe(revision)
+      const reads=mocks.getLocalMediaCatalogue.mock.calls.length
+      await act(async()=>{await captured!.refreshCatalogue()})
+      expect(mocks.getLocalMediaCatalogue.mock.calls.length).toBe(reads)
+      await act(async()=>{first(null);await a})
+      expect(captured!.catalogueStatus).toBe('checking')
+      mocks.getLocalMediaCatalogue.mockResolvedValueOnce({movies:[{id:'current'}],series:[],totalMediaBytes:0})
+      await act(async()=>{second(null);await b})
+      expect(captured!.catalogueStatus).toBe('ready')
+      expect(captured!.catalogueRevision).toBeGreaterThan(revision)
+      expect(captured!.catalogue.movies[0]?.id).toBe('current')
+    } finally {await act(async()=>root.unmount());host.remove()}
+  })
+
   it('keeps the latest catalogue when older reload responses arrive later', async () => {
     let resolveOld: ((value: { movies: { id: string }[]; series: []; totalMediaBytes: number }) => void) | null = null
     let resolveNew: ((value: { movies: { id: string }[]; series: []; totalMediaBytes: number }) => void) | null = null

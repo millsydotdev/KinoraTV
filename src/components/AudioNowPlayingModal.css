@@ -354,6 +354,7 @@
 .audio-phone-queue-content .audio-queue-item { gap: 8px; }
 .audio-phone-queue-content .audio-queue-item-actions .icon-btn { min-inline-size: 44px; min-block-size: 44px; }
 .audio-phone-queue-content .audio-queue-list { max-height: none; }
+.audio-phone-sheet .audio-queue-list { overflow: visible; }
 .audio-phone-timer-content { display: grid; }
 .audio-phone-timer-content .audio-timer-option { min-block-size: 48px; }
 .audio-phone-sheet :is(button,input,summary):focus-visible { outline: 2px solid var(--focus, var(--accent-text)); outline-offset: -2px; }
@@ -420,4 +421,48 @@
 }
 .audio-phone-bookmarks {
   margin-block: 4px;
+}
+
+/* Seek acknowledgement follows the active transport, never a hidden bar. */
+.anp-seek-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-inline-size: 0;
+  margin-block: 3px 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--anp-stroke, var(--line));
+  border-radius: var(--geometry-radius-control, 10px);
+  color: var(--anp-ink, var(--text));
+  background: rgb(235 243 255 / .04);
+  font-size: .85rem;
+  line-height: 1.35;
+}
+.anp-seek-feedback > [role='status'] {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.anp-seek-feedback-action {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--anp-stroke, var(--line));
+  border-radius: var(--geometry-radius-control, 10px);
+  background: rgb(235 243 255 / .085);
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.anp-seek-feedback-action:hover { background: rgb(235 243 255 / .15); }
+.audio-phone-sheet .anp-seek-feedback {
+  max-inline-size: 27rem;
+  margin: 4px auto 8px;
+}
+@media (forced-colors: active) {
+  .anp-seek-feedback, .anp-seek-feedback-action { border-color: ButtonText; }
 }

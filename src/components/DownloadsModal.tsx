@@ -26,6 +26,7 @@ import {
   statusTone,
 } from '../lib/downloader'
 import { getTopOverlay } from '../lib/overlayFocus'
+import { focusAndReveal } from '../lib/remoteNav'
 import { normalizeSearchString } from '../lib/globalSearchMatrix'
 import './DownloadsModal.css'
 
@@ -44,6 +45,7 @@ type DownloadConfirmation = { id: string; action: DestructiveDownloadAction }
 const completedCancelMessage = 'This download already finished. Use Delete to remove the saved file.'
 type CapacityView = DownloadStorageCapacity | { status: 'checking' }
 const LOW_DOWNLOAD_SPACE_BYTES = 512 * 1024 * 1024
+const DOWNLOAD_PAGE_SIZE = 32
 
 function downloadFallbackIcon(kind: DownloadItem['kind']): IconName {
   switch (kind) {
@@ -69,6 +71,10 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
   const [titleQuery, setTitleQuery] = useState('')
+  const [visibleLimit, setVisibleLimit] = useState(DOWNLOAD_PAGE_SIZE)
+  const [revealId, setRevealId] = useState<string | null>(null)
+  const revealTitleRef = useRef<HTMLSpanElement>(null)
+  const showMoreRef = useRef<HTMLButtonElement>(null)
   const titleSearchRef = useRef<HTMLInputElement>(null)
   const titleSearchId = useId()
   const [loading, setLoading] = useState(open)
@@ -87,6 +93,29 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   const viewGeneration = useRef(0)
   const actionsInFlight = useRef(new Map<string, string>())
   const [pendingActions, setPendingActions] = useState<ReadonlyMap<string, string>>(() => new Map())
+
+  const tabItems = items.filter((item) => {
+    if (filter === 'queue') {
+      return isInDownloadQueue(item)
+    }
+    if (filter === 'completed') {
+      return item.status === 'completed'
+    }
+    return true
+  })
+
+  const titleTerms = normalizeSearchString(titleQuery).split(/[\s\p{P}]+/u).filter(Boolean)
+  const filteredItems = titleTerms.length
+    ? tabItems.filter((item) => {
+        const searchableTitle = normalizeSearchString(item.title)
+        return titleTerms.every((term) => searchableTitle.includes(term))
+      })
+    : tabItems
+  const hasNoTitleMatch = titleTerms.length > 0 && tabItems.length > 0 && filteredItems.length === 0
+  const queueCount = items.filter(isInDownloadQueue).length
+  const completedCount = items.filter((i) => i.status === 'completed').length
+
+  const visibleItems = filteredItems.slice(0, visibleLimit)
 
   const refreshDownloads = async (showLoading = false) => {
     const sequence = ++refreshSequence.current
@@ -150,17 +179,26 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   }, [confirmation, open])
 
   useLayoutEffect(() => {
-    if (!confirmation || items.some((item) => item.id === confirmation.id)) return
+    if (!confirmation || visibleItems.some((item) => item.id === confirmation.id)) return
     confirmationOpener.current = null
     restoreConfirmationFocus.current = true
     setConfirmation(null)
-  }, [confirmation, items])
+  }, [confirmation, visibleItems])
+
+  useLayoutEffect(() => {
+    if (!open || !revealId) return
+    const target = revealTitleRef.current ?? showMoreRef.current ?? filterTabsRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+    if (target) focusAndReveal(target, false)
+    setRevealId(null)
+  }, [open, revealId])
 
   useEffect(() => {
     if (open) {
       setPendingActions(new Map())
       setConfirmation(null)
       setTitleQuery('')
+      setVisibleLimit(DOWNLOAD_PAGE_SIZE)
+      setRevealId(null)
       void refreshDownloads(true)
       void refreshCapacity()
       return () => { refreshSequence.current++ }
@@ -272,10 +310,17 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
         )
         if (!accepted) {
           if (taskId) unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
-          if (operation === 'cancel' && generation === viewGeneration.current) {
-            setActionError(item?.status === 'completed'
+          if (generation === viewGeneration.current) {
+            const unconfirmed = {
+              pause: 'Pause could not be confirmed.',
+              cancel: 'Cancellation could not be confirmed.',
+              delete: 'Removal could not be confirmed.',
+              retry: 'Retry could not be confirmed.',
+              resume: 'Resume could not be confirmed.',
+            } as const
+            setActionError(operation === 'cancel' && item?.status === 'completed'
               ? completedCancelMessage
-              : 'Cancellation could not be confirmed. Check the download’s current status before trying again.')
+              : unconfirmed[operation] + ' Check the download’s current status before trying again.')
           }
         } else if (taskId) {
           completeTask(taskId,
@@ -319,12 +364,16 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     confirmationOpener.current = null
     setConfirmation(null)
     setFilter(next)
+    setVisibleLimit(DOWNLOAD_PAGE_SIZE)
+    setRevealId(null)
   }
 
   const changeTitleQuery = (next: string) => {
     confirmationOpener.current = null
     setConfirmation(null)
     setTitleQuery(next)
+    setVisibleLimit(DOWNLOAD_PAGE_SIZE)
+    setRevealId(null)
   }
 
   const clearTitleQuery = () => {
@@ -378,26 +427,6 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     })
   }
 
-  const tabItems = items.filter((item) => {
-    if (filter === 'queue') {
-      return isInDownloadQueue(item)
-    }
-    if (filter === 'completed') {
-      return item.status === 'completed'
-    }
-    return true
-  })
-
-  const titleTerms = normalizeSearchString(titleQuery).split(/[\s\p{P}]+/u).filter(Boolean)
-  const filteredItems = titleTerms.length
-    ? tabItems.filter((item) => {
-        const searchableTitle = normalizeSearchString(item.title)
-        return titleTerms.every((term) => searchableTitle.includes(term))
-      })
-    : tabItems
-  const hasNoTitleMatch = titleTerms.length > 0 && tabItems.length > 0 && filteredItems.length === 0
-  const queueCount = items.filter(isInDownloadQueue).length
-  const completedCount = items.filter((i) => i.status === 'completed').length
 
   return (
     <Dialog
@@ -419,6 +448,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
 
         <section className="downloads-capacity" aria-label="Download storage">
           <div className="downloads-capacity-state" role="status">
+            <span>Saved files stay on this device until you delete them. Low space never automatically deletes saved downloads.</span>
             {capacity.status === 'checking' && 'Checking available download space…'}
             {capacity.status === 'unavailable' && 'Download space couldn’t be checked.'}
             {capacity.status === 'unsupported' && 'Space reporting isn’t supported in this version of Kinora.'}
@@ -544,7 +574,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
             </div>
           ) : (
             <div className="downloads-list">
-              {filteredItems.map((item) => {
+              {visibleItems.map((item) => {
                 const totalKnown = item.totalBytes > 0
                 const progress = calculateProgress(item.downloadedBytes, item.totalBytes)
                 const amount = formatBytes(item.downloadedBytes)
@@ -576,7 +606,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
 
                     <div className="download-row-content">
                       <div className="download-header-line">
-                        <span id={titleId} className="download-title" title={item.title}>
+                        <span id={titleId} className="download-title" title={item.title} tabIndex={-1}
+                          ref={item.id === revealId ? revealTitleRef : undefined}>
                           {item.title}
                         </span>
                         <span className={`download-status-badge ${tone}`} aria-live="polite">
@@ -735,6 +766,17 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                   </div>
                 )
               })}
+              {filteredItems.length > DOWNLOAD_PAGE_SIZE && (
+                <p className="downloads-page-count" role="status">
+                  Showing {visibleItems.length} of {filteredItems.length} {titleTerms.length ? 'matching downloads' : 'downloads'}
+                </p>
+              )}
+              {filteredItems.length > visibleLimit && (
+                <button ref={showMoreRef} type="button" className="btn btn-secondary downloads-show-more" onClick={() => {
+                  setRevealId(filteredItems[visibleLimit]?.id ?? null)
+                  setVisibleLimit(previous => previous + DOWNLOAD_PAGE_SIZE)
+                }}>Show more downloads ({filteredItems.length - visibleLimit} remaining)</button>
+              )}
             </div>
           )}
         </div>

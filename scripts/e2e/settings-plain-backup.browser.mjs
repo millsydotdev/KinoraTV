@@ -292,6 +292,11 @@ async function exerciseEncryptedSelection(browser, origin, width, height, touch)
       if(await option.evaluate(el=>el.closest('label').textContent.trim().startsWith('Preferences, Themes'))) continue
       if(await option.isChecked()) await activate(option.locator('..'))
     }
+    if (encryptedSelection !== 'baseline') {
+      assert.equal(await choice.isChecked(),false)
+      assert.equal(await restoreDialog.getByRole('button',{name:'Apply Restoration & Migrate',exact:true}).isDisabled(),true)
+      await activate(choice)
+    }
     assert.equal(await choice.isChecked(),true)
     assert.equal(await restoreDialog.getByRole('checkbox',{name:/^Sources, Playlists/}).isChecked(),false)
     assert.equal(await restoreDialog.locator('input:checked').count(),1)
@@ -319,7 +324,7 @@ try {
   const origin = 'http://127.0.0.1:' + address.port
   browser = await chromium.launch({
     executablePath: executablePath ?? await bundledChromium.executablePath(),
-    args: bundledChromium?.args.filter(arg => arg !== '--single-process'),
+    chromiumSandbox: true,
     headless: true,
   })
   if(encryptedSelection){

@@ -97,7 +97,7 @@ export function useAudiobookOfflineDownloads(profileId: string, bookId: string |
     }
     let started: DownloadItem
     try {
-      const item = await startDownload(chapter.url, `${book.title} · ${chapter.title}`, 'audio', ext)
+      const item = await startDownload('provider-file', chapter.url, `${book.title} · ${chapter.title}`, 'audio', ext)
       if (!item || !exactAudiobookDownload(chapter, item.id, [item]) ||
           !['queued', 'downloading', 'completed'].includes(item.status)) {
         throw new Error('No matching download was started.')

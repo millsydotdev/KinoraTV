@@ -38,8 +38,13 @@ if echo "$STAGED" | grep -qE '^src/.*\.(ts|tsx)$'; then
   done < <(echo "$STAGED" | grep -E '^src/.*\.(ts|tsx)$' || true)
 
   if [ ${#STAGED_TS_FILES[@]} -gt 0 ]; then
-    echo "==> [pre-commit] Running related Vitest tests..."
-    npx vitest related --run "${STAGED_TS_FILES[@]}" --maxWorkers=4 --passWithNoTests --reporter=dot
+    if [ ${#STAGED_TS_FILES[@]} -ge 30 ]; then
+      echo "==> [pre-commit] Broad change: running full bounded frontend verification..."
+      npm test
+    else
+      echo "==> [pre-commit] Running related Vitest tests..."
+      npx vitest related --run "${STAGED_TS_FILES[@]}" --maxWorkers=1 --passWithNoTests --reporter=dot
+    fi
   fi
 fi
 

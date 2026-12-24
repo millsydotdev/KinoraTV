@@ -3,8 +3,9 @@
  *
  * Every badge returned by this module is derived strictly from real detected
  * stream telemetry (<video> dimensions, HLS manifest levels, track lists,
- * AudioContext sample rate) or explicitly supplied source metadata. A player
- * badge describes the selected stream, not audio output or device certification.
+ * explicitly reported audio evidence) or explicitly supplied source metadata.
+ * Browser mixer rate is separately labelled; it is not a source-format or
+ * hardware-output measurement.
  */
 
 import type { Channel, Programme } from '../data/types'
@@ -48,8 +49,8 @@ export interface MediaBadgeInput {
 }
 
 export interface AudioBadgeOptions {
-  sampleRate?: number | null
-  bitrateKbps?: number | null
+  /** Rate of the confirmed owner's running browser audio graph, not the source or hardware output. */
+  mixerSampleRate?: number | null
   isLive?: boolean
 }
 
@@ -168,7 +169,7 @@ function selectedChannelCount(raw?: string): number | null {
 }
 
 function selectedAudioBadges(tracks: Tracks, activeLevel: LevelInfo | null): TechnicalFormat[] {
-  const selected = tracks.audio.find((track) => track.id === tracks.audioId)
+  const selected = tracks.audio.find((track) => track.id === tracks.activeAudioId)
   // The variant can advertise the main group's codec. Do not copy it to a different rendition.
   const advertisedCodec = tracks.audio.length ? selected?.audioCodec : activeLevel?.audioCodec
   const codec = advertisedCodec?.includes(',') ? undefined : advertisedCodec
@@ -208,6 +209,20 @@ export function deriveLiveStreamBadges(input: LiveStreamBadgeInput): TechnicalFo
     if (input.tracks.subtitles.length > 0) pushUnique(badges, 'Subtitles')
   }
   return badges
+}
+
+export type StreamBadgeEvidence = 'decoded' | 'advertised' | 'track-list' | 'session'
+/** Distinguish decoded pixels from source/manifest declarations and playback state. */
+export function deriveStreamBadgeEvidence(input: LiveStreamBadgeInput): Array<{ format: TechnicalFormat; evidence: StreamBadgeEvidence }> {
+  const formats = deriveLiveStreamBadges(input)
+  const decoded = (input.videoWidth ?? 0) > 0 && (input.videoHeight ?? 0) > 0
+    ? resolutionFromDimensions(input.videoWidth,input.videoHeight) : null
+  return formats.map(format => ({
+    format,
+    evidence: format === 'Rec' || format === 'Catch-up' ? 'session'
+      : format === 'Multi-Audio' || format === 'Subtitles' ? 'track-list'
+      : format === decoded ? 'decoded' : 'advertised',
+  }))
 }
 
 /**
@@ -261,53 +276,25 @@ export function deriveMediaBadges(item: MediaBadgeInput): TechnicalFormat[] {
 }
 
 /**
- * Derives honest format badges for audio streams (radio, podcasts, music,
- * audiobooks). Never hardcodes fake bitrates, sample rates, or latency claims.
+ * Derives audio evidence without interpreting display names, provider labels,
+ * URL paths or containers as decoded codec, bitrate or lossless status.
+ * AudioTrackState has no structured codec/bitrate/source-rate evidence.
  */
 export function deriveAudioBadges(
   track: AudioTrackState,
   opts?: AudioBadgeOptions,
 ): string[] {
   const badges: string[] = []
-  const push = (val: string) => {
-    if (val && !badges.includes(val)) badges.push(val)
-  }
-
-  const url = (track.streamUrl || '').toLowerCase()
-  const metaText = `${track.name ?? ''} ${track.provider ?? ''}`
-
-  // Format / codec from actual URL path or explicit station/track label
-  if (url.includes('.flac') || /\bflac\b/i.test(metaText)) push('FLAC')
-  else if (url.includes('.opus') || /\bopus\b/i.test(metaText)) push('Opus')
-  else if (url.includes('.aac') || url.includes('.m4a') || /\baac\+?\b/i.test(metaText)) push('AAC')
-  else if (url.includes('.mp3') || /\bmp3\b/i.test(metaText)) push('MP3')
-  else if (url.includes('.ogg') || /\bogg\b/i.test(metaText)) push('OGG')
-  else if (url.includes('.wav') || /\bwav\b/i.test(metaText)) push('WAV')
-  else if (url.includes('.m3u8') || /\bhls\b/i.test(metaText)) push('HLS')
-
-  if (/\blossless\b/i.test(metaText) && !badges.includes('FLAC')) {
-    push('Lossless')
-  }
-
-  // Real bitrate only if measured or explicitly declared in station/track name
-  if (typeof opts?.bitrateKbps === 'number' && opts.bitrateKbps > 0) {
-    push(`${Math.round(opts.bitrateKbps)} kbps`)
-  } else {
-    const kbpsMatch = metaText.match(/\b(64|96|128|160|192|256|320)\s*k(?:bps)?\b/i)
-    if (kbpsMatch) push(`${kbpsMatch[1]} kbps`)
-  }
-
-  // Real sample rate only when reported by a live Web AudioContext
-  if (typeof opts?.sampleRate === 'number' && opts.sampleRate > 0) {
-    const khz = opts.sampleRate / 1000
-    push(`${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`)
+  const rate = opts?.mixerSampleRate
+  if (typeof rate === 'number' && Number.isSafeInteger(rate) && rate > 0) {
+    badges.push(`Browser mixer: ${rate / 1000} kHz`)
   }
 
   // Honest stream type badge when no codec tags are exposed
-  if (opts?.isLive || track.mediaType === 'radio') push('Live Radio')
-  else if (track.mediaType === 'podcast') push('Podcast')
-  else if (track.mediaType === 'audiobook') push('Audiobook')
-  else if (track.mediaType === 'music') push('Music')
+  if (opts?.isLive || track.mediaType === 'radio') badges.push('Live Radio')
+  else if (track.mediaType === 'podcast') badges.push('Podcast')
+  else if (track.mediaType === 'audiobook') badges.push('Audiobook')
+  else if (track.mediaType === 'music') badges.push('Music')
 
   return badges
 }

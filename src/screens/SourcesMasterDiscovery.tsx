@@ -6,6 +6,7 @@ import { StateBlock } from '../components/ui'
 import { useToast } from '../components/Toast'
 import { useStore } from '../state/store'
 import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
+import { isExternalPodcastReference } from '../data/provenance'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
 import { fetchGuide, fetchPlaylist, guideProgrammes } from '../lib/native'
@@ -39,7 +40,13 @@ const FORMATS = [
   { value: 'archive', label: 'Digital Archives' },
 ]
 
-export function SourcesMasterDiscovery({ categorySelection }: { categorySelection?: { value: string; onChange: (category: string) => void } } = {}) {
+export function SourcesMasterDiscovery({
+  categorySelection,
+  podcastSourceSelection,
+}: {
+  categorySelection?: { value: string; onChange: (category: string) => void }
+  podcastSourceSelection?: { id: string | null; onDismiss: () => void }
+} = {}) {
   const store = useStore()
   const toast = useToast()
 
@@ -129,10 +136,12 @@ export function SourcesMasterDiscovery({ categorySelection }: { categorySelectio
     return list
   }, [allResources, selectedCategory, selectedRegion, selectedCountry, selectedLanguage, selectedFormat, statusFilter, query])
 
-  const detailResource = useMemo(() => {
-    if (!detailResourceId) return null
-    return allResources.find((r) => r.id === detailResourceId) ?? null
-  }, [detailResourceId, allResources])
+  const linkedPodcastId = selectedCategory === 'podcasts' && !store.isKidsMode ? podcastSourceSelection?.id : null
+  const linkedPodcast = linkedPodcastId
+    ? allResources.find((resource) => resource.id === linkedPodcastId && isExternalPodcastReference(resource) &&
+      Boolean(resource.discoveryUrl || resource.url))
+    : undefined
+  const detailResource = linkedPodcast ?? (detailResourceId ? allResources.find((resource) => resource.id === detailResourceId) : undefined)
 
   const handleImportPlaylist = async (res: MediaResource) => {
     if (isPlaylistImported(res.url) || importingId) return
@@ -310,12 +319,12 @@ export function SourcesMasterDiscovery({ categorySelection }: { categorySelectio
               value={statusFilter}
               onChange={(e) => { setStatusFilter(e.target.value); setShown(PAGE_SIZE) }}
               className="personal-select"
-              aria-label="Filter by status"
+              aria-label="Filter by recorded catalogue status"
             >
-              <option value="all">Any status</option>
+              <option value="all">Any recorded status</option>
               <option value="working">Listed as working</option>
               <option value="verified">Listed as verified</option>
-              <option value="partially-working">Partially Working</option>
+              <option value="partially-working">Listed as partially working</option>
             </select>
           </label>
         </div>
@@ -358,6 +367,7 @@ export function SourcesMasterDiscovery({ categorySelection }: { categorySelectio
                 resource={res}
                 variant="compact"
                 inLibrary={store.mediaLibrary.isInPersonalLibrary(res.id)}
+                isEnabled={store.mediaLibrary.isSourceEnabled(res.id)}
                 isFavourite={store.mediaLibrary.isResourceFavourite(res.id)}
                 onToggleLibrary={() =>
                   store.mediaLibrary.isInPersonalLibrary(res.id)
@@ -388,11 +398,14 @@ export function SourcesMasterDiscovery({ categorySelection }: { categorySelectio
 
       {detailResource && (
         <ResourceDetailModal
+          key={`${store.activeProfile.id}:${detailResource.id}`}
           resource={detailResource}
+          endpointCheck={store.mediaLibrary.getEndpointCheck?.(detailResource.id)}
+          isEnabled={store.mediaLibrary.isSourceEnabled(detailResource.id)}
           inLibrary={store.mediaLibrary.isInPersonalLibrary(detailResource.id)}
           isFavourite={store.mediaLibrary.isResourceFavourite(detailResource.id)}
           userNotes={store.mediaLibrary.getResourceNotes(detailResource.id)}
-          onClose={() => setDetailResourceId(null)}
+          onClose={() => { setDetailResourceId(null); if (linkedPodcast) podcastSourceSelection?.onDismiss() }}
           onToggleLibrary={() =>
             store.mediaLibrary.isInPersonalLibrary(detailResource.id)
               ? store.mediaLibrary.removeFromPersonalLibrary(detailResource.id)

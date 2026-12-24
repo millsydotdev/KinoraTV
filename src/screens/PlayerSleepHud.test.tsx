@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider } from '../state/store'
 import { Player } from './Player'
+import { ProfileProvider } from '../state/profiles'
+import { seedProfileRegistryFixture, clearProfileRegistryFixture } from '../state/profileRegistry.fixture'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -179,7 +181,9 @@ describe('Player Sleep Timer HUD and Options', () => {
     expect(host!.querySelector('.quick-channel-drawer')).toBeTruthy()
   })
 
-  it('wires Settings subtitle color and background opacity into player cue styles', async () => {
+  it('uses only admitted owned subtitle appearance for persistent player cue styles, not old global values', async () => {
+    seedProfileRegistryFixture()
+    localStorage.removeItem('kinora.subtitle_appearance.v2.default')
     localStorage.setItem('kinora.sub_color.v1', '#fde047')
     localStorage.setItem('kinora.sub_bg_opacity.v1', '0.5')
 
@@ -187,13 +191,13 @@ describe('Player Sleep Timer HUD and Options', () => {
       await act(async () => {
         root!.render(
           <MemoryRouter initialEntries={['/watch/channel:northlight-one']}>
-            <StoreProvider initialDemo>
+            <ProfileProvider><StoreProvider initialDemo>
               <ToastProvider>
                 <Routes>
                   <Route path="/watch/:ref" element={<Player />} />
                 </Routes>
               </ToastProvider>
-            </StoreProvider>
+            </StoreProvider></ProfileProvider>
           </MemoryRouter>
         )
       })
@@ -201,11 +205,19 @@ describe('Player Sleep Timer HUD and Options', () => {
       const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve() }) }
       await settle()
 
+      expect(document.documentElement.style.getPropertyValue('--cue-color')).toBe('#ffffff')
+      expect(document.documentElement.style.getPropertyValue('--cue-bg')).toBe('rgba(0, 0, 0, 0.75)')
+      await act(async()=>{
+        localStorage.setItem('kinora.subtitle_appearance.v2.default',JSON.stringify({version:2,color:'#fde047',backgroundOpacity:0.5}))
+        window.dispatchEvent(new CustomEvent('kinora:subtitle-appearance-receipt',{detail:{profileId:'default'}}))
+      })
       expect(document.documentElement.style.getPropertyValue('--cue-color')).toBe('#fde047')
       expect(document.documentElement.style.getPropertyValue('--cue-bg')).toBe('rgba(0, 0, 0, 0.50)')
     } finally {
       localStorage.removeItem('kinora.sub_color.v1')
       localStorage.removeItem('kinora.sub_bg_opacity.v1')
+      localStorage.removeItem('kinora.subtitle_appearance.v2.default')
+      clearProfileRegistryFixture()
     }
   })
 })

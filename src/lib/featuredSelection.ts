@@ -1,12 +1,14 @@
-import type { Movie, Series, Channel, Programme, XtreamTitle } from '../data/types'
+import type { Movie, Series, Channel, Programme, XtreamTitle, StreamVariant } from '../data/types'
 import { movieRef, seriesRef, channelRef } from '../data/refs'
 import { featured, movies, series } from '../data/catalog'
 import { OPEN_MOVIES } from '../data/openCatalogue'
+import { verifiedOpenTitlePoster } from './openTitleArtwork'
 import { filterKidSafeTitles, filterKidSafeChannels, filterKidSafeXtreamTitles } from './kidsMode'
 import { clock } from './time'
 import { categoryLabel } from '../state/playlists'
 import type { MediaResource } from '../data/personalLibrary'
 import { isImgurUrl } from './mediaUrl'
+import { displayClassificationForTitle, type TitleClassificationDisplay } from './titleClassification'
 
 function isHeroEligibleMediaResource(r: MediaResource): boolean {
   const type = (r.resourceType || '').toLowerCase()
@@ -24,6 +26,24 @@ function isHeroEligibleMediaResource(r: MediaResource): boolean {
   return true
 }
 
+/** Explicit intent, not a guessed play label from the kind or an artwork receipt. */
+export type FeaturedAction = {
+  kind: 'title' | 'source' | 'schedule' | 'live' | 'movie'
+  to: string
+}
+
+/** Mirrors the current LiveTV selection and Store preference: a selected
+ * preferred variant, otherwise the first option. A catalogue ID alone is not a stream. */
+export function featuredLiveAction(channel?: Channel, preferred?: StreamVariant, sample = false): FeaturedAction {
+  if (!channel) return { kind: 'schedule', to: '/live' }
+  const options = channel.streamOptions ?? []
+  const selected = preferred ?? options[0]
+  const stream = options.length ? selected?.streamUrl : channel.sourceId ? channel.streamUrl : null
+  return !sample && Boolean(stream?.trim())
+    ? { kind: 'live', to: `/live?channel=${encodeURIComponent(channel.id)}` }
+    : { kind: 'schedule', to: `/live?focusChannel=${encodeURIComponent(channel.id)}` }
+}
+
 export interface FeaturedSlide {
   id: string
   kind: 'movie' | 'series' | 'live' | 'media'
@@ -34,18 +54,20 @@ export interface FeaturedSlide {
   kicker: string
   badgeIcon?: string
   art?: string
+  posterUrl?: string
   backdropUrl?: string
   logoUrl?: string
   imdbId?: string
   artworkKey?: string | null
+  backdropArtworkKey?: string | null
   focus?: number
   genres?: string[]
   yearOrYears?: string | number
   runtime?: string | null
-  certificate?: string
+  classification?: TitleClassificationDisplay | null
   timeRemaining?: string | null
   to: string
-  playUrl: string
+  primaryAction: FeaturedAction
   channel?: Channel
   channelMarkText?: string
   channelMarkTone?: string
@@ -149,15 +171,16 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
         kicker: isMovie ? 'FEATURED MOVIE' : 'FEATURED SERIES',
         badgeIcon: isMovie ? 'film' : 'tv',
         art: t.art,
+        posterUrl: t.posterUrl,
         backdropUrl: t.backdropUrl,
         imdbId: t.imdbId,
         focus: t.focus,
         genres: t.genres,
         yearOrYears: isMovie ? t.year : t.years,
         runtime: formattedRuntime,
-        certificate: t.certificate,
+        classification: displayClassificationForTitle(t),
         to: isMovie ? `/movies/${t.id}` : `/series/${t.id}`,
-        playUrl: isMovie ? `/watch/${encodeURIComponent(ref)}` : `/series/${t.id}`,
+        primaryAction: { kind: 'title', to: isMovie ? `/movies/${t.id}` : `/series/${t.id}` },
       }
     })
   }
@@ -193,10 +216,11 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
         kicker: 'Featured movie',
         badgeIcon: 'film',
         artworkKey: topMovie.artworkKey,
+        backdropArtworkKey: topMovie.backdropArtworkKey,
         yearOrYears: topMovie.year ?? undefined,
         genres: ['On Demand'],
         to: `/movies/${encodeURIComponent(routeId)}`,
-        playUrl: `/movies/${encodeURIComponent(routeId)}`,
+        primaryAction: { kind: 'title', to: `/movies/${encodeURIComponent(routeId)}` },
       })
     }
   } else if (safeXtreamSeries.length > 0) {
@@ -220,10 +244,11 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
         kicker: 'Featured series',
         badgeIcon: 'tv',
         artworkKey: topSeries.artworkKey,
+        backdropArtworkKey: topSeries.backdropArtworkKey,
         yearOrYears: topSeries.year ?? undefined,
         genres: ['On Demand'],
         to: `/series/${encodeURIComponent(routeId)}`,
-        playUrl: `/series/${encodeURIComponent(routeId)}`,
+        primaryAction: { kind: 'title', to: `/series/${encodeURIComponent(routeId)}` },
       })
     }
   }
@@ -295,7 +320,12 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
       demoMovies.filter((m) => openMovieIds.has(m.id)),
       isKidsMode,
     )
-    for (const m of safeOpenMovies.slice(0, 3)) {
+    // Prefer titles with independently verified file-specific poster receipts, then retain catalogue order.
+    const preferredOpenMovies = [...safeOpenMovies].sort((a, b) =>
+      Number(Boolean(verifiedOpenTitlePoster(movieRef(b.id), b.posterUrl || b.art))) -
+      Number(Boolean(verifiedOpenTitlePoster(movieRef(a.id), a.posterUrl || a.art))),
+    )
+    for (const m of preferredOpenMovies.slice(0, 3)) {
       const ref = movieRef(m.id)
       slides.push({
         id: m.id,
@@ -304,18 +334,23 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
         title: m.title,
         tagline: m.tagline,
         synopsis: m.synopsis,
-        kicker: 'PUBLIC DOMAIN CINEMA',
+        kicker: 'OPEN CINEMA',
         badgeIcon: 'film',
         art: m.art,
+        posterUrl: m.posterUrl,
         backdropUrl: m.backdropUrl,
         imdbId: m.imdbId,
         focus: m.focus,
         genres: m.genres,
         yearOrYears: m.year,
         runtime: m.runtime ? formatMinutes(m.runtime) : null,
-        certificate: m.certificate,
+        classification: displayClassificationForTitle(m),
         to: `/movies/${m.id}`,
-        playUrl: `/watch/${encodeURIComponent(ref)}`,
+        // A known title with only metadata has no playable source. A declared
+        // direct movie stream, if present, is resolved by the existing Player.
+        primaryAction: m.streamUrl?.trim()
+          ? { kind: 'movie', to: `/watch/${encodeURIComponent(ref)}` }
+          : { kind: 'title', to: `/movies/${m.id}` },
       })
     }
   }
@@ -325,7 +360,6 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
   if (eligibleMedia.length > 0 && slides.length < 4) {
     const scoredMedia = eligibleMedia.map((r) => {
       let score = 0
-      if (r.artworkUrl) score += 40
       if (favSet.has(`media:${r.id}`)) score += 30
       if (r.description && r.description.trim().length > 15) score += 15
       return { resource: r, score }
@@ -343,10 +377,10 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
         synopsis: topMedia.description,
         kicker: `FEATURED ${cat.toUpperCase()}`,
         badgeIcon: 'sparkles',
-        art: topMedia.artworkUrl,
+        // A resource directory cover is not a movie or programme still.
         genres: [topMedia.provider || cat],
-        to: `/library?resource=${topMedia.id}`,
-        playUrl: `/library?resource=${topMedia.id}`,
+        to: `/library?resource=${encodeURIComponent(topMedia.id)}`,
+        primaryAction: { kind: 'source', to: `/library?resource=${encodeURIComponent(topMedia.id)}` },
       })
     }
   }
@@ -412,8 +446,8 @@ function buildLiveSlide(
     channelMarkTone: c.mark.tone,
     genres: [category],
     timeRemaining: timeStr,
-    to: `/live?channel=${c.id}`,
-    playUrl: `/live?channel=${c.id}`,
+    to: featuredLiveAction(c, undefined, true).to,
+    primaryAction: featuredLiveAction(c),
     isLive: true,
   }
 }

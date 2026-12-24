@@ -3,7 +3,11 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EncryptedBackupModal } from './EncryptedBackupModal'
-import { StoreContext } from '../state/store'
+import { StoreContext, StoreProvider, useStore, defaultPrefs } from '../state/store'
+import { ProfileProvider, isProfileStoreMutationAllowed } from '../state/profiles'
+import { MemoryRouter } from 'react-router-dom'
+import { ToastProvider } from './Toast'
+import { getBouquetStorageKey } from '../lib/bouquetManager'
 import type { KinoraBackupPayload } from '../lib/encryptedBackup'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -12,6 +16,8 @@ describe('EncryptedBackupModal UI Component', () => {
   beforeEach(() => {
     localStorage.clear()
     vi.restoreAllMocks()
+    mockImportPrefs.mockClear()
+    mockImportLibrary.mockClear()
   })
 
   afterEach(() => {
@@ -23,7 +29,7 @@ describe('EncryptedBackupModal UI Component', () => {
   const mockImportLibrary = vi.fn()
   const mockStore = {
     prefs: { theme: 'dark' },
-    library: { watchlist: [], favourites: [] },
+    library: { watchlist: [], favourites: [], progress: {}, watched: [], history: [], collections: [], reminders: [], recentSearches: [] },
     importPrefs: mockImportPrefs,
     importLibrary: mockImportLibrary,
   } as unknown as Parameters<typeof StoreContext.Provider>[0]['value']
@@ -97,7 +103,37 @@ describe('EncryptedBackupModal UI Component', () => {
     host.remove()
   })
 
-  it('progresses to step 2 review and migration options upon successful inspection', async () => {
+  // The import spies observe actual calls. They do not stand in for checked
+  // receipts, real durable writes or the renderer-wide profile lease.
+  function OwnedRestoreModal({ onClose, onRestoreSuccess }: { onClose: () => void; onRestoreSuccess: () => void }) {
+    const store = useStore()
+    return <StoreContext.Provider value={{
+      ...store,
+      importPrefs: (...args) => { mockImportPrefs(...args); return store.importPrefs(...args) },
+      importLibrary: (...args) => { mockImportLibrary(...args); return store.importLibrary(...args) },
+    }}>
+      <EncryptedBackupModal open onClose={onClose} onRestoreSuccess={onRestoreSuccess} mode="restore" />
+    </StoreContext.Provider>
+  }
+
+  const libraryKey = 'kinora.library.v2'
+  const siblingKey = libraryKey + '.sibling-fixture'
+  const prefsKey = 'kinora.prefs.v2'
+  const ownedLibrary = { watchlist: ['movie:retained'], favourites: [], progress: {}, watched: [], history: [], collections: [], reminders: [], recentSearches: [] }
+  const seedOwnedRestore = (unavailable: boolean) => {
+    const primary = { id: 'default', name: 'Backup Fixture A', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 }
+    const sibling = { ...primary, id: 'sibling-fixture', name: 'Backup Fixture B', createdAt: 2 }
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([primary, sibling]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    localStorage.setItem(libraryKey, unavailable ? '{unreadable-authored-fixture' : JSON.stringify(ownedLibrary))
+    localStorage.setItem(siblingKey, JSON.stringify({ ...ownedLibrary, watchlist: ['movie:peer'] }))
+    localStorage.setItem(prefsKey, JSON.stringify({ ...defaultPrefs, demoMode: false, theme: 'light', themeMode: 'light' }))
+  }
+
+  it.each([false, true])('progresses to step 2 review and migration options upon successful inspection (owned library unavailable=%s)', async unavailable => {
+    seedOwnedRestore(unavailable)
+    const onClose = vi.fn<() => void>()
+    const onRestoreSuccess = vi.fn<() => void>()
     const encModule = await import('../lib/encryptedBackup')
     const samplePayload: KinoraBackupPayload = {
       app: 'Kinora',
@@ -105,7 +141,7 @@ describe('EncryptedBackupModal UI Component', () => {
       exportedAt: '2026-11-23T12:00:00Z',
       prefs: { theme: 'dark' },
       library: { favourites: ['ch-1'], watchlist: ['mov-1'], history: [] },
-      bouquets: { bouquets: [{ id: 'b-1', name: 'Sports' }] },
+      bouquets: { bouquets: [{ id: 'b-1', name: 'Sports', channelIds: [], createdAt: 1, updatedAt: 2 }] },
     }
 
     vi.spyOn(encModule, 'decryptBackupPayload').mockResolvedValue(samplePayload)
@@ -114,13 +150,24 @@ describe('EncryptedBackupModal UI Component', () => {
     document.body.appendChild(host)
     const root = createRoot(host)
 
+    try {
     await act(async () => {
       root.render(
-        <StoreContext.Provider value={mockStore}>
-          <EncryptedBackupModal open={true} onClose={() => undefined} mode="restore" />
-        </StoreContext.Provider>,
+        <MemoryRouter><ProfileProvider><ToastProvider><StoreProvider initialDemo={false}>
+          <OwnedRestoreModal onClose={onClose} onRestoreSuccess={onRestoreSuccess} />
+        </StoreProvider></ToastProvider></ProfileProvider></MemoryRouter>,
       )
     })
+
+    const before = {
+      library: localStorage.getItem(libraryKey),
+      sibling: localStorage.getItem(siblingKey),
+      prefs: localStorage.getItem(prefsKey),
+      bouquets: localStorage.getItem(getBouquetStorageKey('default')),
+      history: localStorage.getItem(encModule.BACKUP_HISTORY_STORAGE_KEY),
+    }
+    expect(before.library).toBe(unavailable ? '{unreadable-authored-fixture' : JSON.stringify(ownedLibrary))
+    expect(before.sibling).toBe(JSON.stringify({ ...ownedLibrary, watchlist: ['movie:peer'] }))
 
     const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')
     const passInput = host.querySelector<HTMLInputElement>('#restore-pass')
@@ -152,6 +199,7 @@ describe('EncryptedBackupModal UI Component', () => {
     expect(host.textContent).toContain('Favourites')
     expect(host.textContent).toContain('Watchlist Items')
     expect(host.textContent).toContain('Apply Restoration & Migrate')
+    expect(host.querySelector<HTMLInputElement>('input[type=radio]')).toBeNull()
 
     const restoreBtn = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Apply Restoration & Migrate')
@@ -159,26 +207,58 @@ describe('EncryptedBackupModal UI Component', () => {
     expect(restoreBtn).toBeDefined()
     const sections = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     expect(sections.length).toBeGreaterThan(1)
-    for (const section of sections) {
-      if (section.checked) await act(async () => section.click())
-    }
+    expect(sections.every(section => !section.checked)).toBe(true)
+    expect(sections.filter(section => !section.disabled)).toHaveLength(3)
     expect(restoreBtn?.disabled).toBe(true)
     expect(host.querySelector('#restore-selection-required')?.textContent).toContain('Select at least one section')
     await act(async () => restoreBtn?.click())
     expect(mockImportPrefs).not.toHaveBeenCalled()
     expect(mockImportLibrary).not.toHaveBeenCalled()
 
-    for (const section of sections) await act(async () => section.click())
+    for (const section of sections) if (!section.disabled) await act(async () => section.click())
+    expect(host.textContent).toContain('Merge personal library (keep existing entries)')
+    expect(host.querySelector<HTMLInputElement>('input[type=radio]')?.checked).toBe(true)
     expect(restoreBtn?.disabled).toBe(false)
     expect(host.querySelector('#restore-selection-required')).toBeNull()
     await act(async () => {
       restoreBtn?.click()
     })
 
-    expect(mockImportPrefs).toHaveBeenCalled()
-    expect(mockImportLibrary).toHaveBeenCalled()
-
-    act(() => root.unmount())
-    host.remove()
+    if (unavailable) {
+      expect(host.textContent).toContain('The current library is unavailable. No vault changes were made.')
+      expect(mockImportPrefs).not.toHaveBeenCalled()
+      expect(mockImportLibrary).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+      expect(onRestoreSuccess).not.toHaveBeenCalled()
+      expect(localStorage.getItem(libraryKey)).toBe(before.library)
+      expect(localStorage.getItem(prefsKey)).toBe(before.prefs)
+      expect(localStorage.getItem(getBouquetStorageKey('default'))).toBe(before.bouquets)
+      expect(localStorage.getItem(encModule.BACKUP_HISTORY_STORAGE_KEY)).toBe(before.history)
+    } else {
+      // Preserve both existing action assertions; additionally verify actual
+      // accepted lease arguments and durable merge/restore success.
+      expect(mockImportPrefs).toHaveBeenCalled()
+      expect(mockImportLibrary).toHaveBeenCalled()
+      const lease = mockImportPrefs.mock.calls[0]![1]
+      expect(lease).toEqual(expect.objectContaining({ isCurrent: expect.any(Function), release: expect.any(Function) }))
+      expect(mockImportLibrary.mock.calls[0]![1]).toBe(lease)
+      expect(JSON.parse(localStorage.getItem(libraryKey)!)).toEqual({
+        ...ownedLibrary, favourites: ['ch-1'], watchlist: ['movie:retained', 'mov-1'],
+      })
+      expect(JSON.parse(localStorage.getItem(prefsKey)!)).toMatchObject({ theme: 'dark' })
+      expect(JSON.parse(localStorage.getItem(getBouquetStorageKey('default'))!)).toMatchObject({
+        bouquets: [{ id: 'b-1', name: 'Sports' }],
+      })
+      expect(encModule.loadBackupHistory('default')).toHaveLength(1)
+      expect(onClose).toHaveBeenCalledOnce()
+      expect(onRestoreSuccess).toHaveBeenCalledOnce()
+      expect(lease.isCurrent()).toBe(false)
+    }
+    expect(localStorage.getItem(siblingKey)).toBe(before.sibling)
+    expect(isProfileStoreMutationAllowed()).toBe(true)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
   })
 })

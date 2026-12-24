@@ -5,10 +5,14 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider } from '../state/store'
-import { LocalMediaProvider } from '../state/localMedia'
+import { LocalMediaProvider, useLocalMedia } from '../state/localMedia'
 import { mediaServerEpisodeRef } from '../data/refs'
+import { artworkEngine } from '../data/artworkEngine'
+import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from '../data/metadataProviders'
 import { mediaServerManager, type MediaServerEpisode, type MediaServerItem, type MediaServerSeason } from '../lib/mediaServer'
+import { JellyfinAdapter } from '../lib/mediaServer/jellyfin'
 import { SeriesDetail } from './SeriesDetail'
+import * as native from '../lib/native'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -69,6 +73,7 @@ afterEach(async () => {
   root = null
   host = null
   vi.restoreAllMocks()
+  await saveMetadataConfig(DEFAULT_METADATA_CONFIG)
 })
 
 async function mountSeries(route = '/series/ms:srv-1:show-1') {
@@ -90,6 +95,125 @@ async function mountSeries(route = '/series/ms:srv-1:show-1') {
 }
 
 describe('SeriesDetail dimensional skeletons, async race safety, and retry', () => {
+  it('opens the local episode detail on its exact canonical playback and artwork owner', async () => {
+    const first = {id:'local-first',seriesId:'owned',filePath:'/fixture/first.webm',seasonNumber:1,episodeNumber:1,title:'Local pilot',fileSizeBytes:1,durationSecs:60,artPath:'/art/local-first.png',resolution:null,container:'webm'}
+    const second = {...first,id:'local-second',filePath:'/fixture/second.webm',episodeNumber:2,title:'Local sequel',artPath:null}
+    vi.spyOn(native,'getLocalMediaCatalogue').mockResolvedValue({movies:[],series:[{
+      id:'owned',libraryId:'local-lib',folderPath:'/fixture/owned',title:'Local series',year:2024,artPath:'/art/own-poster.png',backdropPath:null,
+      seasons:[{seasonNumber:1,episodes:[first,second]}],
+    }],totalMediaBytes:2})
+    await mountSeries('/series/local-series:owned')
+    const detail = () => host?.querySelector<HTMLButtonElement>('button[aria-label="View details for Local pilot"]')
+    await vi.waitFor(() => expect(detail()).not.toBeNull())
+    const opener=detail()!
+    await act(async () => { opener.focus(); opener.click() })
+    const dialog = () => host?.querySelector('[role="dialog"][aria-label="S01 E01: Local pilot"]')
+    expect(dialog()).not.toBeNull()
+    expect(dialog()?.querySelector('a[href^="/watch/"]')?.getAttribute('href')).toBe('/watch/local-episode%3Alocal-first')
+    const image=()=>host?.querySelector<HTMLImageElement>('.episode-detail-hero-media img:not(.art-ambient-blur)')
+    await vi.waitFor(()=>expect(image()?.getAttribute('src')).toBe('/art/local-first.png'))
+    const next=dialog()?.querySelector<HTMLButtonElement>('button.is-next')!
+    await act(async()=>next.click())
+    const nextDialog=host?.querySelector('[role="dialog"][aria-label="S01 E02: Local sequel"]')
+    expect(nextDialog?.querySelector('a[href^="/watch/"]')?.getAttribute('href')).toBe('/watch/local-episode%3Alocal-second')
+    await vi.waitFor(()=>expect(image()?.getAttribute('src')).toBe('/art/own-poster.png'))
+    const nextImage = image()!
+    Object.defineProperties(nextImage,{naturalWidth:{value:200,configurable:true},naturalHeight:{value:300,configurable:true}})
+    await act(async()=>nextImage.dispatchEvent(new Event('load')))
+    expect(nextDialog?.textContent).toContain('Episode-specific still unavailable (series poster shown)')
+    await act(async()=>nextDialog?.querySelector<HTMLButtonElement>('button[aria-label="Close episode details"]')?.click())
+    expect(host?.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes a removed local episode modal and focuses the surviving series or route return', async () => {
+    const first={id:'local-first',seriesId:'owned',filePath:'/fixture/first.webm',seasonNumber:1,episodeNumber:1,title:'Local pilot',fileSizeBytes:1,durationSecs:60,artPath:null,resolution:null,container:'webm'}
+    const second={...first,id:'local-second',filePath:'/fixture/second.webm',episodeNumber:2,title:'Local sequel'}
+    const series={id:'owned',libraryId:'local-lib',folderPath:'/fixture/owned',title:'Local series',year:2024,artPath:null,backdropPath:null,seasons:[{seasonNumber:1,episodes:[first,second]}]}
+    const catalogue={movies:[],series:[series],totalMediaBytes:2}
+    const read=vi.spyOn(native,'getLocalMediaCatalogue').mockResolvedValue(catalogue)
+    let local!:ReturnType<typeof useLocalMedia>
+    function Probe(){local=useLocalMedia();return null}
+    await act(async()=>root!.render(<MemoryRouter initialEntries={['/series/local-series:owned']}><ToastProvider><StoreProvider initialDemo={false}><LocalMediaProvider>
+      <Probe/><Routes><Route path="/series/:id" element={<SeriesDetail/>}/></Routes>
+    </LocalMediaProvider></StoreProvider></ToastProvider></MemoryRouter>))
+    const detail=(name:string)=>host?.querySelector<HTMLButtonElement>('button[aria-label="View details for '+name+'"]')
+    await vi.waitFor(()=>expect(detail('Local pilot')).not.toBeNull())
+    await act(async()=>{detail('Local pilot')!.focus();detail('Local pilot')!.click()})
+    expect(host?.querySelector('[role="dialog"]')).not.toBeNull()
+    read.mockResolvedValue({...catalogue,series:[{...series,seasons:[{seasonNumber:1,episodes:[second]}]}]})
+    await act(async()=>{await local.refreshCatalogue()})
+    expect(host?.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(host?.querySelector('h1.title-xl'))
+    await act(async()=>{detail('Local sequel')!.focus();detail('Local sequel')!.click()})
+    expect(host?.querySelector('[role="dialog"]')).not.toBeNull()
+    read.mockResolvedValue({movies:[],series:[],totalMediaBytes:0})
+    await act(async()=>{await local.refreshCatalogue()})
+    expect(host?.querySelector('[role="dialog"]')).toBeNull()
+    expect(host?.textContent).toContain('TV show not found')
+    expect(document.activeElement?.textContent).toContain('Browse TV shows')
+  })
+
+  it('falls back to the exact media-server series poster when a supplied backdrop fails', async () => {
+    vi.mocked(mediaServerManager.getCachedItems).mockImplementation((serverId) =>
+      serverId === 'srv-1' ? [{ ...sampleSeries,
+        backdropUrl: 'https://fixture.example.invalid/show-1/backdrop.jpg',
+        posterUrl: 'https://fixture.example.invalid/show-1/poster.jpg',
+      }] : [],
+    )
+    vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue([])
+    await mountSeries('/series/ms:srv-1:show-1')
+    const img = () => host?.querySelector<HTMLImageElement>('.detail-backdrop img:not(.art-ambient-blur)')
+    await vi.waitFor(() => expect(img()?.getAttribute('src')).toContain('/show-1/backdrop.jpg'))
+    await act(async () => { img()!.dispatchEvent(new Event('error')) })
+    await vi.waitFor(() => expect(img()?.getAttribute('src')).toContain('/show-1/poster.jpg'))
+  })
+
+  it('never borrows an episode still from another configured server with the same bare IDs', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true })
+    const bareId = 'shared-show'
+    const sources = ['srv-alpha', 'srv-beta']
+    const season = { ...seasonsFixture[0]!, seriesId: bareId }
+    const episode = { ...season1Episodes[0]!, seriesId: bareId, stillUrl: '' }
+    vi.mocked(mediaServerManager.getCachedItems).mockImplementation((serverId) =>
+      serverId && sources.includes(serverId) ? [{ ...sampleSeries, id: bareId, serverId }] : [],
+    )
+    vi.mocked(mediaServerManager.loadServers).mockReturnValue(sources.map((id) => ({
+      id, name: id, serverType: 'jellyfin', url: 'https://fixture.example.invalid', authToken: '',
+    })))
+    vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue([season])
+    vi.spyOn(mediaServerManager, 'getEpisodes').mockResolvedValue([episode])
+    const register = (identity: string, file: string) => {
+      const key = 'episode:still:' + identity + ':1:1'
+      const scoped = identity.startsWith('ms:')
+      const owner = scoped ? `episode:${identity}/${episode.id}` : key
+      artworkEngine.registerRecord({
+        id: key, contentId: owner, artworkType: 'episode-still', title: 'Orbital Transit S1E1',
+        ...(scoped ? {sourceIdentifier:'tt1234567',identityBinding:{kind:'imdb' as const,ownerId:owner,value:'tt1234567'}} : {}),
+        seasonNumber: 1, episodeNumber: 1, sourceUrl: 'https://images.example.test/' + file + '.jpg',
+        sourceProvider: 'tvmaze', aspectRatio: '16:9', orientation: 'landscape',
+        retrievalTime: Date.now(), verificationStatus: 'verified', confidence: 1, cacheKey: key,
+      })
+    }
+    register(bareId, 'wrong-unscoped')
+    register('ms:srv-alpha:' + bareId, 'exact-alpha')
+
+    await mountSeries('/series/ms:srv-alpha:' + bareId)
+    const still = () => host?.querySelector<HTMLImageElement>('.episode-card-art img')
+    await vi.waitFor(() => expect(still()?.getAttribute('src')).toContain('exact-alpha.jpg'))
+
+    await act(async () => root!.unmount())
+    root = createRoot(host!)
+    const unboundKey='episode:still:ms:srv-beta:'+bareId+':1:1'
+    artworkEngine.registerRecord({id:unboundKey,contentId:unboundKey,artworkType:'episode-still',title:'Orbital Transit S1E1',
+      seasonNumber:1,episodeNumber:1,sourceUrl:'https://images.example.test/unbound-beta.jpg',sourceProvider:'tvmaze',
+      aspectRatio:'16:9',orientation:'landscape',retrievalTime:Date.now(),verificationStatus:'verified',confidence:1,cacheKey:unboundKey})
+    await mountSeries('/series/ms:srv-beta:' + bareId)
+    await vi.waitFor(() => expect(host?.querySelector('.episode-card-heading')?.textContent).toBe('Docking Bay'))
+    expect(still()).toBeNull()
+    expect(host?.innerHTML).not.toMatch(/exact-alpha|wrong-unscoped|unbound-beta/)
+  })
+
   it('renders dimensional season and episode skeletons and ignores stale out-of-order season responses', async () => {
     const seasonsReq = deferred<MediaServerSeason[]>()
     const epReqS1 = deferred<MediaServerEpisode[]>()
@@ -247,4 +371,38 @@ describe('SeriesDetail dimensional skeletons, async race safety, and retry', () 
     expect(getSeasonsSpy).toHaveBeenCalledTimes(2)
     expect(document.body.textContent).toContain('Docking Bay')
   })
+})
+
+
+it('keeps the selected season in recovery after a successful malformed response', async () => {
+  const adapter = new JellyfinAdapter({ url: 'http://127.0.0.1:8096', userId: 'fixture', authToken: 'fixture' })
+  const getSeasons = vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue(seasonsFixture)
+  const effectiveEpisodes = vi.spyOn(mediaServerManager, 'getEpisodes').mockImplementation((_server, series, season) => adapter.getEpisodes(series, season))
+  const replies = [
+    { Items: [{ Id: 'ep-101', Name: 'Docking Bay' }] },
+    { Items: [{ Name: 'Malformed episode without an ID' }] },
+    { Items: [{ Id: 'ep-201', Name: 'Outer Relay' }] },
+  ]
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async request => {
+    const url = new URL(String(request))
+    if (!url.pathname.endsWith('/Shows/show-1/Episodes')) throw new Error('unexpected request in episode fixture')
+    return new Response(JSON.stringify(replies.shift()), { status: 200 })
+  })
+  await mountSeries()
+  const play = () => document.querySelector<HTMLAnchorElement>('.detail-hero .detail-actions a[href^="/watch/"]')
+  expect(play()?.getAttribute('href')).toContain('ep-101')
+  const second = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(tab => tab.textContent === 'Season 2')!
+  await act(async () => second.click())
+  expect(second.getAttribute('aria-selected')).toBe('true')
+  expect(document.body.textContent).toContain('Unable to load episodes')
+  expect(document.body.textContent).not.toContain('No episodes found')
+  expect(document.body.textContent).not.toContain('Malformed episode without an ID')
+  expect(play()).toBeNull()
+  const retry = Array.from(document.querySelectorAll<HTMLButtonElement>('.episodes-section button')).find(button => button.textContent?.trim() === 'Try again')!
+  await act(async () => retry.click())
+  expect(getSeasons).toHaveBeenCalledTimes(1)
+  expect(effectiveEpisodes.mock.calls.map(([, , season]) => season)).toEqual(['sn-1', 'sn-2', 'sn-2'])
+  expect(play()?.getAttribute('href')).toBe('/watch/' + encodeURIComponent(mediaServerEpisodeRef('srv-1', 'show-1', 'ep-201')))
+  expect(document.body.textContent).toContain('Outer Relay')
+  expect(replies).toHaveLength(0)
 })
