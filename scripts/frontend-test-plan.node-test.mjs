@@ -60,6 +60,7 @@ test('observed contention-sensitive screen suites are serialized without omittin
     'src/screens/GenreDiscovery.test.tsx',
     'src/screens/LocalMediaOnboarding.test.tsx',
     'src/screens/SmartTvCorrectionsRegression.test.tsx',
+    'src/screens/GateD9Virtualization.test.tsx',
   ].sort()
   const result = plan(root, [...sensitive, regular].map(file => ({file: path.join(root, file)})))
   assert.deepEqual(result.groups, [

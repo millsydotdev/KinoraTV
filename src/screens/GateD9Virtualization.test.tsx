@@ -8,7 +8,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistChannel } from '../lib/native'
 import { createSource, type PlaylistSource } from '../state/playlists'
@@ -196,40 +196,74 @@ describe('Gate D9: Vertical and Horizontal EPG Virtualisation', () => {
 
   it('resets scroll position and recalculates virtual window when changing category filter', async () => {
     const source1k = makeSource('pl-1k', 1000)
-
-    await act(async () => {
-      root!.render(
-        <MemoryRouter initialEntries={['/live']}>
-          <StoreProvider initialPlaylists={[source1k]}>
-            <ToastProvider>
-              <Routes>
-                <Route path="/live" element={<LiveTV />} />
-              </Routes>
-            </ToastProvider>
-          </StoreProvider>
-        </MemoryRouter>
-      )
+    // Model a real compact-height landscape Guide from its first layout pass.
+    // Happy DOM otherwise reports a zero scrollport, so the provisional window
+    // is never replaced by actual dimensions and redraws unrelated rows.
+    const previousHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight')
+    const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!.get!
+    const originalWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!.get!
+    const guideHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('guide-scroll') ? 360 : originalHeight.call(this)
     })
-
-    const categories = host!.querySelector<HTMLButtonElement>('[aria-label="Open Category Drawer"]')
-    expect(categories).toBeTruthy()
-
-    await act(async () => {
-      categories!.click()
+    const guideWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('guide-scroll') ? 1200 : originalWidth.call(this)
     })
-    const sports = [...host!.querySelectorAll<HTMLButtonElement>('.category-item-btn')]
-      .find((option) => option.querySelector('.cat-name')?.textContent === 'Sports')
-    expect(sports).toBeTruthy()
-    await act(async () => sports!.click())
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 360 })
+    try {
+      await act(async () => {
+        root!.render(
+          <MemoryRouter initialEntries={['/live']}>
+            <StoreProvider initialPlaylists={[source1k]}>
+              <ToastProvider>
+                <Routes>
+                  <Route path="/live" element={<LiveTV />} />
+                </Routes>
+              </ToastProvider>
+            </StoreProvider>
+          </MemoryRouter>
+        )
+      })
 
-    // Rows must immediately reflect the filtered category
-    const rows = host!.querySelectorAll('.guide-row')
-    expect(rows.length).toBeGreaterThan(0)
-    expect(rows.length).toBeLessThanOrEqual(100)
+      const scroller = host!.querySelector<HTMLDivElement>('.guide-scroll')
+      expect(scroller).toBeTruthy()
+      Object.defineProperty(scroller!, 'scrollHeight', { value: 1000 * 64, configurable: true })
+      await act(async () => {
+        scroller!.scrollTop = 1280
+        scroller!.dispatchEvent(new Event('scroll'))
+      })
+      expect(scroller!.scrollTop).toBe(1280)
+      const topSpacer = host!.querySelector<HTMLDivElement>('.guide-spacer-top')
+      expect(topSpacer).toBeTruthy()
+      expect(Number.parseFloat(topSpacer!.style.height)).toBeGreaterThan(0)
 
-    // Live count summary reflects category subset
-    const summary = host!.querySelector('.live-count-summary')
-    expect(summary?.textContent).toContain('in Sports')
+      const categories = host!.querySelector<HTMLButtonElement>('[aria-label="Open Category Drawer"]')
+      expect(categories).toBeTruthy()
+
+      await act(async () => {
+        categories!.click()
+      })
+      const sports = [...host!.querySelectorAll<HTMLButtonElement>('.category-item-btn')]
+        .find((option) => option.querySelector('.cat-name')?.textContent === 'Sports')
+      expect(sports).toBeTruthy()
+      await act(async () => sports!.click())
+
+      // The filter returns the actual measured window to its first row.
+      expect(scroller!.scrollTop).toBe(0)
+      expect(host!.querySelector('.guide-spacer-top')).toBeNull()
+      // Rows must immediately reflect the filtered category.
+      const rows = host!.querySelectorAll('.guide-row')
+      expect(rows.length).toBeGreaterThan(0)
+      expect(rows.length).toBeLessThanOrEqual(100)
+
+      // Live count summary reflects category subset.
+      const summary = host!.querySelector('.live-count-summary')
+      expect(summary?.textContent).toContain('in Sports')
+    } finally {
+      guideHeight.mockRestore()
+      guideWidth.mockRestore()
+      if (previousHeight) Object.defineProperty(window, 'innerHeight', previousHeight)
+      else Reflect.deleteProperty(window, 'innerHeight')
+    }
   })
 })
 

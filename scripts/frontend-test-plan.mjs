@@ -20,6 +20,9 @@ export const SERIAL_FILES = Object.freeze([
   'src/screens/GenreDiscovery.test.tsx',
   'src/screens/LocalMediaOnboarding.test.tsx',
   'src/screens/SmartTvCorrectionsRegression.test.tsx',
+  // High-scale Guide suite asserts wall-clock mount performance. Isolate it
+  // from other workers rather than changing any measured threshold.
+  'src/screens/GateD9Virtualization.test.tsx',
 ])
 
 export function normalizeFile(root, file) {
