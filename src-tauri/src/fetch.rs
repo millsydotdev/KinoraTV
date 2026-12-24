@@ -825,7 +825,7 @@ pub async fn download_opensubtitles_file(
         .post(endpoint)
         .header(ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header(reqwest::header::USER_AGENT, "Kinora v0.6.2")
+        .header(reqwest::header::USER_AGENT, concat!("Kinora v", env!("CARGO_PKG_VERSION")))
         .header("Api-Key", key)
         .body(payload)
         .send()
@@ -897,7 +897,7 @@ pub async fn download_opensubtitles_file(
     let mut dl_resp = dl_client
         .get(dl_url)
         .header(ACCEPT, "text/vtt, text/plain, */*")
-        .header(reqwest::header::USER_AGENT, "Kinora v0.6.2")
+        .header(reqwest::header::USER_AGENT, concat!("Kinora v", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(|e| from_reqwest(&e, &dl_host, noun))?;

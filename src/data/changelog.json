@@ -3,6 +3,23 @@
   "product": "Kinora",
   "releases": [
     {
+      "version": "0.7.0",
+      "releaseDate": "2026-12-24",
+      "channel": "stable",
+      "title": "0.7.0 Development Target (Unreleased)",
+      "summary": "This development branch targets Kinora 0.7.0. The backlog and UI work are ongoing; no public release or completed feature is implied.",
+      "entries": [
+        {
+          "id": "v070-development-target",
+          "category": "Developer and Infrastructure Improvements",
+          "title": "Development Version Target",
+          "description": "Development now targets 0.7.0; the existing stable release and main branch are unchanged.",
+          "details": "Release publication and feature completion require separate verification and owner approval.",
+          "audience": "developer"
+        }
+      ]
+    },
+    {
       "version": "0.6.2",
       "releaseDate": "2026-12-01",
       "channel": "stable",

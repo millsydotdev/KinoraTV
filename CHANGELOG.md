@@ -5,6 +5,15 @@ All notable changes to Kinora are maintained in `src/data/changelog.json` and re
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-24 (0.7.0 Development Target (Unreleased))
+
+This development branch targets Kinora 0.7.0. The backlog and UI work are ongoing; no public release or completed feature is implied.
+
+### Developer and Infrastructure Improvements
+- **Development Version Target:** Development now targets 0.7.0; the existing stable release and main branch are unchanged.
+
+---
+
 ## [0.6.2] - 2026-12-01 (Dependency Refresh and Release Readiness)
 
 Kinora 0.6.2 refreshes frontend, Rust, container, and GitHub Actions dependencies, fixes a download cancellation race, and blocks release builds while Dependabot updates or dependency audits are outstanding.
