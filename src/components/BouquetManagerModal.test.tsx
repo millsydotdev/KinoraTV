@@ -131,19 +131,19 @@ describe('BouquetManagerModal', () => {
   })
 
   it('renders unsupported saved bouquet icons as the declared neutral icon and exposes the edited selection', async () => {
-    const key='kinora.bouquets.v1.default'
+    const bouquetStorageSlot='kinora.bouquets.v1.default'
     const saved=JSON.stringify({version:1,hiddenCategories:[],categoryOrder:[],bouquets:[
       {id:'legacy-icon',name:'Legacy icon bouquet',channelIds:['ch-1'],icon:'constructor',createdAt:1,updatedAt:1},
       {id:'sport-icon',name:'Recognized sport bouquet',channelIds:['ch-1'],icon:'sports',createdAt:1,updatedAt:1},
     ]})
-    localStorage.setItem(key,saved)
+    localStorage.setItem(bouquetStorageSlot,saved)
     await act(async()=>root.render(<ToastProvider><BouquetManagerModal open onClose={()=>{}} categories={['Sports']} channels={mockChannels}/></ToastProvider>))
     await act(async()=>host.querySelectorAll<HTMLButtonElement>('.bouquet-tab-btn')[1]!.click())
     const icons=[...host.querySelectorAll('.bouquet-icon')]
     expect(icons).toHaveLength(2)
     expect(icons[0]!.classList.contains('tabler-icon-sparkles')).toBe(true)
     expect(icons[1]!.classList.contains('tabler-icon-trophy')).toBe(true)
-    expect(localStorage.getItem(key)).toBe(saved)
+    expect(localStorage.getItem(bouquetStorageSlot)).toBe(saved)
     const edit=[...host.querySelector('.bouquet-card')!.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.trim()==='Edit')
     expect(edit).toBeTruthy()
     await act(async()=>edit!.click())
@@ -152,16 +152,16 @@ describe('BouquetManagerModal', () => {
     await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Sports"]')!.click())
     expect(host.querySelector('button[aria-label="Sparkles"]')?.getAttribute('aria-pressed')).toBe('false')
     expect(host.querySelector('button[aria-label="Sports"]')?.getAttribute('aria-pressed')).toBe('true')
-    expect(localStorage.getItem(key)).toBe(saved) // merely viewing/editing never rewrites imported identity
+    expect(localStorage.getItem(bouquetStorageSlot)).toBe(saved) // merely viewing/editing never rewrites imported identity
   })
 
 
   it('retains an exact recognized saved icon outside the compact palette and permits reselecting it', async () => {
-    const key='kinora.bouquets.v1.default'
+    const bouquetStorageSlot='kinora.bouquets.v1.default'
     const saved=JSON.stringify({version:1,hiddenCategories:[],categoryOrder:[],bouquets:[
       {id:'known-retained',name:'Known retained icon',channelIds:['ch-1'],icon:'home',createdAt:1,updatedAt:1},
     ]})
-    localStorage.setItem(key,saved)
+    localStorage.setItem(bouquetStorageSlot,saved)
     await act(async()=>root.render(<ToastProvider><BouquetManagerModal open onClose={()=>{}} categories={['Sports']} channels={mockChannels}/></ToastProvider>))
     await act(async()=>host.querySelectorAll<HTMLButtonElement>('.bouquet-tab-btn')[1]!.click())
     expect(host.querySelector('.bouquet-card .bouquet-icon.tabler-icon-home')).toBeTruthy()
@@ -176,13 +176,13 @@ describe('BouquetManagerModal', () => {
     expect(sports.getAttribute('aria-pressed')).toBe('true')
     await act(async()=>retained.click())
     expect(retained.getAttribute('aria-pressed')).toBe('true')
-    expect(localStorage.getItem(key)).toBe(saved)
+    expect(localStorage.getItem(bouquetStorageSlot)).toBe(saved)
   })
 
 
   it('renames an imported unsupported icon bouquet without rewriting its raw icon until explicitly selected', async () => {
-    const key='kinora.bouquets.v1.default'
-    localStorage.setItem(key,JSON.stringify({version:1,categoryOrder:[],hiddenCategories:[],bouquets:[{id:'unknown',name:'Imported',channelIds:['ch-1'],icon:'constructor',createdAt:1,updatedAt:1}]}))
+    const bouquetStorageSlot='kinora.bouquets.v1.default'
+    localStorage.setItem(bouquetStorageSlot,JSON.stringify({version:1,categoryOrder:[],hiddenCategories:[],bouquets:[{id:'unknown',name:'Imported',channelIds:['ch-1'],icon:'constructor',createdAt:1,updatedAt:1}]}))
     await act(async()=>root.render(<ToastProvider><BouquetManagerModal open onClose={()=>{}} categories={['Sports']} channels={mockChannels}/></ToastProvider>))
     await act(async()=>host.querySelectorAll<HTMLButtonElement>('.bouquet-tab-btn')[1]!.click())
     const openEditor=async()=>await act(async()=>[...host.querySelector('.bouquet-card')!.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.trim()==='Edit')!.click())
@@ -191,11 +191,11 @@ describe('BouquetManagerModal', () => {
     const input=host.querySelector<HTMLInputElement>('#bq-name-input')!
     await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Renamed');input.dispatchEvent(new Event('input',{bubbles:true}))})
     await save()
-    expect(JSON.parse(localStorage.getItem(key)!).bouquets[0]).toMatchObject({name:'Renamed',icon:'constructor',channelIds:['ch-1']})
+    expect(JSON.parse(localStorage.getItem(bouquetStorageSlot)!).bouquets[0]).toMatchObject({name:'Renamed',icon:'constructor',channelIds:['ch-1']})
     await openEditor()
     await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Sparkles"]')!.click())
     await save()
-    expect(JSON.parse(localStorage.getItem(key)!).bouquets[0]).toMatchObject({name:'Renamed',icon:'sparkles',channelIds:['ch-1']})
+    expect(JSON.parse(localStorage.getItem(bouquetStorageSlot)!).bouquets[0]).toMatchObject({name:'Renamed',icon:'sparkles',channelIds:['ch-1']})
   })
 
 })

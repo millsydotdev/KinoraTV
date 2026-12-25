@@ -82,11 +82,11 @@ describe('media-card touch context menu', () => {
   })
 
   it('uses the real adjustments mark for the Manage Collections submenu action', async () => {
-    const key='kinora.library.v2', prefsKey='kinora.prefs.v2'
-    const previous=[localStorage.getItem(key),localStorage.getItem(prefsKey)]
-    localStorage.setItem(key, JSON.stringify({favourites:[],watchlist:[],progress:{},watched:[],history:[],
+    const libraryStorageSlot='kinora.library.v2', preferencesStorageSlot='kinora.prefs.v2'
+    const previous=[localStorage.getItem(libraryStorageSlot),localStorage.getItem(preferencesStorageSlot)]
+    localStorage.setItem(libraryStorageSlot, JSON.stringify({favourites:[],watchlist:[],progress:{},watched:[],history:[],
       collections:[{id:'fixture-collection',name:'Owned collection',items:[],createdAt:1}],reminders:[],recentSearches:[]}))
-    localStorage.setItem(prefsKey,JSON.stringify({demoMode:false}))
+    localStorage.setItem(preferencesStorageSlot,JSON.stringify({demoMode:false}))
     try {
       await act(async()=>root.render(<MemoryRouter initialEntries={['/']}><StoreProvider><PlaybackProvider><ToastProvider>
         <PosterCard to="/movies/low-orbit" title="Low Orbit" art="/art/posters/low-orbit.webp"/>
@@ -106,9 +106,9 @@ describe('media-card touch context menu', () => {
       expect(document.body.textContent).toContain('Add to a collection')
       expect(document.body.textContent).toContain('Owned collection')
       // Opening a management destination does not change the collection data.
-      expect(JSON.parse(localStorage.getItem(key)!).collections).toEqual([{id:'fixture-collection',name:'Owned collection',items:[],createdAt:1}])
+      expect(JSON.parse(localStorage.getItem(libraryStorageSlot)!).collections).toEqual([{id:'fixture-collection',name:'Owned collection',items:[],createdAt:1}])
     } finally {
-      for(const [i,name] of [key,prefsKey].entries()){
+      for(const [i,name] of [libraryStorageSlot,preferencesStorageSlot].entries()){
         if(previous[i]===null)localStorage.removeItem(name)
         else localStorage.setItem(name,previous[i]!)
       }

@@ -89,6 +89,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Install Ubuntu fixture authoring prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          command -v ffmpeg
+          command -v ffprobe
       - name: Verify revision and prepare bounded evidence directory
         shell: bash
         run: |

@@ -31,7 +31,7 @@ const out=path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
 await mkdir(out,{recursive:true})
 assert.ok(process.env.PW_REQUIRE&&process.env.KINORA_CHROMIUM)
 const {chromium}=createRequire(process.env.PW_REQUIRE)('playwright-core')
-const key='kinora.bouquets.v1.default', libraryKey='kinora.demoLibrary.v1'
+const bouquetStorageSlot='kinora.bouquets.v1.default', libraryStorageSlot='kinora.demoLibrary.v1'
 const initial=JSON.stringify({version:1,hiddenCategories:[],categoryOrder:[],bouquets:[
  {id:'raw-legacy',name:'Imported unknown mark',channelIds:['northlight-one'],icon:'constructor',createdAt:1,updatedAt:1},
  {id:'retained-home',name:'Imported home mark',channelIds:['pitchside'],icon:'home',createdAt:2,updatedAt:2}
@@ -48,7 +48,7 @@ try {
    if(u.origin===origin||u.protocol==='data:'||u.href.startsWith('blob:'+origin+'/'))return r.continue()
    outside.push(u.origin);return r.abort()
   })
-  await ctx.addInitScript(({version,key,libraryKey,initial,collection})=>{
+  await ctx.addInitScript(({version,bouquetStorageSlot,libraryStorageSlot,initial,collection})=>{
    if(sessionStorage.getItem('icon-157-seeded'))return
    sessionStorage.setItem('icon-157-seeded','1')
    const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v))
@@ -60,15 +60,15 @@ try {
    put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['live','movies'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
    put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
    put('kinora.prefs.v2',{demoMode:true,viewMode:'desktop',layoutMode:'standard',soundFeedback:false,contextualGuidance:false})
-   localStorage.setItem(key,initial)
-   put(libraryKey,{favourites:[],watchlist:[],progress:{},watched:[],history:[],collections:[collection],reminders:[],recentSearches:[]})
-  },{version,key,libraryKey,initial,collection})
+   localStorage.setItem(bouquetStorageSlot,initial)
+   put(libraryStorageSlot,{favourites:[],watchlist:[],progress:{},watched:[],history:[],collections:[collection],reminders:[],recentSearches:[]})
+  },{version,bouquetStorageSlot,libraryStorageSlot,initial,collection})
   const page=await ctx.newPage();page.setDefaultTimeout(12000)
   page.on('pageerror',e=>errors.push(e.message))
   const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
   const hit=loc=>touch?loc.tap():loc.click()
-  const raw=()=>page.evaluate(k=>localStorage.getItem(k),key)
-  const collections=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)).collections,libraryKey)
+  const raw=()=>page.evaluate(k=>localStorage.getItem(k),bouquetStorageSlot)
+  const collections=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)).collections,libraryStorageSlot)
   const mark=async(loc,name)=>{
    const svg=loc.locator('svg.tabler-icon-'+name)
    await svg.waitFor({state:'visible'})
@@ -157,7 +157,7 @@ try {
      return clear.call(this)
     }
     return raw
-   },libraryKey)
+   },libraryStorageSlot)
    assert.ok(originalLibrary)
    assert.deepEqual(JSON.parse(originalLibrary).collections,[collection])
    const main=page.locator('[data-menu-item-id="collection"]')
@@ -181,7 +181,7 @@ try {
    await capture('tile-management-destination',collectionDialog)
    // Let the actual destination's effects finish before claiming zero writes.
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-   const exactLibrary=await page.evaluate(k=>({raw:localStorage.getItem(k),calls:window.icon157CollectionWrites}),libraryKey)
+   const exactLibrary=await page.evaluate(k=>({raw:localStorage.getItem(k),calls:window.icon157CollectionWrites}),libraryStorageSlot)
    assert.equal(exactLibrary.raw,originalLibrary)
    assert.deepEqual(exactLibrary.calls,{set:0,remove:0,clear:0})
    checks.push({name:'Actual tile right-click or held touch opens correct icon submenu and collection destination without mutation',libraryRawSha:sha(originalLibrary),storageCalls:exactLibrary.calls})
