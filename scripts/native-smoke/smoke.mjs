@@ -87,6 +87,54 @@ const pointerClickText = async (sel, t) => {
   const id = found['element-6066-11e4-a52e-4f735466cecf'] ?? found.ELEMENT
   return wd('POST', `${S}/element/${id}/click`, {})
 }
+// Client rects can include closed disclosure descendants; WebKit may not
+// expose all CSS transitions via getAnimations. Require stable real hit geometry.
+const nativeControlState = selector => js(`const nodes=[...document.querySelectorAll(arguments[0])],e=nodes.length===1?nodes[0]:null;
+  if(!e)return {count:nodes.length,ready:false,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')};
+  const r=e.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);
+  const hit=x>=0&&y>=0&&x<innerWidth&&y<innerHeight?document.elementFromPoint(x,y):null;
+  const closed=e.closest('details:not([open])');
+  const collapsed=!!closed&&!(e.matches('summary')&&e.parentElement===closed&&closed.querySelector(':scope > summary')===e);
+  const ancestors=[];let visible=!collapsed,busy=false;
+  for(let n=e;n instanceof HTMLElement;n=n.parentElement){const cs=getComputedStyle(n);
+    if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=0.01)visible=false;
+    if(n.matches('.player-bottom,.player-drawer,.audio-now-playing-overlay')&&n.getAnimations?.().some(a=>a.playState==='running'||a.pending))busy=true;
+    if(n.matches('.player-bottom,.player-drawer,.player,.audio-now-playing-overlay,details'))ancestors.push({class:n.className,opacity:cs.opacity,pointerEvents:cs.pointerEvents,transform:cs.transform})}
+  const inViewport=r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;
+  const ready=inViewport&&visible&&!busy&&e.matches('button:not(:disabled),summary')&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]')&&!!hit&&(hit===e||e.contains(hit));
+  return {count:nodes.length,ready,inViewport,collapsed,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector)
+const clickStableNative = async (selector,label,{scroll=false}={}) => {
+  const deadline=Date.now()+10000
+  let actual=null,prior=null,stable=0,scrolled=false
+  try {
+    while(Date.now()<deadline){
+      actual=await nativeControlState(selector)
+      if(scroll&&!scrolled&&actual.count===1&&actual.visible&&!actual.collapsed&&!actual.inViewport&&!actual.busy){
+        // Scroll actual content only; never inject a component activation.
+        await js(`const e=document.querySelector(arguments[0]);e?.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return !!e`,selector)
+        scrolled=true;stable=0;prior=null;await wait(100);continue
+      }
+      const geometry=actual.ready&&prior?.ready&&['left','top','width','height'].every(key=>Math.abs(actual.rect[key]-prior.rect[key])<=.25)
+      const transforms=geometry&&JSON.stringify(actual.ancestors)===JSON.stringify(prior.ancestors)
+      stable=actual.ready?(transforms?stable+1:1):0;prior=actual
+      if(stable>=3)break
+      await wait(100)
+    }
+    note('actual settled native control '+label,JSON.stringify(actual))
+    assert.ok(actual?.ready&&stable>=3,'Actual '+label+' control never settled in a hit-testable position')
+    const point=actual.point
+    assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null,p=arguments[1],hit=document.elementFromPoint(p.x,p.y);
+      if(!e||!hit||!(hit===e||e.contains(hit)))return false;
+      window.__NativeClickProbe?.controller.abort();const controller=new AbortController(),probe={controller,count:0,expected:e};window.__NativeClickProbe=probe;
+      e.addEventListener('click',event=>{if(event.isTrusted&&(event.target===e||e.contains(event.target)))probe.count++},{capture:true,signal:controller.signal});
+      return true`,selector,point),'Exact native control moved before pointer interaction')
+    await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y},{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]})
+    assert.equal(await js('return window.__NativeClickProbe?.count??0'),1,'Actual '+label+' did not receive exactly one trusted pointer click')
+  }catch(error){
+    try{note('actual native control failure '+label,JSON.stringify(await nativeControlState(selector)));await capture(label+'-failure.png')}catch{}
+    throw error
+  }finally{await js('window.__NativeClickProbe?.controller.abort();delete window.__NativeClickProbe;return true').catch(()=>{})}
+}
 const capture = async (name) => {
   const dir = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/screenshots`
   fs.mkdirSync(dir, { recursive: true })
@@ -635,34 +683,7 @@ try {
     // hit-tested user control instead of dispatching a click to an offscreen
     // mounted category or a pointer-disabled dock. No force click, CSS edit,
     // app state injection, animation override or retry of a failed click.
-    const pointerDiagnostic091=selector=>js(`const nodes=[...document.querySelectorAll(arguments[0])];const e=nodes.length===1?nodes[0]:null;
-      if(!e)return {count:nodes.length,ready:false,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')};
-      const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-      const hit=x>=0&&y>=0&&x<innerWidth&&y<innerHeight?document.elementFromPoint(x,y):null;
-      const ancestors=[];let visible=true,busy=false;
-      for(let n=e;n instanceof HTMLElement;n=n.parentElement){const cs=getComputedStyle(n);
-        if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=0.01)visible=false;
-        if(n.matches('.player-bottom,.player-drawer')&&n.getAnimations?.().some(a=>a.playState==='running'||a.pending))busy=true;
-        if(n.matches('.player-bottom,.player-drawer,.player'))ancestors.push({class:n.className,opacity:cs.opacity,pointerEvents:cs.pointerEvents,transform:cs.transform})}
-      const ready=r.width>0&&r.height>0&&visible&&!busy&&e.matches('button:not(:disabled)')&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]')&&!!hit&&(hit===e||e.contains(hit));
-      return {count:nodes.length,ready,rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector)
-    const clickReady091=async(selector,label)=>{
-      try{
-        const deadline=Date.now()+10000
-        let actual=null
-        while(Date.now()<deadline){
-          actual=await pointerDiagnostic091(selector)
-          if(actual.ready)break
-          await wait(100)
-        }
-        note('091 actual control '+label,JSON.stringify(actual))
-        assert.ok(actual?.ready,'Actual '+label+' control never became hit-testable')
-        await pointerClickSel(selector)
-      }catch(error){
-        try{note('091 control interaction failure '+label,JSON.stringify(await pointerDiagnostic091(selector)));await capture('091-'+label+'-failure.png')}catch{}
-        throw error
-      }
-    }
+    const clickReady091=(selector,label)=>clickStableNative(selector,'091-'+label)
     await capture('091-native-night-off.png')
     // Normal pointer movement over the active player reveals its controls,
     // without clicking playback or artificially invoking the component handler.
@@ -695,14 +716,19 @@ try {
       assert(await until(`window.__091CaptionSelection?.trusted===1&&window.__091CaptionSelection?.opened===1`),'Actual trusted Load caption action did not open its owned picker')
       await js(`const r=window.__091CaptionSelection,v=document.querySelector('video.player-video');
         if(!r?.input?.isConnected||r.v!==v||r.src!==v.currentSrc||v.paused||!Number.isFinite(v.currentTime)||v.currentTime<0||v.currentTime>=590||r.trusted!==1||r.opened!==1)throw Error('Owned native caption selection no longer matches advancing decoder');
-        const dt=new DataTransfer();dt.items.add(new File([arguments[0]],'owned-091.vtt',{type:'text/vtt'}));
-        r.input.files=dt.files;r.input.dispatchEvent(new Event('change',{bubbles:true}));return true`,'WEBVTT\n\n00:00:00.000 --> 00:10:00.000\nOwned native readability cue.\n')
+        const start=Math.max(0,Math.floor(v.currentTime)-1),end=Math.min(600,start+60);
+        const stamp=seconds=>String(Math.floor(seconds/3600)).padStart(2,'0')+':'+String(Math.floor(seconds/60)%60).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')+'.000';
+        r.expectedCue={start,end};
+        const vtt='WEBVTT\\n\\n'+stamp(start)+' --> '+stamp(end)+'\\nOwned native readability cue.\\n';
+        const dt=new DataTransfer();dt.items.add(new File([vtt],'owned-091.vtt',{type:'text/vtt'}));
+        r.input.files=dt.files;r.input.dispatchEvent(new Event('change',{bubbles:true}));return true`)
       const cue=await until(`(()=>{const r=window.__091CaptionSelection,v=document.querySelector('video.player-video');
         if(!v||v!==r?.v||v.currentSrc!==r.src||v.paused||v.readyState<2||v.videoWidth<=0||v.videoHeight<=0||r.changed!==1)return null;
         const tracks=[...v.querySelectorAll('track')].filter(e=>e.label==='owned-091'&&e.readyState===2&&e.track.mode==='showing');
         if(tracks.length!==1||!document.querySelector('[aria-label="Loaded external captions"]')?.textContent.includes('owned-091.vtt'))return null;
-        const active=[...(tracks[0].track.activeCues??[])].find(c=>c.text==='Owned native readability cue.'&&v.currentTime>=c.startTime&&v.currentTime<c.endTime);
-        return active?{time:v.currentTime,start:active.startTime,end:active.endTime}:null})()`,10000)
+        const active=[...(tracks[0].track.activeCues??[])].find(c=>c.text==='Owned native readability cue.'&&c.startTime===r.expectedCue?.start&&c.endTime===r.expectedCue?.end&&v.currentTime>=c.startTime&&v.currentTime<c.endTime);
+        if(!active)return null;r.ownedTrack=tracks[0];r.ownedTextTrack=tracks[0].track;
+        return {time:v.currentTime,start:active.startTime,end:active.endTime}})()`,10000)
       assert.ok(cue,'Actual subtitle cue not active')
       note('091 real owned caption selection and decoder cue',JSON.stringify({cue,selection:await captionDiagnostic091()}))
     }catch(error){
@@ -711,14 +737,31 @@ try {
     }
     const font=await js("const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.textContent.includes('Font Size'))?.querySelector('input'); if(!s)return null;s.focus();return Number(s.value)")
     assert.ok(Number.isInteger(font)&&font>=75&&font<=175)
+    const activeOwnedCue091=(size,afterTime=-1)=>until(`(()=>{const r=window.__091CaptionSelection,v=document.querySelector('video.player-video'),track=r?.ownedTrack,t=r?.ownedTextTrack,expected=r?.expectedCue;
+      if(!r||v!==r.v||v.currentSrc!==r.src||v.paused||v.readyState<2||v.currentTime<=${afterTime}||!track?.isConnected||track.parentElement!==v||track.track!==t||track.readyState!==2||t?.mode!=='showing'||v.style.getPropertyValue('--cue-font-size')!==${JSON.stringify(size)}||!document.querySelector('[aria-label="Loaded external captions"]')?.textContent.includes('owned-091.vtt'))return null;
+      const active=[...(t.activeCues??[])].find(c=>c.text==='Owned native readability cue.'&&c.startTime===expected?.start&&c.endTime===expected?.end&&v.currentTime>=c.startTime&&v.currentTime<c.endTime);
+      return active?{time:v.currentTime,start:active.startTime,end:active.endTime,size:${JSON.stringify(size)}}:null})()`)
     await pressKey('\uE010') // End
-    assert(await until("document.querySelector('video.player-video')?.style.getPropertyValue('--cue-font-size')==='175%'"))
+    const enlarged=await activeOwnedCue091('175%')
+    assert.ok(enlarged,'Exact owned active cue must remain visible at 175% on advancing decoder')
     await capture('091-native-readability.png')
     await pressKey('\uE011') // Home
     for(let n=75;n<font;n+=5)await pressKey('\uE014') // ArrowRight
-    assert(await until(`document.querySelector('video.player-video')?.style.getPropertyValue('--cue-font-size')===${JSON.stringify(font+'%')}`))
-    await choose('Remove loaded file')
-    assert(await until(`(()=>{const v=document.querySelector('video.player-video');return v&&![...v.textTracks].some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text==='Owned native readability cue.'))})()`))
+    const restored=await activeOwnedCue091(font+'%',enlarged.time+.15)
+    assert.ok(restored,'Exact owned active cue must remain visible at restored font size')
+    note('091 real owned cue before removal',JSON.stringify({enlarged,restored}))
+    const remove091='.player-drawer[data-player-drawer=controls] [aria-label="Loaded external captions"] button'
+    assert(await js(`const buttons=[...document.querySelectorAll(arguments[0])];return buttons.length===1&&buttons[0].textContent.trim()==='Remove loaded file'`,remove091),'Exact owned Remove loaded file action missing')
+    await clickStableNative(remove091,'091-remove-caption',{scroll:true})
+    const removed=await until(`(()=>{const r=window.__091CaptionSelection,v=document.querySelector('video.player-video'),track=r?.ownedTrack,t=r?.ownedTextTrack;
+      if(!r||v!==r.v||v.currentSrc!==r.src||v.paused||v.readyState<2||v.currentTime<=${restored.time+.25}||v.currentTime>=r.expectedCue.end)return null;
+      if(!track||!t||track.isConnected||track.parentNode!==null||t.mode!=='disabled'||
+        [...v.textTracks].some(row=>row===t&&row.mode!=='disabled')||
+        [...v.querySelectorAll('track')].some(row=>row===track||row.label==='owned-091')||
+        document.querySelector('[aria-label="Loaded external captions"]'))return null;
+      return {time:v.currentTime,ownedTrackPresent:false,detached:true,mode:t.mode,selectedLabelAbsent:true}})()`)
+    assert.ok(removed,'Trusted removal must retire exact owned track and label before cue expiry while same decoder advances')
+    note('091 exact owned caption retirement',JSON.stringify(removed))
     await pointerClickSel('[aria-label="Close Playback Control Hub"]')
     ok('actual native cue enlarge, restore and remove without stopping playback',!!(await playing(10000,1)))
     // Genuine regular preset cancellation; no time fast-forward or fake pause.
@@ -918,7 +961,7 @@ try {
         const graphProto=(window.AudioContext||window.webkitAudioContext)?.prototype;
         const originalGraph=graphProto?.createMediaElementSource, originalFilter=graphProto?.createBiquadFilter, originalAnalyser=graphProto?.createAnalyser;
         const nodeProto=window.AudioNode?.prototype,originalConnect=nodeProto?.connect;
-        window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];
+        window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];window.__251OwnedAnalyzer=null;
         if(originalGraph)graphProto.createMediaElementSource=function(element){
           const node=Reflect.apply(originalGraph,this,[element]);window.__251Graphs.push({element,node,context:this,mediaAtAttach:element.currentTime,contextAtAttach:this.currentTime});return node
         };
@@ -937,13 +980,13 @@ try {
           const g=graphs[0],owned=window.__251DSPNodes.filter(n=>n.context===g.context),filters=owned.filter(n=>n.kind==='filter').map(n=>n.node),analysers=owned.filter(n=>n.kind==='analyser').map(n=>n.node);
           if(filters.length!==3||analysers.length!==1)return null;
           const bass=filters.find(n=>n.type==='lowshelf'&&n.frequency.value===150),mid=filters.find(n=>n.type==='peaking'&&n.frequency.value===1000&&n.Q.value===1),treble=filters.find(n=>n.type==='highshelf'&&n.frequency.value===4000),analyser=analysers[0];
-          if(!bass||!mid||!treble||analyser.fftSize!==64)return null;
+          if(!bass||!mid||!treble||![64,128].includes(analyser.fftSize))return null;
           const edges=window.__251DSPEdges.filter(e=>e.from.context===g.context&&e.to.context===g.context);
           const chain=[[g.node,bass],[bass,mid],[mid,treble],[treble,analyser],[analyser,g.context.destination]];
           const topology=edges.length===chain.length&&chain.every(([from,to])=>edges.some(e=>e.from===from&&e.to===to));
           const samples=new Float32Array(analyser.fftSize);let rms=null;
           try{analyser.getFloatTimeDomainData(samples);rms=Math.sqrt(samples.reduce((sum,n)=>sum+n*n,0)/samples.length)}catch{}
-          return {topology,gains:[bass.gain.value,mid.gain.value,treble.gain.value],rms,graphTime:g.context.currentTime,graphState:g.context.state,mediaAtAttach:g.mediaAtAttach,contextAtAttach:g.contextAtAttach,mediaTime:element.currentTime,volume:element.volume}
+          return {topology,gains:[bass.gain.value,mid.gain.value,treble.gain.value],rms,fftSize:analyser.fftSize,sameAnalyzer:window.__251OwnedAnalyzer===analyser,graphTime:g.context.currentTime,graphState:g.context.state,mediaAtAttach:g.mediaAtAttach,contextAtAttach:g.contextAtAttach,mediaTime:element.currentTime,volume:element.volume}
         };
         window.__251Restore=()=>{window.fetch=originalFetch;URL.createObjectURL=originalBlob;
           if(originalGraph)graphProto.createMediaElementSource=originalGraph;if(originalFilter)graphProto.createBiquadFilter=originalFilter;if(originalAnalyser)graphProto.createAnalyser=originalAnalyser;if(originalConnect)nodeProto.connect=originalConnect;
@@ -1004,16 +1047,24 @@ try {
         const dsp=await js(`const a=document.querySelector('.audio-player-bar audio');return window.__251DSPReceipt(a)`)
         assert.ok(dsp?.topology&&dsp.rms>0.0001&&dsp.graphState==='running'&&dsp.volume>0&&dsp.volume<=1,'Exact active DSP output unavailable')
         assert.deepEqual(dsp.gains,[0,0,0],'Fresh profile or restored prior EQ must be Flat')
+        assert.equal(dsp.fftSize,64,'Initial playback uses the owned compact analysis graph')
+        assert(await js(`const a=document.querySelector('.audio-player-bar audio'),g=window.__251Graphs.find(row=>row.element===a),nodes=window.__251DSPNodes.filter(row=>row.context===g?.context&&row.kind==='analyser');
+          if(nodes.length!==1)return false;window.__251OwnedAnalyzer=nodes[0].node;return true`),'Exact owned analyzer identity must be retained')
         // Select the real app EQ control and verify the actual live nodes, not
         // a mock, a displayed label, or a separately constructed graph.
-        await pointerClickSel('.audio-player-info')
-        assert.ok(await until(`document.querySelector('.anp-eq-container[aria-label="Equalizer preset"]')?.getClientRects().length>0`),'Actual expanded Equalizer control missing')
+        await clickStableNative('.audio-player-info','251-'+kind+'-now-playing')
+        const tools='.audio-now-playing-overlay[role="dialog"] details.anp-spoken-tools'
+        assert.ok(await until(`document.querySelectorAll(${JSON.stringify(tools)}).length===1`),'Actual expanded spoken listening tools missing')
+        const disclosed=await js('return document.querySelector(arguments[0])?.open===true',tools)
+        if(!disclosed)await clickStableNative(tools+' > summary','251-'+kind+'-listening-tools',{scroll:true})
+        assert.ok(await until(`document.querySelector(${JSON.stringify(tools)})?.open===true&&document.querySelector('.anp-eq-container[aria-label="Equalizer preset"]')?.getClientRects().length>0`),'Actual listening tools did not disclose Equalizer')
+        assert.ok(await until(`(()=>{const a=document.querySelector('.audio-player-bar audio'),r=window.__251DSPReceipt(a);return a?.currentSrc===${JSON.stringify(attachedSrc)}&&!a.paused&&r?.sameAnalyzer&&r.fftSize===128&&r.topology&&r.rms>0.0001})()`),'Expanded visualizer must retain the exact owned active analyzer with native 128-point FFT')
         const eq251=async(name,gains,beforeDsp)=>{
           const index=await js(`const rows=[...document.querySelectorAll('.anp-eq-container[aria-label="Equalizer preset"] > button')],matches=rows.filter(b=>b.textContent.trim()===arguments[0]);return matches.length===1?rows.indexOf(matches[0])+1:0`,name)
           assert.ok(index>0,'Expected one exact visible EQ preset')
-          await pointerClickSel(`.anp-eq-container[aria-label="Equalizer preset"] > button:nth-of-type(${index})`)
+          await clickStableNative(`.anp-eq-container[aria-label="Equalizer preset"] > button:nth-of-type(${index})`,'251-'+kind+'-eq-'+name.toLowerCase().replaceAll(' ','-'),{scroll:true})
           const receipt=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio'),r=window.__251DSPReceipt(a),selected=[...document.querySelectorAll('.anp-eq-container button[aria-pressed="true"]')];
-            return a?.currentSrc===${JSON.stringify(attachedSrc)}&&!a.paused&&r?.topology&&r.rms>0.0001&&r.graphState==='running'&&r.volume===${dsp.volume}&&r.mediaTime>${beforeDsp.mediaTime+.15}&&r.graphTime>${beforeDsp.graphTime+.05}&&
+            return a?.currentSrc===${JSON.stringify(attachedSrc)}&&!a.paused&&r?.topology&&r.sameAnalyzer&&r.fftSize===128&&r.rms>0.0001&&r.graphState==='running'&&r.volume===${dsp.volume}&&r.mediaTime>${beforeDsp.mediaTime+.15}&&r.graphTime>${beforeDsp.graphTime+.05}&&
               JSON.stringify(r.gains)===${JSON.stringify(JSON.stringify(gains))}&&selected.length===1&&selected[0].textContent.trim()===${JSON.stringify(name)}&&localStorage.getItem('kinora.audio_eq_preset.v1.'+${JSON.stringify(owner)})===${JSON.stringify(name)}?r:null})()`,5000)
           assert.ok(receipt,'Actual EQ preset did not reach the owned advancing audible-analysis graph')
           return receipt
@@ -1075,7 +1126,7 @@ try {
         }
         throw error
       }finally{
-        await js('window.__251Restore?.(); window.__251Blobs=[]; window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];delete window.__251DSPReceipt; window.__251Observer?.abort()').catch(()=>{})
+        await js('window.__251Restore?.(); window.__251Blobs=[]; window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];delete window.__251OwnedAnalyzer;delete window.__251DSPReceipt; window.__251Observer?.abort()').catch(()=>{})
       }
       // Reuse the actual Now Playing panel opened for the EQ interaction.
       // Never click the compact trigger while that modal is still overlaying it.
