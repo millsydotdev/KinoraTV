@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Executed inside a fresh loopback-only network namespace as the runner uid.
+set -euo pipefail
+: "${KINORA_VISUAL_ROOT:?}" "${KINORA_VISUAL_EVIDENCE:?}" "${KINORA_EXPECTED_SHA:?}" "${VISUAL_NODE:?}" "${KINORA_CHROMIUM:?}" "${PW_REQUIRE:?}"
+test "$(id -u)" -ne 0
+# Prevent permission regaining through setuid helpers or inherited groups.
+awk '/^NoNewPrivs:/ {n=$2} /^CapEff:/ {e=$2} /^CapBnd:/ {b=$2} END {exit !(n==1&&e~/^0+$/&&b~/^0+$/)}' /proc/self/status
+{ id; grep -E '^(NoNewPrivs|CapEff|CapBnd):' /proc/self/status; } > "$KINORA_VISUAL_EVIDENCE/isolation.txt"
+test "$(ip -o link show | wc -l)" -eq 1
+test -z "$(ip route show default)"
+test -z "$(ip -6 route show default)"
+cd "$KINORA_VISUAL_ROOT"
+test "$(git rev-parse HEAD)" = "$KINORA_EXPECTED_SHA"
+mkdir -p "$KINORA_VISUAL_EVIDENCE/settings" "$KINORA_VISUAL_EVIDENCE/setup"
+status=0
+# Both checkers run even if the first detects a real visual failure. Nothing
+# is accepted unless BOTH complete successfully, with the original CI intact.
+KINORA_202_ROOT="$KINORA_VISUAL_ROOT" KINORA_202_EVIDENCE="$KINORA_VISUAL_EVIDENCE/settings" \
+  timeout 240 "$VISUAL_NODE" scripts/e2e/settings-search-visual.cdp.mjs || status=1
+"$VISUAL_NODE" node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4213 --strictPort &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+ready=0
+for attempt in $(seq 1 100); do
+  if curl --fail --silent --noproxy '*' http://127.0.0.1:4213/ > /dev/null; then ready=1; break; fi
+  kill -0 "$server" 2>/dev/null || break
+  sleep .1
+done
+if [[ "$ready" == 1 ]]; then
+  REPO="$KINORA_VISUAL_ROOT" KINORA_ORIGIN=http://127.0.0.1:4213/ \
+    KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/setup" \
+    KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+    timeout 300 "$VISUAL_NODE" scripts/e2e/setup-ink-191.browser.mjs || status=1
+else
+  echo 'Setup visual server unavailable' >&2
+  status=1
+fi
+exit "$status"

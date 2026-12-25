@@ -71,6 +71,106 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  browser-visual-acceptance:
+    name: Application visual acceptance (real Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact run revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify revision and prepare bounded evidence directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/kinora-visual-evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/kinora-visual-evidence/revision.txt"
+          command -v google-chrome
+          google-chrome --version > "$RUNNER_TEMP/kinora-visual-evidence/browser.txt"
+      - name: Install locked dependencies and build the actual app
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          # Bind all compiled bytes before either real browser is launched.
+          find dist -type f -print0 | sort -z | xargs -0 -r sha256sum > "$RUNNER_TEMP/kinora-visual-evidence/dist-SHA256SUMS.txt"
+          test -s "$RUNNER_TEMP/kinora-visual-evidence/dist-SHA256SUMS.txt"
+      - name: Prepare integrity-locked Playwright tool for the Setup checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/kinora-playwright"
+          mkdir -p "$tool/node_modules/playwright-core"
+          npm pack --ignore-scripts --pack-destination "$tool" playwright-core@1.55.0
+          archive="$tool/playwright-core-1.55.0.tgz"
+          test "$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)" = 'GvZs4vU3U5ro2nZpeiwyb0zuFaqb9sUiAJuyrWpcGouD8y9/HLgGbNRjIph7zU9D3hnPaisMl9zG9CgFi/biIg=='
+          tar -xzf "$archive" --strip-components=1 --no-same-owner --no-same-permissions -C "$tool/node_modules/playwright-core"
+          printf '%s\n' '{"private":true}' > "$tool/package.json"
+          node -e 'if(require(process.argv[1]).version!=="1.55.0")process.exit(1)' "$tool/node_modules/playwright-core/package.json"
+      - name: Required Settings and Setup visual acceptance in isolated loopback network
+        shell: bash
+        run: |
+          set -euo pipefail
+          uid=$(id -u)
+          gid=$(id -g)
+          node_bin=$(command -v node)
+          chrome_bin=$(command -v google-chrome)
+          evidence="$RUNNER_TEMP/kinora-visual-evidence"
+          visual_home="$RUNNER_TEMP/kinora-visual-home"
+          mkdir "$visual_home"
+          # An ephemeral network namespace has only loopback. Drop back to
+          # the runner uid, remove inherited environment and keep Chrome's
+          # sandbox enabled. Neither user credentials nor external media can
+          # enter this real, synthetic-content app session.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            { ip -o link show; ip route show; ip -6 route show; } > "$5/network.txt"
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              --inh-caps=-all --ambient-caps=-all --bounding-set=-all env -i \
+              PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$3" TMPDIR="$3" \
+              KINORA_VISUAL_ROOT="$4" KINORA_VISUAL_EVIDENCE="$5" \
+              KINORA_EXPECTED_SHA="$6" KINORA_CHROMIUM="$7" \
+              VISUAL_NODE="$8" PW_REQUIRE="$9" \
+              bash scripts/e2e/run-hosted-visual.sh
+          ' _ "$uid" "$gid" "$visual_home" "$GITHUB_WORKSPACE" "$evidence" "$GITHUB_SHA" "$chrome_bin" "$node_bin" "$RUNNER_TEMP/kinora-playwright/package.json"
+      - name: Bind visual evidence to exact revision
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/kinora-visual-evidence"
+          test -d "$evidence"
+          if test -s "$evidence/dist-SHA256SUMS.txt"; then
+            sha256sum --check --quiet "$evidence/dist-SHA256SUMS.txt"
+          fi
+          (cd "$evidence" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - name: Retain bounded visual acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-visual-evidence-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/kinora-visual-evidence/**/*.png
+            ${{ runner.temp }}/kinora-visual-evidence/**/*.json
+            ${{ runner.temp }}/kinora-visual-evidence/**/*.txt
+            ${{ runner.temp }}/kinora-visual-evidence/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
   secret-scan:
     name: Secret & Credential Scanning
     runs-on: ubuntu-24.04
