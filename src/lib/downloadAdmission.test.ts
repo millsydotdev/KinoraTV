@@ -13,6 +13,9 @@ describe('direct download admission', () => {
   it('rejects adaptive and protected files even when the source claims permission', () => {
     expect(downloadAdmissionNotice('https://files.example.test/video.m3u8','provider-file')).toMatch(/playlist/)
     expect(downloadAdmissionNotice('https://files.example.test/item','provider-file','application/dash+xml')).toMatch(/playlist/)
+    expect(downloadAdmissionNotice('https://files.example.test/item.%6d3u8','provider-file')).toMatch(/playlist/)
+    expect(downloadAdmissionNotice('https://files.example.test/item%2Elcpl','provider-file')).toMatch(/Protected/)
+    expect(downloadAdmissionNotice('https://files.example.test/item.%61csm','personal-file-confirmed')).toMatch(/Protected/)
     expect(downloadAdmissionNotice('https://files.example.test/item.epub','provider-file','application/vnd.readium.lcp.license.v1.0+json')).toMatch(/Protected/)
     expect(downloadAdmissionNotice('https://secret:secret@files.example.test/item.mp4','provider-file')).toMatch(/No supported/)
     expect(downloadAdmissionNotice('https://files.example.test/enclosure?hint=video.m3u8','provider-file','audio/wav')).toBeNull()

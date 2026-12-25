@@ -74,3 +74,26 @@ test('version sync updates only the named root lock entries and verifies the res
   assert.match(f.read('src-tauri/Cargo.lock'), /name = "kinora"\nversion = "0.8.0"/);
   assert.match(f.read('src-tauri/Cargo.lock'), /name = "other"\nversion = "0.7.0"/);
 });
+
+test('staging development and build select their own frontend mode and isolated native identifier', () => {
+  const root = path.join(__dirname, '..');
+  const read = relative => JSON.parse(fs.readFileSync(path.join(root, relative), 'utf8'));
+  const pkg = read('package.json');
+  const production = read('src-tauri/tauri.conf.json');
+  const staging = read('src-tauri/tauri.staging.conf.json');
+  assert.equal(production.identifier, 'io.github.millsydotdev.kinora');
+  assert.equal(staging.identifier, production.identifier + '.staging');
+  assert.equal(production.productName, 'Kinora');
+  assert.equal(staging.productName, 'Kinora Staging');
+  assert.equal(production.app.windows[0].title, 'Kinora');
+  assert.equal(staging.app.windows[0].title, 'Kinora [Staging]');
+  assert.equal(pkg.scripts.dev, 'vite');
+  assert.equal(production.build.beforeDevCommand, 'npm run dev');
+  assert.equal(staging.build.beforeDevCommand, 'npm run dev -- --mode staging');
+  assert.equal(production.build.beforeBuildCommand, 'npm run build');
+  assert.equal(staging.build.beforeBuildCommand, 'npm run build:staging');
+  assert.match(pkg.scripts['build:staging'], /vite build --mode staging$/);
+  assert.deepEqual(production.plugins.updater.endpoints, ['https://github.com/millsydotdev/KinoraTV/releases/latest/download/latest.json']);
+  assert.deepEqual(staging.plugins.updater.endpoints, ['https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json']);
+  assert.equal(staging.plugins.updater.requireSignedVersion, true);
+});

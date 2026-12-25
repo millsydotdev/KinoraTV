@@ -12,6 +12,14 @@ fn main() {
         || !cfg!(feature = "desktop");
 
     if is_server {
+        // Do not silently fall through to shared production server data from
+        // an installed staging/unknown desktop bundle. A separate headless
+        // staging identity is not configured.
+        #[cfg(feature = "desktop")]
+        if !kinora_lib::desktop_headless_allowed() {
+            eprintln!("Headless server mode is unavailable for this desktop bundle. Use the isolated staging desktop app or a production server installation.");
+            std::process::exit(2);
+        }
         let mut port = None;
         let mut pin = None;
         let mut idx = 1;

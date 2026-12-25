@@ -9,6 +9,10 @@ This development branch targets Kinora 0.7.0. The backlog and UI work are ongoin
 
 - **Notification Center read feedback:** Improved compact Notification Center layout and accessible notification read-state controls.
   Read-state feedback and compact geometry were verified across browser viewport scenarios. This is a scoped Notification Center change, not a claim of full AI activity history, export or retention support.
+- **Setup Studio: pick up where you left off:** Setup now brings its steps into a guided workspace, with a checklist, source-specific fields, and Back and Continue controls. Save and leave or set up later, then resume setup from Settings.
+  Your saved setup checkpoint distinguishes completed, deferred, and unfinished steps. Unsubmitted source details stay available while you move between steps in the same session. Saving your place does not save an unfinished source or confirm that its media will play.
+- **Clearer pinned and compact sidebar navigation:** Navigation groups, selected pages, and focus states are easier to track in pinned and compact sidebar modes. Closing a focused compact navigation menu with Back or Escape restores focus to its opener.
+  Existing media routes remain available. Improved hover, selected-route and focus states were checked with mouse, keyboard, touch and mapped navigation in browser tests. Physical TV controls and installed-device checks remain separate.
 
 ## Books and Reading
 

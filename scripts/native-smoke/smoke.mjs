@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { readCaptionRaster } from './caption-raster.mjs'
 import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
@@ -20,7 +22,8 @@ const phases = new Set([
   'release-offline', 'release-removal', 'external-link',
   'settings-storage',
   'input-ownership',
-  'dvr', 'sleep-night-091', 'podcast-credit-251',
+  'dvr', 'dvr-075', 'sleep-night-091', 'podcast-credit-251',
+  'download-090-start', 'download-090-resume', 'download-090-offline',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
@@ -44,6 +47,39 @@ if (phase === 'settings-storage') {
     autoScan: false,
     scanIntervalHours: 6,
   }]))
+}
+// A dedicated fresh native owner for the exact DVR schedule/rollback operator.
+// This phase cannot run against a retained or ordinary app data directory.
+let dvr075 = null
+if (phase === 'dvr-075') {
+  assert.equal(kind, 'dev')
+  assert.equal(process.env.KINORA_DVR_075_DISPOSABLE, '1', 'Explicit disposable DVR operator admission required')
+  const root = fs.realpathSync(process.env.KINORA_SMOKE_DIR)
+  const data = path.join(root, 'env-ci-dvr-075', 'data')
+  assert.equal(fs.realpathSync(process.env.XDG_DATA_HOME), data)
+  assert.deepEqual(fs.readdirSync(data), [], 'DVR phase requires a fresh data root')
+  const fx = path.join(root, 'fx')
+  assert.equal(fs.realpathSync(fx), fx)
+  const appData = path.join(data, 'io.github.millsydotdev.kinora')
+  const dir = path.join(appData, 'dvr'), storage = path.join(dir, 'recordings')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  fs.mkdirSync(storage, { mode: 0o700 })
+  const quota = 64 * 1024 * 1024
+  const config = {storagePath: storage, maxStorageBytes: quota, minFreeDiskSpaceBytes: 1024 * 1024,
+    defaultPaddingStartMins: 1, defaultPaddingEndMins: 1, retentionDays: 30, autoDeleteUnprotected: true, timeshiftBufferMins: 60}
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config), { flag: 'wx', mode: 0o600 })
+  const now = Math.floor(Date.now()/60000)*60
+  const programmes = [
+    {title:'Authored DVR Past', start:now-600, end:now-300},
+    {title:'Authored DVR Current', start:now-300, end:now+1200},
+    {title:'Authored DVR First', start:now+1200, end:now+1380},
+    {title:'Authored DVR Second', start:now+1380, end:now+1560},
+  ]
+  const xmlTime = n => new Date(n*1000).toISOString().replace(/[-:T]/g,'').slice(0,14)+' +0000'
+  const xml = '<tv><channel id="fx.hls"><display-name>Fixture Live DVR</display-name></channel>'+programmes.map(p=>
+    `<programme start="${xmlTime(p.start)}" stop="${xmlTime(p.end)}" channel="fx.hls"><title>${p.title}</title><desc>Authored DVR acceptance programme.</desc></programme>`).join('')+'</tv>'
+  fs.writeFileSync(path.join(fx,'dvr-075.xml'),xml,{flag:'wx',mode:0o600})
+  dvr075={dir,storage,config,programmes,xmlSha:createHash('sha256').update(xml).digest('hex')}
 }
 const results = []
 const cspBeforeReload = []
@@ -882,16 +918,33 @@ try {
           if(!pane||!(${guideReady091})||pane.scrollHeight<=pane.clientHeight)return null;
           const items=[...pane.querySelectorAll('button.menu-item')].filter(e=>e.textContent.trim()===${JSON.stringify(timerChoice091)});if(items.length!==1)return null;
           const r=pane.getBoundingClientRect(),b=items[0].getBoundingClientRect(),l=Math.max(0,r.left),t=Math.max(0,r.top),w=Math.min(innerWidth,r.right)-l,h=Math.min(innerHeight,r.bottom)-t;
-          if(w<20||h<20)return null;let point=null;
-          for(const fy of [.5,.3,.7])for(const fx of [.5,.3,.7]){const x=Math.floor(l+w*fx),y=Math.floor(t+h*fy),hit=document.elementFromPoint(x,y);if(!point&&hit&&pane.contains(hit))point={x,y};}
-          if(!point)return null;const delta=Math.round(b.top+b.height/2-(t+h/2)),distance=Math.round(Math.max(-pane.scrollTop,Math.min(pane.scrollHeight-pane.clientHeight-pane.scrollTop,delta)));
-          if(!distance)return null;window.__091MenuWheel?.controller.abort();const controller=new AbortController(),probe={controller,pane,before:pane.scrollTop,trusted:0};window.__091MenuWheel=probe;
-          pane.addEventListener('wheel',e=>{if(e.isTrusted&&e.composedPath().includes(pane)&&Math.sign(e.deltaY)===Math.sign(distance))probe.trusted++},{capture:true,passive:true,signal:controller.signal});return {...point,deltaY:distance,before:probe.before}`)
+          if(w<20||h<20)return null;const points=[];
+          const owned=(x,y)=>{const hit=document.elementFromPoint(x,y);return hit&&pane.contains(hit)};
+          for(const fy of [.5,.3,.7])for(const fx of [.5,.3,.7]){const x=Math.floor(l+w*fx),y=Math.floor(t+h*fy);if(owned(x,y))points.push({x,y});}
+          const point=points[0],alternate=point&&points.find(q=>q.x!==point.x&&Math.abs(q.x-point.x)>=Math.max(12,w*.15)&&q.y===point.y);
+          if(!point||!alternate)return null;const delta=Math.round(b.top+b.height/2-(t+h/2)),distance=Math.round(Math.max(-pane.scrollTop,Math.min(pane.scrollHeight-pane.clientHeight-pane.scrollTop,delta)));
+          if(!distance)return null;window.__091MenuWheel?.controller.abort();const controller=new AbortController(),probe={controller,pane,before:pane.scrollTop,trusted:0,moves:[],wheels:[],scrolls:[]};window.__091MenuWheel=probe;
+          pane.addEventListener('mousemove',e=>{if(e.isTrusted&&e.buttons===0&&e.composedPath().includes(pane)&&owned(e.clientX,e.clientY)&&probe.moves.length<128)probe.moves.push({x:e.clientX,y:e.clientY})},{capture:true,passive:true,signal:controller.signal});
+          window.addEventListener('wheel',e=>{const inPane=e.composedPath().includes(pane),atOwned=!!owned(e.clientX,e.clientY),direction=Math.sign(e.deltaY);
+            if(probe.wheels.length<64)probe.wheels.push({trusted:e.isTrusted,inPane,atOwned,x:e.clientX,y:e.clientY,dy:e.deltaY,mode:e.deltaMode,defaultPrevented:e.defaultPrevented,target:e.target instanceof Element?e.target.tagName:null});
+            if(e.isTrusted&&inPane&&direction===Math.sign(distance))probe.trusted++},{capture:true,passive:true,signal:controller.signal});
+          pane.addEventListener('scroll',e=>{if(e.isTrusted&&e.target===pane&&probe.scrolls.length<64)probe.scrolls.push(pane.scrollTop)},{capture:true,passive:true,signal:controller.signal});
+          return {...point,alternate,deltaY:distance,before:probe.before}`)
         assert.ok(plan,'Exact option clipped but no genuine scrollable, hit-owned Playback options target')
         try{
+          // WebKit can route an independent wheel source to the current native
+          // mouse position even when the wheel action supplies viewport
+          // coordinates. First place the existing mouse over this exact pane
+          // and prove trusted B→A movement on the actual scroll owner.
+          for(const point of [{x:plan.x,y:plan.y},plan.alternate,{x:plan.x,y:plan.y}])await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
+          const poised=await until(`(()=>{const q=window.__091MenuWheel,g=(${menuGeometry091}),p=q?.pane,hit=document.elementFromPoint(${plan.x},${plan.y});
+            return q&&p.isConnected&&p===document.querySelector('.menu-pop[aria-label="Playback options"],.player-compact-menu[aria-label="Playback options"]')&&p.scrollTop===q.before&&g.itemCount===1&&(${guideReady091})&&hit&&p.contains(hit)&&q.moves.some((m,i)=>m.x===${plan.alternate.x}&&m.y===${plan.alternate.y}&&q.moves.slice(i+1).some(n=>n.x===${plan.x}&&n.y===${plan.y}))?{moves:q.moves}:null})()`,2500)
+          note('091 actual trusted pointer poised for menu wheel',JSON.stringify(poised??{plan,trace:await js('const q=window.__091MenuWheel;return {moves:q?.moves??[],wheels:q?.wheels??[],scrolls:q?.scrolls??[],samePane:!!q?.pane.isConnected,currentTop:q?.pane.scrollTop??null}')}))
+          assert.ok(poised,'Actual native pointer never entered the exact scroll owner before wheel delivery')
           await wd('POST',`${S}/actions`,{actions:[{type:'wheel',id:'native-programme-wheel',actions:[{type:'scroll',duration:100,origin:'viewport',x:plan.x,y:plan.y,deltaX:0,deltaY:plan.deltaY}]}]})
-          const moved=await until(`(()=>{const q=window.__091MenuWheel,g=(${menuGeometry091});return q?.pane.isConnected&&q.pane===document.querySelector('.menu-pop[aria-label="Playback options"],.player-compact-menu[aria-label="Playback options"]')&&q.trusted>0&&Number.isFinite(g.scrollTop)&&q.pane.scrollTop===g.scrollTop&&Math.sign(g.scrollTop-q.before)===Math.sign(${plan.deltaY})?{trusted:q.trusted,before:q.before,after:g.scrollTop,geometry:g}:null})()`,2500)
-          note('091 actual trusted menu wheel',JSON.stringify(moved??{plan,geometry:await js('return ('+menuGeometry091+')')}))
+          const moved=await until(`(()=>{const q=window.__091MenuWheel,g=(${menuGeometry091});return q?.pane.isConnected&&q.pane===document.querySelector('.menu-pop[aria-label="Playback options"],.player-compact-menu[aria-label="Playback options"]')&&(${guideReady091})&&q.trusted>0&&Number.isFinite(g.scrollTop)&&q.pane.scrollTop===g.scrollTop&&Math.sign(g.scrollTop-q.before)===Math.sign(${plan.deltaY})?{trusted:q.trusted,before:q.before,after:g.scrollTop,geometry:g,wheels:q.wheels,scrolls:q.scrolls}:null})()`,2500)
+          const trace=await js('const q=window.__091MenuWheel;return {moves:q?.moves??[],wheels:q?.wheels??[],scrolls:q?.scrolls??[],samePane:!!q?.pane.isConnected,currentTop:q?.pane.scrollTop??null}')
+          note('091 actual trusted menu wheel',JSON.stringify(moved??{plan,trace,geometry:await js('return ('+menuGeometry091+')')}))
           assert.ok(moved,'Native wheel did not produce observed trusted scrolling in the exact menu pane')
         }finally{await js('window.__091MenuWheel?.controller.abort();delete window.__091MenuWheel;return true').catch(()=>{})}
       }
@@ -1031,6 +1084,12 @@ try {
     }catch(error){try{note('091 native programme resume failure',JSON.stringify({decoder:await timerDiagnostic091(),play:await nativeControlState('.player-bottom button[aria-label="Play"]')}));await capture('091-native-programme-resume-failure.png')}catch{};throw error}
     finally{await js('window.__091ResumeProbe?.controller.abort();delete window.__091ResumeProbe;return true').catch(()=>{})}
     ok('same native player resumes after timer; no OS power-state assertion',true)
+  }
+
+  if (phase.startsWith('download-090-')) {
+    if (kind !== 'dev') throw new Error('Download #090 operator requires the qualified fixture-only development binary')
+    const { runDownload090 } = await import('./download-090.mjs')
+    await runDownload090({phase,FX,go,until,js,jsAsync,pointerClickSel,pointerClickText,setValue,pressEscape,capture,wait,ok,note})
   }
 
   if (phase === 'podcast-credit-251') {
@@ -1978,6 +2037,152 @@ try {
     await until(`document.querySelectorAll('.discovery .source-row').length > 0`, 40000)
     ok('external index references stay plain text, not dead links', (await js(`return document.querySelector('.discovery .demo-note a') === null`)) === true)
     ok('the app window stays in Kinora', !/github\.com/.test(await wd('GET', `${S}/url`)))
+  }
+
+  if (phase === 'dvr-075') {
+    assert.ok(dvr075)
+    const {dir,storage,config,programmes,xmlSha}=dvr075
+    const [past,,first,second]=programmes
+    const recordPath=path.join(dir,'recordings.json'), barrier=recordPath+'.tmp'
+    const diskRaw=()=>fs.existsSync(recordPath)?fs.readFileSync(recordPath,'utf8'):null
+    const diskRows=()=>JSON.parse(diskRaw()??'[]')
+    const nativeRead=async command=>{
+      assert.ok(['dvr_get_config','dvr_get_storage_info','dvr_get_recordings'].includes(command))
+      const receipt=await jsAsync(`const done=arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke(arguments[0],{}).then(value=>done({value})).catch(error=>done({error:String(error?.message||error)}))`,command)
+      assert.ok(Object.hasOwn(receipt,'value'), 'Native read failed: '+command)
+      return receipt.value
+    }
+    const selectProgramme=async p=>{
+      // Fresh Guide route resets selected day; choose the programme's actual
+      // local calendar day even if this job begins close to midnight.
+      await go('/sources');await go('/live')
+      const day=new Date(p.start*1000), today=new Date()
+      const key=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())
+      const offset=(key(day)-key(today))/86400000
+      assert.ok([-1,0,1].includes(offset),'Fixture programme outside bounded day range')
+      if(offset!==0){assert.ok(await clickSel(`[aria-label="${offset<0?'Previous':'Next'} day"]`));await wait(250)}
+      const candidate=await until(`(() => {const rows=[...document.querySelectorAll('.guide-row')].filter(r=>r.textContent.includes('Fixture Live DVR')); if(rows.length!==1)return null;const matches=[...rows[0].querySelectorAll('button.prog[data-pid]')].filter(b=>b.textContent.includes(${JSON.stringify(p.title)}));return matches.length===1 ? {id:matches[0].dataset.pid,past:matches[0].classList.contains('is-past'),now:matches[0].classList.contains('is-now')} : null})()`,20000)
+      assert.ok(candidate?.id, 'Exact authored programme absent: '+p.title)
+      assert.equal(candidate.past,p.end*1000<=Date.now())
+      assert.equal(candidate.now,p.start*1000<=Date.now()&&p.end*1000>Date.now())
+      assert.ok(await js(`const e=[...document.querySelectorAll('button.prog[data-pid]')].find(b=>b.dataset.pid===arguments[0]);if(!e)return false;e.click();return true`,candidate.id))
+      assert.equal(await until(`document.querySelector('.panel-title')?.textContent===${JSON.stringify(p.title)}`,10000),true)
+      return candidate.id
+    }
+    const clickPanel=async label=>{
+      assert.ok(await js(`const a=[...document.querySelectorAll('.panel-inner button')].filter(b=>b.textContent.trim()===arguments[0]&&!b.disabled);if(a.length!==1)return false;a[0].click();return true`,label), 'Exact programme control unavailable: '+label)
+    }
+    const rowMatches=(row,p,pid)=>row.title===p.title&&row.programmeId===pid&&row.channelName==='Fixture Live DVR'&&row.startTime===p.start&&row.endTime===p.end&&row.paddingStartMins===1&&row.paddingEndMins===1&&row.scheduledCapture===true&&typeof row.channelId==='string'&&row.channelId.length>0
+    const waitNativeRow=async(p,pid,status)=>{
+      const end=Date.now()+15000
+      while(Date.now()<end){const rows=await nativeRead('dvr_get_recordings'), matches=rows.filter(r=>rowMatches(r,p,pid)&&r.status===status);if(matches.length===1&&diskRows().some(r=>r.id===matches[0].id&&rowMatches(r,p,pid)&&r.status===status))return matches[0];await wait(250)}
+      throw new Error('Exact native and durable recording state absent: '+p.title+'/'+status)
+    }
+    const waitCard=async(row,status)=>{
+      const sel=`[data-testid="recording-card-${row.id}"]`
+      const shown=await until(`(() => {const r=document.querySelector(${JSON.stringify(sel)});return !!r&&r.querySelector('.recording-title')?.textContent===${JSON.stringify(row.title)}&&r.querySelector('.recording-channel')?.textContent===${JSON.stringify(row.channelName)}&&!!r.querySelector('.status-${status}')&&r.querySelector('[data-testid="recording-planned-start"]')?.dateTime===${JSON.stringify(new Date(row.startTime*1000).toISOString())}&&r.querySelector('[data-testid="recording-planned-end"]')?.dateTime===${JSON.stringify(new Date(row.endTime*1000).toISOString())}})()`,15000)
+      assert.ok(shown, 'Exact rendered recording timing/status absent: '+row.title+'/'+status)
+      return sel
+    }
+    const rowAction=async(sel,label)=>assert.ok(await js(`const r=document.querySelector(arguments[0]);const a=[...r?.querySelectorAll('button')??[]].filter(b=>b.textContent.trim()===arguments[1]&&!b.disabled);if(a.length!==1)return false;a[0].click();return true`,sel,label), 'Exact recording row action missing: '+label)
+    note('dvr075 authored fixture',JSON.stringify({xmlSha,programmes,quota:config.maxStorageBytes}))
+    assert.deepEqual(await nativeRead('dvr_get_config'),config)
+    const info=await nativeRead('dvr_get_storage_info')
+    assert.equal(info.storagePath,storage)
+    assert.equal(info.usedByRecordingsBytes,0);assert.equal(info.recordingCount,0)
+    assert.ok(info.totalDiskBytes>0&&info.availableDiskBytes>0&&info.availableDiskBytes<=info.totalDiskBytes)
+    await go('/recordings')
+    assert.ok(await until(`(() => {const e=document.querySelector('[data-testid="dvr-storage-banner"]');return e?.textContent.includes('0 B used of 64.0 MB')&&e.textContent.includes('free on disk')})()`,15000))
+    ok('dvr075 exact configured quota and actual native disk capacity distinguished',true)
+    assert.match(await addUrl(`${S1}/dvr.m3u`,'Authored DVR Source')??'',/Playlist read: 1 channels?/)
+    assert.ok(await until(`location.pathname==='/sources'`,15000))
+    assert.match(await addUrl(`${S1}/dvr-075.xml`,'Authored DVR Guide',{guide:true})??'',/Guide read: 1 channels?, 4 programmes/)
+    assert.ok(await until(`location.pathname==='/sources'`,15000))
+    await selectProgramme(past)
+    assert.ok(await until(`document.querySelector('.panel-inner')?.textContent.includes('Catch-up unavailable for this broadcast')`,10000))
+    assert.equal(await js(`return [...document.querySelectorAll('.panel-inner a,.panel-inner button')].some(b=>/Watch on Catch-up|Try Catch-up|Record Now|Schedule Recording/.test(b.textContent))`),false)
+    ok('dvr075 past schedule does not imply catch-up or recording eligibility',true)
+    const firstId=await selectProgramme(first)
+    const initial=diskRaw()
+    fs.mkdirSync(barrier,{mode:0o700})
+    try {
+      await clickPanel('Schedule Recording')
+      assert.ok(await until(`!!document.querySelector('.panel-inner [role="alert"]')&&!([...document.querySelectorAll('.panel-inner button')].some(b=>b.textContent.trim()==='Schedule Recording'&&b.disabled))`,15000))
+      assert.deepEqual(await nativeRead('dvr_get_recordings'),[])
+      assert.equal(diskRaw(),initial)
+      assert.deepEqual(fs.readdirSync(storage),[])
+      assert.equal(await js(`return document.body.innerText.includes('Scheduled recording for "Authored DVR First"')`),false)
+      ok('dvr075 real atomic-write obstruction refuses schedule without ghost row or files',true)
+      await capture('dvr075-schedule-refused.png')
+    }finally{fs.rmdirSync(barrier)}
+    await clickPanel('Schedule Recording')
+    const one=await waitNativeRow(first,firstId,'scheduled')
+    const firstRaw=diskRaw()
+    const secondId=await selectProgramme(second)
+    await clickPanel('Schedule Recording')
+    assert.ok(await until(`document.querySelector('.guide-overlap-review')?.textContent.includes('Authored DVR First')&&document.querySelector('.guide-overlap-review')?.textContent.includes('limit is unknown')`,10000))
+    assert.equal(diskRaw(),firstRaw)
+    await capture('dvr075-padding-review.png')
+    await clickPanel('Back without scheduling')
+    assert.ok(await until(`!document.querySelector('.guide-overlap-review')`,10000))
+    assert.equal(diskRaw(),firstRaw)
+    assert.equal((await nativeRead('dvr_get_recordings')).length,1)
+    await clickPanel('Schedule Recording')
+    assert.ok(await until(`!!document.querySelector('.guide-overlap-review')`,10000))
+    await clickPanel('Schedule Anyway')
+    const two=await waitNativeRow(second,secondId,'scheduled')
+    const twoDiskMatches=diskRows().filter(r=>r.id===two.id)
+    assert.equal(twoDiskMatches.length,1)
+    const twoDisk=twoDiskMatches[0]
+    const assertSecondUnchanged=async()=>{
+      const nativeMatches=(await nativeRead('dvr_get_recordings')).filter(r=>r.id===two.id)
+      const persistedMatches=diskRows().filter(r=>r.id===two.id)
+      // Compare the entire original admitted native projection and entire
+      // original durable object independently. A same ID, title or status
+      // alone is insufficient to certify that another row was preserved.
+      assert.deepEqual(nativeMatches,[two])
+      assert.deepEqual(persistedMatches,[twoDisk])
+    }
+    await assertSecondUnchanged()
+    assert.notEqual(one.id,two.id);assert.equal(one.channelId,two.channelId)
+    assert.deepEqual(diskRows().find(r=>r.id===one.id),JSON.parse(firstRaw).find(r=>r.id===one.id))
+    ok('dvr075 exact padding-only overlap requires explicit consent and preserves first owner',true)
+    await go('/recordings');await waitCard(one,'scheduled');await waitCard(two,'scheduled')
+    await capture('dvr075-scheduled.png')
+    const beforeReload=diskRaw()
+    const coldDocument=async()=>{
+      cspBeforeReload.push(...await js('return window.__csp || []'))
+      await js('window.__dvr075PreviousDocument=true; location.reload()')
+      assert.ok(await until(`location.pathname==='/recordings' && window.__dvr075PreviousDocument!==true && !!document.querySelector('[data-testid="recordings-grid"]')`,20000),'New recording document never became ready')
+      await js(`window.__csp=[]; document.addEventListener('securitypolicyviolation',e=>window.__csp.push(e.violatedDirective+' '+e.blockedURI))`)
+    }
+    await coldDocument()
+    await waitCard(one,'scheduled');await waitCard(two,'scheduled')
+    assert.equal(diskRaw(),beforeReload)
+    ok('dvr075 exact scheduled identity, programme timestamps and padding survive document reload',true)
+    let oneSel=await waitCard(one,'scheduled')
+    await rowAction(oneSel,'Cancel')
+    await waitNativeRow(first,firstId,'cancelled');oneSel=await waitCard(one,'cancelled')
+    await assertSecondUnchanged()
+    await capture('dvr075-cancelled.png')
+    ok('dvr075 cancellation affects exactly selected durable scheduled owner',true)
+    const cancelRaw=diskRaw()
+    await rowAction(oneSel,'Delete')
+    assert.ok(await until(`document.querySelector('[aria-label="Confirm Delete Recording"]')?.textContent.includes('Authored DVR First')`,10000))
+    assert.equal(diskRaw(),cancelRaw)
+    assert.ok(await clickText('[aria-label="Confirm Delete Recording"] button','Delete Permanently'))
+    assert.ok(await until(`!document.querySelector(${JSON.stringify(oneSel)})&&!document.querySelector('[aria-label="Confirm Delete Recording"]')`,15000))
+    assert.deepEqual(diskRows(),[twoDisk])
+    assert.deepEqual(await nativeRead('dvr_get_recordings'),[two])
+    await assertSecondUnchanged()
+    await coldDocument();await waitCard(two,'scheduled')
+    await assertSecondUnchanged()
+    assert.deepEqual(diskRows(),[twoDisk])
+    assert.deepEqual(await nativeRead('dvr_get_recordings'),[two])
+    assert.equal(await js(`return !!document.querySelector(${JSON.stringify(oneSel)})`),false)
+    assert.deepEqual(fs.readdirSync(storage),[])
+    ok('dvr075 exact confirmed deletion survives reload and leaves other owner untouched',true)
+    await capture('dvr075-deleted.png')
   }
 
   if (phase === 'dvr') {

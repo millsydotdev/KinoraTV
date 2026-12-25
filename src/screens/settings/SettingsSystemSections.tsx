@@ -28,7 +28,9 @@ import {
   recordUpdateHistory,
   reduceUpdateCheckResult,
   saveAutoCheckEnabled,
+  savePendingUpdateVersion,
   saveUpdateChannel,
+  validUpdateCommit,
   type UpdateChannel,
   type UpdaterState,
 } from '../../lib/updaterState'
@@ -363,6 +365,8 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
   const toast = useToast()
 
   const upd = sharedUpdater ? sharedUpdater.state : localUpd
+  const androidUpdates = !isStaging() && typeof window !== 'undefined' ? (window as Window & { KinoraAndroidUpdates?: { isStoreManaged: () => boolean; check: (manual: boolean) => void } }).KinoraAndroidUpdates : undefined
+  const androidStoreManaged = androidUpdates?.isStoreManaged() ?? false
   const nativeUpdateAvailable = inNativeShell()
   const updatePercent = upd.percent === null ? null : normalizeProgressPercent(upd.percent)
 
@@ -371,6 +375,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
     : null
 
   const onChannelChange = (channel: UpdateChannel) => {
+    if (isStaging()) return
     if (sharedUpdater) {
       sharedUpdater.setChannel(channel)
     } else {
@@ -391,6 +396,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
   }
 
   const onCheck = async () => {
+    if (androidUpdates) { if (!androidStoreManaged) androidUpdates.check(true); return }
     if (sharedUpdater) {
       await sharedUpdater.checkNow({ force: true, silent: false })
       return
@@ -399,10 +405,10 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
       ...prev,
       stage: 'checking',
       error: null,
-      message: 'Checking official Kinora release channel...',
+      message: isStaging() ? 'Checking the isolated Kinora staging channel...' : 'Checking official Kinora release channel...',
     }))
     try {
-      const res = await checkForUpdates(null, upd.channel === 'prerelease', true)
+      const res = await checkForUpdates(null, isStaging() || upd.channel === 'prerelease', true)
       setLocalUpd((prev) => reduceUpdateCheckResult(prev, res))
       if (res?.status === 'available') {
         toast(`Update available: Kinora v${res.latestVersion}`)
@@ -435,6 +441,15 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
       setLocalUpd((prev) => ({ ...prev, stage: 'failed', error: err, message: err }))
       return
     }
+    if (!upd.targetVersion || !validUpdateCommit(upd.buildCommit)) {
+      const err = 'Refused to install update: missing exact release version or build commit. Check for updates again.'
+      toast(err)
+      setLocalUpd((prev) => ({ ...prev, stage: 'failed', error: err, message: err }))
+      return
+    }
+    const expectedVersion = upd.targetVersion
+    const expectedCommit = upd.buildCommit
+    const allowPrereleases = isStaging() || upd.channel === 'prerelease'
     setLocalUpd((prev) => ({
       ...prev,
       stage: 'downloading',
@@ -468,15 +483,16 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
             return { ...prev, stage: 'installing', message: 'Installing verified update package...' }
           }
           if (progress.stage === 'restartRequired' || progress.stage === 'done') {
-            return { ...prev, stage: 'restartRequired', signatureVerified: true, message: 'Update installed. Restart Kinora to complete the upgrade.' }
+            return { ...prev, stage: 'installing', signatureVerified: true, message: 'Waiting for the exact native installation receipt...' }
           }
           return prev
         })
-      }, upd.manifestUrl)
-      if (res.success) {
+      }, upd.manifestUrl, expectedVersion, expectedCommit, allowPrereleases)
+      if (res.success && res.restartRequired === true && res.installedVersion === expectedVersion && res.installedBuildCommit === expectedCommit) {
+        savePendingUpdateVersion({ kind: upd.sameVersionRefresh ? 'build' : 'version', version: expectedVersion, commit: expectedCommit })
         recordUpdateHistory({
           fromVersion: upd.currentVersion,
-          toVersion: res.installedVersion ?? upd.targetVersion ?? 'latest',
+          toVersion: expectedVersion,
           stage: 'restartRequired',
           note: 'Verified and installed via Tauri updater; restart required.',
         })
@@ -488,7 +504,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
           message: 'Update installed. Restart Kinora to apply the new version.',
         }))
       } else {
-        const err = res.error ?? 'Unknown error'
+        const err = res.error ?? (res.success ? 'Installation receipt did not match the selected release.' : 'Unknown installation error.')
         recordUpdateHistory({
           fromVersion: upd.currentVersion,
           toVersion: upd.targetVersion ?? 'unknown',
@@ -500,7 +516,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
           ...prev,
           stage: 'failed',
           error: err,
-          message: `Update failed (v${prev.currentVersion} remains intact): ${err}`,
+          message: `Update installation could not be confirmed: ${err}`,
         }))
       }
     } catch (e) {
@@ -510,7 +526,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
         ...prev,
         stage: 'failed',
         error: err,
-        message: `Update failed (v${prev.currentVersion} remains intact): ${err}`,
+        message: `Update installation could not be confirmed: ${err}`,
       }))
     }
   }
@@ -552,11 +568,12 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
       <Row
         id="set-updates"
         title="Software updates"
-        hint={nativeUpdateAvailable ? `${describeUpdaterStage(upd.stage)}: ${upd.message} (Installed v${upd.currentVersion}. Last checked: ${lastCheckedText}.)` : "Update checks are available in the installed app, not in this browser preview."}
+        hint={androidUpdates ? (androidStoreManaged ? "Updates are managed by your app store." : "Stable signed Android updates use Android’s confirmation dialog.") : nativeUpdateAvailable ? `${describeUpdaterStage(upd.stage)}: ${upd.message} (Installed v${upd.currentVersion}. Last checked: ${lastCheckedText}.)` : "Update checks are available in the installed app, not in this browser preview."}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            {nativeUpdateAvailable && <select
+            {nativeUpdateAvailable && isStaging() && <span className="muted" role="status">Staging channel (isolated from production)</span>}
+            {nativeUpdateAvailable && !isStaging() && !androidUpdates && <select
               aria-label="Update release channel"
               className="select"
               value={upd.channel}
@@ -567,7 +584,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
               <option value="stable">Stable Channel</option>
               <option value="prerelease">Pre-release Channel</option>
             </select>}
-            {upd.stage === 'restartRequired' && inNativeShell() && (
+            {!androidUpdates && upd.stage === 'restartRequired' && inNativeShell() && (
               <button
                 type="button"
                 className="btn btn-primary btn-small"
@@ -576,7 +593,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
                 Restart Now to Apply
               </button>
             )}
-            {upd.stage === 'available' && inNativeShell() && canSelfInstall && upd.hasSignature && (
+            {!androidUpdates && upd.stage === 'available' && inNativeShell() && canSelfInstall && upd.hasSignature && (
               <button
                 type="button"
                 className="btn btn-primary btn-small"
@@ -586,7 +603,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
                 Download &amp; Install
               </button>
             )}
-            {upd.stage === 'available' && externalUpdateUrl && (!inNativeShell() || !canSelfInstall) && (
+            {!androidUpdates && upd.stage === 'available' && externalUpdateUrl && (!inNativeShell() || !canSelfInstall) && (
               <a href={externalUpdateUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-small">
                 {upd.installKind === 'android-apk'
                   ? 'Download APK'
@@ -595,7 +612,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
                     : 'Download update'}
               </a>
             )}
-            {nativeUpdateAvailable && <button
+            {nativeUpdateAvailable && !androidStoreManaged && <button
               type="button"
               className="btn btn-ghost btn-small"
               disabled={isBusy}
@@ -613,14 +630,14 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
               </button>
             )}
           </div>
-          {(upd.stage === 'downloading' || upd.stage === 'verifying' || upd.stage === 'installing') && updatePercent !== null && (
+          {!androidUpdates && (upd.stage === 'downloading' || upd.stage === 'verifying' || upd.stage === 'installing') && updatePercent !== null && (
             <div style={{ width: '240px', height: '6px', borderRadius: '4px', background: 'var(--surface-3, rgba(255,255,255,0.1))', overflow: 'hidden' }} role="progressbar" aria-valuenow={Math.round(updatePercent)} aria-valuemin={0} aria-valuemax={100}>
               <div style={{ width: `${updatePercent}%`, height: '100%', background: 'var(--accent)' }} />
             </div>
           )}
         </div>
       </Row>
-      {upd.stage === 'available' && upd.targetVersion && (
+      {!androidUpdates && upd.stage === 'available' && upd.targetVersion && (
         <Row
           recordKind="available-update"
           title={`Update available: v${upd.targetVersion}`}
@@ -649,7 +666,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
           </div>
         </Row>
       )}
-      {nativeUpdateAvailable && <Row
+      {nativeUpdateAvailable && !androidStoreManaged && <Row
         title="Automatic update checks"
         hint="Check the official Kinora GitHub release manifest at startup and periodically in the background. Updates are never installed without your confirmation."
       >

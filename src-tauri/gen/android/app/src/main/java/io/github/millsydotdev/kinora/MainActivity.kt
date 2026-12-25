@@ -1,6 +1,7 @@
 package io.github.millsydotdev.kinora
 
 import android.app.UiModeManager
+import io.github.millsydotdev.kinora.update.DirectAndroidUpdater
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
@@ -14,6 +15,27 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : TauriActivity() {
+  private val updater by lazy { DirectAndroidUpdater(this, BuildConfig.KINORA_DIRECT_UPDATES, "KinoraTV", 1000L) }
+  private inner class UpdateBridge {
+    @JavascriptInterface fun isStoreManaged(): Boolean = updater.isStoreManaged()
+    @JavascriptInterface
+    fun check(manual: Boolean) {
+      val webView = activeWebView ?: return
+      webView.post {
+        val uri = Uri.parse(webView.url ?: return@post)
+        if (uri.scheme != "http" || uri.host != "tauri.localhost" || uri.port != -1) return@post
+        updater.check(manual)
+      }
+    }
+  }
+
+  override fun onResume() { super.onResume(); updater.onResume() }
+
+
+  override fun onPause() { updater.onPause(); super.onPause() }
+
+
+  override fun onDestroy() { updater.close(); super.onDestroy() }
   private var activeWebView: WebView? = null
   private var isTvDevice: Boolean = false
 
@@ -55,6 +77,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     activeWebView = webView
     webView.addJavascriptInterface(systemBarsBridge, "KinoraSystemBars")
+    webView.addJavascriptInterface(UpdateBridge(), "KinoraAndroidUpdates")
 
     val syncSystemBarTheme = {
       webView.evaluateJavascript(

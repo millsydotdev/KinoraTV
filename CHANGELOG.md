@@ -11,6 +11,8 @@ This development branch targets Kinora 0.7.0. The backlog and UI work are ongoin
 
 ### UI Upgrades
 - **Notification Center read feedback:** Improved compact Notification Center layout and accessible notification read-state controls.
+- **Setup Studio: pick up where you left off:** Setup now brings its steps into a guided workspace, with a checklist, source-specific fields, and Back and Continue controls. Save and leave or set up later, then resume setup from Settings.
+- **Clearer pinned and compact sidebar navigation:** Navigation groups, selected pages, and focus states are easier to track in pinned and compact sidebar modes. Closing a focused compact navigation menu with Back or Escape restores focus to its opener.
 
 ### Books and Reading
 - **Bookshelf storage and recovery:** Existing saved books are retained when the bookshelf reaches capacity, instead of silently evicting them.

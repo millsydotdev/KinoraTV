@@ -377,7 +377,7 @@ jobs:
       - name: Build signed KinoraTV Android release APK and AAB
         env:
           GRADLE_OPTS: -Dorg.gradle.workers.max=2
-        run: npm exec tauri -- android build --apk --aab --ci
+        run: npm exec tauri -- android build --apk --ci
 
       - name: Verify and package KinoraTV Android release artifacts
         shell: bash
@@ -398,7 +398,12 @@ jobs:
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
           cp "$apk" "$OUT_DIR/KinoraTV_${VERSION}_android-universal.apk"
 
-          aab="$(find src-tauri/gen/android/app/build/outputs/bundle -type f -name '*release*.aab' -print -quit)"
+          java scripts/SignAndroidUpdate.java tv "$VERSION" "$OUT_DIR/KinoraTV_${VERSION}_android-universal.apk" "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          ORG_GRADLE_PROJECT_kinoraDistribution=store npm exec tauri -- android build --aab --ci
+          mapfile -d '' aabs < <(find src-tauri/gen/android/app/build/outputs/bundle -type f -name '*release*.aab' -print0)
+          ((${#aabs[@]} == 1))
+          aab="${aabs[0]}"
+          test -s "$aab"
           if [ -n "$aab" ]; then
             cp "$aab" "$OUT_DIR/KinoraTV_${VERSION}_android-universal.aab"
           fi
@@ -510,7 +515,7 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
           cd apps/kinora-remote
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease bundleRelease -PkinoraVersion="$VERSION"
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease -PkinoraVersion="$VERSION"
 
       - name: Verify and package Kinora Remote release artifacts
         shell: bash
@@ -528,6 +533,9 @@ jobs:
           node scripts/android-version.cjs verify-apks remote "$ANDROID_HOME/build-tools/36.0.0/aapt" "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk"
           cp "$apk" "$OUT_DIR/KinoraRemote_${VERSION}_android.apk"
+          java scripts/SignAndroidUpdate.java remote "$VERSION" "$OUT_DIR/KinoraRemote_${VERSION}_android.apk" "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          (cd apps/kinora-remote && ./gradlew --no-daemon bundleRelease -PkinoraDistribution=store)
+          test -s "$aab"
           if [ -f "$aab" ]; then
             cp "$aab" "$OUT_DIR/KinoraRemote_${VERSION}_android.aab"
           fi
@@ -635,6 +643,19 @@ jobs:
         run: |
           node scripts/generate-updater-manifest.cjs --require-arm64 --require-android
 
+      - name: Provision public Android verification tooling
+        run: |
+          sdk_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -x "$sdk_home/cmdline-tools/latest/bin/sdkmanager"
+          test -x "${JAVA_HOME_17_X64:?}/bin/java"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$sdk_home/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_home" "build-tools;37.0.0"
+          echo "ANDROID_HOME=$sdk_home" >> "$GITHUB_ENV"
+          bash scripts/setup-android-bundletool.sh
+
       - name: Verify all release assets, checksums, Minisign signatures, and updater manifest
         run: |
           node scripts/verify-release-assets.cjs --dir release-dist --require-arm64 --require-android
@@ -705,6 +726,7 @@ jobs:
                 if (a && a.url) urls.push(a.url);
               }
             }
+            for (const sidecar of ["KinoraTV_android-update.sig","KinoraRemote_android-update.sig"]) urls.push(`https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/${sidecar}`);
             urls.push(`https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/SHA256SUMS.txt`);
             urls.push(`https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.TAG}/kinora-sbom.json`);
             console.log(urls.join("\n"));

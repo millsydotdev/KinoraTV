@@ -490,6 +490,7 @@ pub struct RemoteServerManager {
     #[cfg(any(feature = "desktop", test))]
     xtream_providers: Option<crate::xtream::Providers>,
     updater_cache: Arc<crate::updater::UpdaterCache>,
+    update_lane: crate::updater::UpdateBundleLane,
 }
 
 enum PairedArtworkKind {
@@ -660,7 +661,14 @@ impl RemoteServerManager {
             #[cfg(any(feature = "desktop", test))]
             xtream_providers: None,
             updater_cache: Arc::new(crate::updater::UpdaterCache::default()),
+            update_lane: crate::updater::UpdateBundleLane::Production,
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn with_update_lane(mut self, lane: crate::updater::UpdateBundleLane) -> Self {
+        self.update_lane = lane;
+        self
     }
 
     #[cfg(any(feature = "desktop", test))]
@@ -2028,8 +2036,9 @@ async fn handle_connection<S, F>(
             let allow_pre = std::env::var("KINORA_UPDATE_CHANNEL")
                 .map(|v| v.trim().eq_ignore_ascii_case("prerelease"))
                 .unwrap_or(false);
-            let (status_line, json) = match crate::updater::check_for_updates_cached(
+            let (status_line, json) = match crate::updater::check_for_updates_in_lane(
                 &manager.updater_cache,
+                manager.update_lane,
                 None,
                 env!("CARGO_PKG_VERSION"),
                 allow_pre,

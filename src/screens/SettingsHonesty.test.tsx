@@ -14,6 +14,7 @@ import { Sources } from './Sources'
 import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
+import { UPDATE_PENDING_VERSION_KEY } from '../lib/updaterState'
 import { DEFAULT_AI_VOICE_CONFIG, voiceAndAgentManager } from '../lib/voiceAndAgent'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup } from '../data/refs'
@@ -2180,6 +2181,46 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       expect(text).not.toContain('\u2014')
     }
   }, 20_000)
+
+  it('binds the standalone staging About install to its exact checked version, commit and lane, not a progress event', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    const mode = vi.spyOn(native,'isStaging').mockReturnValue(true)
+    const endpoint='https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json'
+    const offer:native.UpdateCheckResult={status:'available',currentVersion:'0.7.0',latestVersion:'0.7.1',buildCommit:'abcdef12',
+      manifestUrl:endpoint,releaseDate:null,releaseNotes:null,downloadUrl:'https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/Kinora.AppImage',
+      hasSignature:true,platformKey:'linux-x86_64',platformSupported:true,error:null}
+    const check=vi.spyOn(native,'checkForUpdates').mockResolvedValue(offer)
+    let complete!:(receipt:native.UpdateInstallResult)=>void
+    const install=vi.spyOn(native,'installUpdate').mockImplementation(onProgress=>{
+      onProgress?.({stage:'restartRequired'})
+      return new Promise(resolve=>{complete=resolve})
+    })
+    try {
+      await act(async()=>root!.render(<MemoryRouter initialEntries={['/settings/about']}><ToastProvider><StoreProvider>
+        <Routes><Route path="/settings/:section" element={<Settings/>}/></Routes>
+      </StoreProvider></ToastProvider></MemoryRouter>))
+      await settle()
+      const button=(name:string)=>Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).find(b=>b.textContent?.trim()===name)!
+      expect(host?.textContent).toContain('Staging channel (isolated from production)')
+      expect(host?.querySelector('[aria-label="Update release channel"]')).toBeNull()
+      await act(async()=>button('Check for updates').click())
+      expect(check).toHaveBeenCalledWith(null,true,true)
+      await act(async()=>button('Download & Install').click())
+      expect(install).toHaveBeenCalledWith(expect.any(Function),endpoint,'0.7.1','abcdef12',true)
+      expect(host?.textContent).toContain('Waiting for the exact native installation receipt')
+      expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBeNull()
+      expect(button('Restart Now to Apply')).toBeUndefined()
+      await act(async()=>complete({success:true,restartRequired:true,installedVersion:'0.7.1',installedBuildCommit:'deadbeef'}))
+      expect(host?.textContent).toContain('Installation receipt did not match the selected release')
+      expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBeNull()
+      expect(button('Restart Now to Apply')).toBeUndefined()
+      await act(async()=>button('Retry check').click())
+      await act(async()=>button('Download & Install').click())
+      await act(async()=>complete({success:true,restartRequired:true,installedVersion:'0.7.1',installedBuildCommit:'abcdef12'}))
+      expect(button('Restart Now to Apply')).toBeDefined()
+      expect(JSON.parse(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)!)).toMatchObject({version:'0.7.1',commit:'abcdef12'})
+    } finally { mode.mockRestore();check.mockRestore();install.mockRestore() }
+  })
 
   it('displays the MIT License and contributor link in About Kinora', async () => {
     await act(async () => {

@@ -52,10 +52,16 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
+val kinoraDistribution = providers.gradleProperty("kinoraDistribution").orElse("direct").get()
+require(kinoraDistribution in listOf("direct", "store"))
+
 android {
+    sourceSets.getByName("main").java.srcDir(kinoraRoot.resolve("android-update/src/main/kotlin"))
+    if (kinoraDistribution == "store") sourceSets.getByName("main").manifest.srcFile("src/store/AndroidManifest.xml")
     compileSdk = 37
     namespace = "io.github.millsydotdev.kinora"
     defaultConfig {
+        buildConfigField("boolean", "KINORA_DIRECT_UPDATES", (kinoraDistribution == "direct").toString())
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "io.github.millsydotdev.kinora"
         minSdk = 24

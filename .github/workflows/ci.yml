@@ -378,7 +378,7 @@ jobs:
       - name: Build exact native fixture-only development binary
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features loopback-fixtures --bin kinora
 
-      - name: Run required native startup, playback, Guide, podcast credit and sleep/readability smoke
+      - name: Run required native startup, playback, Guide, podcast credit, sleep/readability, Downloads and DVR schedule authority smoke
         run: |
           test -x "$KINORA_NATIVE_DRIVER_BIN"
           export PATH="${KINORA_NATIVE_DRIVER_BIN%/*}:$PATH"
@@ -461,11 +461,37 @@ jobs:
           ((${#apks[@]} > 0))
           node scripts/android-version.cjs verify-apks remote "$aapt" "${apks[@]}"
 
+      - name: Inspect exact direct Remote debug APK permissions and ABI
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          node scripts/android-update-verifier.cjs remote "$VERSION" direct apps/kinora-remote/app/build/outputs/apk/debug/app-debug.apk "$ANDROID_HOME/build-tools/36.0.0/aapt"
+          bash scripts/stage-android-debug-release-evidence.sh remote direct apps/kinora-remote/app/build/outputs/apk/debug/app-debug.apk "$ANDROID_HOME/build-tools/36.0.0"
+
       - name: Upload Kinora Remote Android debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kinora-remote-android-debug
           path: apps/kinora-remote/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Provision pinned bundle manifest inspector
+        run: bash scripts/setup-android-bundletool.sh
+
+      - name: Build and verify actual Remote store APK and AAB
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          (cd apps/kinora-remote && ./gradlew --no-daemon assembleDebug bundleDebug -PkinoraDistribution=store)
+          node scripts/android-update-verifier.cjs remote "$VERSION" store apps/kinora-remote/app/build/outputs/apk/debug/app-debug.apk "$ANDROID_HOME/build-tools/36.0.0/aapt"
+          node scripts/android-update-verifier.cjs remote "$VERSION" store apps/kinora-remote/app/build/outputs/bundle/debug/app-debug.aab "$ANDROID_HOME/build-tools/36.0.0/aapt" "$KINORA_BUNDLETOOL"
+          bash scripts/stage-android-debug-release-evidence.sh remote store apps/kinora-remote/app/build/outputs/bundle/debug/app-debug.aab "$ANDROID_HOME/build-tools/36.0.0"
+          node --test scripts/android-update-verifier.node-test.cjs
+
+      - name: Retain genuine Remote debug verification fixtures (not release assets)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinora-remote-android-verifier-fixtures
+          path: ${{ runner.temp }}/kinora-remote-android-release-fixture/*
           if-no-files-found: error
           retention-days: 7
 
@@ -557,6 +583,12 @@ jobs:
           ((${#apks[@]} > 0))
           node scripts/android-version.cjs verify-apks tv "$ANDROID_HOME/build-tools/37.0.0/aapt" "${apks[@]}"
 
+      - name: Inspect exact direct TV APK permissions and ABI
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          node scripts/android-update-verifier.cjs tv "$VERSION" direct src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          bash scripts/stage-android-debug-release-evidence.sh tv direct src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/37.0.0"
+
       - name: Upload KinoraTV Android debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -564,6 +596,32 @@ jobs:
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Provision pinned bundle manifest inspector
+        run: bash scripts/setup-android-bundletool.sh
+
+      - name: Build and verify actual TV store APK and AAB
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          ORG_GRADLE_PROJECT_kinoraDistribution=store npm exec tauri -- android build --debug --apk --aab --ci
+          node scripts/android-update-verifier.cjs tv "$VERSION" store src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          mapfile -d '' aabs < <(find src-tauri/gen/android/app/build/outputs/bundle -type f -name '*.aab' -print0)
+          (("${#aabs[@]}"==1))
+          node scripts/android-update-verifier.cjs tv "$VERSION" store "${aabs[0]}" "$ANDROID_HOME/build-tools/37.0.0/aapt" "$KINORA_BUNDLETOOL"
+          bash scripts/stage-android-debug-release-evidence.sh tv store "${aabs[0]}" "$ANDROID_HOME/build-tools/37.0.0"
+
+      - name: Retrieve genuine Remote debug verification fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: kinora-remote-android-verifier-fixtures
+          path: ${{ runner.temp }}/kinora-tv-android-release-fixture
+
+      - name: Run strict combined release verifier using actual Android debug evidence
+        run: |
+          set -euo pipefail
+          export KINORA_TEST_ANDROID_ARTIFACTS="$RUNNER_TEMP/kinora-tv-android-release-fixture"
+          test -d "$KINORA_TEST_ANDROID_ARTIFACTS"
+          node node_modules/vitest/vitest.mjs run src/lib/release-pipeline.test.ts --reporter=verbose
 
   docker-validation:
     name: Docker Environment & Security Validation

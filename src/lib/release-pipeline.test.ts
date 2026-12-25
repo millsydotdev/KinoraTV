@@ -1,6 +1,6 @@
 import { execFileSync, execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -28,7 +28,7 @@ function releaseScript(dir: string, script: string, channel: 'stable' | 'develop
       writeFileSync(target, text)
     }
     mkdirSync(join(root, 'scripts'))
-    for (const name of [GEN_SCRIPT, VERIFY_SCRIPT, 'updater-release-notes.cjs']) {
+    for (const name of [GEN_SCRIPT, VERIFY_SCRIPT, 'updater-release-notes.cjs', 'android-update-verifier.cjs', 'android-version.cjs', 'VerifyAndroidBundle.java']) {
       copyFileSync(join(REPO_ROOT, 'scripts', name), join(root, 'scripts', name))
     }
     put('package.json', JSON.stringify({ version: PKG_VERSION }))
@@ -65,6 +65,18 @@ function makeValidMinisignBase64(label: string): string {
 
 function sha256(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex')
+}
+
+// Stream large genuine debug APK/AAB fixtures instead of buffering them in Vitest.
+function sha256File(file: string): string {
+  const hash = createHash('sha256')
+  const fd = openSync(file, 'r')
+  try {
+    const buffer = Buffer.alloc(64 * 1024)
+    let count: number
+    while ((count = readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, count))
+  } finally { closeSync(fd) }
+  return hash.digest('hex')
 }
 
 function buildReleaseFixture(version = PKG_VERSION): string {
@@ -337,7 +349,7 @@ describe('Release manifest generation and asset verification scripts', () => {
     expect(stderr).toContain('Android entry "kinora-remote" SHA-256 mismatch')
   })
 
-  it('generates and verifies a full 6-platform desktop (including linux-aarch64 and windows-aarch64) plus Android release', () => {
+  it('verifies six desktop metadata fixtures and rejects authored Android bytes under the strict release gate; genuine SDK fixtures verify when explicitly supplied', () => {
     const dir = buildReleaseFixture(PKG_VERSION)
     const extraSigned = [
       `Kinora_${PKG_VERSION}_aarch64.AppImage`,
@@ -378,13 +390,52 @@ describe('Release manifest generation and asset verification scripts', () => {
     expect(manifest.platforms['linux-aarch64']?.url).toContain('_aarch64.AppImage')
     expect(manifest.platforms['windows-aarch64']?.url).toContain('_arm64-setup.exe')
 
-    const verifyOut = execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir, '--require-arm64', '--require-android'], {
+    // The authored desktop/Android byte fixtures exercise manifest identity,
+    // paths and checksums, never genuine Android package/signature verification.
+    const verifyOut = execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir, '--require-arm64'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
       env: fixtureEnv,
     })
     expect(verifyOut).toContain('[RELEASE VERIFY OK]')
-  })
+    const runStrict = () => execFileSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir, '--require-arm64', '--require-android'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: fixtureEnv,
+    })
+    let strictError = ''
+    try { runStrict() } catch (error) { strictError = String((error as { stderr?: string }).stderr ?? '') }
+    expect(strictError).toContain('Android signed release gate tv:')
+    expect(strictError).toContain('Android signed release gate remote:')
+
+    // The dedicated hosted Android job supplies actual current direct APKs,
+    // store AABs and real sidecars signed by those disposable debug identities.
+    // The production strict verifier is unchanged; the synthetic desktop
+    // fixtures retain only their existing test-only Minisign bypass. This
+    // does not establish a production release signer or device upgrade.
+    const genuineDir = process.env.KINORA_TEST_ANDROID_ARTIFACTS
+    if (genuineDir !== undefined) {
+      expect(genuineDir).not.toBe('')
+      const androidFiles = [
+        tvApk, remoteApk,
+        `KinoraTV_${PKG_VERSION}_android-universal.aab`, `KinoraRemote_${PKG_VERSION}_android.aab`,
+        'KinoraTV_android-update.sig', 'KinoraRemote_android-update.sig',
+      ]
+      const sums = readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8').trimEnd().split('\n')
+        .filter(line => !line.endsWith(`  ${tvApk}`) && !line.endsWith(`  ${remoteApk}`))
+      for (const name of androidFiles) {
+        const target = join(dir, name)
+        copyFileSync(join(genuineDir, name), target)
+        sums.push(`${sha256File(target)}  ${name}`)
+      }
+      writeFileSync(join(dir, 'SHA256SUMS.txt'), sums.join('\n') + '\n')
+      execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir, '--require-arm64', '--require-android'], { cwd: REPO_ROOT })
+      const genuineOut = runStrict()
+      expect(genuineOut).toContain('Verified signed direct Android sidecar, APK and store AAB: io.github.millsydotdev.kinora ' + PKG_VERSION)
+      expect(genuineOut).toContain('Verified signed direct Android sidecar, APK and store AAB: io.github.millsydotdev.kinora.remote ' + PKG_VERSION)
+      expect(genuineOut).toContain('[RELEASE VERIFY OK]')
+    }
+  }, 360_000)
 
   it.each([{args: []}, {args: ['--tag', 'staging-latest']}])('refuses development manifest publication even with complete signed fixture assets ($args)', ({args}) => {
     const dir = buildReleaseFixture(PKG_VERSION)

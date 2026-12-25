@@ -34,7 +34,7 @@ This matrix records evidence, not desktop parity. A successful APK build proves 
 | Downloads and recordings | Rust initializes these engines under the app data directory and schedules DVR work inside the app process. | Check storage, pause and resume, and behavior when Android suspends or kills the app. |
 | Reminders and notifications | [Programme reminders](../src/components/PageHeader.tsx) run from the React page. [Notifications](../src/components/Notifications.tsx) use the browser API when available. | Android system notifications and reminders while the app is closed lack an implementation. |
 | Credentials and LAN server | Android shares the Rust vault and LAN server setup. | Check credential restore, server pairing, and foreground and background behavior on-device. |
-| App updates | The [updater platform map](../src-tauri/src/updater.rs) covers Linux, macOS, and Windows. | Android updates depend on the chosen distribution channel. |
+| App updates | The desktop [updater platform map](../src-tauri/src/updater.rs) covers Linux, macOS, and Windows; Android has separate distribution lanes. | Follow the [Android signing continuity gate](release/android-signing-continuity.md). Direct and store-delivered update acceptance, including installed-signing identity and state persistence, remains open. |
 | Kinora Remote QR scan and pinned pairing | Code is implemented on `v0.6.2`; no real-device / real-TV handshake evidence | Not verified |
 
 Use these findings to scope the first KinoraTV slice. A full screen and command inventory and device acceptance remain pending. Do not claim full Android feature parity until each shipped feature has device evidence.
@@ -74,3 +74,4 @@ Use these findings to scope the first KinoraTV slice. A full screen and command 
 
 - Confirm app icons, minimum Android version, and whether both apps will be distributed through Google Play or another channel.
 - Approve signing and store publication separately from local implementation and test builds.
+- Before first direct distribution or store enrollment, establish the delivered signing identity, version-code track and updater owner for both apps; default to same-channel updates. Only promise cross-channel migration after the owner chooses it and the exact installed signing/lineage, store eligibility and upgrade state evidence pass. See [Android distribution and signing continuity](release/android-signing-continuity.md).

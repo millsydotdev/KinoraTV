@@ -419,8 +419,9 @@ mod desktop {
         app: tauri::AppHandle,
     ) -> Result<updater::UpdateCheckResult, ingest::IngestError> {
         let current_version = app.package_info().version.to_string();
-        let result = updater::check_for_updates_cached(
+        let result = updater::check_for_updates_in_lane(
             &cache,
+            updater::UpdateBundleLane::from_identifier(&app.config().identifier),
             endpoint,
             &current_version,
             allow_prereleases.unwrap_or(false),
@@ -498,11 +499,12 @@ mod desktop {
             ));
         }
 
-        let target_endpoint = manifest_url
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(updater::DEFAULT_UPDATE_ENDPOINT);
-        let validated_url = updater::is_trusted_manifest_endpoint(target_endpoint, allow_loopback)?;
+        let lane = updater::UpdateBundleLane::from_identifier(&app.config().identifier);
+        let target_endpoint = lane
+            .endpoint(manifest_url.as_deref(), allow_loopback)?
+            .unwrap_or_else(|| updater::DEFAULT_UPDATE_ENDPOINT.to_owned());
+        let validated_url =
+            updater::is_trusted_manifest_endpoint(&target_endpoint, allow_loopback)?;
 
         let manifest_text = match fetch::fetch_updater_json(validated_url.as_str(), None).await? {
             fetch::UpdaterHttpReply::Ok { body, .. } => body,
@@ -520,12 +522,17 @@ mod desktop {
                     "Update manifest is invalid JSON.",
                 )
             })?;
+        lane.validate_manifest_for_endpoint(
+            validated_url.as_str(),
+            &parsed_manifest,
+            allow_loopback,
+        )?;
         updater::validate_install_selection(
             &parsed_manifest,
             &current_version,
             &expected_version,
             &expected_commit,
-            allow_prereleases.unwrap_or(false),
+            lane.allow_prereleases(allow_prereleases.unwrap_or(false)),
         )?;
         let allow_same_version_refresh = updater::is_newer_same_version_build(
             &parsed_manifest,
@@ -597,6 +604,11 @@ mod desktop {
         };
 
         let target_version = update.version.clone();
+        lane.validate_asset(
+            update.download_url.as_str(),
+            &target_version,
+            allow_loopback,
+        )?;
         // restore_update consumes the exact previously read JSON (no second network fetch).
         // Validate the plugin interpretation before any bytes are downloaded or installed.
         if !updater::exact_release_version(&target_version, &expected_version) {
@@ -2657,6 +2669,9 @@ end run"#;
                 app.manage(downloader::DownloadEngine::new(app_data.clone()));
                 app.manage(updater::UpdaterCache::default());
                 let remote_mgr = remote_server::RemoteServerManager::new(app_data)
+                    .with_update_lane(updater::UpdateBundleLane::from_identifier(
+                        &app.config().identifier,
+                    ))
                     .with_xtream_providers(xtream_providers);
                 let remote_mgr_boot = remote_mgr.clone();
                 app.manage(remote_mgr);
@@ -2991,6 +3006,14 @@ end run"#;
 
 #[cfg(feature = "desktop")]
 pub use desktop::run;
+
+/// Headless staging has no separately configured data directory or updater
+/// identity. Only the production desktop bundle can enter this legacy mode.
+#[cfg(feature = "desktop")]
+pub fn desktop_headless_allowed() -> bool {
+    updater::UpdateBundleLane::from_identifier(&tauri::generate_context!().config().identifier)
+        == updater::UpdateBundleLane::Production
+}
 
 #[cfg(all(test, feature = "desktop"))]
 mod tests {

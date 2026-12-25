@@ -50,6 +50,51 @@ timer cancellation, programme expiry and playback resume. They are not
 physical TV/remote, speakers, OS suspend, installed-package or platform
 certification. A failed or unavailable prerequisite is not a pass.
 
+## Native Downloads lifecycle (#090)
+
+Hosted native CI also requires `run-download-090-isolated.sh` after the
+preceding native smoke phases. It uses the same checked-out fixture-only
+binary, qualified native driver and Xvfb/D-Bus runtime, but starts its own Vite
+and fixture server in one loopback-only network namespace after dropping
+privileges and inherited environment. All three native launches use a
+separate **new** `env-download-090` under the disposable smoke root. Do not
+reuse its data directory or copy a real user profile into it. If the required
+network namespace or native runtime is unavailable, the gate fails, with no
+fallback to connected host networking.
+
+The three dependent native launches generate and hash their own authored
+65-second WAV test signals and RSS feed, observe actual transfer progress,
+pause, same-owner restart and strong-validator Range continuation, then active
+cancel cleanup, HTTP 403 refusal and deliberate retry. The third launch
+verifies the authored media endpoint refuses access (503), and observes
+actual saved WAV decoding, seek, Keep and confirmed Delete while unrelated
+saved items remain intact. Known adaptive/rights-descriptor controls are
+disabled and must not request the disallowed file. The native storage probe
+is real; no disk filling is performed. A separate controlled native capacity
+regression covers known low-space refusal.
+
+Each phase gets a 30-second per-service readiness bound, 180-second native
+smoke bound and 270-second outer launcher/cleanup cap; the isolated chain
+has a 900-second outer cap. Every running app must report the exact revision
+prefix and disposable data directory through actual native IPC. Its process
+must match the exact binary hash/build manifest, use the same qualified
+network namespace, and have a distinct PID; each prior PID must exit before
+the next phase launches. A failed stage fails the required job and marks
+dependent stages NOT RUN; it does not restart them against stale state.
+Logs, source hashes, generated-media hashes, identity and exit receipts,
+scoped request evidence and screenshots are retained in the existing native
+evidence artifact. Audio files and the disposable native data directory are
+not included. No external provider use, physical-device, actual full-disk,
+DRM detection or installed-package certification is implied. The earlier
+host-mode smoke phases keep their existing scope; only this Downloads chain
+asserts loopback-only networking.
+
+For a separately authorized native run, use the same checked-out binary,
+qualified Xvfb/D-Bus and disposable CI prerequisites, including an exact
+`identity.txt` build manifest created by the native CI driver, and invoke
+`run-download-090-isolated.sh`. The usual native CI invocation is preferred;
+never run the chain against a live profile.
+
 ## Run
 
 ```bash
@@ -130,3 +175,24 @@ The `soak` phase also writes a JSON RSS trace under `$KINORA_SMOKE_DIR` with ela
 samples and per-process baseline, peak, final, and growth values. If `KINORA_PERFORMANCE_BUDGET_FILE`
 is set, it enforces each configured process's peak and growth limits and fails when a measurement is
 missing or exceeds its limit.
+
+### Dedicated #075 DVR schedule authority gate
+
+`ci.sh` also runs `dvr-075` after the existing native phases, using a distinct
+fresh `env-ci-dvr-075` profile under the owned `KINORA_SMOKE_DIR`. The runner
+requires the existing fixture server and development-only native executable.
+For a qualified disposable runner with those prerequisites already running:
+
+```sh
+KINORA_DVR_075_DISPOSABLE=1 KINORA_SMOKE_TIMEOUT_S=600 \
+  bash scripts/native-smoke/run.sh ci-dvr-075 dev dvr-075 host Europe/London
+```
+
+The operator refuses an existing data root, creates only an owned 64 MiB DVR
+quota configuration and authored programme guide, and never fills disk or
+records an owner's media. It proves actual programme eligibility, exact
+schedule-write rollback/retry, padding-only overlap consent, full peer-row
+preservation, cancellation/deletion and fresh-document readback, not native
+process recovery, actual capture timing, retention/protection cleanup,
+physical-device or packaged-install acceptance. The literal #075 remains
+open until the other required outcomes have their own genuine evidence.

@@ -18,6 +18,218 @@ const UPDATE_CACHE_TTL: Duration = Duration::from_secs(300);
 pub const DEFAULT_UPDATE_ENDPOINT: &str =
     "https://github.com/millsydotdev/KinoraTV/releases/latest/download/latest.json";
 
+pub const STAGING_UPDATE_ENDPOINT: &str =
+    "https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json";
+const STAGING_RELEASE_URL: &str =
+    "https://github.com/millsydotdev/KinoraTV/releases/tag/staging-latest";
+
+/// The running native bundle, not a renderer preference, owns the update lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateBundleLane {
+    Production,
+    Staging,
+    Unknown,
+}
+
+impl UpdateBundleLane {
+    pub fn from_identifier(identifier: &str) -> Self {
+        match identifier {
+            "io.github.millsydotdev.kinora" => Self::Production,
+            "io.github.millsydotdev.kinora.staging" => Self::Staging,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn allow_prereleases(self, requested: bool) -> bool {
+        self == Self::Staging || requested
+    }
+
+    pub fn endpoint(
+        self,
+        requested: Option<&str>,
+        allow_loopback: bool,
+    ) -> Result<Option<String>, IngestError> {
+        let blocked = || {
+            IngestError::new(
+                ErrorCode::Blocked,
+                "Update manifest is outside the installed bundle's release lane.",
+            )
+        };
+        match (self, requested) {
+            (Self::Unknown, _) => Err(blocked()),
+            (Self::Staging, None) => Ok(Some(STAGING_UPDATE_ENDPOINT.to_owned())),
+            (Self::Production, None) => Ok(None),
+            (lane, Some(raw)) => {
+                let url = is_trusted_manifest_endpoint(raw, allow_loopback)?;
+                if allow_loopback && lane == Self::Production && is_loopback_update_url(&url) {
+                    return Ok(Some(url.to_string()));
+                }
+                if !is_exact_official_update_url(&url) {
+                    return Err(blocked());
+                }
+                let allowed = match lane {
+                    Self::Staging => url.as_str() == STAGING_UPDATE_ENDPOINT,
+                    Self::Production => {
+                        url.as_str() == DEFAULT_UPDATE_ENDPOINT
+                            || release_download_parts(&url).is_some_and(|(tag, asset)| {
+                                parse_semver_full(tag).is_some() && asset == "latest.json"
+                            })
+                    }
+                    Self::Unknown => false,
+                };
+                if allowed {
+                    Ok(Some(url.to_string()))
+                } else {
+                    Err(blocked())
+                }
+            }
+        }
+    }
+
+    pub fn validate_manifest_for_endpoint(
+        self,
+        endpoint: &str,
+        manifest: &UpdateManifest,
+        allow_loopback: bool,
+    ) -> Result<(), IngestError> {
+        // A caller-selected versioned production path must describe that exact
+        // release, not simply a newer valid asset under another release tag.
+        let accepted = self
+            .endpoint(Some(endpoint), allow_loopback)?
+            .ok_or_else(|| {
+                IngestError::new(
+                    ErrorCode::Blocked,
+                    "Update manifest endpoint was not admitted.",
+                )
+            })?;
+        let url = reqwest::Url::parse(&accepted).map_err(|_| {
+            IngestError::new(
+                ErrorCode::InvalidUrl,
+                "Update manifest endpoint was invalid.",
+            )
+        })?;
+        if self == Self::Production {
+            if let Some((tag, _)) = release_download_parts(&url) {
+                if !exact_release_version(tag, &manifest.version) {
+                    return Err(IngestError::new(ErrorCode::InvalidUrl, "Selected production release tag does not match its update manifest version."));
+                }
+            }
+        }
+        self.validate_manifest(manifest, allow_loopback)
+    }
+
+    pub fn validate_manifest(
+        self,
+        manifest: &UpdateManifest,
+        allow_loopback: bool,
+    ) -> Result<(), IngestError> {
+        let blocked = || {
+            IngestError::new(
+                ErrorCode::Blocked,
+                "Update package is outside the installed bundle's release lane.",
+            )
+        };
+        if self == Self::Unknown || parse_semver_full(&manifest.version).is_none() {
+            return Err(blocked());
+        }
+        for raw in manifest
+            .platforms
+            .values()
+            .map(|asset| asset.url.as_str())
+            .chain(manifest.android.values().map(|asset| asset.url.as_str()))
+        {
+            self.validate_asset(raw, &manifest.version, allow_loopback)?;
+        }
+        if let Some(raw) = &manifest.release_url {
+            if self == Self::Staging && raw != STAGING_RELEASE_URL {
+                return Err(blocked());
+            }
+            if self == Self::Production {
+                let url = reqwest::Url::parse(raw).map_err(|_| blocked())?;
+                if !(allow_loopback && is_loopback_update_url(&url)) {
+                    let tag = url
+                        .path()
+                        .strip_prefix("/millsydotdev/KinoraTV/releases/tag/")
+                        .ok_or_else(blocked)?;
+                    if !is_exact_official_update_url(&url)
+                        || !exact_release_version(tag, &manifest.version)
+                    {
+                        return Err(blocked());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validate_asset(
+        self,
+        raw: &str,
+        version: &str,
+        allow_loopback: bool,
+    ) -> Result<(), IngestError> {
+        let blocked = || {
+            IngestError::new(
+                ErrorCode::Blocked,
+                "Update package is outside the installed bundle's release lane.",
+            )
+        };
+        let url = reqwest::Url::parse(raw).map_err(|_| blocked())?;
+        if allow_loopback && self == Self::Production && is_loopback_update_url(&url) {
+            return Ok(());
+        }
+        if !is_exact_official_update_url(&url) {
+            return Err(blocked());
+        }
+        let (tag, asset) = release_download_parts(&url).ok_or_else(blocked)?;
+        let allowed = match self {
+            Self::Production => exact_release_version(tag, version),
+            Self::Staging => tag == "staging-latest",
+            Self::Unknown => false,
+        };
+        if allowed && asset != "latest.json" {
+            Ok(())
+        } else {
+            Err(blocked())
+        }
+    }
+}
+
+fn is_exact_official_update_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("github.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+fn is_loopback_update_url(url: &reqwest::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && matches!(url.host_str(), Some("127.0.0.1" | "::1" | "[::1]"))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+}
+
+fn release_download_parts(url: &reqwest::Url) -> Option<(&str, &str)> {
+    let rest = url
+        .path()
+        .strip_prefix("/millsydotdev/KinoraTV/releases/download/")?;
+    let (tag, asset) = rest.split_once('/')?;
+    if tag.is_empty()
+        || asset.is_empty()
+        || asset.contains('/')
+        || tag.contains('%')
+        || asset.to_ascii_lowercase().contains("%2f")
+        || asset.to_ascii_lowercase().contains("%5c")
+    {
+        return None;
+    }
+    Some((tag, asset))
+}
+
 /// Official GitHub Releases API endpoint used to discover opt-in prereleases (since GitHub's
 /// `/releases/latest` redirect never serves prereleases).
 pub const GITHUB_RELEASES_API: &str =
@@ -987,21 +1199,43 @@ pub async fn check_for_updates_cached(
     allow_prereleases: bool,
     force: bool,
 ) -> Result<UpdateCheckResult, IngestError> {
+    check_for_updates_in_lane(
+        cache,
+        UpdateBundleLane::Production,
+        endpoint_override,
+        current_version,
+        allow_prereleases,
+        force,
+    )
+    .await
+}
+
+pub async fn check_for_updates_in_lane(
+    cache: &UpdaterCache,
+    lane: UpdateBundleLane,
+    endpoint_override: Option<String>,
+    current_version: &str,
+    allow_prereleases: bool,
+    force: bool,
+) -> Result<UpdateCheckResult, IngestError> {
+    let endpoint_override = lane.endpoint(endpoint_override.as_deref(), false)?;
     let policy = Policy::updater();
-    check_for_updates_with_policy(
+    check_for_updates_with_lane(
         cache,
         endpoint_override,
         GITHUB_RELEASES_API,
         DEFAULT_UPDATE_ENDPOINT,
         current_version,
-        allow_prereleases,
+        lane.allow_prereleases(allow_prereleases),
         force,
         &policy,
         false,
+        Some(lane),
     )
     .await
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub async fn check_for_updates_with_policy(
     cache: &UpdaterCache,
@@ -1014,11 +1248,43 @@ pub async fn check_for_updates_with_policy(
     policy: &Policy,
     allow_loopback_urls: bool,
 ) -> Result<UpdateCheckResult, IngestError> {
-    let cache_key = format!(
+    check_for_updates_with_lane(
+        cache,
+        endpoint_override,
+        releases_api_url,
+        default_endpoint,
+        current_version,
+        allow_prereleases,
+        force,
+        policy,
+        allow_loopback_urls,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn check_for_updates_with_lane(
+    cache: &UpdaterCache,
+    endpoint_override: Option<String>,
+    releases_api_url: &str,
+    default_endpoint: &str,
+    current_version: &str,
+    allow_prereleases: bool,
+    force: bool,
+    policy: &Policy,
+    allow_loopback_urls: bool,
+    lane: Option<UpdateBundleLane>,
+) -> Result<UpdateCheckResult, IngestError> {
+    let base_cache_key = format!(
         "{}|{}|{}",
         endpoint_override.as_deref().unwrap_or("default"),
         current_version,
         allow_prereleases
+    );
+    let cache_key = lane.map_or_else(
+        || base_cache_key.clone(),
+        |mode| format!("{mode:?}|{base_cache_key}"),
     );
 
     let _check_guard = cache.check_lock.lock().await;
@@ -1062,6 +1328,12 @@ pub async fn check_for_updates_with_policy(
         default_endpoint.to_string()
     };
 
+    if let Some(lane) = lane {
+        if let Err(error) = lane.endpoint(Some(&resolved_endpoint), allow_loopback_urls) {
+            cache.remove(&cache_key);
+            return Err(error);
+        }
+    }
     // ETags belong to the exact selected endpoint and release identity.
     let prior = prior.filter(|(_, result)| {
         result.manifest_url.as_deref() == Some(resolved_endpoint.as_str())
@@ -1111,7 +1383,18 @@ pub async fn check_for_updates_with_policy(
         ));
     }
 
+    if let Some(lane) = lane {
+        if let Err(error) =
+            lane.validate_manifest_for_endpoint(&resolved_endpoint, &manifest, allow_loopback_urls)
+        {
+            cache.remove(&cache_key);
+            return Err(error);
+        }
+    }
     let mut result = evaluate_manifest_with_options(&manifest, current_version, allow_prereleases);
+    if lane == Some(UpdateBundleLane::Staging) && result.status != "error" {
+        result.release_url = Some(STAGING_RELEASE_URL.to_owned());
+    }
     if result.status != "error" {
         result.manifest_url = Some(resolved_endpoint);
     }
@@ -1859,6 +2142,73 @@ mod tests {
             .unwrap();
         assert_eq!(pre.0, "v0.7.0-rc.1");
         assert!(pre.1.ends_with("/v0.7.0-rc.1/latest.json"));
+    }
+
+    #[test]
+    fn installed_bundle_lane_pins_manifest_and_package_identity() {
+        let prod = UpdateBundleLane::from_identifier("io.github.millsydotdev.kinora");
+        let stage = UpdateBundleLane::from_identifier("io.github.millsydotdev.kinora.staging");
+        assert_eq!(prod.endpoint(None, false).unwrap(), None);
+        assert_eq!(
+            stage.endpoint(None, false).unwrap().as_deref(),
+            Some(STAGING_UPDATE_ENDPOINT)
+        );
+        assert!(UpdateBundleLane::from_identifier("unknown")
+            .endpoint(None, false)
+            .is_err());
+        assert!(prod.endpoint(Some(STAGING_UPDATE_ENDPOINT), false).is_err());
+        assert!(prod.endpoint(Some(STAGING_UPDATE_ENDPOINT), true).is_err());
+        assert!(stage
+            .endpoint(Some(DEFAULT_UPDATE_ENDPOINT), false)
+            .is_err());
+        assert!(stage.endpoint(Some("https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json?x=1"), false).is_err());
+        assert!(stage
+            .endpoint(Some("http://127.0.0.1:8080/latest.json"), true)
+            .is_err());
+        assert!(prod
+            .endpoint(Some("http://127.0.0.1:8080/latest.json"), true)
+            .is_ok());
+        let prod_url =
+            "https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.0/latest.json";
+        assert!(prod.endpoint(Some(prod_url), false).is_ok());
+        assert!(stage.endpoint(Some(prod_url), false).is_err());
+        let raw = serde_json::json!({
+            "version": "0.7.0",
+            "release_url": "https://github.com/millsydotdev/KinoraTV/releases/tag/staging-latest",
+            "platforms": { "linux-x86_64": {"url": "https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/kinora.AppImage", "signature": "fixture-only"} }
+        });
+        let mut manifest: UpdateManifest = serde_json::from_value(raw).unwrap();
+        assert!(stage.validate_manifest(&manifest, false).is_ok());
+        assert!(stage
+            .validate_manifest_for_endpoint(STAGING_UPDATE_ENDPOINT, &manifest, false)
+            .is_ok());
+        assert!(prod.validate_manifest(&manifest, false).is_err());
+        manifest.platforms.get_mut("linux-x86_64").unwrap().url =
+            "https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.0/kinora.AppImage"
+                .into();
+        assert!(stage.validate_manifest(&manifest, false).is_err());
+        manifest.release_url =
+            Some("https://github.com/millsydotdev/KinoraTV/releases/tag/v0.7.0".into());
+        assert!(prod.validate_manifest(&manifest, false).is_ok());
+        assert!(prod
+            .validate_manifest_for_endpoint(prod_url, &manifest, false)
+            .is_ok());
+        assert!(prod
+            .validate_manifest_for_endpoint(DEFAULT_UPDATE_ENDPOINT, &manifest, false)
+            .is_ok());
+        assert!(prod
+            .validate_manifest_for_endpoint(
+                "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.2/latest.json",
+                &manifest,
+                false
+            )
+            .is_err());
+        assert!(prod.validate_manifest_for_endpoint("https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.0+other/latest.json", &manifest, false).is_err());
+        manifest.platforms.get_mut("linux-x86_64").unwrap().url =
+            "https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.2/kinora.AppImage"
+                .into();
+        assert!(prod.validate_manifest(&manifest, false).is_err());
+        assert!(prod.validate_asset("https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.0/foo%2Fbar.AppImage", "0.7.0", false).is_err());
     }
 
     #[test]

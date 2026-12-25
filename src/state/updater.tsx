@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { APP_VERSION, getAppInfo, checkForUpdates, inNativeShell, installUpdate, restartApp } from '../lib/native'
+import { APP_VERSION, getAppInfo, checkForUpdates, inNativeShell, installUpdate, isStaging, restartApp } from '../lib/native'
 import { useNotifications } from '../components/Notifications'
 import {
   createInitialUpdaterState,
@@ -122,6 +122,11 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
 
   const checkNow = useCallback(async (opts?: { force?: boolean; silent?: boolean }) => {
     if (!inNativeShell() || checkInFlightRef.current || installInFlightRef.current) return
+    const android = !isStaging() && typeof window !== 'undefined' ? (window as Window & { KinoraAndroidUpdates?: { isStoreManaged: () => boolean; check: (manual: boolean) => void } }).KinoraAndroidUpdates : undefined
+    if (android) {
+      if (!android.isStoreManaged()) android.check(!opts?.silent)
+      return
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       if (!opts?.silent) {
         setState((prev) => ({
@@ -154,7 +159,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     checkInFlightRef.current = true
     const generation = checkGenerationRef.current
     const force = Boolean(opts?.force)
-    const allowPrereleases = channelRef.current === 'prerelease'
+    const allowPrereleases = isStaging() || channelRef.current === 'prerelease'
     const dismissedBefore = loadDismissedUpdateVersion()
 
     if (!opts?.silent) {
@@ -163,9 +168,11 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         stage: 'checking',
         error: null,
         message:
-          allowPrereleases
-            ? 'Checking official Kinora pre-release and stable channels...'
-            : 'Checking official Kinora stable release channel...',
+          isStaging()
+            ? 'Checking the isolated Kinora staging channel...'
+            : allowPrereleases
+              ? 'Checking official Kinora pre-release and stable channels...'
+              : 'Checking official Kinora stable release channel...',
       }))
     }
 
@@ -322,7 +329,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [state.autoCheckEnabled, state.channel, checkNow])
 
   const setChannel = useCallback((channel: UpdateChannel) => {
-    if (channel === channelRef.current || installInFlightRef.current) return
+    if (isStaging() || channel === channelRef.current || installInFlightRef.current) return
     checkGenerationRef.current++
     saveUpdateChannel(channel)
     channelRef.current = channel
@@ -404,7 +411,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     }
     const expectedVersion = state.targetVersion
     const expectedCommit = state.buildCommit
-    const allowPrereleases = channelRef.current === 'prerelease'
+    const allowPrereleases = isStaging() || channelRef.current === 'prerelease'
     installInFlightRef.current = true
     notificationsRef.current.dismissByKey('update-install-error')
     setState((prev) => ({

@@ -175,6 +175,15 @@ if (errors.length === 0) {
       }
 
       if (requireAndroid) {
+        const androidVerifier = require('./android-update-verifier.cjs');
+        for (const app of ['tv','remote']) {
+          try {
+            const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+            if (!sdk) throw new Error('Android SDK required for final release verification');
+            const tools = path.join(sdk,'build-tools','37.0.0');
+            androidVerifier.verifyRelease(distDir,app,authVersion,path.join(tools,'aapt'),path.join(tools,'apksigner'),process.env.KINORA_BUNDLETOOL,manifest.android?.[app==='tv'?'kinora-tv':'kinora-remote']);
+          } catch (error) { errors.push('Android signed release gate '+app+': '+error.message); }
+        }
         check(
           Boolean(manifest.android && manifest.android['kinora-tv'] && manifest.android['kinora-remote']),
           'latest.json is missing required android entries ("kinora-tv" and "kinora-remote") under --require-android.',

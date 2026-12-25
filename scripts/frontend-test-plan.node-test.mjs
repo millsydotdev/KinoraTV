@@ -59,6 +59,7 @@ test('observed contention-sensitive screen suites are serialized without omittin
     'src/screens/DvrCatchup.test.tsx',
     'src/screens/GenreDiscovery.test.tsx',
     'src/screens/LocalMediaOnboarding.test.tsx',
+    'src/screens/InternationalDiscovery.test.tsx',
     'src/screens/SmartTvCorrectionsRegression.test.tsx',
     'src/screens/GateD9Virtualization.test.tsx',
   ].sort()

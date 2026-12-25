@@ -172,5 +172,41 @@ for phase in podcast-credit-251 sleep-night-091; do
   printf '%s exit=%s\n' "$phase" "$phase_status" | tee -a "$E/product-phase-status.txt"
   if [ "$phase_status" -ne 0 ]; then new_status=1; fi
 done
+# The three-phase Downloads chain owns a NEW disposable profile and can run
+# independently of #251/#091. Do not mask either preceding failure or any
+# Downloads prerequisite/phase failure. All use the original qualified driver,
+# fixture-only binary and Xvfb/D-Bus session. Unlike the preceding host
+# phases, this chain starts its own loopback services after entering a new
+# network namespace and dropping all privilege. Never fall back to host
+# networking if namespace prerequisites fail.
+download_090_status=0
+bash scripts/native-smoke/run-download-090-isolated.sh || download_090_status=$?
+if [ "$download_090_status" -ne 0 ] && [ ! -e "$E/download-090-status.txt" ]; then
+  printf '%s\n' 'download-090 NOT RUN (isolated runtime prerequisite failed)' | tee "$E/download-090-status.txt"
+fi
+printf 'download-090-chain exit=%s\n' "$download_090_status" | tee -a "$E/product-phase-status.txt"
+if [ "$download_090_status" -ne 0 ]; then new_status=1; fi
+# Separate mandatory DVR schedule-authority evidence. Use a new disposable
+# native profile with exact admission and a bounded runtime; no disk filling,
+# live user recording, or weakening of the preceding phase gates.
+phase=dvr-075
+kill -0 "$fixture_pid"
+kill -0 "$vite_pid"
+test ! -e "$KINORA_SMOKE_DIR/env-ci-dvr-075"
+rm -f -- "$KINORA_SMOKE_DIR/tauri-driver.log"
+phase_status=0
+KINORA_DVR_075_DISPOSABLE=1 KINORA_SMOKE_TIMEOUT_S=600 \
+  bash scripts/native-smoke/run.sh ci-dvr-075 dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+if [ -f "$KINORA_SMOKE_DIR/tauri-driver.log" ]; then
+  cp "$KINORA_SMOKE_DIR/tauri-driver.log" "$E/driver-$phase.log"
+else
+  printf 'FAIL: no fresh native driver log for %s\n' "$phase" >&2
+  phase_status=1
+fi
+# The dedicated operator has seven product acceptance checks plus native
+# startup and CSP. A missing/early/partial summary must not earn a receipt.
+awk '/^PASS  \[dev:dvr-075\] dvr075 / { products++ } /^9\/9 checks passed$/ { summary++ } END { exit !(products==7 && summary==1) }' "$E/$phase.log" || phase_status=1
+printf '%s exit=%s\n' "$phase" "$phase_status" | tee -a "$E/product-phase-status.txt"
+if [ "$phase_status" -ne 0 ]; then new_status=1; fi
 test "$new_status" -eq 0
-printf 'PASS: fresh, playback, Guide, podcast-credit-251 and sleep-night-091 checks on %s\n' "$GITHUB_SHA" | tee "$E/receipt.txt"
+printf 'PASS: fresh, playback, Guide, podcast-credit-251, sleep-night-091, download-090 and dvr-075 native checks on %s\n' "$GITHUB_SHA" | tee "$E/receipt.txt"

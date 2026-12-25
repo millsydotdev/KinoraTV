@@ -3,6 +3,7 @@
   "productName": "Kinora Staging",
   "identifier": "io.github.millsydotdev.kinora.staging",
   "build": {
+    "beforeDevCommand": "npm run dev -- --mode staging",
     "beforeBuildCommand": "npm run build:staging"
   },
   "app": {

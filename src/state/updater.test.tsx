@@ -21,6 +21,7 @@ import changelogData from '../data/changelog.json'
 
 const nativeMocks = vi.hoisted(() => ({
   inside: true,
+  staging: false,
   checkForUpdates: vi.fn<
     (endpoint?: string | null, allowPrereleases?: boolean, force?: boolean) => Promise<UpdateCheckResult | null>
   >(),
@@ -36,6 +37,7 @@ vi.mock('../lib/native', async (importOriginal) => {
   return {
     ...actual,
     inNativeShell: () => nativeMocks.inside,
+    isStaging: () => nativeMocks.staging,
     checkForUpdates: (...args: [string | null | undefined, boolean | undefined, boolean | undefined]) =>
       nativeMocks.checkForUpdates(...args),
     getAppInfo: () => nativeMocks.getAppInfo(),
@@ -127,6 +129,7 @@ const SIGNED_AVAILABLE: UpdateCheckResult = {
 beforeEach(() => {
   localStorage.clear()
   nativeMocks.inside = true
+  nativeMocks.staging = false
   nativeMocks.checkForUpdates.mockReset()
   nativeMocks.installUpdate.mockReset()
   nativeMocks.restartApp.mockReset()
@@ -146,6 +149,26 @@ afterEach(async () => {
 })
 
 describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
+  it('keeps staging fixed to its installed lane without persisting production channel selections', async () => {
+    nativeMocks.staging = true
+    let complete!: (value:UpdateCheckResult) => void
+    nativeMocks.checkForUpdates.mockReturnValueOnce(new Promise(resolve => { complete=resolve }))
+    await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
+    const initial = localStorage.getItem(UPDATE_CHANNEL_KEY)
+    await clickButton('Switch Prerelease')
+    expect(localStorage.getItem(UPDATE_CHANNEL_KEY)).toBe(initial)
+    await clickButton('Manual Check')
+    expect(textOf('message')).toContain('isolated Kinora staging channel')
+    expect(nativeMocks.checkForUpdates).toHaveBeenCalledWith(null, true, true)
+    await act(async()=>complete({...SIGNED_AVAILABLE,
+      latestVersion:'0.7.1',manifestUrl:'https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json',
+      downloadUrl:'https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/Kinora.AppImage',
+      releaseUrl:'https://github.com/millsydotdev/KinoraTV/releases/tag/staging-latest',
+    }))
+    expect(textOf('targetVersion')).toBe('0.7.1')
+    expect(nativeMocks.installUpdate).not.toHaveBeenCalled()
+  })
+
   it('shows notification banner on signed update, persists dismissal, and re-shows on newer version or manual check', async () => {
     nativeMocks.checkForUpdates.mockResolvedValueOnce(SIGNED_AVAILABLE)
     const onViewNotes = vi.fn()

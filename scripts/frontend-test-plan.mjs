@@ -19,6 +19,9 @@ export const SERIAL_FILES = Object.freeze([
   'src/screens/DvrCatchup.test.tsx',
   'src/screens/GenreDiscovery.test.tsx',
   'src/screens/LocalMediaOnboarding.test.tsx',
+  // Full real directory/filter integration timed out with two competing workers;
+  // exact isolated file passed all four unchanged tests.
+  'src/screens/InternationalDiscovery.test.tsx',
   'src/screens/SmartTvCorrectionsRegression.test.tsx',
   // High-scale Guide suite asserts wall-clock mount performance. Isolate it
   // from other workers rather than changing any measured threshold.

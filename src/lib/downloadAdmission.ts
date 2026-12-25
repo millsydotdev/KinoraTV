@@ -62,10 +62,15 @@ export function downloadAdmissionNotice(url: string, authority: DownloadAuthorit
     return 'No supported direct file is available for offline use.'
   }
   const type = mime?.split(';', 1)[0]?.trim().toLowerCase() || ''
-  if (ADAPTIVE_TYPES.has(type) || /\.(m3u8?|mpd)$/i.test(address.pathname)) {
+  // Compare the decoded final path segment, not the query or an encoded
+  // spelling of the known unsupported file type.
+  const finalSegment = address.pathname.split('/').at(-1) ?? ''
+  let fileName = finalSegment
+  try { fileName = decodeURIComponent(finalSegment) } catch { /* generic address guard still refuses malformed encoding */ }
+  if (ADAPTIVE_TYPES.has(type) || /\.(m3u8?|mpd)$/i.test(fileName)) {
     return 'Offline download unavailable for this playlist.'
   }
-  if (/\.(acsm|lcpl)$/i.test(address.pathname) || type.includes('adobe.adept') || type.includes('readium.lcp')) {
+  if (/\.(acsm|lcpl)$/i.test(fileName) || type.includes('adobe.adept') || type.includes('readium.lcp')) {
     return 'Protected or licensed-acquisition files are not supported for offline download.'
   }
   if (!genericDownloadAddressAllowed(url)) return GENERIC_ADDRESS_NOTICE

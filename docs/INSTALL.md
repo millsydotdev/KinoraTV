@@ -15,6 +15,11 @@ For package formats and first-run steps, see the [README installation section](.
 
 KinoraTV and Kinora Remote have separate Android builds. Their download status,
 verification limits, and known gaps are listed in the [Android apps plan](ANDROID-APPS-PLAN.md).
+Direct Android downloads and store editions have separate update paths; do not
+switch channels or uninstall a working app to migrate until the applicable
+[signing and data-continuity gate](release/android-signing-continuity.md) passes.
+Google Play and Amazon Appstore for Fire devices are coming soon, not verified
+storefront downloads.
 
 ## Build from source
 

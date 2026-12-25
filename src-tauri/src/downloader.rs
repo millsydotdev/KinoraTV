@@ -340,7 +340,7 @@ fn safe_download_error(message: &str) -> &str {
     match message {
         GENERIC_DOWNLOAD_ADDRESS_ERROR | LEGACY_DOWNLOAD_URL_REMOVED | HISTORICAL_DOWNLOAD_ERROR
         | DOWNLOAD_CLIENT_ERROR | DOWNLOAD_NETWORK_ERROR | DOWNLOAD_STREAM_ERROR | DOWNLOAD_HTTP_ERROR
-        | DOWNLOAD_MANIFEST_ERROR | DOWNLOAD_WEB_PAGE_ERROR
+        | DOWNLOAD_MANIFEST_ERROR | DOWNLOAD_WEB_PAGE_ERROR | DOWNLOAD_LICENSE_ERROR
         | DOWNLOAD_CANCEL_CLEANUP_PENDING | DOWNLOAD_DELETE_CLEANUP_PENDING | DOWNLOAD_SPACE_INSUFFICIENT
         | "Saved download identifier is ambiguous; no file was accessed."
         | "Saved download path is not owned or storage could not be verified."
@@ -377,13 +377,16 @@ fn is_adaptive_manifest_extension(ext: &str) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), "m3u8" | "mpd" | "m3u")
 }
 
+fn decoded_download_url_extension(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let segment = decode_download_segment(parsed.path_segments()?.next_back()?)?;
+    let (_, extension) = segment.rsplit_once('.')?;
+    Some(extension.to_ascii_lowercase())
+}
+
 fn is_adaptive_manifest_url(url: &str) -> bool {
-    reqwest::Url::parse(url).ok().is_some_and(|parsed| {
-        let path = parsed.path().to_ascii_lowercase();
-        [".m3u8", ".m3u", ".mpd"]
-            .iter()
-            .any(|suffix| path.ends_with(*suffix))
-    })
+    decoded_download_url_extension(url)
+        .is_some_and(|extension| is_adaptive_manifest_extension(&extension))
 }
 
 fn is_adaptive_manifest_content_type(content_type: &str) -> bool {
@@ -405,6 +408,28 @@ fn is_adaptive_manifest_content_type(content_type: &str) -> bool {
     )
 }
 
+// These are license/acquisition descriptors, not downloadable media. This
+// narrowly mirrors the UI's conservative guard; unknown files are not proof
+// of rights and must not be interpreted as license grants.
+fn is_protected_license_extension(extension: &str) -> bool {
+    matches!(extension.to_ascii_lowercase().as_str(), "acsm" | "lcpl")
+}
+
+fn is_protected_license_url(url: &str) -> bool {
+    decoded_download_url_extension(url)
+        .is_some_and(|extension| is_protected_license_extension(&extension))
+}
+
+fn is_protected_license_content_type(content_type: &str) -> bool {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    mime.contains("adobe.adept") || mime.contains("readium.lcp")
+}
+
 fn is_html_response_content_type(content_type: &str) -> bool {
     let mime = content_type
         .split(';')
@@ -418,6 +443,8 @@ fn is_html_response_content_type(content_type: &str) -> bool {
 const DOWNLOAD_PREFIX_LIMIT: usize = 4096;
 const DOWNLOAD_MANIFEST_ERROR: &str =
     "Server returned an adaptive manifest or playlist rather than a downloadable single file.";
+const DOWNLOAD_LICENSE_ERROR: &str =
+    "Protected or licensed-acquisition files are not supported for offline download.";
 const DOWNLOAD_WEB_PAGE_ERROR: &str = "Server returned a web page rather than a downloadable file. Check sign-in or the source's download permissions.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1158,6 +1185,12 @@ impl DownloadEngine {
             ));
         }
 
+        if is_protected_license_extension(&clean_ext) || is_protected_license_url(url) {
+            return Err(IngestError::new(
+                ErrorCode::UnsupportedStream,
+                DOWNLOAD_LICENSE_ERROR,
+            ));
+        }
         if !generic_download_address_allowed(url) {
             return Err(generic_download_address_error());
         }
@@ -1308,6 +1341,14 @@ impl DownloadEngine {
                 return Err(IngestError::new(
                     ErrorCode::UnsupportedStream,
                     "Adaptive streams cannot be downloaded as single files yet.",
+                ));
+            }
+            if is_protected_license_extension(&item.extension)
+                || is_protected_license_url(&item.url)
+            {
+                return Err(IngestError::new(
+                    ErrorCode::UnsupportedStream,
+                    DOWNLOAD_LICENSE_ERROR,
                 ));
             }
             item.status = DownloadStatus::Downloading;
@@ -1581,6 +1622,10 @@ impl DownloadEngine {
             engine.mark_failed(&id, DOWNLOAD_MANIFEST_ERROR);
             return;
         }
+        if is_protected_license_url(res.url().as_str()) {
+            engine.mark_failed(&id, DOWNLOAD_LICENSE_ERROR);
+            return;
+        }
         if !generic_download_address_allowed(res.url().as_str()) {
             engine.mark_failed(&id, GENERIC_DOWNLOAD_ADDRESS_ERROR);
             return;
@@ -1589,6 +1634,10 @@ impl DownloadEngine {
             if let Ok(content_type) = value.to_str() {
                 if is_adaptive_manifest_content_type(content_type) {
                     engine.mark_failed(&id, DOWNLOAD_MANIFEST_ERROR);
+                    return;
+                }
+                if is_protected_license_content_type(content_type) {
+                    engine.mark_failed(&id, DOWNLOAD_LICENSE_ERROR);
                     return;
                 }
                 if is_html_response_content_type(content_type) {
@@ -4161,11 +4210,50 @@ mod tests {
             .unwrap_err();
         assert_eq!(dash_err.code, ErrorCode::UnsupportedStream);
 
+        assert!(is_adaptive_manifest_url(
+            "https://example.com/master.%6d3u8"
+        ));
+        assert!(!is_adaptive_manifest_url(
+            "https://example.com/file.mp4?hint=master.m3u8"
+        ));
         assert!(is_adaptive_manifest_content_type(
             "application/vnd.apple.mpegurl; charset=utf-8"
         ));
         assert!(is_adaptive_manifest_content_type("application/dash+xml"));
         assert!(!is_adaptive_manifest_content_type("video/mp4"));
+    }
+
+    #[test]
+    fn queue_download_refuses_known_license_descriptors_without_creating_records() {
+        let temp = TempDir::new("license-descriptor-admission");
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+
+        for (url, extension) in [
+            ("https://example.com/ebook.ACSM?id=one", "epub"),
+            ("https://example.com/book.LCPL", "pdf"),
+            ("https://example.com/book%2Elcpl", "pdf"),
+            ("https://example.com/book.%61csm", "pdf"),
+            ("https://example.com/opaque", "acsm"),
+            ("https://example.com/opaque", "LCPL"),
+        ] {
+            let error = engine
+                .queue_download(url, "Authored descriptor", "book", extension, None)
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::UnsupportedStream);
+            assert_eq!(error.message, DOWNLOAD_LICENSE_ERROR);
+            assert!(engine.list().is_empty());
+        }
+
+        let admitted = engine
+            .queue_download(
+                "https://example.com/ordinary.epub",
+                "Authored ordinary book",
+                "book",
+                "epub",
+                None,
+            )
+            .unwrap();
+        assert_eq!(admitted.status, DownloadStatus::Queued);
     }
 
     #[test]
@@ -4578,6 +4666,205 @@ mod tests {
             .path()
             .join("downloads")
             .join(&response.id)
+            .join("video.mp4")
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn download_accepts_authored_epub_with_exact_bytes_and_valid_mime() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use tokio::io::AsyncWriteExt;
+        // A tiny authored EPUB 3 archive: uncompressed mimetype first, OCF
+        // container, package, navigation, and a single original text chapter.
+        let epub = STANDARD
+            .decode(concat!(
+                "UEsDBBQAAAAAAAAAIVxvYassFAAAABQAAAAIAAAAbWltZXR5cGVhcHBsaWNhdGlvbi9lcHViK3ppcFBLAwQUAAAAAAAAACFc",
+                "hxXScdwAAADcAAAAFgAAAE1FVEEtSU5GL2NvbnRhaW5lci54bWw8P3htbCB2ZXJzaW9uPSIxLjAiPz48Y29udGFpbmVyIHZl",
+                "cnNpb249IjEuMCIgeG1sbnM9InVybjpvYXNpczpuYW1lczp0YzpvcGVuZG9jdW1lbnQ6eG1sbnM6Y29udGFpbmVyIj48cm9v",
+                "dGZpbGVzPjxyb290ZmlsZSBmdWxsLXBhdGg9IkVQVUIvcGFja2FnZS5vcGYiIG1lZGlhLXR5cGU9ImFwcGxpY2F0aW9uL29l",
+                "YnBzLXBhY2thZ2UreG1sIi8+PC9yb290ZmlsZXM+PC9jb250YWluZXI+UEsDBBQAAAAAAAAAIVxgpgX2YAIAAGACAAAQAAAA",
+                "RVBVQi9wYWNrYWdlLm9wZjw/eG1sIHZlcnNpb249IjEuMCI/PjxwYWNrYWdlIHhtbG5zPSJodHRwOi8vd3d3LmlkcGYub3Jn",
+                "LzIwMDcvb3BmIiB2ZXJzaW9uPSIzLjAiIHVuaXF1ZS1pZGVudGlmaWVyPSJib29raWQiPjxtZXRhZGF0YSB4bWxuczpkYz0i",
+                "aHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iPjxkYzppZGVudGlmaWVyIGlkPSJib29raWQiPnVybjpraW5vcmE6",
+                "MDkwOmF1dGhvcmVkPC9kYzppZGVudGlmaWVyPjxkYzp0aXRsZT5BdXRob3JlZCBkb3dubG9hZCBmaXh0dXJlPC9kYzp0aXRs",
+                "ZT48ZGM6bGFuZ3VhZ2U+ZW48L2RjOmxhbmd1YWdlPjxtZXRhIHByb3BlcnR5PSJkY3Rlcm1zOm1vZGlmaWVkIj4yMDI2LTAx",
+                "LTAxVDAwOjAwOjAwWjwvbWV0YT48L21ldGFkYXRhPjxtYW5pZmVzdD48aXRlbSBpZD0ibmF2IiBocmVmPSJuYXYueGh0bWwi",
+                "IG1lZGlhLXR5cGU9ImFwcGxpY2F0aW9uL3hodG1sK3htbCIgcHJvcGVydGllcz0ibmF2Ii8+PGl0ZW0gaWQ9ImNoYXB0ZXIi",
+                "IGhyZWY9ImNoYXB0ZXIueGh0bWwiIG1lZGlhLXR5cGU9ImFwcGxpY2F0aW9uL3hodG1sK3htbCIvPjwvbWFuaWZlc3Q+PHNw",
+                "aW5lPjxpdGVtcmVmIGlkcmVmPSJjaGFwdGVyIi8+PC9zcGluZT48L3BhY2thZ2U+UEsDBBQAAAAAAAAAIVyYmqJDCQEAAAkB",
+                "AAAOAAAARVBVQi9uYXYueGh0bWw8P3htbCB2ZXJzaW9uPSIxLjAiPz48aHRtbCB4bWxucz0iaHR0cDovL3d3dy53My5vcmcv",
+                "MTk5OS94aHRtbCIgeG1sbnM6ZXB1Yj0iaHR0cDovL3d3dy5pZHBmLm9yZy8yMDA3L29wcyIgeG1sOmxhbmc9ImVuIj48aGVh",
+                "ZD48dGl0bGU+Q29udGVudHM8L3RpdGxlPjwvaGVhZD48Ym9keT48bmF2IGVwdWI6dHlwZT0idG9jIiBpZD0idG9jIj48b2w+",
+                "PGxpPjxhIGhyZWY9ImNoYXB0ZXIueGh0bWwiPkZpeHR1cmU8L2E+PC9saT48L29sPjwvbmF2PjwvYm9keT48L2h0bWw+UEsD",
+                "BBQAAAAAAAAAIVz5kPIGpwAAAKcAAAASAAAARVBVQi9jaGFwdGVyLnhodG1sPD94bWwgdmVyc2lvbj0iMS4wIj8+PGh0bWwg",
+                "eG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGh0bWwiIHhtbDpsYW5nPSJlbiI+PGhlYWQ+PHRpdGxlPkZpeHR1cmU8",
+                "L3RpdGxlPjwvaGVhZD48Ym9keT48cD5BdXRob3JlZCBvZmZsaW5lIHRlc3QgdGV4dC48L3A+PC9ib2R5PjwvaHRtbD5QSwEC",
+                "FAMUAAAAAAAAACFcb2GrLBQAAAAUAAAACAAAAAAAAAAAAAAAgAEAAAAAbWltZXR5cGVQSwECFAMUAAAAAAAAACFchxXScdwA",
+                "AADcAAAAFgAAAAAAAAAAAAAAgAE6AAAATUVUQS1JTkYvY29udGFpbmVyLnhtbFBLAQIUAxQAAAAAAAAAIVxgpgX2YAIAAGAC",
+                "AAAQAAAAAAAAAAAAAACAAUoBAABFUFVCL3BhY2thZ2Uub3BmUEsBAhQDFAAAAAAAAAAhXJiaokMJAQAACQEAAA4AAAAAAAAA",
+                "AAAAAIAB2AMAAEVQVUIvbmF2LnhodG1sUEsBAhQDFAAAAAAAAAAhXPmQ8ganAAAApwAAABIAAAAAAAAAAAAAAIABDQUAAEVQ",
+                "VUIvY2hhcHRlci54aHRtbFBLBQYAAAAABQAFADQBAADkBQAAAAA=",
+            ))
+            .unwrap();
+        let temp = TempDir::new("authored-epub-licensed-download");
+        let engine = loopback_engine(&temp);
+        let (listener, fixture_url) = fixture_listener().await;
+        let url = fixture_url.replace("/video.mp4", "/authored.epub");
+        let item = engine
+            .start_download(&url, "Authored EPUB", "book", "epub", None)
+            .await
+            .unwrap();
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_request(&mut stream)
+            .await
+            .contains("GET /authored.epub"));
+        stream
+            .write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/epub+zip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", epub.len()).as_bytes())
+            .await
+            .unwrap();
+        stream.write_all(&epub).await.unwrap();
+        drop(stream);
+        let completed = wait_download_terminal(&engine, &item.id).await;
+        assert_eq!(completed.status, DownloadStatus::Completed);
+        assert_eq!(completed.downloaded_bytes, epub.len() as u64);
+        assert_eq!(completed.total_bytes, epub.len() as u64);
+        assert_eq!(fs::read(completed.file_path.unwrap()).unwrap(), epub);
+    }
+
+    #[tokio::test]
+    async fn download_license_refusal_preserves_existing_partial_and_validator() {
+        use tokio::io::AsyncWriteExt;
+        for redirect in [false, true] {
+            let temp = TempDir::new("license-preserves-partial");
+            let engine = loopback_engine(&temp);
+            let (listener, url) = fixture_listener().await;
+            let paused = partial_fixture(&engine, &listener, &url, "\"stable\"").await;
+            let file = PathBuf::from(paused.file_path.as_ref().unwrap());
+            let validator = file.parent().unwrap().join(RESUME_VALIDATOR_FILE);
+            let previous_tag = fs::read(&validator).unwrap();
+            engine.resume_download(&paused.id).await.unwrap();
+            let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let request = read_request(&mut response).await.to_ascii_lowercase();
+            assert!(request.contains("range: bytes=3-\r\n"));
+            assert!(request.contains("if-range: \"stable\"\r\n"));
+            if redirect {
+                response.write_all(b"HTTP/1.1 302 Found\r\nLocation: /book.lcpl\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                drop(response);
+                let (mut redirected, _) =
+                    tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert!(read_request(&mut redirected)
+                    .await
+                    .contains("GET /book.lcpl"));
+                redirected.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz").await.unwrap();
+                drop(redirected);
+            } else {
+                response.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.adobe.adept+xml\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz").await.unwrap();
+                drop(response);
+            }
+            let refused = wait_download_terminal(&engine, &paused.id).await;
+            assert_eq!(refused.status, DownloadStatus::Failed);
+            assert_eq!(
+                refused.error_message.as_deref(),
+                Some(DOWNLOAD_LICENSE_ERROR)
+            );
+            assert_eq!(refused.downloaded_bytes, 3);
+            assert_eq!(fs::read(&file).unwrap(), b"abc");
+            assert_eq!(fs::read(&validator).unwrap(), previous_tag);
+
+            // A later actual, validated resume is still possible.
+            engine.resume_download(&paused.id).await.unwrap();
+            let (mut retry, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let request = read_request(&mut retry).await.to_ascii_lowercase();
+            assert!(request.contains("range: bytes=3-\r\n"));
+            assert!(request.contains("if-range: \"stable\"\r\n"));
+            retry.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"stable\"\r\nConnection: close\r\n\r\ndef").await.unwrap();
+            drop(retry);
+            let completed = wait_download_terminal(&engine, &paused.id).await;
+            assert_eq!(completed.status, DownloadStatus::Completed);
+            assert_eq!(fs::read(file).unwrap(), b"abcdef");
+        }
+    }
+
+    #[tokio::test]
+    async fn download_refuses_extensionless_license_mime_without_writing_media() {
+        let temp = TempDir::new("extensionless-license-descriptor");
+        let engine = loopback_engine(&temp);
+        for mime in [
+            "application/vnd.adobe.adept+xml; charset=utf-8",
+            "APPLICATION/VND.READIUM.LCP.LICENSE.V1.0+JSON",
+        ] {
+            let response = extensionless_fixture_response(
+                &engine,
+                b"authored non-media test representation",
+                mime,
+                8,
+            )
+            .await;
+            assert_eq!(response.status, DownloadStatus::Failed);
+            assert_eq!(
+                response.error_message.as_deref(),
+                Some(DOWNLOAD_LICENSE_ERROR)
+            );
+            assert_eq!(response.downloaded_bytes, 0);
+            assert!(!temp
+                .path()
+                .join("downloads")
+                .join(&response.id)
+                .join("video.mp4")
+                .exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn download_refuses_redirect_to_known_license_descriptor() {
+        use tokio::io::AsyncWriteExt;
+        let temp = TempDir::new("redirect-license-descriptor");
+        let engine = loopback_engine(&temp);
+        let (listener, fixture_url) = fixture_listener().await;
+        let url = fixture_url.replace("/video.mp4", "/enclosure");
+        let item = engine
+            .start_download(&url, "Authored", "movie", "mp4", None)
+            .await
+            .unwrap();
+        let (mut initial, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        read_request(&mut initial).await;
+        initial.write_all(b"HTTP/1.1 302 Found\r\nLocation: /book.lcpl\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        drop(initial);
+        let (mut redirected, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_request(&mut redirected)
+            .await
+            .contains("GET /book.lcpl"));
+        redirected.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
+        drop(redirected);
+        let response = wait_download_terminal(&engine, &item.id).await;
+        assert_eq!(response.status, DownloadStatus::Failed);
+        assert_eq!(
+            response.error_message.as_deref(),
+            Some(DOWNLOAD_LICENSE_ERROR)
+        );
+        assert_eq!(response.downloaded_bytes, 0);
+        assert!(!temp
+            .path()
+            .join("downloads")
+            .join(&item.id)
             .join("video.mp4")
             .exists());
     }
