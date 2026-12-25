@@ -1,11 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Channel } from '../data/types'
 import { IngestError, parseGuideAnswers, type GuideAnswer, type GuideSummary } from '../lib/native'
 import {
   checkGuideUrl, createGuide, guideQueries, guideStatusText, guideStatusTone, includePlaylistsInGuides, noListingsText, programmesFor, readGuideForPreview, resolveMatches,
   restoreGuide, runGuideImport, toSavedGuide, type GuideSource, type Mapping,
 } from './guides'
-import { DESKTOP_ONLY } from './playlists'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3_600_000
@@ -159,9 +158,10 @@ describe('refreshing a guide', () => {
   })
 
   it('outside the desktop app says so', async () => {
-    const h = harness([guide('gd-a', [])])
-    await runGuideImport(h.update, 'gd-a', 1, async () => null)
-    expect(h.get()[0]?.error).toBe(DESKTOP_ONLY)
+    const h = harness([guide('gd-a', [], { lastSuccess: 10, summary: summary({ programmes: 3 }) })])
+    const failed = await runGuideImport(h.update, 'gd-a', 1, async () => null)
+    expect(failed).toEqual({ kind: 'failed', error: 'Importing XMLTV guides needs the Kinora desktop app. This browser preview cannot fetch or read XMLTV guides.' })
+    expect(h.get()[0]).toMatchObject({ error: 'Importing XMLTV guides needs the Kinora desktop app. This browser preview cannot fetch or read XMLTV guides.', lastSuccess: 10, summary: { programmes: 3 }, status: 'failed' })
   })
 })
 
@@ -291,7 +291,9 @@ describe('reading a guide in Add Source', () => {
     const counted = async () => ({ matched: 3, wanted: 4 })
     await expect(readGuideForPreview(async () => summary(), counted)).resolves.toEqual({ summary: summary(), matches: { matched: 3, wanted: 4 } })
     await expect(readGuideForPreview(async () => summary(), async () => { throw new Error('x') })).resolves.toMatchObject({ matches: null })
-    await expect(readGuideForPreview(async () => null, counted)).resolves.toEqual({ error: DESKTOP_ONLY })
+    const countAfterRefusal = vi.fn(counted)
+    await expect(readGuideForPreview(async () => null, countAfterRefusal)).resolves.toEqual({ error: 'Importing XMLTV guides needs the Kinora desktop app. This browser preview cannot fetch or read XMLTV guides.' })
+    expect(countAfterRefusal).not.toHaveBeenCalled()
     await expect(readGuideForPreview(async () => summary({ channels: 0 }), counted)).resolves.toEqual({ error: 'The guide was read, but it lists no channels.' })
     await expect(readGuideForPreview(async () => { throw new IngestError('not-guide', 'The guide is not well-formed XML (near byte 12).') }, counted))
       .resolves.toEqual({ error: 'The guide is not well-formed XML (near byte 12).' })

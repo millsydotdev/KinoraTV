@@ -5,7 +5,8 @@
 // by a match the user picked by hand. Display names are never used to match.
 import type { Channel, Programme } from '../data/types'
 import { IngestError, type GuideAnswer, type GuideQuery, type GuideSummary, type SavedGuide, type SavedMapping } from '../lib/native'
-import { DESKTOP_ONLY } from './playlists'
+
+const GUIDE_DESKTOP_ONLY = 'Importing XMLTV guides needs the Kinora desktop app. This browser preview cannot fetch or read XMLTV guides.'
 
 /** Only messages Rust wrote for the user (host at most) are shown; anything else is replaced. */
 const guideMessage = (e: unknown) => (e instanceof IngestError && e.code !== 'internal' ? e.message : 'Kinora could not read that guide.')
@@ -123,7 +124,7 @@ export async function runGuideImport(
   let result: { summary: GuideSummary } | { error: string }
   try {
     const summary = await load()
-    result = summary ? { summary } : { error: DESKTOP_ONLY }
+    result = summary ? { summary } : { error: GUIDE_DESKTOP_ONLY }
   } catch (cause) {
     result = { error: guideMessage(cause) }
   }
@@ -244,7 +245,7 @@ export async function readGuideForPreview(
 ): Promise<{ summary: GuideSummary; matches: { matched: number; wanted: number } | null } | { error: string }> {
   try {
     const summary = await read()
-    if (!summary) return { error: DESKTOP_ONLY }
+    if (!summary) return { error: GUIDE_DESKTOP_ONLY }
     if (summary.channels === 0) return { error: 'The guide was read, but it lists no channels.' }
     return { summary, matches: await countMatches().catch(() => null) }
   } catch (e) {

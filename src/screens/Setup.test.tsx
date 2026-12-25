@@ -1218,6 +1218,22 @@ describe('a new user', () => {
     expect(native.fetchPlaylist).toHaveBeenCalledTimes(2)
   })
 
+  it('names XMLTV in the browser guide refusal and retains the unsaved draft', async () => {
+    native.fetchGuide.mockResolvedValueOnce(null)
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    const address = 'https://guides.example.com/epg.xml.gz'
+    await setInput('input[placeholder="https://example.com/epg.xml.gz"]', address)
+    await click('Add XMLTV Guide')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Importing XMLTV guides needs the Kinora desktop app. This browser preview cannot fetch or read XMLTV guides.')
+    expect((document.querySelector('input[placeholder="https://example.com/epg.xml.gz"]') as HTMLInputElement).value).toBe(address)
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
+    expect(native.saveSources.mock.calls.every(([saved]) => !saved?.guides?.length)).toBe(true)
+  })
+
   it('keeps a failed guide address available for retry and advances only after a successful read', async () => {
     native.fetchGuide.mockRejectedValueOnce(new Error('offline'))
     await mount('/setup')
