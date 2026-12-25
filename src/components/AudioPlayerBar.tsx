@@ -22,6 +22,7 @@ import { OPEN_AUDIO_NOW_PLAYING, type AudioNowPlayingRequest } from '../lib/audi
 import './AudioPlayerBar.css'
 
 const AUDIO_OPEN_FALLBACK = 'Stream playback unavailable or blocked by network.'
+const AUDIO_GRAPH_REFUSAL = 'Audio processing could not connect. Try playing this source again.'
 
 function audioOpenRefusal(error: unknown): string | undefined {
   // The native response can include part of the stream address; use only known codes.
@@ -212,6 +213,15 @@ export function AudioPlayerBar({
   const [error, setError] = useState<string | null>(null)
   const [confirmedAudio, setConfirmedAudio] = useState<AudioTrackState | null>(null)
   const [retryAttempt, setRetryAttempt] = useState(0)
+  // The actual native admission determines whether this will use a finite
+  // Blob. Before that admission, do not bind Linux spoken-audio to DSP.
+  const nativeExternalSpoken = Boolean(track && isTauri() && typeof navigator !== 'undefined' && /\bLinux\b/i.test(navigator.userAgent) &&
+    (track.mediaType === 'podcast' || track.mediaType === 'audiobook') && !isKstreamUrl(track.streamUrl) && !track.streamUrl.startsWith('blob:'))
+  // A previously routed MediaElementAudioSourceNode remains bound to its
+  // element. Give each potentially deferred native owner its own decoder.
+  const audioElementKey = nativeExternalSpoken && track
+    ? JSON.stringify([profileId, track.id, track.streamUrl, retryAttempt]) : `shared:${retryAttempt}`
+  const deferredGraphRef = useRef<{owner:AttachedAudio;src:string;observation:number|null;pending:boolean;timer:number|null}|null>(null)
   const [playbackPhase, setPlaybackPhase] = useState<'resolving' | 'connecting' | 'buffering' | 'ended' | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
   const queueDrawerId = useId()
@@ -698,10 +708,13 @@ export function AudioPlayerBar({
   // Web Audio Equalizer & Analyser DSP Nodes
   const [savedEqPreset, setSavedEqPreset] = useState(() => ({ profileId, value: readEqPreset(profileId) }))
   const eqPreset = savedEqPreset.profileId === profileId ? savedEqPreset.value : readEqPreset(profileId)
+  const eqPresetRef = useRef(eqPreset)
+  eqPresetRef.current = eqPreset
 
   const audioCtxRef = useRef<AudioContext | null>(null)
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null)
   const sourceElementRef = useRef<HTMLAudioElement | null>(null)
+  const irreversibleGraphFailureRef = useRef<HTMLAudioElement | null>(null)
   const bassFilterRef = useRef<BiquadFilterNode | null>(null)
   const midFilterRef = useRef<BiquadFilterNode | null>(null)
   const trebleFilterRef = useRef<BiquadFilterNode | null>(null)
@@ -743,6 +756,9 @@ export function AudioPlayerBar({
   }, [radioTrack, playbackConfirmed, inlineAnalyser, onRadioPlayback])
 
   const releaseActiveSession = useCallback(() => {
+    const deferred = deferredGraphRef.current
+    if (deferred?.timer != null) window.clearTimeout(deferred.timer)
+    deferredGraphRef.current = null
     retireAudioSeek()
     if (engineCleanupRef.current) {
       engineCleanupRef.current()
@@ -757,72 +773,127 @@ export function AudioPlayerBar({
     }
   }, [retireAudioSeek])
 
-  // Initialize Web Audio graph once the <audio> element actually mounts (when track is non-null).
-  // Previous mount-only effect ran while track was null and left EQ/Analyser permanently dead.
-  const hasTrack = Boolean(track)
-  useEffect(() => {
-    const el = audioRef.current
-    if (!hasTrack || !el || typeof window === 'undefined') return
-    if (sourceElementRef.current === el && audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-      return
+  const retireFailedAudioGraph = useCallback((el: HTMLAudioElement) => {
+    if (sourceReadyRef.current?.element !== el || audioRef.current !== el) return
+    sourceReadyRef.current = null
+    startedAudioRef.current = null
+    setCompactSeekOwner(null)
+    el.pause()
+    releaseActiveSession()
+    if (sourceElementRef.current === el) {
+      const ctx = audioCtxRef.current
+      if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
+      audioCtxRef.current = null
+      sourceNodeRef.current = null
+      sourceElementRef.current = null
+      bassFilterRef.current = null
+      midFilterRef.current = null
+      trebleFilterRef.current = null
+      setAnalyserNode(null)
     }
+    irreversibleGraphFailureRef.current = el
+    handlePlayFailure(AUDIO_GRAPH_REFUSAL)
+    // The effect can also encounter a failure while the owner is paused.
+    setError(AUDIO_GRAPH_REFUSAL)
+  }, [releaseActiveSession, handlePlayFailure])
+
+  // Prepare the AudioContext while the selection gesture is current, but
+  // separate context creation from binding the decoder's audio-sink graph.
+  const prepareAudioContext = useCallback((el: HTMLAudioElement): AudioContext | null => {
+    if (audioRef.current !== el || irreversibleGraphFailureRef.current === el || typeof window === 'undefined') return null
+    if (sourceElementRef.current === el && audioCtxRef.current && audioCtxRef.current.state !== 'closed') return audioCtxRef.current
     const AudioContextClass =
       window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioContextClass) return
-
+    if (!AudioContextClass) return null
     try {
-      // If a previous AudioContext existed for an unmounted <audio>, close it cleanly
-      if (audioCtxRef.current && sourceElementRef.current !== el) {
-        if (audioCtxRef.current.state !== 'closed') {
-          void audioCtxRef.current.close().catch(() => {})
-        }
-        audioCtxRef.current = null
-        sourceNodeRef.current = null
-        sourceElementRef.current = null
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {})
       }
+      audioCtxRef.current = null
+      sourceNodeRef.current = null
+      sourceElementRef.current = null
+      irreversibleGraphFailureRef.current = null
+      bassFilterRef.current = null
+      midFilterRef.current = null
+      trebleFilterRef.current = null
+      setAnalyserNode(null)
+      const context = new AudioContextClass()
+      audioCtxRef.current = context
+      sourceElementRef.current = el
+      return context
+    } catch { return null }
+  }, [])
 
-      const ctx = audioCtxRef.current ?? new AudioContextClass()
-      audioCtxRef.current = ctx
-
-      const bass = ctx.createBiquadFilter()
+  const attachAudioGraph = useCallback((el: HTMLAudioElement) => {
+    const ctx = prepareAudioContext(el)
+    if (!ctx) return false
+    if (sourceNodeRef.current) return sourceElementRef.current === el
+    let source:MediaElementAudioSourceNode|null = null
+    const provisional:AudioNode[] = []
+    try {
+      const bass = ctx.createBiquadFilter(); provisional.push(bass)
       bass.type = 'lowshelf'
       bass.frequency.value = 150
 
-      const mid = ctx.createBiquadFilter()
+      const mid = ctx.createBiquadFilter(); provisional.push(mid)
       mid.type = 'peaking'
       mid.frequency.value = 1000
       mid.Q.value = 1
 
-      const treble = ctx.createBiquadFilter()
+      const treble = ctx.createBiquadFilter(); provisional.push(treble)
       treble.type = 'highshelf'
       treble.frequency.value = 4000
 
-      const analyser = ctx.createAnalyser()
+      const analyser = ctx.createAnalyser(); provisional.push(analyser)
       analyser.fftSize = 64
 
-      const gains = getEqPresetGains(eqPreset)
+      const gains = getEqPresetGains(eqPresetRef.current)
       bass.gain.value = gains.bass
       mid.gain.value = gains.mid
       treble.gain.value = gains.treble
 
-      const src = ctx.createMediaElementSource(el)
-      sourceNodeRef.current = src
+      // Finish the reversible downstream chain first: once a media element
+      // is bound, the platform may never permit attaching it again, and an
+      // unconnected source can silently suppress its normal output.
+      bass.connect(mid)
+      mid.connect(treble)
+      treble.connect(analyser)
+      analyser.connect(ctx.destination)
+      source = ctx.createMediaElementSource(el)
+      source.connect(bass)
+      sourceNodeRef.current = source
       sourceElementRef.current = el
       bassFilterRef.current = bass
       midFilterRef.current = mid
       trebleFilterRef.current = treble
 
-      src.connect(bass)
-      bass.connect(mid)
-      mid.connect(treble)
-      treble.connect(analyser)
-      analyser.connect(ctx.destination)
-
       setAnalyserNode(analyser)
+      if (ctx.state === 'suspended' && playIntentRef.current) void ctx.resume().catch(() => {})
+      return true
     } catch {
-      // Gracefully fall back if Web Audio cannot capture media element
+      for (const node of provisional) { try { node.disconnect() } catch {} }
+      if (source) {
+        try { source.disconnect() } catch {}
+        irreversibleGraphFailureRef.current = el
+        if (ctx.state !== 'closed') void ctx.close().catch(() => {})
+        audioCtxRef.current = null
+        sourceNodeRef.current = null
+        bassFilterRef.current = null
+        midFilterRef.current = null
+        trebleFilterRef.current = null
+        setAnalyserNode(null)
+      }
+      return false
     }
-  }, [hasTrack, eqPreset])
+  }, [prepareAudioContext])
+
+  const hasTrack = Boolean(track)
+  useEffect(() => {
+    const el = audioRef.current
+    if (!hasTrack || !el) return
+    prepareAudioContext(el)
+    if (!nativeExternalSpoken && !attachAudioGraph(el) && irreversibleGraphFailureRef.current === el) retireFailedAudioGraph(el)
+  }, [hasTrack, eqPreset, audioElementKey, nativeExternalSpoken, prepareAudioContext, attachAudioGraph, retireFailedAudioGraph])
 
   // Apply EQ gains in decibels whenever preset or play state changes
   useEffect(() => {
@@ -1023,6 +1094,7 @@ export function AudioPlayerBar({
       let src = currentTrack.streamUrl
       let transport: 'dash' | 'hls' | 'direct' = isDashAudioManifest(src) ? 'dash' : /\.m3u8(\?|$)/i.test(src) ? 'hls' : 'direct'
       try {
+        if (irreversibleGraphFailureRef.current === audioRef.current) throw new DirectAudioOpenError(AUDIO_GRAPH_REFUSAL)
         const native = isTauri()
         const localTrack = currentTrack.mediaType === 'music' && /^la_[A-Za-z0-9]{1,32}$/.test(currentTrack.id)
           && src === `${kstreamOrigin()}/local/${currentTrack.id}/stream`
@@ -1046,6 +1118,9 @@ export function AudioPlayerBar({
         setPlaybackPhase('connecting')
         const el = audioRef.current
         el.volume = volumeRef.current
+        // HLS/DASH retain their normal audio graph. Only an actually admitted
+        // finite Linux Blob defers the MediaElementAudioSourceNode until decoder progress.
+        if (nativeExternalSpoken && !directAudioBridge && !attachAudioGraph(el) && irreversibleGraphFailureRef.current === el) throw new DirectAudioOpenError(AUDIO_GRAPH_REFUSAL)
 
         if (transport === 'dash') {
           dashPlaybackRef.current = true
@@ -1141,10 +1216,12 @@ export function AudioPlayerBar({
           el.src = src
         }
 
-        sourceReadyRef.current = { profileId, id: currentTrack.id, streamUrl: currentTrack.streamUrl, element: el }
+        const attached = { profileId, id: currentTrack.id, streamUrl: currentTrack.streamUrl, element: el }
+        sourceReadyRef.current = attached
+        if (directAudioBridge) deferredGraphRef.current = {owner:attached,src,observation:null,pending:false,timer:null}
         if (playIntentRef.current) {
           try {
-            if (audioCtxRef.current?.state === 'suspended') {
+            if (!directAudioBridge && audioCtxRef.current?.state === 'suspended') {
               await audioCtxRef.current.resume().catch(() => {})
             }
             await el.play()
@@ -1178,7 +1255,7 @@ export function AudioPlayerBar({
       } catch (error) {
         if (active) {
           const refusal = error instanceof SavedWavOpenError || error instanceof DirectAudioOpenError ? error.message : audioOpenRefusal(error)
-          if (directAudioBridge) {
+          if (directAudioBridge || irreversibleGraphFailureRef.current === audioRef.current) {
             sourceReadyRef.current = null
             releaseActiveSession()
           }
@@ -1198,7 +1275,7 @@ export function AudioPlayerBar({
       sourceReadyRef.current = null
       releaseActiveSession()
     }
-  }, [profileId, track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearPlaybackIntent, retryAttempt])
+  }, [profileId, track?.id, track?.streamUrl, releaseActiveSession, handlePlayFailure, clearPlaybackIntent, retryAttempt, nativeExternalSpoken, attachAudioGraph])
 
   useEffect(() => {
     if (acknowledgedQueueReplay.current === queuedMusicReplay) return
@@ -1265,7 +1342,7 @@ export function AudioPlayerBar({
     if (!el || !sourceReadyRef.current || loading) return
     let active = true
     if (isPlaying) {
-      if (audioCtxRef.current?.state === 'suspended') {
+      if (!deferredGraphRef.current && audioCtxRef.current?.state === 'suspended') {
         audioCtxRef.current.resume().catch(() => {})
       }
       if (el.paused) {
@@ -1569,6 +1646,7 @@ export function AudioPlayerBar({
     <>
       <aside ref={barRef} className={`audio-player-bar material-surface${phone ? " audio-player-quiet" : ""}`} data-material-surface="audioBar" aria-label="Audio Playback Bar">
         <audio
+          key={audioElementKey}
           ref={audioRef}
           onProgress={(event) => {
             quarantineChangedDecoder(event.currentTarget)
@@ -1672,6 +1750,52 @@ export function AudioPlayerBar({
               return
             }
             const nowSec = el.currentTime
+            const deferred = deferredGraphRef.current
+            // WebKitGTK routes a MediaElementAudioSourceNode into its own
+            // native sink branch. Let the exact admitted finite decoder first
+            // report real forward playback, then attach the normal full DSP.
+            if (deferred && deferred.owner === sourceReadyRef.current && deferred.owner.element === el &&
+                deferred.src === decoderAddress(el) && event.nativeEvent.isTrusted && playIntentRef.current &&
+                !el.paused && !el.ended && el.readyState >= el.HAVE_CURRENT_DATA && Number.isFinite(el.duration) && el.duration > 0) {
+              if (!deferred.pending && deferred.observation !== null && nowSec > deferred.observation + 0.03) {
+                deferred.pending = true
+                let finished = false
+                let attemptTimer: number | null = null
+                const finish = (running:boolean) => {
+                  // This attempt can settle only once. An expired resume may
+                  // finish after Pause/Play started a new attempt on this owner.
+                  // Never clear or settle that newer attempt's timer or graph.
+                  if (finished) return
+                  finished = true
+                  if (attemptTimer != null) window.clearTimeout(attemptTimer)
+                  if (deferredGraphRef.current !== deferred || deferred.timer !== attemptTimer ||
+                      sourceReadyRef.current !== deferred.owner || audioRef.current !== el ||
+                      decoderAddress(el) !== deferred.src) return
+                  deferred.timer = null
+                  if (!playIntentRef.current || el.paused) {
+                    deferred.pending = false
+                    deferred.observation = null
+                    return
+                  }
+                  deferredGraphRef.current = null
+                  // Do not mute the normal decoder until its actual audio
+                  // context is running and the entire graph can be bound.
+                  if (!running || !attachAudioGraph(el)) retireFailedAudioGraph(el)
+                }
+                const context = prepareAudioContext(el)
+                if (context?.state === 'running') finish(true)
+                else if (context?.state === 'suspended') {
+                  attemptTimer = window.setTimeout(() => finish(false), 2000)
+                  deferred.timer = attemptTimer
+                  try {
+                    void context.resume().then(() => finish(String(context.state) === 'running'), () => finish(false))
+                  } catch { finish(false) }
+                } else finish(false)
+                if (sourceReadyRef.current !== deferred.owner) return
+              } else if (!deferred.pending) {
+                deferred.observation = nowSec
+              }
+            }
             setCurrentTime(nowSec)
             if (canSaveSpokenProgress(el)) {
               const nowMs = Date.now()

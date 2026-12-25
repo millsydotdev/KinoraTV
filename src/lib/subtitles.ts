@@ -64,6 +64,21 @@ export function detachOwnedSubtitleElement(element: HTMLTrackElement, video: HTM
   return false
 }
 
+/** A track inserted after playback has already started is not necessarily
+ * selected by the browser's default-track algorithm. Explicitly activate
+ * only the attached element owned by this video. The mode assignment starts
+ * native cue loading; readiness and active cues remain browser-authoritative.
+ */
+export function showOwnedSubtitleElement(element: HTMLTrackElement, video: HTMLVideoElement): boolean {
+  if (!element.isConnected || element.parentElement !== video) return false
+  try {
+    element.track.mode = 'showing'
+    return element.track.mode === 'showing'
+  } catch {
+    return false
+  }
+}
+
 export interface SubtitleCue {
   id?: string
   start: number // Seconds

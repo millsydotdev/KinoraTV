@@ -873,7 +873,39 @@ try {
       await js(`window.__251Media=[]; if(window.__251Observer)window.__251Observer.abort();
         window.__251Fetch=[]; window.__251Blobs=[];
         const originalFetch=window.fetch, originalBlob=URL.createObjectURL;
-        window.__251Restore=()=>{window.fetch=originalFetch;URL.createObjectURL=originalBlob;window.__251Restore=null};
+        const graphProto=(window.AudioContext||window.webkitAudioContext)?.prototype;
+        const originalGraph=graphProto?.createMediaElementSource, originalFilter=graphProto?.createBiquadFilter, originalAnalyser=graphProto?.createAnalyser;
+        const nodeProto=window.AudioNode?.prototype,originalConnect=nodeProto?.connect;
+        window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];
+        if(originalGraph)graphProto.createMediaElementSource=function(element){
+          const node=Reflect.apply(originalGraph,this,[element]);window.__251Graphs.push({element,node,context:this,mediaAtAttach:element.currentTime,contextAtAttach:this.currentTime});return node
+        };
+        if(originalFilter)graphProto.createBiquadFilter=function(...args){
+          const node=Reflect.apply(originalFilter,this,args);window.__251DSPNodes.push({context:this,node,kind:'filter'});return node
+        };
+        if(originalAnalyser)graphProto.createAnalyser=function(...args){
+          const node=Reflect.apply(originalAnalyser,this,args);window.__251DSPNodes.push({context:this,node,kind:'analyser'});return node
+        };
+        if(originalConnect)nodeProto.connect=function(target,...rest){
+          const answer=Reflect.apply(originalConnect,this,[target,...rest]);window.__251DSPEdges.push({from:this,to:target});return answer
+        };
+        window.__251DSPReceipt=element=>{
+          const graphs=window.__251Graphs.filter(g=>g.element===element);
+          if(graphs.length!==1)return null;
+          const g=graphs[0],owned=window.__251DSPNodes.filter(n=>n.context===g.context),filters=owned.filter(n=>n.kind==='filter').map(n=>n.node),analysers=owned.filter(n=>n.kind==='analyser').map(n=>n.node);
+          if(filters.length!==3||analysers.length!==1)return null;
+          const bass=filters.find(n=>n.type==='lowshelf'&&n.frequency.value===150),mid=filters.find(n=>n.type==='peaking'&&n.frequency.value===1000&&n.Q.value===1),treble=filters.find(n=>n.type==='highshelf'&&n.frequency.value===4000),analyser=analysers[0];
+          if(!bass||!mid||!treble||analyser.fftSize!==64)return null;
+          const edges=window.__251DSPEdges.filter(e=>e.from.context===g.context&&e.to.context===g.context);
+          const chain=[[g.node,bass],[bass,mid],[mid,treble],[treble,analyser],[analyser,g.context.destination]];
+          const topology=edges.length===chain.length&&chain.every(([from,to])=>edges.some(e=>e.from===from&&e.to===to));
+          const samples=new Float32Array(analyser.fftSize);let rms=null;
+          try{analyser.getFloatTimeDomainData(samples);rms=Math.sqrt(samples.reduce((sum,n)=>sum+n*n,0)/samples.length)}catch{}
+          return {topology,gains:[bass.gain.value,mid.gain.value,treble.gain.value],rms,graphTime:g.context.currentTime,graphState:g.context.state,mediaAtAttach:g.mediaAtAttach,contextAtAttach:g.contextAtAttach,mediaTime:element.currentTime,volume:element.volume}
+        };
+        window.__251Restore=()=>{window.fetch=originalFetch;URL.createObjectURL=originalBlob;
+          if(originalGraph)graphProto.createMediaElementSource=originalGraph;if(originalFilter)graphProto.createBiquadFilter=originalFilter;if(originalAnalyser)graphProto.createAnalyser=originalAnalyser;if(originalConnect)nodeProto.connect=originalConnect;
+          window.__251Restore=null};
         window.fetch=async function(input,...rest){
           const url=typeof input==='string'?input:input instanceof Request?input.url:String(input);
           const response=await Reflect.apply(originalFetch,this,[input,...rest]);
@@ -886,60 +918,139 @@ try {
           return url
         };
         window.__251Observer=new AbortController();
-        for(const type of ['loadstart','loadedmetadata','canplay','playing','timeupdate','waiting','stalled','pause','error'])document.addEventListener(type,e=>{
+        for(const type of ['loadstart','durationchange','loadedmetadata','canplay','playing','timeupdate','waiting','stalled','seeking','seeked','ratechange','ended','pause','error'])document.addEventListener(type,e=>{
           const a=e.target;if(e.isTrusted&&a instanceof HTMLAudioElement&&window.__251Media.length<500)
-            window.__251Media.push({type,element:a,src:a.currentSrc,time:a.currentTime,ready:a.readyState,error:a.error?.code??null})
+            window.__251Media.push({type,element:a,src:a.currentSrc,time:a.currentTime,duration:Number.isFinite(a.duration)?a.duration:null,paused:a.paused,seeking:a.seeking,ended:a.ended,rate:a.playbackRate,ready:a.readyState,error:a.error?.code??null})
         },{capture:true,signal:window.__251Observer.signal})`)
+      let attachment=null,attachedSrc=null
       try {
+        const playbackDeadline=Date.now()+25000
         await pointerClickSel(playSelector)
-        const playingExact=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');
+        attachedSrc=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');
           const title=document.querySelector('.audio-player-name')?.textContent;
-          return a&&title===${JSON.stringify(episode)}&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&window.__251Blobs.some(b=>b.url===a.currentSrc)&&
-            window.__251Media.some(e=>e.type==='playing'&&e.element===a&&e.src===a.currentSrc)?{src:a.currentSrc,time:a.currentTime}:null})()`,25000)
-        assert.ok(playingExact,'Native opaque source must really decode and advance')
-        const before=playingExact.time
-        assert(await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');return a?.currentSrc===${JSON.stringify(playingExact.src)}&&!a.paused&&a.currentTime>${before+.25}&&window.__251Media.some(e=>e.type==='playing'&&e.element===a&&e.src===a.currentSrc)})()`,8000))
-        assert.ok(mediaHits()>0,'Actual exact native media endpoint not requested after selected playback')
-        const attachment=await jsAsync(`const done=arguments[arguments.length-1], src=arguments[0];
+          return a&&title===${JSON.stringify(episode)}&&window.__251Blobs.some(b=>b.url===a.currentSrc)?a.currentSrc:null})()`,25000)
+        assert.ok(attachedSrc&&Date.now()<playbackDeadline,'Actual selected native decoder Blob was not attached')
+        // Measure the exact bytes before waiting for playback; retain evidence
+        // even if the native decoder later stalls or reports a false duration.
+        attachment=await jsAsync(`const done=arguments[arguments.length-1], src=arguments[0];
           const blob=window.__251Blobs.find(b=>b.url===src);
           if(!blob){done(null);return}
           blob.value.arrayBuffer().then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(hash=>done({
             sha256:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join(''),
             mime:blob.value.type,size:blob.value.size,
             opaqueFetches:window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))
-          })).catch(()=>done(null))`,playingExact.src)
+          })).catch(()=>done(null))`,attachedSrc)
         assert.ok(attachment,'Actual decoder object must have independently measured bytes')
         assert.deepEqual([attachment.sha256,attachment.mime,attachment.size],[mediaSha,mime,media.length])
         assert.deepEqual(attachment.opaqueFetches,[{status:200,mime}])
-        note('251 exact guarded fetch and decoded Blob',JSON.stringify({kind,mediaHits:mediaHits(),...attachment}))
+        assert.ok(mediaHits()>0,'Actual exact native media endpoint not requested after selected playback')
+        note('251 exact guarded fetch and attached Blob bytes',JSON.stringify({kind,mediaHits:mediaHits(),...attachment}))
+        const playingExact=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');
+          const title=document.querySelector('.audio-player-name')?.textContent;
+          const graphs=window.__251Graphs.filter(g=>g.element===a),g=graphs.length===1?graphs[0]:null;
+          return a&&title===${JSON.stringify(episode)}&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&a.currentSrc===${JSON.stringify(attachedSrc)}&&Number.isFinite(a.duration)&&a.duration>0.3&&
+            (${JSON.stringify(mode)}!=='generated-ci'||Math.abs(a.duration-30)<=.1)&&g?.context.state==='running'&&g.mediaAtAttach>0.03&&
+            a.currentTime>g.mediaAtAttach+.25&&g.context.currentTime>g.contextAtAttach+.05&&
+            window.__251Media.some(e=>e.type==='playing'&&e.element===a&&e.src===a.currentSrc)&&
+            window.__251Media.some(e=>e.type==='timeupdate'&&e.element===a&&e.src===a.currentSrc&&e.time>g.mediaAtAttach)&&
+            window.__251DSPReceipt(a)?.topology===true&&window.__251DSPReceipt(a)?.rms>0.0001?{src:a.currentSrc,time:a.currentTime,graphTime:g.context.currentTime,graphMediaStart:g.mediaAtAttach}:null})()`,Math.max(1,playbackDeadline-Date.now()))
+        assert.ok(playingExact&&Date.now()<=playbackDeadline,'Native opaque source must really decode and advance')
+        const before=playingExact.time
+        assert(await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');const g=window.__251Graphs.filter(g=>g.element===a);return a?.currentSrc===${JSON.stringify(playingExact.src)}&&!a.paused&&a.currentTime>${before+.25}&&Number.isFinite(a.duration)&&(${JSON.stringify(mode)}!=='generated-ci'||Math.abs(a.duration-30)<=.1)&&g.length===1&&g[0].context.state==='running'&&g[0].context.currentTime>${playingExact.graphTime+.05}&&window.__251Media.some(e=>e.type==='timeupdate'&&e.element===a&&e.src===a.currentSrc&&e.time>${before})})()`,8000))
+        assert.ok(mediaHits()>0,'Actual exact native media endpoint not requested after selected playback')
+        assert.deepEqual(await js('return window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))'),[{status:200,mime}],'Selected native decoder must not reopen an extra source')
+        const dsp=await js(`const a=document.querySelector('.audio-player-bar audio');return window.__251DSPReceipt(a)`)
+        assert.ok(dsp?.topology&&dsp.rms>0.0001&&dsp.graphState==='running'&&dsp.volume>0&&dsp.volume<=1,'Exact active DSP output unavailable')
+        assert.deepEqual(dsp.gains,[0,0,0],'Fresh profile or restored prior EQ must be Flat')
+        // Select the real app EQ control and verify the actual live nodes, not
+        // a mock, a displayed label, or a separately constructed graph.
+        await pointerClickSel('.audio-player-info')
+        assert.ok(await until(`document.querySelector('.anp-eq-container[aria-label="Equalizer preset"]')?.getClientRects().length>0`),'Actual expanded Equalizer control missing')
+        const eq251=async(name,gains,beforeDsp)=>{
+          const index=await js(`const rows=[...document.querySelectorAll('.anp-eq-container[aria-label="Equalizer preset"] > button')],matches=rows.filter(b=>b.textContent.trim()===arguments[0]);return matches.length===1?rows.indexOf(matches[0])+1:0`,name)
+          assert.ok(index>0,'Expected one exact visible EQ preset')
+          await pointerClickSel(`.anp-eq-container[aria-label="Equalizer preset"] > button:nth-of-type(${index})`)
+          const receipt=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio'),r=window.__251DSPReceipt(a),selected=[...document.querySelectorAll('.anp-eq-container button[aria-pressed="true"]')];
+            return a?.currentSrc===${JSON.stringify(attachedSrc)}&&!a.paused&&r?.topology&&r.rms>0.0001&&r.graphState==='running'&&r.volume===${dsp.volume}&&r.mediaTime>${beforeDsp.mediaTime+.15}&&r.graphTime>${beforeDsp.graphTime+.05}&&
+              JSON.stringify(r.gains)===${JSON.stringify(JSON.stringify(gains))}&&selected.length===1&&selected[0].textContent.trim()===${JSON.stringify(name)}&&localStorage.getItem('kinora.audio_eq_preset.v1.'+${JSON.stringify(owner)})===${JSON.stringify(name)}?r:null})()`,5000)
+          assert.ok(receipt,'Actual EQ preset did not reach the owned advancing audible-analysis graph')
+          return receipt
+        }
+        const spokenDSP=await eq251('Spoken Word',[-5,5,1],dsp)
+        const flatDSP=await eq251('Flat',[0,0,0],spokenDSP)
+        note('251 exact guarded fetch and decoded Blob with full advancing DSP topology and signal',JSON.stringify({kind,mediaHits:mediaHits(),...attachment,dsp,spokenDSP,flatDSP}))
       }catch(error){
         const state=await js(`const a=document.querySelector('.audio-player-bar audio');return {
           path:location.pathname,title:document.querySelector('.audio-player-name')?.textContent??null,
           visibleError:document.querySelector('.audio-player-error span')?.textContent??null,
           hasAudio:!!a,blob:!!a&&a.currentSrc.startsWith('blob:'),opaqueFetches:window.__251Fetch?.map(f=>({status:f.status,mime:f.mime}))??[],
           ready:a?.readyState??null,network:a?.networkState??null,paused:a?.paused??null,time:a?.currentTime??null,
-          duration:Number.isFinite(a?.duration)?a.duration:null,errorCode:a?.error?.code??null,
+          duration:Number.isFinite(a?.duration)?a.duration:null,errorCode:a?.error?.code??null, rate:a?.playbackRate??null,seeking:a?.seeking??null,ended:a?.ended??null,
+          buffered:a?[...Array(a.buffered.length)].map((_,i)=>[a.buffered.start(i),a.buffered.end(i)]):[],
+          graphs:window.__251Graphs?.filter(g=>g.element===a).map(g=>({state:g.context.state,time:g.context.currentTime,rate:g.context.sampleRate,mediaAtAttach:g.mediaAtAttach,contextAtAttach:g.contextAtAttach}))??[],dsp:a?window.__251DSPReceipt?.(a):null,
           canPlay:a?.canPlayType('audio/mp4; codecs="mp4a.40.2"')??null,
-          events:window.__251Media?.map(e=>({type:e.type,sameElement:e.element===a,time:e.time,ready:e.ready,error:e.error,opaque:e.src.startsWith('kstream://localhost/')||e.src.startsWith('http://kstream.localhost/')}))??[]}`)
-        note('251 exact native playback failure',JSON.stringify({kind,expectedEpisode:episode,mediaHits:mediaHits(),state}))
+          events:window.__251Media?.map(e=>({type:e.type,sameElement:e.element===a,sameSource:e.src===a?.currentSrc,time:e.time,duration:e.duration,paused:e.paused,seeking:e.seeking,ended:e.ended,rate:e.rate,ready:e.ready,error:e.error}))??[]}`)
+        note('251 exact native playback failure',JSON.stringify({kind,expectedEpisode:episode,mediaHits:mediaHits(),attachment,state}))
         await capture('251-'+kind+'-native-playback-failure.png').catch(()=>{})
+        // Failure-only diagnostic: compare the identical already measured Blob
+        // with and without a separate real WebAudio graph. These are isolated
+        // native WebKit decoders, not the Kinora player; they cannot pass this
+        // item or change its result. Do not fetch or replace app media.
+        if(attachedSrc&&attachment?.sha256===mediaSha&&attachment?.mime===mime&&attachment?.size===media.length){
+          const diagnosticArm=async withGraph=>{
+            try{
+              await js(`const src=arguments[0],withGraph=arguments[1],blob=window.__251Blobs.find(b=>b.url===src)?.value;
+                if(!blob||document.getElementById('native-251-diagnostic'))throw Error('Exact diagnostic Blob unavailable');
+                // The failed app owner may correctly have revoked its URL.
+                // Independently bind the identical already measured Blob only
+                // for this failure-only isolated diagnostic arm.
+                const diagnosticSrc=URL.createObjectURL(blob);
+                const box=document.createElement('div'),button=document.createElement('button'),audio=document.createElement('audio');
+                box.id='native-251-diagnostic';box.style.position='fixed';box.style.top='12px';box.style.left='12px';box.style.zIndex='2147483647';
+                button.id='native-251-diagnostic-play';button.textContent='Diagnostic playback';box.append(button,audio);document.body.append(box);
+                const r={box,audio,src:diagnosticSrc,ctx:null,trusted:false,playError:null,events:[]};window.__251Diagnostic=r;
+                for(const type of ['loadedmetadata','playing','timeupdate','waiting','stalled','error','ended'])audio.addEventListener(type,e=>{if(e.isTrusted&&r.events.length<100)r.events.push({type,time:audio.currentTime,duration:Number.isFinite(audio.duration)?audio.duration:null})});
+                button.addEventListener('click',async e=>{r.trusted=e.isTrusted;if(!r.trusted)return;
+                  try{if(withGraph){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw Error('No WebAudio context');r.ctx=new C();
+                    const source=r.ctx.createMediaElementSource(audio),bass=r.ctx.createBiquadFilter(),mid=r.ctx.createBiquadFilter(),treble=r.ctx.createBiquadFilter(),analyser=r.ctx.createAnalyser();
+                    bass.type='lowshelf';bass.frequency.value=150;mid.type='peaking';mid.frequency.value=1000;mid.Q.value=1;treble.type='highshelf';treble.frequency.value=4000;analyser.fftSize=64;
+                    source.connect(bass);bass.connect(mid);mid.connect(treble);treble.connect(analyser);analyser.connect(r.ctx.destination)}
+                    audio.src=r.src;if(r.ctx?.state==='suspended')await r.ctx.resume();await audio.play()
+                  }catch(error){r.playError=String(error?.name??'Error')}},{once:true});return true`,attachedSrc,withGraph)
+              await pointerClickSel('#native-251-diagnostic-play')
+              await until(`(()=>{const r=window.__251Diagnostic,a=r?.audio;return r?.playError||a?.error||a?.currentTime>1.5})()`,6000)
+              return await js(`const r=window.__251Diagnostic,a=r.audio;return {graph:arguments[0],trusted:r.trusted,error:r.playError,decoderError:a.error?.code??null,time:a.currentTime,duration:Number.isFinite(a.duration)?a.duration:null,paused:a.paused,ready:a.readyState,sameSource:a.currentSrc===r.src,graphState:r.ctx?.state??null,graphTime:r.ctx?.currentTime??null,events:r.events}`,withGraph,attachedSrc)
+            }finally{
+              await js(`const r=window.__251Diagnostic;if(r){r.audio.pause();r.audio.removeAttribute('src');r.audio.load();URL.revokeObjectURL(r.src);r.box.remove();void r.ctx?.close().catch(()=>{});delete window.__251Diagnostic}return true`).catch(()=>{})
+            }
+          }
+          try{
+            const plain=await diagnosticArm(false)
+            note('251 failure-only same-byte plain native decoder',JSON.stringify(plain))
+            if(plain.trusted&&plain.sameSource&&plain.time>1.5&&plain.events.some(e=>e.type==='playing'))
+              note('251 failure-only same-byte native decoder with WebAudio graph',JSON.stringify(await diagnosticArm(true)))
+          }catch(diagnosticError){note('251 failure-only decoder diagnostic unavailable',String(diagnosticError?.name??'Error'))}
+        }
         throw error
       }finally{
-        await js('window.__251Restore?.(); window.__251Blobs=[]; window.__251Observer?.abort()').catch(()=>{})
+        await js('window.__251Restore?.(); window.__251Blobs=[]; window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];delete window.__251DSPReceipt; window.__251Observer?.abort()').catch(()=>{})
       }
-      await pointerClickSel('.audio-player-info')
-      const overlay=await until("document.querySelector('.audio-now-playing-overlay[open],.audio-phone-sheet[open],.audio-now-playing-overlay,.audio-phone-sheet')?.innerText")
-      assert.ok(overlay.includes(episode)&&overlay.includes(show),overlay)
+      // Reuse the actual Now Playing panel opened for the EQ interaction.
+      // Never click the compact trigger while that modal is still overlaying it.
+      const overlay=await until(`(()=>{const panels=[...document.querySelectorAll('.audio-now-playing-overlay[role="dialog"]')].filter(e=>e.getClientRects().length&&e.getAttribute('aria-label')===${JSON.stringify('Now Playing: '+episode)});const a=document.querySelector('.audio-player-bar audio');
+        return panels.length===1&&a?.currentSrc===${JSON.stringify(attachedSrc)}&&!a.paused?panels[0].innerText:null})()`)
+      assert.ok(overlay&&overlay.includes(episode)&&overlay.includes(show),overlay)
       assert.ok(!overlay.includes(guest)&&!overlay.includes(description),overlay)
-      const credit=await js("return document.querySelector('.anp-publisher,.audio-phone-publisher')?.textContent??null")
+      const credit=await js(`const panel=[...document.querySelectorAll('.audio-now-playing-overlay[role="dialog"]')].find(e=>e.getAttribute('aria-label')===arguments[0]);return panel?.querySelector('.anp-publisher,.audio-phone-publisher')?.textContent??null`,'Now Playing: '+episode)
       assert.equal(credit,publisher??null)
       await capture('251-'+kind+'-native-credit.png')
-      ok(kind+' native source, vault, actual encoded decode and independent publisher credit',true)
       await pressEscape()
-      // Closing the overlay may preserve active audio; stop the old owner before the next feed.
-      const close=await js("return !!document.querySelector('.audio-player-btn-close')")
-      if(close)await pointerClickSel('.audio-player-btn-close')
-      assert(await until("!document.querySelector('.audio-player-bar audio')||document.querySelector('.audio-player-bar audio').paused"),'Old native decoder did not retire')
+      assert(await until("!document.querySelector('.audio-now-playing-overlay[role=dialog],dialog.audio-phone-sheet[open]')"),'Actual Now Playing overlay did not close')
+      // Closing the overlay preserves active audio; explicitly stop the old owner before the next feed.
+      assert(await until("!!document.querySelector('.audio-player-btn-close')"),'Exact old native stop control unavailable')
+      await pointerClickSel('.audio-player-btn-close')
+      assert(await until("(()=>{const a=document.querySelector('.audio-player-bar audio');return !a||(a.paused&&!a.hasAttribute('src')&&!a.currentSrc)})()"),'Old native decoder did not retire')
+      ok(kind+' native source, vault, actual encoded decode and independent publisher credit',true)
     }
   }
 

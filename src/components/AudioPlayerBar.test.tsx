@@ -844,6 +844,211 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(tags()).not.toContain(mixer)
   })
 
+  it('defers the Linux admitted spoken-media graph until the exact decoder advances and retires it with its owner', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
+    const podcast = { ...sampleTrack, id: 'one', mediaType: 'podcast' as const, streamUrl: 'https://example.test/one.m4a' }
+    const opaque = (ch: string) => 'kstream://localhost/' + ch.repeat(32)
+    native.openStream.mockResolvedValueOnce({url:opaque('a'),session:61,format:'direct'})
+      .mockResolvedValueOnce({url:opaque('b'),session:62,format:'direct'})
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1,2,3]), {headers:{'content-type':'audio/mp4'}})))
+    vi.spyOn(URL,'createObjectURL').mockReturnValueOnce('blob:owner-a').mockReturnValueOnce('blob:owner-b')
+    vi.spyOn(URL,'revokeObjectURL').mockImplementation(() => {})
+    const render = (profileId: string) => act(async () => root.render(
+      <AudioPlayerBar track={podcast} profileId={profileId} isPlaying volume={0.37}
+        onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    const report = async (el: HTMLAudioElement, time: number, trusted: boolean) => {
+      Object.defineProperties(el,{currentTime:{value:time,configurable:true},currentSrc:{value:el.getAttribute('src'),configurable:true},
+        HAVE_CURRENT_DATA:{value:2,configurable:true},readyState:{value:4,configurable:true},duration:{value:30,configurable:true},
+        paused:{value:false,configurable:true},ended:{value:false,configurable:true}})
+      await act(async () => {
+        const event=new Event('timeupdate')
+        Object.defineProperty(event,'isTrusted',{value:trusted})
+        el.dispatchEvent(event)
+      })
+    }
+    await render('a')
+    await settle()
+    const first=host.querySelector('audio')!
+    expect(first.getAttribute('src')).toBe('blob:owner-a')
+    expect(first.volume).toBe(0.37)
+    expect(createMediaElementSourceSpy).not.toHaveBeenCalled()
+    await report(first,0.2,false)
+    await report(first,0.4,true)
+    expect(createMediaElementSourceSpy).not.toHaveBeenCalled()
+    await report(first,0.5,true)
+    expect(createMediaElementSourceSpy).toHaveBeenCalledExactlyOnceWith(first)
+    expect(createBiquadFilterSpy).toHaveBeenCalledTimes(3)
+    expect(createAnalyserSpy).toHaveBeenCalledTimes(1)
+    await report(first,0.8,true)
+    expect(createMediaElementSourceSpy).toHaveBeenCalledTimes(1)
+    await render('b')
+    await settle()
+    const second=host.querySelector('audio')!
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('src')).toBe('blob:owner-b')
+    expect(closeAudioCtxSpy).toHaveBeenCalledTimes(1)
+    await report(first,1.1,true)
+    expect(createMediaElementSourceSpy).toHaveBeenCalledTimes(1)
+    await report(second,0.1,true)
+    expect(createMediaElementSourceSpy).toHaveBeenCalledTimes(1)
+    await report(second,0.4,true)
+    expect(createMediaElementSourceSpy).toHaveBeenCalledTimes(2)
+    expect(createMediaElementSourceSpy).toHaveBeenLastCalledWith(second)
+    expect(createBiquadFilterSpy).toHaveBeenCalledTimes(6)
+    expect(createAnalyserSpy).toHaveBeenCalledTimes(2)
+    expect(second.volume).toBe(0.37)
+  })
+
+  it.each(['downstream','source-connect'] as const)('retires the exact native owner after %s DSP attachment failure and retries safely', async failure => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
+    const podcast = { ...sampleTrack, id:'graph-fail', mediaType:'podcast' as const, streamUrl:'https://example.test/graph-fail.m4a' }
+    const opaque = (ch: string) => 'kstream://localhost/' + ch.repeat(32)
+    native.openStream.mockResolvedValueOnce({url:opaque('a'),session:71,format:'direct'})
+      .mockResolvedValueOnce({url:opaque('b'),session:72,format:'direct'})
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1,2,3]), {headers:{'content-type':'audio/mp4'}})))
+    vi.spyOn(URL,'createObjectURL').mockReturnValueOnce('blob:failed-graph').mockReturnValueOnce('blob:retry-graph')
+    const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(() => {})
+    const disconnect=vi.fn()
+    if(failure==='downstream')createBiquadFilterSpy.mockImplementationOnce(()=>{throw Error('downstream failed')})
+    else createMediaElementSourceSpy.mockReturnValueOnce({connect:()=>{throw Error('source failed')},disconnect})
+    const toggle=vi.fn()
+    const render=(isPlaying:boolean)=>act(async()=>root.render(
+      <AudioPlayerBar track={podcast} profileId="graph-owner" isPlaying={isPlaying} volume={0.37}
+        onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}}/>,
+    ))
+    const report=async(el:HTMLAudioElement,time:number)=>{
+      Object.defineProperties(el,{currentTime:{value:time,configurable:true},currentSrc:{value:el.getAttribute('src'),configurable:true},
+        HAVE_CURRENT_DATA:{value:2,configurable:true},readyState:{value:4,configurable:true},duration:{value:30,configurable:true},
+        paused:{value:false,configurable:true},ended:{value:false,configurable:true}})
+      await act(async()=>{const event=new Event('timeupdate');Object.defineProperty(event,'isTrusted',{value:true});el.dispatchEvent(event)})
+    }
+    await render(true);await settle()
+    const first=host.querySelector('audio')!
+    await report(first,0.2);await report(first,0.4)
+    expect(host.textContent).toContain('Audio processing could not connect. Try playing this source again.')
+    expect(first.hasAttribute('src')).toBe(false)
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:failed-graph')
+    expect(native.closeStream).toHaveBeenCalledExactlyOnceWith(71)
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(closeAudioCtxSpy).toHaveBeenCalledTimes(1)
+    expect(createMediaElementSourceSpy).toHaveBeenCalledTimes(failure==='downstream'?0:1)
+    expect(disconnect).toHaveBeenCalledTimes(failure==='downstream'?0:1)
+    await report(first,0.8)
+    expect(native.closeStream).toHaveBeenCalledTimes(1)
+    await render(false)
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click())
+    await render(true);await settle()
+    const second=host.querySelector('audio')!
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('src')).toBe('blob:retry-graph')
+    await report(second,0.2);await report(second,0.4)
+    expect(createMediaElementSourceSpy).toHaveBeenLastCalledWith(second)
+    expect(host.textContent).not.toContain('Audio processing could not connect.')
+    expect(second.volume).toBe(0.37)
+  })
+
+  it('refuses a suspended direct-audio processing context before binding when resume rejects', async () => {
+    vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
+    class SuspendedContext {
+      state='suspended'
+      destination={}
+      createMediaElementSource=createMediaElementSourceSpy
+      createBiquadFilter=createBiquadFilterSpy
+      createAnalyser=createAnalyserSpy
+      resume=vi.fn(()=>Promise.reject(new Error('device refused')))
+      close=closeAudioCtxSpy
+    }
+    vi.stubGlobal('AudioContext',SuspendedContext)
+    native.openStream.mockResolvedValueOnce({url:'kstream://localhost/'+'c'.repeat(32),session:73,format:'direct'})
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'audio/mp4'}})))
+    vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:resume-refused')
+    const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{})
+    const toggle=vi.fn()
+    const podcast={...sampleTrack,id:'resume-refused',mediaType:'podcast' as const,streamUrl:'https://example.test/one.m4a'}
+    await act(async()=>root.render(<AudioPlayerBar track={podcast} isPlaying volume={0.37} onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    const media=host.querySelector('audio')!
+    expect(media.getAttribute('src')).toBe('blob:resume-refused')
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled()
+    for(const time of [0.2,0.4]) {
+      Object.defineProperties(media,{currentTime:{value:time,configurable:true},currentSrc:{value:media.getAttribute('src'),configurable:true},
+        HAVE_CURRENT_DATA:{value:2,configurable:true},readyState:{value:4,configurable:true},duration:{value:30,configurable:true},
+        paused:{value:false,configurable:true},ended:{value:false,configurable:true}})
+      await act(async()=>{const event=new Event('timeupdate');Object.defineProperty(event,'isTrusted',{value:true});media.dispatchEvent(event)})
+    }
+    await settle()
+    expect(createMediaElementSourceSpy).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('Audio processing could not connect.')
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:resume-refused')
+    expect(native.closeStream).toHaveBeenCalledExactlyOnceWith(73)
+    expect(toggle).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['resolve','reject'] as const)('cannot let an expired paused graph resume %s settle a newer attempt on the same decoder', async late => {
+    vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
+    const resumes:{resolve:()=>void;reject:()=>void}[]=[]
+    let context!:HeldContext
+    class HeldContext {
+      state='suspended'
+      destination={}
+      createMediaElementSource=createMediaElementSourceSpy
+      createBiquadFilter=createBiquadFilterSpy
+      createAnalyser=createAnalyserSpy
+      resume=vi.fn(()=>new Promise<void>((resolve,reject)=>resumes.push({resolve,reject:()=>reject(new Error('old resume refused'))})))
+      close=closeAudioCtxSpy
+      constructor(){context=this}
+    }
+    vi.stubGlobal('AudioContext',HeldContext)
+    native.openStream.mockResolvedValueOnce({url:'kstream://localhost/'+'d'.repeat(32),session:74,format:'direct'})
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'audio/mp4'}})))
+    vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:held-resume')
+    vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{})
+    const podcast={...sampleTrack,id:'held-resume',mediaType:'podcast' as const,streamUrl:'https://example.test/one.m4a'}
+    const toggle=vi.fn()
+    const render=(isPlaying:boolean)=>act(async()=>root.render(<AudioPlayerBar track={podcast} isPlaying={isPlaying} volume={0.37} onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await render(true);await settle()
+    const media=host.querySelector('audio')!
+    const report=async(time:number,paused=false)=>{
+      Object.defineProperties(media,{currentTime:{value:time,configurable:true},currentSrc:{value:media.getAttribute('src'),configurable:true},
+        HAVE_CURRENT_DATA:{value:2,configurable:true},readyState:{value:4,configurable:true},duration:{value:30,configurable:true},
+        paused:{value:paused,configurable:true},ended:{value:false,configurable:true}})
+      await act(async()=>{const event=new Event('timeupdate');Object.defineProperty(event,'isTrusted',{value:true});media.dispatchEvent(event)})
+    }
+    vi.useFakeTimers()
+    try {
+      await report(0.2);await report(0.4)
+      expect(resumes).toHaveLength(1)
+      await report(0.4,true);await render(false)
+      await act(async()=>vi.advanceTimersByTimeAsync(2100))
+      expect(host.textContent).not.toContain('Audio processing could not connect.')
+      expect(native.closeStream).not.toHaveBeenCalled()
+      await render(true)
+      await report(0.5);await report(0.8)
+      expect(resumes).toHaveLength(2)
+      if(late==='resolve')context.state='running'
+      await act(async()=>resumes[0]![late]())
+      expect(createMediaElementSourceSpy).not.toHaveBeenCalled()
+      expect(host.textContent).not.toContain('Audio processing could not connect.')
+      expect(native.closeStream).not.toHaveBeenCalled()
+      if(late==='resolve'){
+        await act(async()=>resumes[1]!.resolve())
+        expect(createMediaElementSourceSpy).toHaveBeenCalledExactlyOnceWith(media)
+        expect(media.getAttribute('src')).toBe('blob:held-resume')
+      }else{
+        // A late rejection must not have cleared the new attempt's timer.
+        await act(async()=>vi.advanceTimersByTimeAsync(2100))
+        expect(host.textContent).toContain('Audio processing could not connect.')
+        expect(native.closeStream).toHaveBeenCalledExactlyOnceWith(74)
+        expect(createMediaElementSourceSpy).not.toHaveBeenCalled()
+        context.state='running'
+        await act(async()=>resumes[1]!.resolve())
+        expect(createMediaElementSourceSpy).not.toHaveBeenCalled()
+        expect(native.closeStream).toHaveBeenCalledTimes(1)
+      }
+    } finally {vi.useRealTimers()}
+  })
+
   it('initializes Web Audio EQ and Analyser after track mounts from initial null state', async () => {
     // Render with null track first (matches initial app boot)
     await act(async () => {
@@ -1033,7 +1238,12 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     Reflect.deleteProperty(audio, 'error')
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')?.click() })
     await settle()
-    expect(audio.getAttribute('src')).toBe('kstream://localhost/audio-retry')
+    const retryAudio = host.querySelector('audio')!
+    expect(retryAudio).not.toBe(audio)
+    expect(retryAudio.getAttribute('src')).toBe('kstream://localhost/audio-retry')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    Object.defineProperty(audio,'error',{value:{code},configurable:true})
+    await act(async()=>audio.dispatchEvent(new Event('error')))
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(native.closeStream.mock.calls).toEqual([[51]])
   })
@@ -1496,18 +1706,19 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     ))
     await render()
     await settle()
-    const audio = host.querySelector('audio')!
+    let audio = host.querySelector('audio')!
     let position = 2, seeking = false, refused = false, decoderOverride: string | null = null
-    Object.defineProperties(audio, {
+    const installDecoder = (element:HTMLAudioElement) => Object.defineProperties(element, {
       currentTime: { get: () => position, set: (target: number) => {
         if (refused) throw new DOMException('Decoder refused', 'InvalidStateError')
         position = target; seeking = true
       }, configurable: true },
       seeking: { get: () => seeking, configurable: true },
-      currentSrc: { get: () => decoderOverride ?? (audio.getAttribute('src') || ''), configurable: true },
+      currentSrc: { get: () => decoderOverride ?? (element.getAttribute('src') || ''), configurable: true },
       duration: { value: 80, configurable: true },
       seekable: { value: { length: 1, start: () => 0, end: () => 80 }, configurable: true },
     })
+    installDecoder(audio)
     await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
     const request = (target: string) => act(async () => {
       const slider = host.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')!
@@ -1583,6 +1794,14 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       await act(async () => Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='Reload audio')!.click())
       await settle()
       expect(native.closeStream).toHaveBeenCalledWith(42)
+      const retired = audio
+      audio = host.querySelector('audio')!
+      expect(audio).not.toBe(retired)
+      expect(audio.getAttribute('src')).toBe('kstream://localhost/reloaded-audio-handle')
+      installDecoder(audio)
+      await decoderSeeked(retired)
+      expect(position).toBe(0)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
       await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
       expect(position).toBe(30)
       expect(podcastProgress.save).not.toHaveBeenCalled()

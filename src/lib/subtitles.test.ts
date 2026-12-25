@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   cuesToVttBlobUrl,
   detachOwnedSubtitleElement,
+  showOwnedSubtitleElement,
   formatSecondsToVttTimestamp,
   generateSubtitleCss,
   parseSubtitleText,
@@ -9,6 +10,30 @@ import {
   subtitleAppearanceSample,
   subtitleCueEdges,
 } from './subtitles'
+
+describe('explicit dynamic external subtitle activation', () => {
+  it('activates the exact attached element even when the browser leaves its default track disabled', () => {
+    const video = {} as HTMLVideoElement
+    const media = { mode: 'disabled' }
+    const other = { mode: 'disabled' }
+    const element = { isConnected: true, parentElement: video, track: media } as unknown as HTMLTrackElement
+    expect(showOwnedSubtitleElement(element, video)).toBe(true)
+    expect(media.mode).toBe('showing')
+    expect(other.mode).toBe('disabled')
+  })
+  it('does not activate a stale or different owner, or report a refused mode as showing', () => {
+    const video = {} as HTMLVideoElement
+    const media = { mode: 'disabled' }
+    const element = { isConnected: true, parentElement: {}, track: media } as unknown as HTMLTrackElement
+    expect(showOwnedSubtitleElement(element, video)).toBe(false)
+    expect(media.mode).toBe('disabled')
+    const refused = { isConnected: true, parentElement: video, track: { get mode() { return 'disabled' }, set mode(_next: string) {} } } as unknown as HTMLTrackElement
+    expect(showOwnedSubtitleElement(refused, video)).toBe(false)
+    const detached = { isConnected: false, parentElement: video, track: media } as unknown as HTMLTrackElement
+    expect(showOwnedSubtitleElement(detached, video)).toBe(false)
+    expect(media.mode).toBe('disabled')
+  })
+})
 
 describe('exact external subtitle detachment', () => {
   function fixture(behavior: 'normal' | 'refuse' | 'throw-after' | 'mode-refuse' = 'normal') {

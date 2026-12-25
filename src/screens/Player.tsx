@@ -54,6 +54,7 @@ import { useFeatureFlag } from '../lib/featureFlags'
 import {
   parseSubtitleText,
   detachOwnedSubtitleElement,
+  showOwnedSubtitleElement,
   cuesToVttBlobUrl,
   type SubtitlePlacement,
   placeParsedSubtitleCues,
@@ -1893,8 +1894,14 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
       externalSubVideoRef.current = request.video
       setExternalSubTitle(track.label)
       setExternalSubFileName(file.name)
-      store.setPref('subtitles', true)
-      publishPlayerFeedback('caption',`Loaded subtitles: ${track.label}`)
+      const showing = showOwnedSubtitleElement(track, request.video)
+      if (showing) {
+        store.setPref('subtitles', true)
+        publishPlayerFeedback('caption',`Loaded subtitles: ${track.label}`)
+      } else {
+        // Keep the exact attachment removable/retryable even on a refusal.
+        publishPlayerFeedback('caption', 'Could not activate the selected subtitle file. Remove it or retry.', true)
+      }
     }
     reader.readAsText(file)
   }
@@ -1919,10 +1926,15 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     externalSubTrackRef.current = track
     externalSubVideoRef.current = video
     setExternalSubTitle(trackLabel)
-    store.setPref('subtitles', true)
-    if (!silent) {
-      publishPlayerFeedback('caption',`Applied subtitles: ${trackLabel}`)
+    const showing = showOwnedSubtitleElement(track, video)
+    if (showing) {
+      store.setPref('subtitles', true)
+      if (!silent) publishPlayerFeedback('caption',`Applied subtitles: ${trackLabel}`)
+    } else {
+      publishPlayerFeedback('caption', 'Could not activate the selected subtitle track. Remove it or retry.', true)
     }
+    // Attachment was admitted and is still owned, so the caller must not
+    // revoke its URL. Explicit removal or replacement performs that cleanup.
     return true
   }, [clearExternalSubtitleTrack, store, publishPlayerFeedback, videoRef, feedbackOwner, entryProfileMatches, isRestricted])
 

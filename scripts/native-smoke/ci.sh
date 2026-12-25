@@ -108,11 +108,28 @@ setup_251_audio() {
     audioconvert ! audioresample ! pulsesink device=kinora_native_probe \
     > "$E/audio-251-preflight.log" 2>&1 || return 1
   printf '%s\n' 'PASS: real GStreamer synthetic PCM reached the private PulseAudio sink (no acoustic claim)' >> "$E/audio-251-preflight.log"
+  # Decode the exact qualified encoded fixture through the same private sink.
+  # This is an environment/codec prerequisite, not Kinora playback proof.
+  if [ "$fixture_251_status" -eq 0 ]; then
+    local encoded_start=$SECONDS
+    env -i "${isolated[@]}" timeout 45s \
+      gst-launch-1.0 -q filesrc location="$KINORA_250_AUTHORED_MEDIA" ! decodebin ! \
+      audioconvert ! audioresample ! pulsesink device=kinora_native_probe sync=true \
+      > "$E/audio-251-encoded-preflight.log" 2>&1 || encoded_251_status=$?
+    local encoded_elapsed=$((SECONDS - encoded_start))
+    if (( encoded_251_status != 0 || encoded_elapsed < 25 || encoded_elapsed > 45 )); then
+      encoded_251_status=1
+      printf 'FAIL: encoded private sink prerequisite exit=%s elapsed=%ss\n' "$encoded_251_status" "$encoded_elapsed" >> "$E/audio-251-encoded-preflight.log"
+    else
+      printf 'PASS: qualified encoded fixture decoded to private sink in %ss (no acoustic or Kinora claim)\n' "$encoded_elapsed" >> "$E/audio-251-encoded-preflight.log"
+    fi
+  fi
   # WebKit sees the qualified server, cookie, and no-autospawn configuration.
   # Preserve its existing disposable app data/config/home ownership.
   export PULSE_SERVER="unix:$socket" PULSE_COOKIE="$cookie" PULSE_CLIENTCONFIG="$client"
 }
 audio_251_status=0
+encoded_251_status=0
 setup_251_audio || audio_251_status=$?
 if [ "$audio_251_status" -ne 0 ] && [ -n "$pulse_pid" ]; then
   kill "$pulse_pid" 2>/dev/null || true
@@ -120,8 +137,8 @@ if [ "$audio_251_status" -ne 0 ] && [ -n "$pulse_pid" ]; then
   pulse_pid=
 fi
 for phase in podcast-credit-251 sleep-night-091; do
-  if [ "$phase" = podcast-credit-251 ] && { [ "$fixture_251_status" -ne 0 ] || [ "$audio_251_status" -ne 0 ]; }; then
-    printf '%s NOT RUN (encoded fixture exit=%s, private native audio prerequisite exit=%s)\n' "$phase" "$fixture_251_status" "$audio_251_status" | tee -a "$E/product-phase-status.txt"
+  if [ "$phase" = podcast-credit-251 ] && { [ "$fixture_251_status" -ne 0 ] || [ "$audio_251_status" -ne 0 ] || [ "$encoded_251_status" -ne 0 ]; }; then
+    printf '%s NOT RUN (encoded fixture exit=%s, private native audio prerequisite exit=%s, encoded decode prerequisite exit=%s)\n' "$phase" "$fixture_251_status" "$audio_251_status" "$encoded_251_status" | tee -a "$E/product-phase-status.txt"
     new_status=1
     continue
   fi
@@ -131,16 +148,18 @@ for phase in podcast-credit-251 sleep-night-091; do
   rm -f -- "$KINORA_SMOKE_DIR/tauri-driver.log"
   phase_status=0
   phase_env=ci
-  if [ "$phase" = sleep-night-091 ]; then
+  if [ "$phase" = podcast-credit-251 ]; then
+    phase_env=ci-podcast-credit-251
+  elif [ "$phase" = sleep-night-091 ]; then
     # The preceding native Guide stress test intentionally imported 10,000
     # channels. The #091 acceptance owns a separate fresh playback profile.
     phase_env=ci-sleep-night-091
-    if [ -e "$KINORA_SMOKE_DIR/env-$phase_env" ] || [ -L "$KINORA_SMOKE_DIR/env-$phase_env" ]; then
+  fi
+  if [ -e "$KINORA_SMOKE_DIR/env-$phase_env" ] || [ -L "$KINORA_SMOKE_DIR/env-$phase_env" ]; then
       printf '%s NOT RUN (fresh disposable profile unavailable)\n' "$phase" | tee "$E/$phase.log"
       printf '%s exit=1\n' "$phase" | tee -a "$E/product-phase-status.txt"
       new_status=1
       continue
-    fi
   fi
   bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
   if [ -f "$KINORA_SMOKE_DIR/tauri-driver.log" ]; then
