@@ -973,8 +973,23 @@ try {
     await capture('091-native-expired.png')
     ok('actual native confirmed programme timer waits then pauses exactly once',true,JSON.stringify({stop,early,expiry}))
     // Observe app resume only; this operator does not monitor host power-state APIs.
-    await pointerClickSel('[aria-label="Play"]')
-    assert(await until(`(()=>{const v=document.querySelector('video.player-video');return v===window.__091Owner&&!v.paused&&v.currentTime>${expiry.time+.2}})()`,10000))
+    // The timer leaves an ordinarily auto-hidden HUD. Wake the actual route
+    // shell and require the specific dock Play button, not any mounted match.
+    assert(await js(`const v=document.querySelector('video.player-video');return v===window.__091Owner&&v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&location.pathname===window.__091ProgrammeRoute&&v.paused&&!v.seeking&&window.__091Pause.length===1&&!document.querySelector('[data-testid=player-sleep-timer-badge]')`),'Expired playback owner or route changed before resume')
+    const resumeProbe091=await js(`const v=document.querySelector('video.player-video'),controller=new AbortController(),probe={v,src:v.currentSrc,route:location.pathname,controller,events:[]};
+      window.__091ResumeProbe=probe;for(const type of ['playing','timeupdate'])v.addEventListener(type,event=>{if(event.isTrusted&&event.target===v&&v.currentSrc===probe.src&&location.pathname===probe.route&&probe.events.length<64)probe.events.push({type,time:v.currentTime})},{capture:true,signal:controller.signal});return true`)
+    assert.ok(resumeProbe091)
+    try{
+      await reveal091('programme-expired-resume')
+      await clickReady091('.player-bottom button[aria-label="Play"]','programme-expired-resume')
+      const resumed=await until(`(()=>{const probe=window.__091ResumeProbe,v=document.querySelector('video.player-video');
+        if(!probe||v!==probe.v||v!==window.__091Owner||v!==window.__091ProgrammeVideo||v.currentSrc!==probe.src||v.currentSrc!==window.__091ProgrammeSource||location.pathname!==probe.route||location.pathname!==window.__091ProgrammeRoute||v.paused||v.seeking||v.readyState<2||v.currentTime<=${expiry.time+.2}||window.__091Pause.length!==1||document.querySelector('[data-testid=player-sleep-timer-badge]'))return null;
+        return probe.events.some(e=>(e.type==='playing'||e.type==='timeupdate')&&e.time>${expiry.time+.2})?{time:v.currentTime,ready:v.readyState,events:probe.events,pauses:window.__091Pause.length}:null})()`,10000)
+      assert.ok(resumed,'Trusted dock Play did not resume the exact expired decoder and route with advancing native events')
+      note('091 actual native resume after programme expiry',JSON.stringify(resumed))
+      await capture('091-native-programme-resumed.png')
+    }catch(error){try{note('091 native programme resume failure',JSON.stringify({decoder:await timerDiagnostic091(),play:await nativeControlState('.player-bottom button[aria-label="Play"]')}));await capture('091-native-programme-resume-failure.png')}catch{};throw error}
+    finally{await js('window.__091ResumeProbe?.controller.abort();delete window.__091ResumeProbe;return true').catch(()=>{})}
     ok('same native player resumes after timer; no OS power-state assertion',true)
   }
 
