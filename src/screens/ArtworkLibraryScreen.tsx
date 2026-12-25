@@ -1,17 +1,22 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { PageHeader } from '../components/PageHeader'
 import { Icon } from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { useStore, type XtreamCatalogueState, type XtreamSource } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
+import { useProfiles, isProfileStoreMutationAllowed } from '../state/profiles'
 import { movies, series } from '../data/catalog'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { localMovieRef, localSeriesRef, movieRef, seriesRef } from '../data/refs'
 import { groupLocalMusic, localAlbumArtworkRef, localArtistArtworkRef, localAlbumSourceLabels } from '../lib/localMusicBrowse'
 import { filterKidSafeTitles } from '../lib/kidsMode'
-import type { LocalLibrary, LocalMediaCatalogue } from '../lib/native'
+import { inNativeShell, type LocalLibrary, type LocalMediaCatalogue } from '../lib/native'
 import {
   listCustomArtworks,
+  readCustomArtworkStorage,
+  recheckCustomArtworkStorage,
+  recoverLegacyCustomArtwork,
   saveCustomArtwork,
   deleteCustomArtwork,
   validateAndProcessImageFile,
@@ -49,10 +54,10 @@ function mediaArtworkKind(type: CustomArtworkType): CatalogueKind | undefined {
   if (type === 'series-poster' || type === 'series-backdrop') return 'series'
 }
 
-function catalogueArtworkTargets({ includeSamples, kids, localAlbumsReady, catalogue, libraries, xtreamSources, providerMovies, providerSeries }: {
+function catalogueArtworkTargets({ includeSamples, kids, localMusicRowsAvailable, catalogue, libraries, xtreamSources, providerMovies, providerSeries }: {
   includeSamples: boolean
   kids: boolean
-  localAlbumsReady: boolean
+  localMusicRowsAvailable: boolean
   catalogue: LocalMediaCatalogue
   libraries: LocalLibrary[]
   xtreamSources: XtreamSource[]
@@ -87,7 +92,7 @@ function catalogueArtworkTargets({ includeSamples, kids, localAlbumsReady, catal
     const localLabel = (libraryId: string) => libraryNames.has(libraryId) ? `Local: ${libraryNames.get(libraryId)}` : 'Local library'
     for (const row of catalogue.movies) rows.push({ kind: 'movie', ref: localMovieRef(row.id), title: row.title, year: row.year, edition: row.edition, source: localLabel(row.libraryId) })
     for (const row of catalogue.series) rows.push({ kind: 'series', ref: localSeriesRef(row.id), title: row.title, year: row.year, source: localLabel(row.libraryId) })
-    if (localAlbumsReady) {
+    if (localMusicRowsAvailable) {
       const musicLibraries = libraries.filter((library) => library.mediaType === 'music')
       const liveIds = new Set(musicLibraries.map((library) => library.id))
       const { albums, artists } = groupLocalMusic((catalogue.music ?? []).filter((track) => liveIds.has(track.libraryId)))
@@ -115,18 +120,30 @@ function targetLabel(target: CatalogueTarget): string {
 export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const toast = useToast()
   const store = useStore()
-  const [artworks, setArtworks] = useState<CustomArtworkRecord[]>(listCustomArtworks)
+  const { getProfileOwnershipSnapshot } = useProfiles()
+  const renderedOwner = getProfileOwnershipSnapshot()
+  const screenActive = useRef(true)
+  useEffect(() => { screenActive.current = true; return () => { screenActive.current = false } }, [])
+  const ownerCurrent = () => {
+    const live = getProfileOwnershipSnapshot()
+    return Boolean(screenActive.current && renderedOwner && live && live.profileId === renderedOwner.profileId &&
+      live.epoch === renderedOwner.epoch && store.activeProfile.id === live.profileId && !store.isKidsMode && isProfileStoreMutationAllowed())
+  }
+  const [storageReceipt, setStorageReceipt] = useState(readCustomArtworkStorage)
+  const storageReady = storageReceipt.status === 'ready'
+  const artworks = useMemo(() => Object.values(storageReceipt.records).sort((a,b) => b.updatedAt - a.updatedAt), [storageReceipt.records])
   const [filterType, setFilterType] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [uploadModalOpen, setUploadModalOpen] = useState(false)
   const [replacingTarget, setReplacingTarget] = useState<CustomArtworkRecord | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const reload = () => setArtworks(listCustomArtworks())
+  const reload = () => setStorageReceipt(readCustomArtworkStorage())
 
   useEffect(() => {
     const handleUpdate = () => reload()
     window.addEventListener('kinora:custom-artwork-changed', handleUpdate)
+    reload()
     return () => window.removeEventListener('kinora:custom-artwork-changed', handleUpdate)
   }, [])
 
@@ -160,30 +177,40 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
   }, [artworks, filterType, searchQuery])
 
   const handleRemove = (record: CustomArtworkRecord) => {
+    if (!storageReady || !ownerCurrent()) return
     setActionError(null)
     let removed = false
     try {
-      removed = deleteCustomArtwork(record.contentId)
+      removed = deleteCustomArtwork(record.contentId, { expected: record, isCurrent: ownerCurrent })
     } catch {
       removed = false
     }
     if (!removed) {
-      const message = `Could not restore automatic artwork for ${record.title}. The saved custom artwork was kept; try again.`
+      const receipt = readCustomArtworkStorage()
+      setStorageReceipt(receipt)
+      const message = receipt.status === 'uncertain'
+        ? 'Could not confirm restoring automatic artwork. Recheck artwork storage before retrying.'
+        : receipt.records[record.contentId] && JSON.stringify(receipt.records[record.contentId]) === JSON.stringify(record)
+          ? `Could not restore automatic artwork for ${record.title}. The saved custom artwork was kept; try again.`
+          : 'The artwork assignment changed or its storage is unavailable. Recheck artwork storage before retrying.'
       setActionError(message)
       toast(message)
       return
     }
     reload()
+    if (!ownerCurrent()) return
     toast(`Restored automatic artwork for ${record.title}`)
   }
 
   const handleOpenReplace = (record: CustomArtworkRecord) => {
+    if (!storageReady || !ownerCurrent()) return
     setActionError(null)
     setReplacingTarget(record)
     setUploadModalOpen(true)
   }
 
   const openUploadModal = () => {
+    if (!storageReady || !ownerCurrent()) return
     setActionError(null)
     setReplacingTarget(null)
     setUploadModalOpen(true)
@@ -204,7 +231,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
               </p>
             </div>
           </div>
-          <button type="button" className="btn btn-primary" onClick={openUploadModal}>
+          <button type="button" className="btn btn-primary" disabled={!storageReady || !ownerCurrent()} onClick={openUploadModal}>
             <Icon name="plus" size={16} />
             <span>Upload & Assign Artwork</span>
           </button>
@@ -225,7 +252,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
             </div>
           }
           actions={
-            <button type="button" className="btn btn-primary" onClick={openUploadModal}>
+            <button type="button" className="btn btn-primary" disabled={!storageReady || !ownerCurrent()} onClick={openUploadModal}>
               <Icon name="plus" size={16} />
               <span>Upload & Assign Artwork</span>
             </button>
@@ -249,8 +276,31 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
         </div>
       )}
 
+      {!storageReady && (
+        <div className="artwork-action-error" role="status">
+          <span>{storageReceipt.status === 'checking' ? 'Checking previous artwork storage…'
+            : storageReceipt.status === 'legacy-recovery' ? `${storageReceipt.legacyCount} historical artwork assignments can be recovered together. Nothing has been applied automatically.`
+              : storageReceipt.status === 'uncertain' ? 'The last artwork change could not be confirmed. Recheck storage before making another change.'
+                : 'Artwork storage is unavailable. Previously checked entries, if shown, are read-only.'}</span>
+          {storageReceipt.status === 'legacy-recovery' && (
+            <button type="button" className="btn btn-secondary btn-sm" disabled={!ownerCurrent()} onClick={() => {
+              if (!ownerCurrent()) return
+              const recovered = recoverLegacyCustomArtwork(ownerCurrent)
+              reload()
+              const message = recovered ? 'Recovered historical custom artwork.' : 'Could not confirm artwork recovery. Recheck storage before retrying.'
+              if (!ownerCurrent()) return
+              if (!recovered) setActionError(message)
+              toast(message)
+            }}>Recover all previous artwork</button>
+          )}
+          {storageReceipt.status !== 'checking' && <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+            void recheckCustomArtworkStorage().then(() => { if (screenActive.current) reload() })
+          }}>Recheck artwork storage</button>}
+        </div>
+      )}
+
       {/* Metrics HUD */}
-      <div className="artwork-lib-hud">
+      {storageReady && <div className="artwork-lib-hud">
         <div className="artwork-hud-card">
           <span className="artwork-hud-value">{stats.total}</span>
           <span className="artwork-hud-label">Custom Artworks</span>
@@ -267,10 +317,10 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
           <span className="artwork-hud-value">{stats.formattedBytes}</span>
           <span className="artwork-hud-label">Storage Used</span>
         </div>
-      </div>
+      </div>}
 
       {/* Controls & Filter Bar */}
-      <div className="artwork-lib-controls">
+      {(storageReady || artworks.length > 0) && <div className="artwork-lib-controls">
         <div className="artwork-lib-filters" role="group" aria-label="Filter by artwork type">
           <button
             type="button"
@@ -336,7 +386,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
             </button>
           )}
         </div>
-      </div>
+      </div>}
 
       {/* Main Content Area */}
       {filtered.length > 0 ? (
@@ -365,6 +415,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
+                  disabled={!storageReady || !ownerCurrent()}
                   onClick={() => handleOpenReplace(item)}
                   title="Replace with a new image"
                 >
@@ -373,6 +424,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
+                  disabled={!storageReady || !ownerCurrent()}
                   onClick={() => handleRemove(item)}
                   title="Restore automatic artwork"
                 >
@@ -382,7 +434,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
             </div>
           ))}
         </div>
-      ) : (
+      ) : storageReady ? (
         <div className="artwork-empty-state">
           <div className="artwork-empty-icon" aria-hidden="true">
             <Icon name="palette" size={48} />
@@ -399,10 +451,7 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => {
-                setReplacingTarget(null)
-                setUploadModalOpen(true)
-              }}
+              disabled={!ownerCurrent()} onClick={openUploadModal}
             >
               <Icon name="plus" size={16} />
               <span>Upload Custom Artwork</span>
@@ -411,17 +460,14 @@ export function ArtworkLibraryScreen({ embedded = false }: { embedded?: boolean 
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => {
-                  setReplacingTarget(null)
-                  setUploadModalOpen(true)
-                }}
+                disabled={!ownerCurrent()} onClick={openUploadModal}
               >
                 <span>Assign Channel Logo</span>
               </button>
             )}
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Upload & Assignment Modal */}
       {uploadModalOpen && (
@@ -457,15 +503,36 @@ function ArtworkUploadModal({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const hasExplicitChoice = useRef(false)
   const imageSelectionGeneration = useRef(0)
-  useEffect(() => () => { imageSelectionGeneration.current++ }, [])
-  const { catalogue, libraries, catalogueStatus } = useLocalMedia()
+  useEffect(() => { modalActive.current = true; return () => { modalActive.current = false; imageSelectionGeneration.current++ } }, [])
+  const { catalogue, libraries, catalogueStatus, catalogueHasReceipt, catalogueLimitExceeded, catalogueRevision,
+    librariesStatus, librariesRevision, isIndexReceiptCurrent, refreshCatalogue, refreshLibraries } = useLocalMedia()
   const openedForProfile = useRef(store.activeProfile.id)
+  const { getProfileOwnershipSnapshot } = useProfiles()
+  const openedOwner = useRef(getProfileOwnershipSnapshot())
+  const modalActive = useRef(true)
   const { demoTitles, isKidsMode, xtreamSources, xtreamCatalogue } = store
   const includeSamples = demoTitles || (typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1')
+  const native = inNativeShell()
+  const ownerCurrent = () => {
+    const live = getProfileOwnershipSnapshot(), opened = openedOwner.current
+    return Boolean(modalActive.current && opened && live && live.profileId === opened.profileId && live.epoch === opened.epoch &&
+      store.activeProfile.id === openedForProfile.current && live.profileId === openedForProfile.current && !isKidsMode && isProfileStoreMutationAllowed())
+  }
+  const localOwnerCurrent = ownerCurrent()
+  const localReadCurrent = () => inNativeShell() && ownerCurrent() && librariesStatus === 'ready' &&
+    catalogueStatus === 'ready' && catalogueHasReceipt && isIndexReceiptCurrent(catalogueRevision, librariesRevision)
+  const musicFolders = libraries.filter(library => library.mediaType === 'music')
+  const localIndexState = !native ? 'unsupported' : !localOwnerCurrent ? 'owner-unavailable'
+    : librariesStatus === 'unavailable' ? 'folders-unavailable'
+      : catalogueStatus === 'unavailable' ? (catalogueLimitExceeded ? 'limit-exceeded' : 'catalogue-unavailable')
+        : !localReadCurrent() ? 'checking' : musicFolders.length === 0 ? 'no-folders' : 'ready'
+  // Previously admitted rows remain inspectable during a recheck; only the
+  // exact current two-receipt generation can authorize a local assignment.
+  const localMusicRowsAvailable = native && localOwnerCurrent && catalogueHasReceipt
   const targets = useMemo(() => replacing && replacing.artworkType !== 'album-artwork' && replacing.artworkType !== 'artist-artwork' ? [] : catalogueArtworkTargets({
-    includeSamples, kids: isKidsMode, localAlbumsReady: catalogueStatus === 'ready', catalogue, libraries, xtreamSources,
+    includeSamples, kids: isKidsMode, localMusicRowsAvailable, catalogue, libraries, xtreamSources,
     providerMovies: xtreamCatalogue.movies, providerSeries: xtreamCatalogue.series,
-  }), [replacing, includeSamples, isKidsMode, catalogueStatus, catalogue, libraries, xtreamSources, xtreamCatalogue.movies, xtreamCatalogue.series])
+  }), [replacing, includeSamples, isKidsMode, localMusicRowsAvailable, catalogue, libraries, xtreamSources, xtreamCatalogue.movies, xtreamCatalogue.series])
 
   const [fileData, setFileData] = useState<{
     width: number
@@ -496,9 +563,11 @@ function ArtworkUploadModal({
   const [customTitle, setCustomTitle] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const storageStatus = readCustomArtworkStorage().status
 
   const isCatalogueTarget = targetKind !== 'custom' && targetKind !== 'channel'
   const roleKind = mediaArtworkKind(artworkType)
+  const localRole = roleKind === 'local-album' || roleKind === 'local-artist'
   const targetNoun = targetKind === 'local-artist' ? 'local artist' : targetKind === 'local-album' ? 'local album' : targetKind === 'movie' ? 'movie' : 'TV series'
   const hasCatalogueRows = isCatalogueTarget && targets.some((row) => row.kind === targetKind)
   const query = targetQuery.trim().toLowerCase()
@@ -506,10 +575,41 @@ function ArtworkUploadModal({
     (!query || [row.ref, targetLabel(row)].some((value) => value.toLowerCase().includes(query)))) : []
   const shown = matches.slice(0, MAX_ARTWORK_MATCHES)
   const selectedRow = isCatalogueTarget ? shown.find((row) => row.ref === selectedTargetId) : undefined
+  const currentLocalTarget = localRole && targets.find(row => row.kind === roleKind && row.ref === (replacing?.contentId ?? selectedTargetId))
+  const localSaveReady = !localRole || (localIndexState === 'ready' && Boolean(currentLocalTarget) && (Boolean(replacing) || targetKind === roleKind))
   const labelCounts = new Map<string, number>()
   for (const row of matches) {
     const label = targetLabel(row)
     labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1)
+  }
+
+  function localIndexFeedback(kind: 'local-album' | 'local-artist', hasRows: boolean, replacement = false) {
+    const noun = kind === 'local-album' ? 'album' : 'artist'
+    const retained = hasRows && localIndexState !== 'ready'
+    const stateText = localIndexState === 'unsupported' ? 'Local music artwork assignment requires the installed Kinora app.'
+      : localIndexState === 'owner-unavailable' ? 'The active profile is no longer confirmed for this assignment. Reopen Artwork when it is available.'
+        : localIndexState === 'checking' ? 'Checking local music folders and indexed titles…'
+          : localIndexState === 'folders-unavailable' ? 'Could not verify the configured music folders.'
+            : localIndexState === 'limit-exceeded' ? 'The local music index exceeds its supported size. No entries were silently truncated.'
+              : localIndexState === 'catalogue-unavailable' ? 'Could not verify the local music index.'
+                : localIndexState === 'no-folders' ? 'No music folders are configured in the checked folder list.'
+                  : replacement && !currentLocalTarget ? `This saved ${noun} is not in the checked music catalogue. Reconnect its folder to replace the artwork.`
+                    : !hasRows ? `No indexed local ${noun}s were found in the checked music catalogue.`
+                      : replacement ? `The original ${noun} assignment is available in the checked music catalogue.`
+                        : shown.length === 0 ? 'No catalogue matches. Try another title or ID.'
+                          : matches.length > shown.length ? `Showing the first ${shown.length} of ${matches.length} matches. Narrow your search by title or ID.`
+                            : kind === 'local-artist' ? 'Select the artist tag shown by your local music library.' : 'Select the album from its music folder.'
+    const failed = localIndexState === 'folders-unavailable' || localIndexState === 'catalogue-unavailable' || localIndexState === 'limit-exceeded'
+    return <div className="artwork-local-index-feedback" data-local-index-state={localIndexState}>
+      <p className="faint artwork-catalogue-status" role={failed ? 'alert' : 'status'}>
+        {stateText}{retained ? ' Last checked entries are shown. Saving is unavailable until verification succeeds.' : ''}
+      </p>
+      {failed && <button type="button" className="btn btn-secondary btn-sm" disabled={librariesStatus === 'checking' || catalogueStatus === 'checking'} onClick={() => {
+        if (ownerCurrent() && inNativeShell() && librariesStatus !== 'checking' && catalogueStatus !== 'checking') void Promise.all([refreshLibraries(), refreshCatalogue()])
+      }}>Retry local index</button>}
+      {(localIndexState === 'no-folders' || localIndexState === 'limit-exceeded' || localIndexState === 'folders-unavailable') &&
+        <Link className="btn btn-secondary btn-sm" to="/sources?section=local-folders" onClick={onClose}>Manage local folders</Link>}
+    </div>
   }
 
   function resetTarget(next: AssignmentKind) {
@@ -573,6 +673,10 @@ function ArtworkUploadModal({
   }
 
   const handleSave = () => {
+    if (!ownerCurrent()) {
+      setErrorMsg('The active profile changed or is unavailable. Reopen Artwork to make this change.')
+      return
+    }
     if (!fileData) {
       setErrorMsg('Please select an image file.')
       return
@@ -582,8 +686,12 @@ function ArtworkUploadModal({
     let title = replacing?.title ?? customTitle.trim()
 
     if (roleKind === 'local-album' || roleKind === 'local-artist') {
-      if (store.activeProfile.id !== openedForProfile.current || isKidsMode) {
-        setErrorMsg('The active profile changed. Reopen Artwork to make this change.')
+      if (!ownerCurrent()) {
+        setErrorMsg('The active profile changed or is unavailable. Reopen Artwork to make this change.')
+        return
+      }
+      if (!localReadCurrent()) {
+        setErrorMsg('The current local music folders and index could not be confirmed. Recheck them before saving artwork.')
         return
       }
       const target = targets.find((row) => row.kind === roleKind && row.ref === contentId)
@@ -642,7 +750,7 @@ function ArtworkUploadModal({
         width: fileData.width,
         height: fileData.height,
         mimeType: fileData.mimeType,
-      })
+      }, { expected: replacing ?? null, isCurrent: localRole ? localReadCurrent : ownerCurrent })
     } catch (err) {
       setErrorMsg(
         err instanceof Error && err.message.trim()
@@ -652,6 +760,7 @@ function ArtworkUploadModal({
       return
     }
 
+    if (!ownerCurrent()) return
     toast(replacing ? `Replaced artwork for ${title}` : `Custom artwork assigned to ${title}`)
     onSaved()
   }
@@ -742,6 +851,7 @@ function ArtworkUploadModal({
               <p className="artwork-modal-label">Keeping the same artwork assignment</p>
               <p>{ARTWORK_TYPES.find((type) => type.id === replacing.artworkType)?.label ?? 'Custom artwork'} · {replacing.title}</p>
               <div className="artwork-target-row faint">Target: <code>{replacing.contentId}</code></div>
+              {localRole && localIndexFeedback(roleKind, Boolean(currentLocalTarget), true)}
             </section>
           ) : (
             <>
@@ -843,6 +953,7 @@ function ArtworkUploadModal({
                         setErrorMsg(null)
                       }}
                     />
+                    {!hasCatalogueRows && (targetKind === 'local-artist' || targetKind === 'local-album') && localIndexState === 'checking' && <div className="artwork-index-skeleton" aria-hidden="true" />}
                     {shown.length > 0 && <select
                       className="artwork-select"
                       aria-label={`Choose a ${targetNoun}`}
@@ -859,12 +970,13 @@ function ArtworkUploadModal({
                         return <option key={row.ref} value={row.ref}>{(labelCounts.get(label) ?? 0) > 1 ? `${label} · ${row.ref}` : label}</option>
                       })}
                     </select>}
-                    <p className="faint artwork-catalogue-status" aria-live="polite">
-                      {!hasCatalogueRows ? (targetKind === 'local-artist' ? 'No indexed local artists are available. Connect a music folder or wait for it to finish loading.' : targetKind === 'local-album' ? 'No indexed local albums are available. Connect a music folder or wait for it to finish loading.' : 'No titles available in this catalogue.')
-                        : shown.length === 0 ? 'No catalogue matches. Try another title or ID.'
-                        : matches.length > shown.length ? `Showing the first ${shown.length} of ${matches.length} matches. Narrow your search by title or ID.`
-                        : (targetKind === 'local-artist' ? 'Select the artist tag shown by your local music library.' : targetKind === 'local-album' ? 'Select the album from its music folder.' : 'Select the exact title. Check its year and source if names match.')}
-                    </p>
+                    {targetKind === 'local-artist' || targetKind === 'local-album' ? localIndexFeedback(targetKind, hasCatalogueRows) :
+                      <p className="faint artwork-catalogue-status" aria-live="polite">
+                        {!hasCatalogueRows ? 'No titles available in this catalogue.'
+                          : shown.length === 0 ? 'No catalogue matches. Try another title or ID.'
+                          : matches.length > shown.length ? `Showing the first ${shown.length} of ${matches.length} matches. Narrow your search by title or ID.`
+                          : 'Select the exact title. Check its year and source if names match.'}
+                      </p>}
                     {selectedRow && <div className="artwork-target-row faint">Target: <code>{selectedRow.ref}</code></div>}
                   </div>
                 )}
@@ -873,6 +985,12 @@ function ArtworkUploadModal({
           )}
         </div>
 
+        {storageStatus !== 'ready' && <div className="artwork-action-error" role="status">
+          <span>Artwork storage is not ready. Recheck it before saving your changes.</span>
+          {storageStatus !== 'checking' && <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+            void recheckCustomArtworkStorage()
+          }}>Recheck artwork storage</button>}
+        </div>}
         <footer className="artwork-modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             Cancel
@@ -880,7 +998,7 @@ function ArtworkUploadModal({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={!fileData || isProcessing}
+            disabled={!fileData || isProcessing || !localSaveReady || !ownerCurrent() || storageStatus !== 'ready'}
             onClick={handleSave}
           >
             <Icon name="check" size={16} />

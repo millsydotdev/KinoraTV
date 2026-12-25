@@ -15,7 +15,7 @@ import {
 import { validateArtworkSuitability } from './artworkSuitability'
 import { resolveArtwork } from './artworkResolver'
 import { scoreArtworkMatch, isGenericOrPromoGraphic, artworkEngine, type ArtworkRecord } from '../data/artworkEngine'
-import { saveCustomArtwork, deleteCustomArtwork } from '../state/customArtwork'
+import { saveCustomArtwork, deleteCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
 import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from '../data/metadataProviders'
 
 describe('Source and Media Compatibility Matrix', () => {
@@ -379,6 +379,7 @@ describe('Artwork Matching and Disambiguation Rules', () => {
 describe('Universal Artwork Pipeline and Priority Hierarchy', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    clearCustomArtworksForTesting()
   })
 
   it('prioritises active user custom artwork over all other sources', async () => {

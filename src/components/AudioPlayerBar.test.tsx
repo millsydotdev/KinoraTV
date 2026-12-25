@@ -10,7 +10,7 @@ import * as dashAudio from '../lib/dashAudio'
 import { StoreProvider } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
-import { deleteCustomArtwork, saveCustomArtwork } from '../state/customArtwork'
+import { deleteCustomArtwork, saveCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
 
 const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
@@ -57,6 +57,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
   beforeEach(() => {
     localStorage.clear()
+    clearCustomArtworksForTesting()
     podcastProgress.get.mockReset().mockReturnValue(null)
     podcastProgress.save.mockReset()
     host = document.createElement('div')

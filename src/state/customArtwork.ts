@@ -26,6 +26,11 @@ export type CustomArtworkType =
   | 'book-cover'
   | 'title-logo'
   | 'documentary-artwork'
+  // Diagnostics historically accepts the engine's exact artwork roles.
+  | 'movie-logo' | 'series-logo' | 'season-artwork' | 'programme-still' | 'programme-logo'
+  | 'cinematic-backdrop' | 'fanart' | 'clearart' | 'banner' | 'collection-poster' | 'collection-backdrop'
+  | 'channel-icon' | 'radio-station-artwork' | 'radio-programme-artwork' | 'artist-image'
+  | 'podcast-episode-artwork' | 'genre-artwork' | 'custom-artwork' | 'embedded-artwork' | 'sidecar-artwork'
 
 export type CustomArtworkAspectRatio = '2:3' | '16:9' | '1:1' | 'custom'
 
@@ -49,119 +54,235 @@ const STORAGE_KEY = 'kinora.custom_artwork.v1'
 const MAX_IMAGE_FILE_SIZE = 5 * 1024 * 1024 // 5 MB cap
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
-let memoryArtwork: Record<string, CustomArtworkRecord> = {}
+type ArtworkRecords = Record<string, CustomArtworkRecord>
+type ArtworkStorageStatus = 'ready' | 'checking' | 'legacy-recovery' | 'unavailable' | 'uncertain'
+type ArtworkWriteOptions = { isCurrent?: () => boolean; expected?: CustomArtworkRecord | null }
+type CanonicalReceipt = { ok: true; raw: string | null; records: ArtworkRecords } | { ok: false; reason: 'missing' | 'invalid' | 'storage' }
+type CommitResult = { ok: true } | { ok: false; reason: 'quota' | 'storage' | 'owner' | 'uncertain' }
 
+let memoryArtwork: ArtworkRecords = Object.create(null)
+let canonicalSeen = false
+let uncertainWrite = false
+let legacyGeneration = 0
+function legacyCapability(): 'available'|'absent'|'unavailable' {
+  try { return typeof window !== 'undefined' && window.indexedDB ? 'available' : 'absent' } catch { return 'unavailable' }
+}
+let legacyStatus: 'checking' | 'none' | 'available' | 'unavailable' = legacyCapability() === 'absent' ? 'none' : 'checking'
+let legacyArtwork: ArtworkRecords = Object.create(null)
 const IDB_NAME = 'kinora_artwork_db'
 const IDB_STORE = 'custom_artwork'
 const IDB_VERSION = 1
+const LEGACY_READ_TIMEOUT = 2500
 
-function openArtworkDb(): Promise<IDBDatabase | null> {
-  if (typeof window === 'undefined' || !window.indexedDB) return Promise.resolve(null)
-  return new Promise((resolve) => {
+const own = (records: ArtworkRecords, id: string) => Object.hasOwn(records, id) ? records[id] : undefined
+const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
+const validRoles = new Set<CustomArtworkType>(['channel-logo','movie-poster','movie-backdrop','series-poster','series-backdrop','episode-still','epg-programme-artwork','podcast-artwork','audiobook-cover','album-artwork','artist-artwork','book-cover','title-logo','documentary-artwork','movie-logo','series-logo','season-artwork','programme-still','programme-logo','cinematic-backdrop','fanart','clearart','banner','collection-poster','collection-backdrop','channel-icon','radio-station-artwork','radio-programme-artwork','artist-image','podcast-episode-artwork','genre-artwork','custom-artwork','embedded-artwork','sidecar-artwork'])
+function checkedRecord(value: unknown, id: string): value is CustomArtworkRecord {
+  if (!object(value)) return false
+  return typeof value.id === 'string' && value.id.trim().length > 0 && value.contentId === id && Boolean(id.trim()) &&
+    typeof value.title === 'string' && typeof value.dataUrl === 'string' && value.dataUrl.trim().length > 0 &&
+    typeof value.fileName === 'string' && typeof value.mimeType === 'string' &&
+    validRoles.has(value.artworkType as CustomArtworkType) &&
+    ['2:3','16:9','1:1','custom'].includes(String(value.aspectRatio)) &&
+    ['fileSize','width','height','assignedAt','updatedAt'].every(key => typeof value[key] === 'number' && Number.isFinite(value[key]) && Number(value[key]) >= 0)
+}
+function checkedRecords(value: unknown): ArtworkRecords | null {
+  if (!object(value)) return null
+  const records: ArtworkRecords = Object.create(null)
+  for (const [id, entry] of Object.entries(value)) {
+    if (!checkedRecord(entry, id)) return null
+    records[id] = entry
+  }
+  return records
+}
+function checkedCanonical(): CanonicalReceipt {
+  if (typeof window === 'undefined') return { ok: false, reason:'storage' }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (raw === null) return canonicalSeen ? { ok: false, reason:'missing' } : { ok: true, raw, records: Object.create(null) }
+    // Observe physical presence even when corrupt; removal cannot turn that
+    // known record into a fresh empty authority.
+    canonicalSeen = true
+    const records = checkedRecords(JSON.parse(raw))
+    return records ? { ok: true, raw, records } : { ok: false, reason:'invalid' }
+  } catch { return { ok: false, reason:'storage' } }
+}
+function changed() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('kinora:custom-artwork-changed'))
+}
+
+/** The old IndexedDB store is historical recovery material, not a second
+ * authority. Never merge it into a current canonical record or silently
+ * recreate a deleted assignment. Read only after transaction completion. */
+export async function hydrateCustomArtworkFromIDB(): Promise<void> {
+  if (typeof window === 'undefined') return
+  const before = checkedCanonical()
+  if (!before.ok || before.raw !== null) {
+    if (before.ok && !uncertainWrite) memoryArtwork = before.records
+    legacyGeneration++
+    legacyStatus = 'none'
+    changed()
+    return
+  }
+  const generation = ++legacyGeneration
+  legacyStatus = 'checking'
+  changed()
+  const capability = legacyCapability()
+  if (capability !== 'available') {
+    legacyStatus = capability === 'absent' ? 'none' : 'unavailable'
+    changed()
+    return
+  }
+  const result = await new Promise<ArtworkRecords | null>(resolve => {
+    let done = false, db: IDBDatabase | null = null, tx: IDBTransaction | null = null
+    const finish = (records: ArtworkRecords | null) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try { db?.close() } catch {}
+      resolve(records)
+    }
+    const timer = setTimeout(() => { try { tx?.abort() } catch {}; finish(null) }, LEGACY_READ_TIMEOUT)
     try {
       const req = window.indexedDB.open(IDB_NAME, IDB_VERSION)
-      req.onupgradeneeded = (e) => {
-        const db = (e.target as IDBOpenDBRequest).result
-        if (!db.objectStoreNames.contains(IDB_STORE)) {
-          db.createObjectStore(IDB_STORE, { keyPath: 'contentId' })
-        }
+      req.onupgradeneeded = event => {
+        if (done) { try { req.transaction?.abort() } catch {}; return }
+        const opened = (event.target as IDBOpenDBRequest).result
+        if (!opened.objectStoreNames.contains(IDB_STORE)) opened.createObjectStore(IDB_STORE, { keyPath: 'contentId' })
       }
-      req.onsuccess = () => resolve(req.result)
-      req.onerror = () => resolve(null)
-    } catch {
-      resolve(null)
-    }
-  })
-}
-
-export async function hydrateCustomArtworkFromIDB(): Promise<void> {
-  const db = await openArtworkDb()
-  if (!db) return
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, 'readonly')
-      const store = tx.objectStore(IDB_STORE)
-      const req = store.getAll()
+      req.onblocked = () => finish(null)
+      req.onerror = () => finish(null)
       req.onsuccess = () => {
-        const list = req.result as CustomArtworkRecord[]
-        if (Array.isArray(list) && list.length > 0) {
-          for (const item of list) {
-            memoryArtwork[item.contentId] = item
+        db = req.result
+        if (done) { db.close(); return }
+        try {
+          tx = db.transaction(IDB_STORE, 'readonly')
+          const read = tx.objectStore(IDB_STORE).getAll()
+          let candidate: ArtworkRecords | null = null
+          read.onsuccess = () => {
+            const rows = read.result
+            if (!Array.isArray(rows)) return
+            const records: ArtworkRecords = Object.create(null)
+            for (const row of rows) {
+              if (!object(row) || typeof row.contentId !== 'string' || own(records, row.contentId) || !checkedRecord(row, row.contentId)) return
+              records[row.contentId] = row
+            }
+            candidate = records
           }
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('kinora:custom-artwork-changed'))
-          }
-        }
-        resolve()
+          read.onerror = () => finish(null)
+          tx.onabort = () => finish(null)
+          tx.onerror = () => finish(null)
+          tx.oncomplete = () => finish(candidate)
+        } catch { finish(null) }
       }
-      req.onerror = () => resolve()
-    } catch {
-      resolve()
-    }
+    } catch { finish(null) }
   })
+  if (generation !== legacyGeneration) return
+  // Once another owner has published canonical data, never let a late legacy
+  // response override it. The legacy database is kept intact for recovery.
+  const after = checkedCanonical()
+  if (!after.ok || after.raw !== null) {
+    if (after.ok && !uncertainWrite) memoryArtwork = after.records
+    legacyStatus = 'none'
+  } else if (result === null) legacyStatus = 'unavailable'
+  else {
+    legacyArtwork = result
+    legacyStatus = Object.keys(result).length ? 'available' : 'none'
+  }
+  changed()
 }
 
-async function saveToIDB(record: CustomArtworkRecord): Promise<void> {
-  const db = await openArtworkDb()
-  if (!db) return
-  try {
-    const tx = db.transaction(IDB_STORE, 'readwrite')
-    const store = tx.objectStore(IDB_STORE)
-    store.put(record)
-  } catch {}
-}
-
-async function deleteFromIDB(contentId: string): Promise<void> {
-  const db = await openArtworkDb()
-  if (!db) return
-  try {
-    const tx = db.transaction(IDB_STORE, 'readwrite')
-    const store = tx.objectStore(IDB_STORE)
-    store.delete(contentId)
-  } catch {}
+export function readCustomArtworkStorage(): { status: ArtworkStorageStatus; records: ArtworkRecords; legacyCount: number } {
+  if (uncertainWrite) return { status: 'uncertain', records: memoryArtwork, legacyCount: 0 }
+  const canonical = checkedCanonical()
+  if (!canonical.ok) return { status: 'unavailable', records: canonical.reason === 'missing' ? Object.create(null) : memoryArtwork, legacyCount: 0 }
+  if (canonical.raw !== null) {
+    memoryArtwork = canonical.records
+    return { status: 'ready', records: memoryArtwork, legacyCount: 0 }
+  }
+  if (legacyStatus === 'checking') return { status: 'checking', records: memoryArtwork, legacyCount: 0 }
+  if (legacyStatus === 'unavailable') return { status: 'unavailable', records: memoryArtwork, legacyCount: 0 }
+  if (legacyStatus === 'available') return { status: 'legacy-recovery', records: memoryArtwork, legacyCount: Object.keys(legacyArtwork).length }
+  memoryArtwork = canonical.records
+  return { status: 'ready', records: memoryArtwork, legacyCount: 0 }
 }
 
 if (typeof window !== 'undefined') {
   void hydrateCustomArtworkFromIDB()
+  window.addEventListener('storage', event => { if (event.key === null || event.key === STORAGE_KEY) changed() })
 }
 
-export function loadCustomArtworks(): Record<string, CustomArtworkRecord> {
-  if (typeof window === 'undefined') return memoryArtwork
+export function loadCustomArtworks(): ArtworkRecords {
+  return readCustomArtworkStorage().records
+}
+
+/** Explicitly re-read after an unconfirmed write. A valid current canonical
+ * record can be inspected, but it is not a retrospective Saved receipt. */
+export async function recheckCustomArtworkStorage(): Promise<void> {
+  const canonical = checkedCanonical()
+  if (canonical.ok && (canonical.raw !== null || !canonicalSeen)) uncertainWrite = false
+  if (canonical.ok && canonical.raw !== null) {
+    memoryArtwork = canonical.records
+    changed()
+  } else if (canonical.ok && legacyStatus !== 'available') await hydrateCustomArtworkFromIDB()
+  else changed()
+}
+
+function isQuotaError(err: unknown): boolean {
+  return (typeof DOMException !== 'undefined' && err instanceof DOMException && (
+    err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+  )) || (err instanceof Error && /quota/i.test(`${err.name} ${err.message}`))
+}
+
+function persistCustomArtworksWithReason(records: ArtworkRecords, prior: Extract<CanonicalReceipt, {ok:true}>, isCurrent:()=>boolean): CommitResult {
+  if (uncertainWrite || typeof window === 'undefined' || !checkedRecords(records)) return { ok: false, reason: 'storage' }
+  if (!isCurrent()) return { ok: false, reason: 'owner' }
+  const nextRaw = JSON.stringify(records)
+  // These are checked read/compare/write/readback operations, not an atomic
+  // cross-document compare-and-swap. Never roll back over another writer.
+  const current = checkedCanonical()
+  if (!current.ok || current.raw !== prior.raw || !isCurrent()) return { ok: false, reason: 'storage' }
+  let writeError: unknown
+  try { localStorage.setItem(STORAGE_KEY, nextRaw) }
+  catch (error) { writeError = error }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, CustomArtworkRecord>
-      memoryArtwork = parsed
-      return parsed
+    const readback = localStorage.getItem(STORAGE_KEY)
+    if (readback !== null) canonicalSeen = true
+    if (readback === prior.raw && readback !== nextRaw) return { ok: false, reason: isQuotaError(writeError) ? 'quota' : 'storage' }
+    if (readback !== nextRaw || writeError || !isCurrent()) {
+      uncertainWrite = true
+      changed()
+      return { ok: false, reason: 'uncertain' }
     }
+    memoryArtwork = records
+    legacyGeneration++
+    legacyStatus = 'none'
+    changed()
+    return { ok: true }
   } catch {
-    // Return memory fallback on storage error
-  }
-  return memoryArtwork
-}
-
-function persistCustomArtworksWithReason(
-  records: Record<string, CustomArtworkRecord>,
-): { ok: true } | { ok: false; reason: 'quota' | 'storage' } {
-  if (typeof window === 'undefined') {
-    memoryArtwork = records
-    return { ok: true }
-  }
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records))
-    memoryArtwork = records
-    window.dispatchEvent(new CustomEvent('kinora:custom-artwork-changed'))
-    return { ok: true }
-  } catch (err) {
-    const isQuota = (typeof DOMException !== 'undefined' && err instanceof DOMException && (
-      err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
-    )) || (err instanceof Error && /quota/i.test(`${err.name} ${err.message}`))
-    return { ok: false, reason: isQuota ? 'quota' : 'storage' }
+    uncertainWrite = true
+    changed()
+    return { ok: false, reason: 'uncertain' }
   }
 }
 
-function persistCustomArtworks(records: Record<string, CustomArtworkRecord>): boolean {
-  return persistCustomArtworksWithReason(records).ok
+/** User-initiated recovery of a checked historical mirror. The mirror is
+ * preserved, never deleted, even if canonical recovery fails. */
+export function recoverLegacyCustomArtwork(isCurrent:()=>boolean = () => true): boolean {
+  if (readCustomArtworkStorage().status !== 'legacy-recovery') return false
+  const prior = checkedCanonical()
+  if (!prior.ok || prior.raw !== null || canonicalSeen || !isCurrent()) return false
+  return persistCustomArtworksWithReason(legacyArtwork, prior, isCurrent).ok
+}
+
+function mutationReceipt(): Extract<CanonicalReceipt, {ok:true}> | null {
+  if (readCustomArtworkStorage().status !== 'ready') return null
+  const current = checkedCanonical()
+  if (!current.ok) return null
+  return current
+}
+function expectedRecord(records:ArtworkRecords,id:string,options:ArtworkWriteOptions):boolean {
+  return !Object.hasOwn(options,'expected') || JSON.stringify(own(records,id) ?? null) === JSON.stringify(options.expected ?? null)
 }
 
 export function getCustomArtwork(contentId: string, artworkType: CustomArtworkType): CustomArtworkRecord | undefined {
@@ -200,10 +321,15 @@ export function listCustomArtworks(): CustomArtworkRecord[] {
 
 export function saveCustomArtwork(
   entry: Omit<CustomArtworkRecord, 'id' | 'assignedAt' | 'updatedAt'>,
+  options: ArtworkWriteOptions = {},
 ): CustomArtworkRecord {
-  const records = { ...loadCustomArtworks() }
+  const prior = mutationReceipt(), isCurrent = options.isCurrent ?? (() => true)
+  if (!prior || !isCurrent() || !expectedRecord(prior.records,entry.contentId,options)) {
+    throw new Error('Artwork storage or its assignment changed. Recheck the artwork library before saving.')
+  }
+  const records: ArtworkRecords = Object.assign(Object.create(null),prior.records)
   const now = Date.now()
-  const existing = records[entry.contentId]
+  const existing = own(records,entry.contentId)
   const id = existing?.id || `custom-art-${now}-${Math.random().toString(36).substring(2, 7)}`
 
   const record: CustomArtworkRecord = {
@@ -214,25 +340,27 @@ export function saveCustomArtwork(
   }
 
   records[entry.contentId] = record
-  const persisted = persistCustomArtworksWithReason(records)
+  const persisted = persistCustomArtworksWithReason(records,prior,isCurrent)
   if (!persisted.ok) {
     throw new Error(
       persisted.reason === 'quota'
         ? 'Storage is full. Remove unused custom artwork or choose a smaller image, then try again.'
-        : 'Custom artwork could not be saved to local storage. Try again.',
+        : persisted.reason === 'uncertain'
+          ? 'Artwork save could not be confirmed. Recheck the artwork library before retrying.'
+          : 'Custom artwork could not be saved to local storage. Try again.',
     )
   }
-  void saveToIDB(record)
   return record
 }
 
-export function deleteCustomArtwork(contentId: string): boolean {
-  const records = { ...loadCustomArtworks() }
-  if (records[contentId]) {
+export function deleteCustomArtwork(contentId: string, options: ArtworkWriteOptions = {}): boolean {
+  const prior = mutationReceipt(), isCurrent = options.isCurrent ?? (() => true)
+  if (!prior || !isCurrent()) return false
+  const records: ArtworkRecords = Object.assign(Object.create(null),prior.records)
+  if (own(records,contentId)) {
+    if (!expectedRecord(records,contentId,options)) return false
     delete records[contentId]
-    if (!persistCustomArtworks(records)) return false
-    void deleteFromIDB(contentId)
-    return true
+    return persistCustomArtworksWithReason(records,prior,isCurrent).ok
   }
 
   // Only channel-logo aliases are interchangeable. A missing typed title is
@@ -248,11 +376,10 @@ export function deleteCustomArtwork(contentId: string): boolean {
   )
   if (aliases.length !== 1) return false
 
-  const [key, alias] = aliases[0]!
+  const [key] = aliases[0]!
+  if (!expectedRecord(records,key,options)) return false
   delete records[key]
-  if (!persistCustomArtworks(records)) return false
-  void deleteFromIDB(alias.contentId)
-  return true
+  return persistCustomArtworksWithReason(records,prior,isCurrent).ok
 }
 
 export const removeCustomArtwork = deleteCustomArtwork
@@ -262,7 +389,12 @@ export function restoreAutomaticArtwork(contentId: string): boolean {
 }
 
 export function clearCustomArtworksForTesting(): void {
-  memoryArtwork = {}
+  memoryArtwork = Object.create(null)
+  canonicalSeen = false
+  uncertainWrite = false
+  legacyGeneration++
+  legacyStatus = 'none'
+  legacyArtwork = Object.create(null)
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.removeItem(STORAGE_KEY)

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { saveCustomArtwork } from '../state/customArtwork'
+import { saveCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
 import { StoreProvider, useStore } from '../state/store'
 import { MusicScreen } from './MusicScreen'
 import { Search } from './Search'
@@ -30,6 +30,7 @@ describe('Search queued music', () => {
     root = null
     document.body.replaceChildren()
     localStorage.clear()
+    clearCustomArtworksForTesting()
   })
 
   it('finds and promotes only the selected queued occurrence from Search to Music', async () => {

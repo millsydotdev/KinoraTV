@@ -607,6 +607,10 @@
 
 .artwork-catalogue-picker > * { min-width: 0; }
 .artwork-catalogue-status { margin: 0; font-size: 0.8rem; }
+.artwork-local-index-feedback { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; min-inline-size: 0; }
+.artwork-local-index-feedback > p { flex: 1 1 100%; overflow-wrap: anywhere; }
+.artwork-local-index-feedback :is(button,a) { min-block-size: 44px; max-inline-size: 100%; white-space: normal; }
+.artwork-index-skeleton { inline-size: 100%; min-block-size: 44px; border-radius: var(--r-s); background: color-mix(in srgb,var(--text) 10%,transparent); }
 .artwork-catalogue-picker .artwork-target-row { white-space: normal; overflow-wrap: anywhere; }
 
 .artwork-text-input {

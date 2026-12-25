@@ -5,8 +5,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider } from '../state/store'
+import { ProfileProvider } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { ArtworkLibraryScreen } from './ArtworkLibraryScreen'
-import { clearCustomArtworksForTesting, listCustomArtworks, saveCustomArtwork } from '../state/customArtwork'
+import { clearCustomArtworksForTesting, hydrateCustomArtworkFromIDB, listCustomArtworks, readCustomArtworkStorage, saveCustomArtwork } from '../state/customArtwork'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -33,6 +35,7 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
   beforeEach(() => {
     localStorage.clear()
     clearCustomArtworksForTesting()
+    seedProfileRegistryFixture()
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -72,9 +75,9 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
       root.render(
         <MemoryRouter>
           <ToastProvider>
-            <StoreProvider {...seeds}>
+            <ProfileProvider><StoreProvider {...seeds}>
               <ArtworkLibraryScreen />
-            </StoreProvider>
+            </StoreProvider></ProfileProvider>
           </ToastProvider>
         </MemoryRouter>,
       )
@@ -191,6 +194,102 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     expect(listCustomArtworks()).toEqual([original])
   })
 
+  it('keeps a checked replacement editor open when storage silently ignores the write', async () => {
+    const entry = saveCustomArtwork({contentId:'channel:checked',title:'Checked channel',artworkType:'channel-logo',
+      aspectRatio:'1:1',dataUrl:'data:image/png;base64,'+TINY_PNG_BASE64,fileName:'old.png',fileSize:12,width:2,height:2,mimeType:'image/png'})
+    const raw = localStorage.getItem('kinora.custom_artwork.v1')
+    await mount()
+    await click(buttonContaining('Replace'))
+    await selectFileInModal(makeDisposablePng('new.png'))
+    const originalSet = localStorage.setItem.bind(localStorage)
+    const write = vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{
+      if(k!=='kinora.custom_artwork.v1') originalSet(k,v)
+    })
+    await click(buttonContaining('Save Replacement'))
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(host.querySelector('.artwork-modal-error')?.textContent).toContain('could not be saved')
+    expect(host.textContent).not.toContain('Replaced artwork for Checked channel')
+    expect(localStorage.getItem('kinora.custom_artwork.v1')).toBe(raw)
+    expect(listCustomArtworks()).toEqual([entry])
+    write.mockRestore()
+    await click(buttonContaining('Save Replacement'))
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(listCustomArtworks()[0]?.fileName).toBe('new.png')
+  })
+
+  it('shows an unconfirmed write without success and offers the actual recheck in the open editor', async () => {
+    const entry = saveCustomArtwork({contentId:'channel:uncertain',title:'Uncertain channel',artworkType:'channel-logo',
+      aspectRatio:'1:1',dataUrl:'data:image/png;base64,'+TINY_PNG_BASE64,fileName:'old.png',fileSize:12,width:2,height:2,mimeType:'image/png'})
+    await mount()
+    await click(buttonContaining('Replace'))
+    await selectFileInModal(makeDisposablePng('held.png'))
+    const originalSet = localStorage.setItem.bind(localStorage)
+    const originalGet = localStorage.getItem.bind(localStorage)
+    let refused=false
+    const read=vi.spyOn(localStorage,'getItem').mockImplementation(k=>{
+      if(refused && k==='kinora.custom_artwork.v1') throw new Error('Receipt unavailable')
+      return originalGet(k)
+    })
+    const write=vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{
+      originalSet(k,v)
+      if(k==='kinora.custom_artwork.v1') refused=true
+    })
+    await click(buttonContaining('Save Replacement'))
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(host.querySelector('.artwork-modal-error')?.textContent).toContain('could not be confirmed')
+    expect(host.textContent).not.toContain('Replaced artwork for Uncertain channel')
+    expect(listCustomArtworks()).toEqual([entry])
+    expect(buttonContaining('Save Replacement').disabled).toBe(true)
+    refused=false;write.mockRestore();read.mockRestore()
+    const modalRecheck=Array.from(host.querySelector('[role="dialog"]')!.querySelectorAll('button')).find(b=>b.textContent?.includes('Recheck artwork storage'))!
+    await click(modalRecheck)
+    expect(listCustomArtworks()[0]?.fileName).toBe('held.png')
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(host.textContent).not.toContain('Replaced artwork for Uncertain channel')
+    // The old replacement receipt is still stale; recheck is read-only, not a Saved event.
+    await click(buttonContaining('Save Replacement'))
+    expect(host.querySelector('.artwork-modal-error')?.textContent).toContain('assignment changed')
+  })
+
+  it('does not display historical mirror rows or an empty library before explicit recovery', async () => {
+    const record=saveCustomArtwork({contentId:'channel:historical',title:'Historical channel',artworkType:'channel-logo',
+      aspectRatio:'1:1',dataUrl:'data:image/png;base64,'+TINY_PNG_BASE64,fileName:'old.png',fileSize:12,width:2,height:2,mimeType:'image/png'})
+    const another=saveCustomArtwork({...record,contentId:'channel:historical-second',title:'Another historical channel',fileName:'second.png'})
+    clearCustomArtworksForTesting()
+    type HeldRequest={result?:unknown;onsuccess?:()=>void}
+    const request:HeldRequest={},read:HeldRequest={}
+    const tx:{objectStore:()=>{getAll:()=>HeldRequest};abort:()=>void;onabort?:()=>void;oncomplete?:()=>void}={
+      objectStore:()=>({getAll:()=>read}),abort:()=>tx.onabort?.(),
+    }
+    const rows=[record,another]
+    const db={transaction:(_store:unknown,mode:string)=>{expect(mode).toBe('readonly');return tx},close:()=>{},objectStoreNames:{contains:()=>true}}
+    const descriptor=Object.getOwnPropertyDescriptor(window,'indexedDB')
+    Object.defineProperty(window,'indexedDB',{configurable:true,value:{open(){request.result=db;return request}}})
+    try {
+      const pending=hydrateCustomArtworkFromIDB()
+      await mount()
+      expect(host.textContent).toContain('Checking previous artwork storage')
+      expect(host.textContent).not.toContain('Personal Artwork Library is Empty')
+      expect(buttonContaining('Upload & Assign Artwork').disabled).toBe(true)
+      await act(async()=>{request.onsuccess?.();read.result=rows;read.onsuccess?.();tx.oncomplete?.();await pending})
+      expect(readCustomArtworkStorage().status).toBe('legacy-recovery')
+      expect(host.textContent).toContain('2 historical artwork assignments can be recovered together')
+      expect(host.textContent).not.toContain('Historical channel')
+      expect(host.textContent).not.toContain('Another historical channel')
+      expect(localStorage.getItem('kinora.custom_artwork.v1')).toBeNull()
+      await click(buttonContaining('Recover all previous artwork'))
+      expect(readCustomArtworkStorage().status).toBe('ready')
+      expect(host.textContent).toContain('Historical channel')
+      expect(host.textContent).toContain('Another historical channel')
+      expect(listCustomArtworks()).toHaveLength(2)
+      expect(listCustomArtworks()).toEqual(expect.arrayContaining([record,another]))
+      expect(rows).toEqual([record,another])
+    } finally {
+      if(descriptor) Object.defineProperty(window,'indexedDB',descriptor)
+      else Reflect.deleteProperty(window,'indexedDB')
+    }
+  })
+
   it('keeps the upload dialog and user inputs open on storage quota failure, then succeeds on retry', async () => {
     await mount()
 
@@ -303,7 +402,7 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     let failWrites = true
     vi.spyOn(window.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
       if (failWrites && key === 'kinora.custom_artwork.v1') {
-        throw new Error('Disk read-only')
+        return // silent storage refusal
       }
       return originalSetItem(key, value)
     })

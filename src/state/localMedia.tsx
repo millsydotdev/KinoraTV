@@ -27,6 +27,9 @@ export interface LocalMediaState {
   /** Generation of the exact checked index, including same-path rescans. */
   catalogueRevision: number
   librariesStatus: CatalogueStatus
+  /** Generation of the exact checked folder inventory, independent of catalogue reads. */
+  librariesRevision: number
+  isIndexReceiptCurrent: (catalogueRevision: number, librariesRevision: number) => boolean
   storageSummary: StorageVolumesSummary | null
   scanning: Record<string, boolean>
   lastScanResult: LocalScanResult | null
@@ -40,6 +43,7 @@ export interface LocalMediaState {
   chooseFolder: (defaultPath?: string) => Promise<LocalMediaFolderPickerResult>
   refreshStorage: () => Promise<void>
   refreshCatalogue: () => Promise<void>
+  refreshLibraries: () => Promise<void>
 }
 
 const emptyCatalogue: LocalMediaCatalogue = {
@@ -58,6 +62,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const [catalogueHasReceipt, setCatalogueHasReceipt] = useState(false)
   const [catalogueRevision, setCatalogueRevision] = useState(0)
   const [librariesStatus, setLibrariesStatus] = useState<CatalogueStatus>('checking')
+  const [librariesRevision, setLibrariesRevision] = useState(0)
   const [storageSummary, setStorageSummary] = useState<StorageVolumesSummary | null>(null)
   const [scanning, setScanning] = useState<Record<string, boolean>>({})
   const [lastScanResult, setLastScanResult] = useState<LocalScanResult | null>(null)
@@ -75,6 +80,12 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const libraryGeneration = useRef(0)
   const storageGeneration = useRef(0)
 
+  // An exact published revision, not a stale rendered status, admits local
+  // index-bound actions. A read/mutation starts by advancing its generation.
+  const isIndexReceiptCurrent = useCallback((catalogueReceipt: number, librariesReceipt: number) =>
+    mounted.current && catalogueMutations.current === 0 && catalogueReceipt > 0 && librariesReceipt > 0 &&
+    catalogueGeneration.current === catalogueReceipt && libraryGeneration.current === librariesReceipt, [])
+
   const refreshLibraries = useCallback(async () => {
     if (!mounted.current) return
     const generation = ++libraryGeneration.current
@@ -83,6 +94,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       const checked = await getLocalLibraries({ requireNativeDurableReceipt: true })
       if (mounted.current && generation === libraryGeneration.current) {
         setLibraries(checked)
+        setLibrariesRevision(generation)
         setLibrariesStatus('ready')
       }
     } catch {
@@ -297,6 +309,8 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     catalogueHasReceipt,
     catalogueRevision,
     librariesStatus,
+    librariesRevision,
+    isIndexReceiptCurrent,
     storageSummary,
     scanning,
     lastScanResult,
@@ -310,6 +324,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     chooseFolder,
     refreshStorage,
     refreshCatalogue,
+    refreshLibraries,
   }
 
   return <LocalMediaContext.Provider value={value}>{children}</LocalMediaContext.Provider>
@@ -322,6 +337,8 @@ const defaultLocalMediaState: LocalMediaState = {
   catalogueHasReceipt: true,
   catalogueRevision: 0,
   librariesStatus: 'ready',
+  librariesRevision: 0,
+  isIndexReceiptCurrent: () => false,
   storageSummary: null,
   scanning: {},
   lastScanResult: null,
@@ -334,6 +351,7 @@ const defaultLocalMediaState: LocalMediaState = {
   chooseFolder: async () => ({ status: 'unsupported' }),
   refreshStorage: async () => {},
   refreshCatalogue: async () => {},
+  refreshLibraries: async () => {},
 }
 
 export function useLocalMedia(): LocalMediaState {

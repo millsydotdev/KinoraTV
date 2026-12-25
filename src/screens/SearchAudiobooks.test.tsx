@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { saveCustomArtwork } from '../state/customArtwork'
+import { saveCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
 import { StoreProvider, useStore } from '../state/store'
 import { MusicScreen } from './MusicScreen'
 import { AudiobooksScreen } from './AudiobooksScreen'
@@ -32,6 +32,7 @@ describe('Search queued audiobooks', () => {
     root = null
     document.body.replaceChildren()
     localStorage.clear()
+    clearCustomArtworksForTesting()
   })
 
   it('finds and starts a queued audiobook by id without exposing its stream URL', async () => {

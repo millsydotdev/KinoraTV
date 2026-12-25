@@ -11,13 +11,14 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { useToast } from './Toast'
 import { getArtworkFailure, getArtworkFailureForItem, inNativeShell, loadCachedArtwork, retryArtworkForItem, type ArtworkFailureReason } from '../lib/native'
-import { saveCustomArtwork, deleteCustomArtwork, getCustomArtwork, type CustomArtworkType } from '../state/customArtwork'
+import { saveCustomArtwork, deleteCustomArtwork, getCustomArtwork, readCustomArtworkStorage, recheckCustomArtworkStorage, type CustomArtworkType } from '../state/customArtwork'
+import { useProfiles, isProfileStoreMutationAllowed } from '../state/profiles'
 import { artworkEngine, type ArtworkRecord, type ArtworkType } from '../data/artworkEngine'
 import { resolveArtwork, isArtworkRecordDisplayEligible, isSourceQualifiedArtworkIdentity } from '../lib/artworkResolver'
 import { useArtworkRegistryRevision } from '../lib/useArtwork'
@@ -63,37 +64,103 @@ export function ArtworkDiagnosticsModal({
   inputScope,
 }: ArtworkDiagnosticsModalProps) {
   const toast = useToast()
+  const { getProfileOwnershipSnapshot, isKidsMode } = useProfiles()
+  const currentProfile = useRef({ getProfileOwnershipSnapshot, isKidsMode })
+  currentProfile.current = { getProfileOwnershipSnapshot, isKidsMode }
+  const targetKey = JSON.stringify([itemRef ?? null, title, role, channelId ?? null, year ?? null])
+  const liveTarget = useRef(targetKey)
+  liveTarget.current = targetKey
+  const liveOwner = getProfileOwnershipSnapshot()
+  const ownerAtOpen = useRef<ReturnType<typeof getProfileOwnershipSnapshot>>(null)
+  const targetAtOpen = useRef<string | null>(null)
+  const [openedOwner, setOpenedOwner] = useState<ReturnType<typeof getProfileOwnershipSnapshot>>(null)
+  const [, setStorageRevision] = useState(0)
+  useLayoutEffect(() => {
+    const owner = open ? currentProfile.current.getProfileOwnershipSnapshot() : null
+    ownerAtOpen.current = owner
+    targetAtOpen.current = open ? liveTarget.current : null
+    setOpenedOwner(owner)
+    return () => { ownerAtOpen.current = null; targetAtOpen.current = null }
+  }, [open])
+  useEffect(() => {
+    if (!open) return
+    const refresh = () => setStorageRevision(value => value + 1)
+    window.addEventListener('kinora:custom-artwork-changed', refresh)
+    return () => window.removeEventListener('kinora:custom-artwork-changed', refresh)
+  }, [open])
+  const ownerCurrent = () => {
+    const profile = currentProfile.current, live = profile.getProfileOwnershipSnapshot()
+    return Boolean(openedOwner && ownerAtOpen.current === openedOwner &&
+      targetAtOpen.current === liveTarget.current && targetKey === liveTarget.current && live &&
+      live.profileId === openedOwner.profileId && live.epoch === openedOwner.epoch &&
+      !profile.isKidsMode && isProfileStoreMutationAllowed())
+  }
   const [isRetryingArtwork, setIsRetryingArtwork] = useState(false)
   const [artworkRetry, setArtworkRetry] = useState(0)
   const [customInputUrl, setCustomInputUrl] = useState('')
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshFeedback, setRefreshFeedback] = useState('')
   const refreshOwner = useRef(0)
-  useEffect(() => {
+  const retryOwner = useRef(0)
+  // A changed provider URL is a new native cache resource, not a new user
+  // override target. Retire its retry receipt without discarding the draft.
+  const retryResource = JSON.stringify([itemRef ?? null, currentUrl ?? null])
+  const liveRetryResource = useRef(retryResource)
+  liveRetryResource.current = retryResource
+  useLayoutEffect(() => {
+    setIsRetryingArtwork(false)
+    setArtworkRetry(0)
+    return () => { retryOwner.current++ }
+  }, [retryResource])
+  useLayoutEffect(() => {
+    // An already-open editor cannot acquire a new profile/title authority.
+    // Clear every transient draft/receipt and require an explicit reopen.
+    const admitted = ownerAtOpen.current
+    const live = currentProfile.current.getProfileOwnershipSnapshot()
+    if (!open || !admitted || !live || live.profileId !== admitted.profileId ||
+      live.epoch !== admitted.epoch || targetAtOpen.current !== targetKey ||
+      currentProfile.current.isKidsMode) {
+      ownerAtOpen.current = null
+      targetAtOpen.current = null
+      setOpenedOwner(null)
+    }
+    setCustomInputUrl('')
+    setIsRetryingArtwork(false)
+    setArtworkRetry(0)
     setIsRefreshing(false)
     setRefreshFeedback('')
-    return () => { refreshOwner.current++ }
-  }, [open, itemRef, title, role])
+    return () => { refreshOwner.current++; retryOwner.current++ }
+  }, [open, targetKey, liveOwner?.profileId, liveOwner?.epoch, isKidsMode])
   useArtworkRegistryRevision()
   if (!open) return null
 
   const mediaKind = itemRef ? classifyMediaKind(itemRef) : 'programme'
   const customKey = itemRef || title
+  const storageStatus = readCustomArtworkStorage().status
+  const storageReady = storageStatus === 'ready'
   const existingCustom = getCustomArtwork(customKey, role as CustomArtworkType)
   const failure = currentUrl
     ? getArtworkFailure(itemRef ? `art:${itemRef}:${currentUrl}` : `url:${currentUrl}`, currentUrl)
     : itemRef ? getArtworkFailureForItem(itemRef) : null
 
   const handleRetryArtwork = async () => {
-    if (!failure || !inNativeShell()) return
+    if (!failure || !inNativeShell() || !ownerCurrent() || liveRetryResource.current !== retryResource) return
+    const operation = ++retryOwner.current
+    const retryCurrent = () => operation === retryOwner.current &&
+      liveRetryResource.current === retryResource && ownerCurrent()
     setIsRetryingArtwork(true)
-    if (currentUrl) {
-      await loadCachedArtwork(itemRef ? `art:${itemRef}:${currentUrl}` : `url:${currentUrl}`, currentUrl, true)
-    } else if (itemRef) {
-      await retryArtworkForItem(itemRef)
+    try {
+      if (currentUrl) {
+        await loadCachedArtwork(itemRef ? `art:${itemRef}:${currentUrl}` : `url:${currentUrl}`, currentUrl, true)
+      } else if (itemRef) {
+        await retryArtworkForItem(itemRef)
+      }
+      if (retryCurrent()) setArtworkRetry(value => value + 1)
+    } catch {
+      if (retryCurrent()) toast('Artwork retry failed. Try again.')
+    } finally {
+      if (retryCurrent()) setIsRetryingArtwork(false)
     }
-    setIsRetryingArtwork(false)
-    setArtworkRetry((value) => value + 1)
   }
 
   // Compute live resolution and diagnostics
@@ -117,13 +184,13 @@ export function ArtworkDiagnosticsModal({
     candidates.push(byTitle)
   }
 
-  const handleApplyCustomUrl = async (e: React.FormEvent) => {
+  const handleApplyCustomUrl = (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = customInputUrl.trim()
-    if (!trimmed) return
+    if (!trimmed || !storageReady || !ownerCurrent()) return
 
     try {
-      await saveCustomArtwork({
+      saveCustomArtwork({
         contentId: customKey,
         title,
         artworkType: role as CustomArtworkType,
@@ -134,28 +201,38 @@ export function ArtworkDiagnosticsModal({
         width: 0,
         height: 0,
         mimeType: 'image/jpeg',
-      })
+      }, { expected: null, isCurrent: ownerCurrent })
+      if (!ownerCurrent()) return
       toast(`Custom artwork assigned for ${title}`)
       setCustomInputUrl('')
       onClose()
     } catch {
-      toast('Could not save custom artwork. Check local storage and try again.')
+      if (!ownerCurrent()) return
+      toast(readCustomArtworkStorage().status === 'uncertain'
+        ? 'Could not confirm saving custom artwork. Recheck artwork storage before retrying.'
+        : 'Could not save custom artwork. Check local storage and try again.')
     }
   }
 
-  const handleClearCustom = async () => {
-    if (!deleteCustomArtwork(customKey)) {
-      toast('Could not clear custom artwork. Check local storage and try again.')
+  const handleClearCustom = () => {
+    if (!storageReady || !ownerCurrent() || !existingCustom) return
+    if (!deleteCustomArtwork(existingCustom.contentId, { expected: existingCustom, isCurrent: ownerCurrent })) {
+      if (!ownerCurrent()) return
+      toast(readCustomArtworkStorage().status === 'uncertain'
+        ? 'Could not confirm clearing custom artwork. Recheck artwork storage before retrying.'
+        : 'Could not clear custom artwork. Check local storage and try again.')
       return
     }
+    if (!ownerCurrent()) return
     toast(`Custom artwork cleared for ${title}`)
     onClose()
   }
 
-  const handleSelectCandidate = async (candidate: ArtworkRecord) => {
+  const handleSelectCandidate = (candidate: ArtworkRecord) => {
+    if (!storageReady || !ownerCurrent()) return
     try {
-      await saveCustomArtwork({
-        contentId: customKey,
+      saveCustomArtwork({
+        contentId: existingCustom?.contentId ?? customKey,
         title,
         artworkType: role as CustomArtworkType,
         aspectRatio: resolution.aspectRatio,
@@ -165,15 +242,20 @@ export function ArtworkDiagnosticsModal({
         width: candidate.width || 0,
         height: candidate.height || 0,
         mimeType: 'image/jpeg',
-      })
+      }, { expected: existingCustom ?? null, isCurrent: ownerCurrent })
+      if (!ownerCurrent()) return
       toast(`Assigned ${candidate.sourceProvider.toUpperCase()} image for ${title}`)
       onClose()
     } catch {
-      toast('Could not save custom artwork. Check local storage and try again.')
+      if (!ownerCurrent()) return
+      toast(readCustomArtworkStorage().status === 'uncertain'
+        ? 'Could not confirm saving custom artwork. Recheck artwork storage before retrying.'
+        : 'Could not save custom artwork. Check local storage and try again.')
     }
   }
 
   const handleRefreshEnrichment = async () => {
+    if (!ownerCurrent()) return
     if (isSourceQualifiedArtworkIdentity(itemRef)) {
       const feedback = 'No verified external ID for this imported item. Assign artwork explicitly or verify its identity first.'
       setRefreshFeedback(feedback)
@@ -193,7 +275,7 @@ export function ArtworkDiagnosticsModal({
         year: typeof year === 'number' ? year : undefined,
         type: mediaKind === 'movie' ? 'movie' : 'series',
       })
-      if (operation !== refreshOwner.current) return
+      if (operation !== refreshOwner.current || !ownerCurrent()) return
       const exactRoleChanged = artworkEngine.getArtwork(id, role) !== before
       const feedback = enriched && exactRoleChanged
         ? `Artwork updated for ${title}`
@@ -203,12 +285,12 @@ export function ArtworkDiagnosticsModal({
       setRefreshFeedback(feedback)
       toast(feedback)
     } catch {
-      if (operation !== refreshOwner.current) return
+      if (operation !== refreshOwner.current || !ownerCurrent()) return
       const feedback = 'Artwork refresh failed. Check metadata settings or try again later.'
       setRefreshFeedback(feedback)
       toast(feedback)
     } finally {
-      if (operation === refreshOwner.current) setIsRefreshing(false)
+      if (operation === refreshOwner.current && ownerCurrent()) setIsRefreshing(false)
     }
   }
 
@@ -256,7 +338,7 @@ export function ArtworkDiagnosticsModal({
                 <span className="art-diag-val">
                   {artworkFailureLabel(failure.reason)}{failure.retryAfterMs > 0 ? ` · retry in ${Math.ceil(failure.retryAfterMs / 1000)}s` : ''}
                   {' '}
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={handleRetryArtwork} disabled={isRetryingArtwork}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={handleRetryArtwork} disabled={isRetryingArtwork || !ownerCurrent()}>
                     <Icon name="refresh" size={14} /> {isRetryingArtwork ? 'Retrying...' : 'Retry now'}
                   </button>
                 </span>
@@ -290,10 +372,20 @@ export function ArtworkDiagnosticsModal({
         {/* User Override Controls */}
         <div className="art-diag-controls-box">
           <h4 className="art-diag-section-sub">User Artwork Override</h4>
+          {!ownerCurrent() && <p role="status">This artwork editor no longer owns the active profile and title. Close and reopen it to make changes.</p>}
+          {!storageReady && <div className="art-diag-custom-active">
+            <p role="status">{storageStatus === 'checking' ? 'Checking previous artwork storage…'
+              : storageStatus === 'legacy-recovery' ? 'Historical artwork can be recovered in the Personal Artwork Library.'
+                : storageStatus === 'uncertain' ? 'The last artwork change could not be confirmed. Recheck storage before retrying.'
+                  : 'Artwork storage is unavailable. Previously checked artwork is read-only.'}</p>
+            {storageStatus !== 'checking' && <button type="button" className="btn btn-ghost" onClick={() => {
+              void recheckCustomArtworkStorage()
+            }}>Recheck artwork storage</button>}
+          </div>}
           {existingCustom ? (
             <div className="art-diag-custom-active">
               <span className="art-diag-val">Custom override is currently active for this role.</span>
-              <button type="button" className="btn btn-ghost" onClick={handleClearCustom}>
+              <button type="button" className="btn btn-ghost" disabled={!storageReady || !ownerCurrent()} onClick={handleClearCustom}>
                 <Icon name="close" size={14} /> Clear Override
               </button>
             </div>
@@ -303,9 +395,10 @@ export function ArtworkDiagnosticsModal({
                 className="input art-diag-url-input"
                 placeholder="Paste custom image URL (https://...)"
                 value={customInputUrl}
+                disabled={!ownerCurrent() || !storageReady}
                 onChange={(e) => setCustomInputUrl(e.target.value)}
               />
-              <button type="submit" className="btn btn-ghost" disabled={!customInputUrl.trim()}>
+              <button type="submit" className="btn btn-ghost" disabled={!customInputUrl.trim() || !storageReady || !ownerCurrent()}>
                 Assign URL
               </button>
             </form>
@@ -320,7 +413,7 @@ export function ArtworkDiagnosticsModal({
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={handleRefreshEnrichment}
-              disabled={isRefreshing}
+              disabled={isRefreshing || !ownerCurrent()}
             >
               <Icon name="refresh" size={14} /> {isRefreshing ? 'Refreshing...' : 'Re-enrich'}
             </button>
@@ -343,6 +436,7 @@ export function ArtworkDiagnosticsModal({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm art-diag-candidate-apply-btn"
+                    disabled={!storageReady || !ownerCurrent()}
                     onClick={() => handleSelectCandidate(cand)}
                   >
                     Select Image
