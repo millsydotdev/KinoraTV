@@ -1,3 +1,4 @@
+import { subtitleCueBackground, subtitleCueEdges } from '../lib/subtitles'
 // PersistentPlayerDock.tsx - Universal picture-in-picture player dock.
 // Preserves stream playback across navigation with docked, minimized, and fullscreen modes.
 // Strictly adheres to zero em-dash typography standard.
@@ -105,7 +106,9 @@ export function PersistentPlayerDock() {
   // Publish the current admitted pair; Player's sample route does not own it.
   useLayoutEffect(() => {
     const root=document.documentElement.style
-    const values={'--cue-color':subtitleAppearance.color,'--cue-bg':`rgba(0, 0, 0, ${subtitleAppearance.backgroundOpacity.toFixed(2)})`}
+    const edges=subtitleCueEdges(true,subtitleAppearance.color)
+    const values={'--cue-color':subtitleAppearance.color,'--cue-bg':subtitleCueBackground(subtitleAppearance.color,subtitleAppearance.backgroundOpacity),
+      '--cue-text-shadow':edges.boxed,'--cue-soft-shadow':edges.shadow,'--cue-outline-shadow':edges.outline}
     for(const [key,value] of Object.entries(values))root.setProperty(key,value)
     return () => {
       for(const [key,value] of Object.entries(values))if(root.getPropertyValue(key)===value)root.removeProperty(key)

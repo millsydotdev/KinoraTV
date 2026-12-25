@@ -564,7 +564,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                   </button>
                 ))}
               </div>
-              {!props.canSyncSubtitleTiming && <p className="pch-note">Position is adjustable for loaded subtitle files only.</p>}
+              {props.canSyncSubtitleTiming ? <p className="pch-note">Automatic keeps loaded captions above the lower screen edge. Raised moves them further up.</p> : <p className="pch-note">Position is adjustable for loaded subtitle files only.</p>}
               <label className="pch-slider-row">
                 <span>Font Size</span>
                 <input
@@ -577,6 +577,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 />
                 <span className="tnum">{props.subStyles.fontSizePercent}%</span>
               </label>
+              {subtitleMode==='boxed'&&<p className="pch-note">The box contrasts with the selected text color.</p>}
               <label className="pch-slider-row">
                 <span>{subtitleMode === 'boxed' ? 'Subtitle Backdrop' : 'Backdrop (Boxed style only)'}</span>
                 <input

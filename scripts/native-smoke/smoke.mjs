@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
+import { readCaptionRaster } from './caption-raster.mjs'
 import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
 const historyWitness = process.env.KINORA_NATIVE_FRESH_HISTORY ?? 'real'
@@ -696,10 +697,30 @@ try {
     // app state injection, animation override or retry of a failed click.
     const clickReady091=(selector,label)=>clickStableNative(selector,'091-'+label)
     await capture('091-native-night-off.png')
-    // Normal pointer movement over the active player reveals its controls,
-    // without clicking playback or artificially invoking the component handler.
-    const viewport091=await js('return {x:Math.floor(innerWidth/2),y:Math.floor(innerHeight/2)}')
-    await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'091-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:viewport091.x,y:viewport091.y}]}]})
+    // Wake the actual current player via two different trusted mouse positions.
+    // Reusing a prior center point (or a second WebDriver mouse ID) can be a
+    // no-op. Observe real movement on the admitted shell before clicking.
+    const reveal091=async(label='programme-hud')=>{
+      const points=await js(`const p=document.querySelector('.player'),v=p?.querySelector('video.player-video');
+        if(!p||!v||!v.currentSrc)return null;
+        const r=v.getBoundingClientRect(),l=Math.max(0,r.left),t=Math.max(0,r.top),w=Math.min(innerWidth,r.right)-l,h=Math.min(innerHeight,r.bottom)-t;
+        if(w<40||h<40)return null;
+        const points=[.35,.65].map(f=>({x:Math.floor(l+w*f),y:Math.floor(t+h*.4)}));
+        if(points.some(q=>!p.contains(document.elementFromPoint(q.x,q.y))))return null;
+        window.__091WakeProbe?.controller.abort();const controller=new AbortController(),probe={controller,p,v,src:v.currentSrc,moves:[]};
+        window.__091WakeProbe=probe;p.addEventListener('mousemove',event=>{if(event.isTrusted&&event.buttons===0&&event.composedPath().includes(p)&&probe.moves.length<128)probe.moves.push({x:event.clientX,y:event.clientY})},{capture:true,signal:controller.signal});return points`)
+      assert.ok(points?.length===2&&points[0].x!==points[1].x,'Actual player movement targets must be two distinct hit-owned points')
+      try{
+        for(const point of [points[1],points[0],points[1]])await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
+        const woke=await until(`(()=>{const q=window.__091WakeProbe,p=document.querySelector('.player'),v=p?.querySelector('video.player-video'),b=p?.querySelector('.player-bottom');
+          if(!q||q.p!==p||q.v!==v||q.src!==v?.currentSrc||!b||!q.moves.some((m,i)=>m.x===${points[0].x}&&m.y===${points[0].y}&&q.moves.slice(i+1).some(n=>n.x===${points[1].x}&&n.y===${points[1].y}))||p.classList.contains('controls-hidden'))return null;
+          const cs=getComputedStyle(b);if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01||cs.pointerEvents==='none')return null;
+          return {moves:q.moves,hidden:false,opacity:cs.opacity,pointerEvents:cs.pointerEvents}})()`,2500)
+        note('091 actual trusted HUD wake '+label,JSON.stringify(woke??await js(`const q=window.__091WakeProbe,p=document.querySelector('.player');return {moves:q?.moves??[],hidden:p?.classList.contains('controls-hidden'),samePlayer:q?.p===p}`)))
+        assert.ok(woke,'Actual trusted player movement did not reveal the HUD')
+      }finally{await js('window.__091WakeProbe?.controller.abort();delete window.__091WakeProbe;return true').catch(()=>{})}
+    }
+    await reveal091('initial-control-hub')
     await clickReady091('[data-testid="player-control-hub-btn"]','control-hub')
     assert(await until("document.querySelector('[data-testid=player-control-hub-btn]')?.getAttribute('aria-expanded')==='true'&&!!document.querySelector('.player-drawer[data-player-drawer=controls]')"),'Actual Playback Control Hub did not open')
     await clickReady091('.player-drawer[data-player-drawer=controls] [data-testid="pch-cat-subtitles"]','subtitles-category')
@@ -761,15 +782,21 @@ try {
     // of the captured image remains separate from the DOM receipt.
     if(!await js('return !!document.querySelector(\'.player-drawer[data-player-drawer=controls]\')'))throw new Error('Actual readability controls missing before close')
     await clickStableNative('[aria-label="Close Playback Control Hub"]','091-caption-readability-close')
-    const unobstructed=await until(`(()=>{const r=window.__091CaptionSelection,v=document.querySelector('video.player-video'),track=r?.ownedTrack,t=r?.ownedTextTrack,p=document.querySelector('.player'),bottom=document.querySelector('.player-bottom');
+    const unobstructedCondition091=`(()=>{const r=window.__091CaptionSelection,v=document.querySelector('video.player-video'),track=r?.ownedTrack,t=r?.ownedTextTrack,p=document.querySelector('.player'),bottom=document.querySelector('.player-bottom');
       if(!r||v!==r.v||v.currentSrc!==r.src||v.paused||v.readyState<2||v.currentTime<=${enlarged.time+.15}||!track?.isConnected||track.parentElement!==v||track.track!==t||track.readyState!==2||t?.mode!=='showing'||v.style.getPropertyValue('--cue-font-size')!=='175%'||!p?.classList.contains('controls-hidden')||document.querySelector('.player-drawer'))return null;
       if(bottom){const cs=getComputedStyle(bottom),rect=bottom.getBoundingClientRect();if(cs.display!=='none'&&cs.visibility!=='hidden'&&Number(cs.opacity)>.01&&rect.top<innerHeight&&rect.bottom>0)return null}
       const cue=[...(t.activeCues??[])].find(c=>c.text==='Owned native readability cue.'&&c.startTime===r.expectedCue?.start&&c.endTime===r.expectedCue?.end&&v.currentTime>=c.startTime&&v.currentTime<c.endTime);
-      return cue?{time:v.currentTime,start:cue.startTime,end:cue.endTime,size:'175%',controlsHidden:true}:null})()`,10000)
+      return cue?{time:v.currentTime,start:cue.startTime,end:cue.endTime,size:'175%',controlsHidden:true}:null})()`
+    const unobstructed=await until(unobstructedCondition091,10000)
     assert.ok(unobstructed,'Identical advancing enlarged native cue must remain active with controls hidden')
     note('091 actual native cue with unobstructed HUD',JSON.stringify(unobstructed))
-    await capture('091-native-readability-unobstructed.png')
-    await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'091-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:viewport091.x,y:viewport091.y}]}]})
+    const readabilityPng091=await capture('091-native-readability-unobstructed.png')
+    const afterCapture091=await js('return ('+unobstructedCondition091+')')
+    assert.ok(afterCapture091&&afterCapture091.time>=unobstructed.time&&afterCapture091.start===unobstructed.start&&afterCapture091.end===unobstructed.end,'Captured native readability image must be bracketed by the same advancing owned cue and hidden HUD')
+    const raster091=readCaptionRaster(readabilityPng091)
+    note('091 actual native caption raster paired receipt',JSON.stringify({before:unobstructed,after:afterCapture091,raster:raster091}))
+    assert.ok(raster091.pass,'Actual native authored white-caption raster must show contrasting glyph edges and safe inset: '+JSON.stringify(raster091))
+    await reveal091('readability-reopen-hub')
     await clickReady091('[data-testid="player-control-hub-btn"]','readability-reopen-hub')
     assert(await until("document.querySelector('[data-testid=player-control-hub-btn]')?.getAttribute('aria-expanded')==='true'&&!!document.querySelector('.player-drawer[data-player-drawer=controls]')"),'Actual readability controls did not reopen')
     if(!await js("return !!document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')"))await clickReady091('.player-drawer[data-player-drawer=controls] [data-testid="pch-cat-subtitles"]','readability-reopen-subtitles')
@@ -823,7 +850,6 @@ try {
         choices:[...document.querySelectorAll('.menu-item')].map(e=>e.textContent.trim())}`,programmeTitle091)
     await js("const v=document.querySelector('video.player-video');if(!v||!v.currentSrc)throw Error('Missing exact decoder');window.__091ProgrammeVideo=v;window.__091ProgrammeSource=v.currentSrc;return true")
     const guideReady091=`(()=>{const v=document.querySelector('video.player-video');return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&document.querySelector('[data-testid=live-dual-timeline]')&&!document.querySelector('[data-testid=live-no-epg-timeline]')&&document.querySelector('.player')?.textContent.includes(${JSON.stringify(programmeTitle091)})})()`
-    const reveal091=()=>wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'091-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:viewport091.x,y:viewport091.y}]}]})
     try{
       assert(await until(guideReady091,10000),'Actual owned programme timeline unavailable after guide admission')
       note('091 actual guide programme before eligibility',JSON.stringify(await timerDiagnostic091()))

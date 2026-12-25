@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   cuesToVttBlobUrl,
   detachOwnedSubtitleElement,
@@ -8,6 +8,9 @@ import {
   parseSubtitleText,
   parseTimestampToSeconds,
   subtitleAppearanceSample,
+  subtitleCueBackground,
+  AUTO_SUBTITLE_SAFE_LINE,
+  RAISED_SUBTITLE_LINE,
   subtitleCueEdges,
 } from './subtitles'
 
@@ -147,6 +150,32 @@ describe('subtitles engine', () => {
     expect(new Set([shadow.textShadow, outline.textShadow, boxed.textShadow]).size).toBe(3)
     expect(subtitleCueEdges(false)).toEqual({ shadow: 'none', outline: 'none', boxed: 'none' })
     expect(subtitleAppearanceSample({ ...style, outline: false }, 'outline', 'medium').textShadow).toBe('none')
+  })
+
+  it('preserves the foreground and opacity while deriving a contrasting edge and box',()=>{
+    const chosen={fontSizePercent:175,color:'#162030',backgroundOpacity:.42,outline:true}
+    const shadow=subtitleAppearanceSample(chosen,'shadow','medium')
+    const boxed=subtitleAppearanceSample(chosen,'boxed','medium')
+    expect(shadow.color).toBe(chosen.color)
+    expect(shadow.backgroundColor).toBe('transparent')
+    expect(shadow.textShadow).toContain('#ffffff')
+    expect(boxed.backgroundColor).toBe('rgba(255, 255, 255, 0.42)')
+    expect(subtitleCueBackground('#ffffff',.42)).toBe('rgba(0, 0, 0, 0.42)')
+    expect(subtitleAppearanceSample({...chosen,outline:false},'shadow','medium').textShadow).toBe('none')
+  })
+
+  it('uses a native snap-to-lines bottom inset for Automatic and leaves Raised separate',async()=>{
+    expect(AUTO_SUBTITLE_SAFE_LINE).toBe(-3)
+    const capture=vi.spyOn(URL,'createObjectURL').mockImplementation(()=> 'blob:position')
+    try{
+      const cues=[{start:1,end:3,text:'Owned test cue'}]
+      cuesToVttBlobUrl(cues,0,'auto')
+      const automatic=await (capture.mock.calls.at(-1)![0] as Blob).text()
+      expect(automatic).toContain('00:00:01.000 --> 00:00:03.000 line:-3')
+      cuesToVttBlobUrl(cues,0,'raised')
+      const raised=await (capture.mock.calls.at(-1)![0] as Blob).text()
+      expect(raised).toContain(`line:${RAISED_SUBTITLE_LINE}%,center`)
+    }finally{capture.mockRestore()}
   })
 
   it('parses timestamps into seconds accurately', () => {

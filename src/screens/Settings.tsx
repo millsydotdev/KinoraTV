@@ -1,3 +1,4 @@
+import { subtitleCueBackground, subtitleCueEdges } from '../lib/subtitles'
 import { extraSettingLinks } from './settings/SettingsSearchCatalog'
 import { FEATURE_FLAGS, useFeatureFlag } from '../lib/featureFlags'
 import { formatStorageBytes as formatBytesHelper } from '../lib/storageBytes'
@@ -1779,7 +1780,7 @@ function SubtitlesSection({
             ))}
           </div>
         </Row>
-        <Row id="set-background-box-opacity" title="Background Box Opacity" hint={SUBTITLE_OPACITY_DEPENDENCY}>
+        <Row id="set-background-box-opacity" title="Background Box Opacity" hint={SUBTITLE_OPACITY_DEPENDENCY+' The box contrasts with the selected text color.'}>
           <fieldset disabled={!subtitleAppearance.available} style={{margin:0,padding:0,border:0,minWidth:0}}>
             <Segmented
               label="Background Box Opacity"
@@ -1804,7 +1805,8 @@ function SubtitlesSection({
               className={`sub-line sub-${prefs.subtitleSize} sub-${prefs.subtitleStyle}`}
               style={{
                 color: subColor,
-                backgroundColor: prefs.subtitleStyle === 'boxed' ? `rgba(0, 0, 0, ${subBgOpacity})` : undefined,
+                backgroundColor: prefs.subtitleStyle === 'boxed' ? subtitleCueBackground(subColor,Number(subBgOpacity)) : undefined,
+                textShadow:subtitleCueEdges(true,subColor)[prefs.subtitleStyle],
                 padding: '4px 12px',
                 borderRadius: 4,
               }}

@@ -60,6 +60,7 @@ import {
   placeParsedSubtitleCues,
   DEFAULT_SUBTITLE_STYLES,
   subtitleCueEdges,
+  subtitleCueBackground,
   type SubtitleStyleSettings,
 } from '../lib/subtitles'
 import { InactivityGuard } from '../lib/inactivityGuard'
@@ -1099,7 +1100,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
   useLayoutEffect(() => {
     const video = videoRef.current
     if (!video || !speedTarget) return
-    const edges = subtitleCueEdges(subStyles.outline)
+    const edges = subtitleCueEdges(subStyles.outline,subStyles.color)
     const styles = {
       '--cue-font-size': `${subStyles.fontSizePercent}%`,
       '--cue-font-scale': (subStyles.fontSizePercent/100).toFixed(2),
@@ -1111,7 +1112,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     return () => {
       for(const [key,value] of Object.entries(styles))if(video.style.getPropertyValue(key)===value)video.style.removeProperty(key)
     }
-  }, [videoRef, speedTarget?.ref, speedTarget?.streamUrl, speedTarget?.sourceId, speedTarget?.selectedServerId, subStyles.fontSizePercent, subStyles.outline])
+  }, [videoRef, speedTarget?.ref, speedTarget?.streamUrl, speedTarget?.sourceId, speedTarget?.selectedServerId, subStyles.fontSizePercent, subStyles.outline, subStyles.color])
   const displayedSpeed = speedTarget && playbackSpeedConfirmed ? playbackSpeed : null
   const feedbackOwner=useMemo(()=>({profileId,location:location.key,ref:item?.ref,realStreamUrl,server:streamOption?.id,admission:store.canWritePlayerCalibration}),
     [profileId,location.key,item?.ref,realStreamUrl,streamOption?.id,store.canWritePlayerCalibration])
@@ -3178,7 +3179,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
           style={{
             color: subStyles.color,
             ...(prefs.subtitleStyle === 'boxed'
-              ? { backgroundColor: `rgba(0, 0, 0, ${subStyles.backgroundOpacity.toFixed(2)})` }
+              ? { backgroundColor:subtitleCueBackground(subStyles.color,subStyles.backgroundOpacity) }
               : {}),
           }}
         >

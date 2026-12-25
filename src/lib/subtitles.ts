@@ -103,11 +103,30 @@ export const DEFAULT_SUBTITLE_STYLES: SubtitleStyleSettings = {
 export type SubtitleCueMode = 'shadow' | 'outline' | 'boxed'
 export type SubtitleCueSize = 'small' | 'medium' | 'large'
 
-export function subtitleCueEdges(outline: boolean) {
+/** Derive a contrasting edge/backing from the resolved foreground, leaving
+ * the user's exact color, alpha, opacity and enabled outline choice intact. */
+function subtitleContrastColor(color: string): '#000000' | '#ffffff' {
+  const match=/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)
+  if(!match)return '#000000'
+  const value=match[1]!
+  const rgb=value.length<=4?[...value.slice(0,3)].map(ch=>parseInt(ch+ch,16)):
+    [0,2,4].map(i=>parseInt(value.slice(i,i+2),16))
+  const linear=rgb.map(byte=>{const c=byte/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4})
+  const luminance=.2126*linear[0]!+.7152*linear[1]!+.0722*linear[2]!
+  return luminance<.179?'#ffffff':'#000000'
+}
+
+export function subtitleCueBackground(color:string,opacity:number):string {
+  const backing=subtitleContrastColor(color)==='#ffffff'?'255, 255, 255':'0, 0, 0'
+  return `rgba(${backing}, ${opacity.toFixed(2)})`
+}
+
+export function subtitleCueEdges(outline:boolean,color = '#ffffff') {
   if (!outline) return { shadow: 'none', outline: 'none', boxed: 'none' }
-  const shadow = '0 1px 4px #000000'
-  const edge = '-1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000'
-  return { shadow, outline: edge, boxed: `0 2px 4px rgba(0, 0, 0, 0.9), ${edge}` }
+  const contrast=subtitleContrastColor(color)
+  const edge=`-1px -1px 0 ${contrast}, 1px -1px 0 ${contrast}, -1px 1px 0 ${contrast}, 1px 1px 0 ${contrast}`
+  const shadow=`0 1px 4px ${contrast}, ${edge}`
+  return { shadow, outline: edge, boxed: `0 2px 4px ${contrast}, ${edge}` }
 }
 
 // Mirrors the sizing classes used by the fullscreen and persistent native cue renderers.
@@ -116,8 +135,8 @@ export function subtitleAppearanceSample(settings: SubtitleStyleSettings, mode: 
   return {
     fontSize: `${SUBTITLE_CUE_BASE_REM[size] * (settings.fontSizePercent / 100)}rem`,
     color: settings.color,
-    backgroundColor: mode === 'boxed' ? `rgba(0, 0, 0, ${settings.backgroundOpacity.toFixed(2)})` : 'transparent',
-    textShadow: subtitleCueEdges(settings.outline)[mode],
+    backgroundColor: mode === 'boxed' ? subtitleCueBackground(settings.color,settings.backgroundOpacity) : 'transparent',
+    textShadow: subtitleCueEdges(settings.outline,settings.color)[mode],
   }
 }
 
@@ -219,6 +238,9 @@ export function parseSubtitleText(raw: string): SubtitleCue[] {
 
 // Converts parsed cues to a WebVTT formatted blob URL with an optional offset
 export const RAISED_SUBTITLE_LINE = 68
+/** App-owned parsed captions default to a lower safe band instead of the
+ * browser bottom edge. Raised remains a separate explicit choice. */
+export const AUTO_SUBTITLE_SAFE_LINE = -3
 export type SubtitlePlacement = 'auto' | 'raised'
 
 /** Reposition the browser-owned cue boxes without rebuilding the showing
@@ -230,7 +252,7 @@ export function placeParsedSubtitleCues(track: TextTrack, placement: SubtitlePla
   if (changed.length !== cues.length) return false
   for (const cue of changed) {
     cue.snapToLines = placement === 'auto'
-    cue.line = placement === 'raised' ? RAISED_SUBTITLE_LINE : 'auto'
+    cue.line = placement === 'raised' ? RAISED_SUBTITLE_LINE : AUTO_SUBTITLE_SAFE_LINE
     cue.lineAlign = placement === 'raised' ? 'center' : 'start'
   }
   return changed.length > 0
@@ -244,7 +266,7 @@ export function cuesToVttBlobUrl(cues: SubtitleCue[], offsetSeconds = 0, placeme
     const shiftedStart = Math.max(0, cue.start + offsetSeconds)
     const shiftedEnd = Math.max(shiftedStart + 0.1, cue.end + offsetSeconds)
     vtt += `${i + 1}\n`
-    const line = placement === 'raised' ? ` line:${RAISED_SUBTITLE_LINE}%,center` : ''
+    const line = placement === 'raised' ? ` line:${RAISED_SUBTITLE_LINE}%,center` : ` line:${AUTO_SUBTITLE_SAFE_LINE}`
     vtt += `${formatSecondsToVttTimestamp(shiftedStart)} --> ${formatSecondsToVttTimestamp(shiftedEnd)}${line}\n`
     vtt += `${cue.text}\n\n`
   }
@@ -254,10 +276,8 @@ export function cuesToVttBlobUrl(cues: SubtitleCue[], offsetSeconds = 0, placeme
 
 // Generates CSS styles for ::cue pseudo-element matching SubtitleStyleSettings
 export function generateSubtitleCss(styles: SubtitleStyleSettings): string {
-  const bgRgba = `rgba(0, 0, 0, ${styles.backgroundOpacity.toFixed(2)})`
-  const textShadow = styles.outline
-    ? '0px 2px 4px rgba(0, 0, 0, 0.9), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000'
-    : 'none'
+  const bgRgba=subtitleCueBackground(styles.color,styles.backgroundOpacity)
+  const textShadow=subtitleCueEdges(styles.outline,styles.color).boxed
 
   return `
     video::cue {
@@ -267,8 +287,7 @@ export function generateSubtitleCss(styles: SubtitleStyleSettings): string {
       text-shadow: ${textShadow};
       line-height: 1.4;
       font-family: inherit;
-      padding: 0.2em 0.5em;
-      border-radius: 4px;
+
     }
   `
 }
