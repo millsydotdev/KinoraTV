@@ -14,6 +14,7 @@ import { AudioNowPlayingModal, type EqualizerPreset, EQ_PRESETS } from './AudioN
 import type { AudioQueueSaveStatus, AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { moveAudioQueueOccurrence, type QueueMove } from '../lib/audioQueueOrder'
 import { isNativeSavedWav, readNativeSavedWav, SavedWavOpenError } from '../lib/downloadPlayback'
+import { DirectAudioOpenError, readGuardedDirectAudio } from '../lib/directAudioPlayback'
 import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
@@ -991,6 +992,8 @@ export function AudioPlayerBar({
 
     let active = true
     let ownedSavedWavUrl: string | null = null
+    let ownedDirectAudioUrl: string | null = null
+    let directAudioBridge = false
     const currentTrack = track
     releaseActiveSession()
     const previousElement = audioRef.current
@@ -1034,6 +1037,8 @@ export function AudioPlayerBar({
             if (opened.session > 0) sessionRef.current = opened.session
             src = opened.url
             transport = opened.format ?? (transport === 'dash' ? 'dash' : 'direct')
+            directAudioBridge = native && /\bLinux\b/i.test(navigator.userAgent) && opened.format === 'direct'
+              && (currentTrack.mediaType === 'podcast' || currentTrack.mediaType === 'audiobook')
           }
         }
 
@@ -1077,7 +1082,38 @@ export function AudioPlayerBar({
             el.src = src
           }
         } else {
-          if (native && /\bLinux\b/i.test(navigator.userAgent) && isNativeSavedWav(currentTrack)) {
+          if (directAudioBridge) {
+            const controller = new AbortController()
+            let timedOut = false
+            const timeout = window.setTimeout(() => {
+              timedOut = true
+              controller.abort()
+            }, 12000)
+            engineCleanupRef.current = () => {
+              window.clearTimeout(timeout)
+              controller.abort()
+              const owned = ownedDirectAudioUrl
+              ownedDirectAudioUrl = null
+              if (owned) {
+                if (el.getAttribute('src') === owned) {
+                  el.removeAttribute('src')
+                  el.load()
+                }
+                URL.revokeObjectURL(owned)
+              }
+            }
+            try {
+              const bytes = await readGuardedDirectAudio(sessionRef.current && sessionRef.current > 0 ? src : '', controller.signal)
+              if (!active || controller.signal.aborted) return
+              ownedDirectAudioUrl = URL.createObjectURL(bytes)
+              src = ownedDirectAudioUrl
+            } catch (error) {
+              if (timedOut) throw new DirectAudioOpenError('The audio source took too long to respond. Try again.')
+              throw error
+            } finally {
+              window.clearTimeout(timeout)
+            }
+          } else if (native && /\bLinux\b/i.test(navigator.userAgent) && isNativeSavedWav(currentTrack)) {
             const controller = new AbortController()
             let readTimedOut = false
             const timeout = window.setTimeout(() => {
@@ -1125,6 +1161,10 @@ export function AudioPlayerBar({
                 }
                 releaseActiveSession()
               }
+              if (ownedDirectAudioUrl) {
+                sourceReadyRef.current = null
+                releaseActiveSession()
+              }
               handlePlayFailure(refusal)
             }
           }
@@ -1137,7 +1177,11 @@ export function AudioPlayerBar({
         }
       } catch (error) {
         if (active) {
-          const refusal = error instanceof SavedWavOpenError ? error.message : audioOpenRefusal(error)
+          const refusal = error instanceof SavedWavOpenError || error instanceof DirectAudioOpenError ? error.message : audioOpenRefusal(error)
+          if (directAudioBridge) {
+            sourceReadyRef.current = null
+            releaseActiveSession()
+          }
           setLoading(false)
           setPlaybackPhase(null)
           if (transport === 'dash') failDash(refusal ?? 'The MPEG-DASH audio could not open through Kinora’s protected stream player.')

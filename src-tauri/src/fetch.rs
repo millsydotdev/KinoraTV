@@ -1508,11 +1508,27 @@ pub struct Fetched {
     pub status: u16,
     pub content_type: Option<String>,
     pub content_range: Option<String>,
+    /// True even for a malformed Content-Range value that could not be decoded.
+    pub has_content_range: bool,
+    /// Reqwest's known decoded body length, not an encoded/compressed header guess.
+    pub content_length: Option<u64>,
     /// Address after redirects; relative references in a playlist resolve against this.
     pub final_url: Url,
     pub body: Vec<u8>,
     /// Holds `body.len()` bytes of the session's memory budget until dropped.
     pub budget: OwnedSemaphorePermit,
+}
+
+impl Fetched {
+    /// A complete response, suitable for a no-range direct resource or parking.
+    /// A legitimate explicit partial response is validated separately by its caller.
+    pub fn is_complete_response(&self) -> bool {
+        self.status == 200
+            && !self.has_content_range
+            && self
+                .content_length
+                .is_none_or(|length| length == self.body.len() as u64)
+    }
 }
 
 /// Fetches one playlist, segment or key through `client` (built by `guarded_client`). The body is
@@ -1563,12 +1579,11 @@ pub async fn fetch_media(
             format!("A resource from {host} is larger than the limit."),
         )
     };
-    if response
-        .content_length()
-        .is_some_and(|n| n > max_bytes as u64)
-    {
+    let content_length = response.content_length();
+    if content_length.is_some_and(|n| n > max_bytes as u64) {
         return Err(too_large());
     }
+    let has_content_range = response.headers().contains_key(CONTENT_RANGE);
     let header = |name| {
         response
             .headers()
@@ -1611,6 +1626,8 @@ pub async fn fetch_media(
         status,
         content_type,
         content_range,
+        has_content_range,
+        content_length,
         final_url,
         body,
         budget: held,

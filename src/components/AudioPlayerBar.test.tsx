@@ -64,6 +64,10 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     document.body.appendChild(host)
     root = createRoot(host)
 
+    // Shared direct lifecycle fixtures exercise an abstract native decoder,
+    // not Linux's private-scheme compatibility. Linux bridge cases below
+    // explicitly set Linux and use real-shaped minted handles plus byte reads.
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')
     native.isTauri.mockReturnValue(true)
     native.openStream.mockReset()
     native.closeStream.mockReset()
@@ -188,6 +192,50 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await render(null, 'profile-b')
     expect(revoke.mock.calls).toEqual([['blob:owned-first'], ['blob:owned-next'], ['blob:owned-final']])
     expect(native.openStream).not.toHaveBeenCalled()
+  })
+
+  it('decodes an admitted finite Linux audio Blob and retires a deferred replaced owner', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
+    const opaque = (char: string) => 'kstream://localhost/' + char.repeat(32)
+    const podcast = (id: string): AudioTrackState => ({ ...sampleTrack, id, mediaType: 'podcast', streamUrl: 'https://example.test/' + id + '.m4a' })
+    native.openStream.mockResolvedValueOnce({ url: opaque('a'), session: 51, format: 'direct' })
+      .mockResolvedValueOnce({ url: opaque('b'), session: 52, format: 'direct' })
+      .mockResolvedValueOnce({ url: opaque('c'), session: 53, format: 'direct' })
+    const response = () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'audio/mp4' } })
+    let finishHeld!: (response: Response) => void
+    const request = vi.fn<typeof fetch>().mockImplementation(async (url) => url === opaque('b')
+      ? new Promise(resolve => { finishHeld = resolve })
+      : response())
+    vi.stubGlobal('fetch', request)
+    const allocate = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:finite-a').mockReturnValueOnce('blob:finite-c')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const render = (track: AudioTrackState | null, profileId: string, isPlaying = true) => act(async () => root.render(
+      <AudioPlayerBar track={track} profileId={profileId} isPlaying={isPlaying} volume={0.8}
+        onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await render(podcast('one'), 'a')
+    await settle()
+    expect(host.querySelector('audio')?.getAttribute('src')).toBe('blob:finite-a')
+    expect(allocate.mock.calls[0]?.[0]).toMatchObject({ type: 'audio/mp4', size: 3 })
+    await render(podcast('held'), 'a')
+    await settle()
+    expect(revoke).toHaveBeenCalledWith('blob:finite-a')
+    const heldSignal = request.mock.calls.find(([url]) => url === opaque('b'))?.[1]?.signal
+    expect(heldSignal?.aborted).toBe(false)
+    await render(podcast('two'), 'b', false)
+    await settle()
+    expect(heldSignal?.aborted).toBe(true)
+    const plays = vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+    expect(host.querySelector('audio')?.getAttribute('src')).toBe('blob:finite-c')
+    await act(async () => finishHeld(response()))
+    await settle()
+    expect(allocate).toHaveBeenCalledTimes(2)
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(plays)
+    expect(native.closeStream.mock.calls).toEqual([[51], [52]])
+    await render(null, 'b')
+    expect(revoke.mock.calls).toEqual([['blob:finite-a'], ['blob:finite-c']])
+    expect(native.closeStream.mock.calls).toEqual([[51], [52], [53]])
+    expect(request.mock.calls.map(([url]) => url)).toEqual([opaque('a'), opaque('b'), opaque('c')])
   })
 
   it('uses the exact saved cover in compact and expanded views, then clears it without leaking to a same-title track', async () => {

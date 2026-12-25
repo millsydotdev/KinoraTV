@@ -671,7 +671,10 @@ impl Streams {
                         headers.push(("Content-Range", format!("bytes {start}-{end}/{body_len}")));
                         (206, parked.body[start as usize..=end as usize].to_vec())
                     }
-                    None => (200, parked.body),
+                    None => {
+                        headers.push(("Content-Length", body_len.to_string()));
+                        (200, parked.body)
+                    }
                 };
                 return self.reply(status, headers, body);
             }
@@ -717,6 +720,16 @@ impl Streams {
                 r
             }
             Kind::Manifest => self.manifest(session, fetched),
+            Kind::Direct if range.is_none() => {
+                if !fetched.is_complete_response() {
+                    return self.fail(502, "The stream server did not send a complete resource.");
+                }
+                let mut reply = self.media(range, fetched);
+                reply
+                    .headers
+                    .push(("Content-Length", reply.body.len().to_string()));
+                reply
+            }
             Kind::Segment | Kind::Init | Kind::Prefix | Kind::Direct => self.media(range, fetched),
         }
     }
@@ -786,6 +799,11 @@ impl Streams {
                 )
             }
             Err(RewriteError::NotHls) => {
+                // A fallback to direct media must not turn a partial answer into
+                // a purported whole resource when the parked bytes are claimed.
+                if !fetched.is_complete_response() {
+                    return self.fail(502, "The stream server did not send a complete resource.");
+                }
                 self.parking.park(
                     fetched.final_url.clone(),
                     fetched.body,
@@ -1144,6 +1162,78 @@ mod tests {
             header(&get(&s, &hs[2]), "Content-Type").as_deref(),
             Some("application/octet-stream")
         );
+    }
+
+    #[test]
+    fn direct_media_requires_complete_no_range_response_and_keeps_real_ranges() {
+        const AUDIO: &[u8] = b"direct resource test bytes";
+        let (port, _) = server(|path, _, head| {
+            match path {
+            "/whole.m4a" => http_bytes("200 OK", "Content-Type: audio/mp4\r\n", AUDIO),
+            "/partial.m4a" => http_bytes(
+                "206 Partial Content",
+                "Content-Type: audio/mp4\r\nContent-Range: bytes 0-3/25\r\n",
+                &AUDIO[..4],
+            ),
+            "/partial-as-ok.m4a" => http_bytes(
+                "200 OK",
+                "Content-Type: audio/mp4\r\nContent-Range: bytes 0-3/25\r\n",
+                &AUDIO[..4],
+            ),
+            "/premature.m4a" => b"HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: 25\r\nConnection: close\r\n\r\nshort".to_vec(),
+            "/lengthless.m4a" => b"HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nConnection: close\r\n\r\ndirect resource test bytes".to_vec(),
+            "/ranged.m4a" => {
+                assert!(head.to_ascii_lowercase().contains("range: bytes=0-3"));
+                http_bytes(
+                    "206 Partial Content",
+                    "Content-Type: audio/mp4\r\nContent-Range: bytes 0-3/26\r\n",
+                    &AUDIO[..4],
+                )
+            }
+            "/partial-playlist.m3u8" => http_bytes(
+                "206 Partial Content",
+                "Content-Type: audio/mp4\r\nContent-Range: bytes 0-3/25\r\n",
+                &AUDIO[..4],
+            ),
+            _ => http("404 Not Found", "", "no"),
+        }
+        });
+        let s = streams(small());
+        for path in ["whole.m4a", "lengthless.m4a"] {
+            let opened = s.open(&format!("http://127.0.0.1:{port}/{path}")).unwrap();
+            let reply = get(&s, &handle_of(&opened.url));
+            assert_eq!((reply.status, reply.body.as_slice()), (200, AUDIO));
+            assert_eq!(header(&reply, "Content-Type").as_deref(), Some("audio/mp4"));
+            assert_eq!(
+                header(&reply, "Content-Length"),
+                Some(AUDIO.len().to_string())
+            );
+            assert_eq!(header(&reply, "Content-Range"), None);
+        }
+        for path in ["partial.m4a", "partial-as-ok.m4a", "premature.m4a"] {
+            let opened = s.open(&format!("http://127.0.0.1:{port}/{path}")).unwrap();
+            let reply = get(&s, &handle_of(&opened.url));
+            assert_eq!(reply.status, 502, "{path}");
+            assert_eq!(header(&reply, "Content-Range"), None);
+            assert_ne!(reply.body.as_slice(), &AUDIO[..4]);
+        }
+        let url = format!("http://127.0.0.1:{port}/ranged.m4a");
+        let opened = s.open(&url).unwrap();
+        let reply = run(s.serve(
+            "GET",
+            &format!("/{}", handle_of(&opened.url)),
+            Some(ORIGIN),
+            &["bytes=0-3"],
+        ));
+        assert_eq!((reply.status, reply.body.as_slice()), (206, &AUDIO[..4]));
+        assert_eq!(
+            header(&reply, "Content-Range").as_deref(),
+            Some("bytes 0-3/26")
+        );
+        let url = format!("http://127.0.0.1:{port}/partial-playlist.m3u8");
+        let opened = s.open(&url).unwrap();
+        assert_eq!(get(&s, &handle_of(&opened.url)).status, 502);
+        assert!(s.parking.claim(&Url::parse(&url).unwrap()).is_none());
     }
 
     #[test]

@@ -33,6 +33,11 @@ cleanup() {
     wait "$pulse_pid" 2>/dev/null || true
   fi
   kill "$fixture_pid" "$vite_pid" 2>/dev/null || true
+  if [ -f "$KINORA_SMOKE_DIR/fixture.log" ]; then
+    # Retain only the four explicitly authored #251 route names, not headers,
+    # credentials, or other source addresses.
+    awk '$2=="GET" && $3~/^\/podcast-251-(rss|atom)-(known|unknown)\.(xml|m4a|mp3)$/ {print $2,$3}' "$KINORA_SMOKE_DIR/fixture.log" > "$E/podcast-251-fixture-routes.txt"
+  fi
   if [ -d "$KINORA_SMOKE_DIR/screenshots" ]; then
     cp -r "$KINORA_SMOKE_DIR/screenshots" "$E/"
   fi

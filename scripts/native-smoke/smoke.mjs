@@ -672,10 +672,43 @@ try {
     assert(await until("document.querySelector('[data-testid=player-control-hub-btn]')?.getAttribute('aria-expanded')==='true'&&!!document.querySelector('.player-drawer[data-player-drawer=controls]')"),'Actual Playback Control Hub did not open')
     await clickReady091('.player-drawer[data-player-drawer=controls] [data-testid="pch-cat-subtitles"]','subtitles-category')
     assert(await until("document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')&&[...document.querySelectorAll('.pch-slider-row')].some(l=>l.textContent.includes('Font Size'))&&document.querySelector('.player input[type=file]')"),'Actual Subtitle Appearance Studio did not mount')
-    // Exact local selected-file bytes and actual WebKit visible cue; file injection is a source-input
-    // fixture, not physical file chooser proof. Keyboard values are trusted WebDriver keys.
-    await fileInput('owned-091.vtt','WEBVTT\n\n00:00:00.000 --> 00:10:00.000\nOwned native readability cue.\n')
-    assert(await until(`(()=>{const v=document.querySelector('video.player-video');return v&&!v.paused&&[...v.textTracks].some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text==='Owned native readability cue.'))})()`,10000),'Actual subtitle cue not active')
+    // Exercise Kinora's real Load caption action first. The selected-file handler
+    // deliberately rejects change events lacking its current media/picker scope.
+    // Intercept only the OS chooser's DOM click; the trusted user click still
+    // reaches the production action and sets its own scope. No owner/state/track
+    // injection or fabricated cue event. Selecting fixture bytes is not proof
+    // of the physical OS file chooser.
+    const load091='.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles] .pch-grid-2:not([role]) > button:last-child'
+    await js(`const buttons=[...document.querySelectorAll(arguments[0])], inputs=[...document.querySelectorAll('.player input[type=file][accept=".srt,.vtt"]')],v=document.querySelector('video.player-video');
+      if(buttons.length!==1||buttons[0].textContent.trim()!=='Load .srt / .vtt File'||inputs.length!==1||!v||v.paused||!v.currentSrc)throw Error('Exact native caption chooser or advancing playback missing');
+      const input=inputs[0],button=buttons[0], receipt={button,input,v,src:v.currentSrc,trusted:0,opened:0,changed:0};
+      button.addEventListener('click',e=>{if(e.isTrusted)receipt.trusted++},{once:true,capture:true});
+      input.addEventListener('click',e=>{e.preventDefault();receipt.opened++},{once:true});
+      input.addEventListener('change',()=>{receipt.changed++},{once:true,capture:true});
+      window.__091CaptionSelection=receipt;return true`,load091)
+    const captionDiagnostic091=()=>js(`const r=window.__091CaptionSelection,v=document.querySelector('video.player-video');
+      return {trusted:r?.trusted,opened:r?.opened,changed:r?.changed,sameVideo:v===r?.v,sameSource:v?.currentSrc===r?.src,route:decodeURIComponent(location.pathname),currentTime:v?.currentTime,paused:v?.paused,ready:v?.readyState,width:v?.videoWidth,height:v?.videoHeight,
+      tracks:[...(v?.querySelectorAll('track')??[])].map(e=>({label:e.label,readyState:e.readyState,mode:e.track.mode,cueCount:e.track.cues?.length??0,active:[...(e.track.activeCues??[])].map(c=>({text:c.text,start:c.startTime,end:c.endTime}))})),
+      selectedFile:document.querySelector('[aria-label="Loaded external captions"]')?.textContent??null}`)
+    try{
+      await clickReady091(load091,'load-caption-file')
+      assert(await until(`window.__091CaptionSelection?.trusted===1&&window.__091CaptionSelection?.opened===1`),'Actual trusted Load caption action did not open its owned picker')
+      await js(`const r=window.__091CaptionSelection,v=document.querySelector('video.player-video');
+        if(!r?.input?.isConnected||r.v!==v||r.src!==v.currentSrc||v.paused||!Number.isFinite(v.currentTime)||v.currentTime<0||v.currentTime>=590||r.trusted!==1||r.opened!==1)throw Error('Owned native caption selection no longer matches advancing decoder');
+        const dt=new DataTransfer();dt.items.add(new File([arguments[0]],'owned-091.vtt',{type:'text/vtt'}));
+        r.input.files=dt.files;r.input.dispatchEvent(new Event('change',{bubbles:true}));return true`,'WEBVTT\n\n00:00:00.000 --> 00:10:00.000\nOwned native readability cue.\n')
+      const cue=await until(`(()=>{const r=window.__091CaptionSelection,v=document.querySelector('video.player-video');
+        if(!v||v!==r?.v||v.currentSrc!==r.src||v.paused||v.readyState<2||v.videoWidth<=0||v.videoHeight<=0||r.changed!==1)return null;
+        const tracks=[...v.querySelectorAll('track')].filter(e=>e.label==='owned-091'&&e.readyState===2&&e.track.mode==='showing');
+        if(tracks.length!==1||!document.querySelector('[aria-label="Loaded external captions"]')?.textContent.includes('owned-091.vtt'))return null;
+        const active=[...(tracks[0].track.activeCues??[])].find(c=>c.text==='Owned native readability cue.'&&v.currentTime>=c.startTime&&v.currentTime<c.endTime);
+        return active?{time:v.currentTime,start:active.startTime,end:active.endTime}:null})()`,10000)
+      assert.ok(cue,'Actual subtitle cue not active')
+      note('091 real owned caption selection and decoder cue',JSON.stringify({cue,selection:await captionDiagnostic091()}))
+    }catch(error){
+      try{note('091 native caption selection failure',JSON.stringify(await captionDiagnostic091()));await capture('091-caption-selection-failure.png')}catch{}
+      throw error
+    }
     const font=await js("const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.textContent.includes('Font Size'))?.querySelector('input'); if(!s)return null;s.focus();return Number(s.value)")
     assert.ok(Number.isInteger(font)&&font>=75&&font<=175)
     await pressKey('\uE010') // End
@@ -838,6 +871,20 @@ try {
       // Retire the preceding observer, and retain only real events from the
       // exact selected audio element. Never replace playback or its clock.
       await js(`window.__251Media=[]; if(window.__251Observer)window.__251Observer.abort();
+        window.__251Fetch=[]; window.__251Blobs=[];
+        const originalFetch=window.fetch, originalBlob=URL.createObjectURL;
+        window.__251Restore=()=>{window.fetch=originalFetch;URL.createObjectURL=originalBlob;window.__251Restore=null};
+        window.fetch=async function(input,...rest){
+          const url=typeof input==='string'?input:input instanceof Request?input.url:String(input);
+          const response=await Reflect.apply(originalFetch,this,[input,...rest]);
+          if(new RegExp('^kstream://localhost/[a-f0-9]{32}$').test(url))window.__251Fetch.push({url,status:response.status,mime:response.headers.get('content-type')});
+          return response
+        };
+        URL.createObjectURL=function(value){
+          const url=Reflect.apply(originalBlob,this,[value]);
+          if(value instanceof Blob&&value.type.startsWith('audio/'))window.__251Blobs.push({url,value});
+          return url
+        };
         window.__251Observer=new AbortController();
         for(const type of ['loadstart','loadedmetadata','canplay','playing','timeupdate','waiting','stalled','pause','error'])document.addEventListener(type,e=>{
           const a=e.target;if(e.isTrusted&&a instanceof HTMLAudioElement&&window.__251Media.length<500)
@@ -847,17 +894,29 @@ try {
         await pointerClickSel(playSelector)
         const playingExact=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');
           const title=document.querySelector('.audio-player-name')?.textContent;
-          return a&&title===${JSON.stringify(episode)}&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&(a.currentSrc.startsWith('kstream://localhost/')||a.currentSrc.startsWith('http://kstream.localhost/'))&&
+          return a&&title===${JSON.stringify(episode)}&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&window.__251Blobs.some(b=>b.url===a.currentSrc)&&
             window.__251Media.some(e=>e.type==='playing'&&e.element===a&&e.src===a.currentSrc)?{src:a.currentSrc,time:a.currentTime}:null})()`,25000)
         assert.ok(playingExact,'Native opaque source must really decode and advance')
         const before=playingExact.time
         assert(await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');return a?.currentSrc===${JSON.stringify(playingExact.src)}&&!a.paused&&a.currentTime>${before+.25}&&window.__251Media.some(e=>e.type==='playing'&&e.element===a&&e.src===a.currentSrc)})()`,8000))
         assert.ok(mediaHits()>0,'Actual exact native media endpoint not requested after selected playback')
+        const attachment=await jsAsync(`const done=arguments[arguments.length-1], src=arguments[0];
+          const blob=window.__251Blobs.find(b=>b.url===src);
+          if(!blob){done(null);return}
+          blob.value.arrayBuffer().then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(hash=>done({
+            sha256:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join(''),
+            mime:blob.value.type,size:blob.value.size,
+            opaqueFetches:window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))
+          })).catch(()=>done(null))`,playingExact.src)
+        assert.ok(attachment,'Actual decoder object must have independently measured bytes')
+        assert.deepEqual([attachment.sha256,attachment.mime,attachment.size],[mediaSha,mime,media.length])
+        assert.deepEqual(attachment.opaqueFetches,[{status:200,mime}])
+        note('251 exact guarded fetch and decoded Blob',JSON.stringify({kind,mediaHits:mediaHits(),...attachment}))
       }catch(error){
         const state=await js(`const a=document.querySelector('.audio-player-bar audio');return {
           path:location.pathname,title:document.querySelector('.audio-player-name')?.textContent??null,
-          error:document.querySelector('.audio-player-error span')?.textContent??null,
-          hasAudio:!!a,opaque:!!a&&(a.currentSrc.startsWith('kstream://localhost/')||a.currentSrc.startsWith('http://kstream.localhost/')),
+          visibleError:document.querySelector('.audio-player-error span')?.textContent??null,
+          hasAudio:!!a,blob:!!a&&a.currentSrc.startsWith('blob:'),opaqueFetches:window.__251Fetch?.map(f=>({status:f.status,mime:f.mime}))??[],
           ready:a?.readyState??null,network:a?.networkState??null,paused:a?.paused??null,time:a?.currentTime??null,
           duration:Number.isFinite(a?.duration)?a.duration:null,errorCode:a?.error?.code??null,
           canPlay:a?.canPlayType('audio/mp4; codecs="mp4a.40.2"')??null,
@@ -865,6 +924,8 @@ try {
         note('251 exact native playback failure',JSON.stringify({kind,expectedEpisode:episode,mediaHits:mediaHits(),state}))
         await capture('251-'+kind+'-native-playback-failure.png').catch(()=>{})
         throw error
+      }finally{
+        await js('window.__251Restore?.(); window.__251Blobs=[]; window.__251Observer?.abort()').catch(()=>{})
       }
       await pointerClickSel('.audio-player-info')
       const overlay=await until("document.querySelector('.audio-now-playing-overlay[open],.audio-phone-sheet[open],.audio-now-playing-overlay,.audio-phone-sheet')?.innerText")
