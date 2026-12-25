@@ -11,7 +11,6 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod artwork;
-#[cfg(feature = "desktop")]
 mod dash;
 mod dlna;
 #[cfg(any(feature = "desktop", test))]
@@ -32,7 +31,6 @@ mod linux_speech;
 mod local_media;
 mod m3u;
 mod metadata_vault;
-#[cfg(feature = "desktop")]
 pub mod parking;
 mod person_artwork;
 #[cfg(any(feature = "desktop", test))]
@@ -42,7 +40,6 @@ mod provider_ipc;
 // Unit-test the native PIN authority without enabling the desktop shell.
 #[cfg(any(feature = "desktop", test))]
 mod pin;
-#[cfg(feature = "desktop")]
 mod receiver_relay;
 mod remote_server;
 #[cfg(any(feature = "desktop", test))]
@@ -52,7 +49,6 @@ mod source_index_store;
 mod sources;
 // Saved-source admission validates Stalker bindings in all native builds.
 mod stalker;
-#[cfg(feature = "desktop")]
 mod stream;
 mod updater;
 mod xmltv;
@@ -1060,8 +1056,10 @@ mod desktop {
 
     /// Discovers DLNA / UPnP MediaRenderer devices across the local subnet.
     #[tauri::command]
-    async fn discover_dlna_renderers() -> Result<Vec<dlna::DlnaDevice>, ingest::IngestError> {
-        dlna::discover_renderers().await
+    async fn discover_dlna_renderers(
+        cast: tauri::State<'_, dlna::DlnaCast>,
+    ) -> Result<Vec<dlna::DiscoveredReceiver>, ingest::IngestError> {
+        cast.discover().await
     }
 
     #[tauri::command]
@@ -1113,21 +1111,35 @@ mod desktop {
     /// Casts media to a DLNA MediaRenderer by setting its URI and initiating playback.
     #[tauri::command]
     async fn cast_dlna_media(
+        device_id: String,
         control_url: String,
-        media_url: String,
+        admission_id: String,
+        source: String,
         title: String,
-    ) -> Result<bool, ingest::IngestError> {
-        dlna::cast_media(&control_url, &media_url, &title).await
+        streams: tauri::State<'_, stream::Streams>,
+        cast: tauri::State<'_, dlna::DlnaCast>,
+    ) -> Result<Option<String>, ingest::IngestError> {
+        cast.start(
+            &streams,
+            &device_id,
+            &control_url,
+            &admission_id,
+            &source,
+            &title,
+        )
+        .await
     }
 
     /// Dispatches a playback command (play, pause, stop, volume) to the DLNA renderer.
     #[tauri::command]
     async fn control_dlna_playback(
-        control_url: String,
+        device_id: String,
+        session_id: String,
         action: String,
         volume: Option<u8>,
+        cast: tauri::State<'_, dlna::DlnaCast>,
     ) -> Result<bool, ingest::IngestError> {
-        dlna::control_playback(&control_url, &action, volume).await
+        cast.control(&device_id, &session_id, &action, volume).await
     }
 
     #[tauri::command]
@@ -2666,6 +2678,7 @@ end run"#;
                 app.manage(lan_proxy::ClientLanStreamBridge::new(origin.clone()));
                 app.manage(lan_proxy::ClientSseBridge::new());
                 app.manage(google_cast::GoogleCast::default());
+                app.manage(dlna::DlnaCast::default());
                 app.manage(linux_speech::SpeechSessions::default());
                 app.manage(stream::Streams::new(
                     fetch::Policy::default(),

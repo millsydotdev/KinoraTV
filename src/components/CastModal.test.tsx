@@ -144,7 +144,9 @@ describe('CastModal component', () => {
     expect(castingManager.getError()).toContain('requires the Kinora desktop app')
     expect(host.querySelector('.cast-error-banner')?.textContent).toContain('requires the Kinora desktop app')
 
-    // Non-HTTP kstream/local streams are rejected honestly when targeting external DLNA renderers
+    // A raw local or provider URI is never receiver authority, even in native mode.
+    vi.spyOn(native,'isTauri').mockReturnValue(true)
+    const rawCast=vi.spyOn(native,'castDlnaMedia')
     castingManager.clearError()
     await act(async () => {
       await castingManager.connect(
@@ -163,6 +165,96 @@ describe('CastModal component', () => {
       )
     })
     expect(castingManager.getSession()).toBeNull()
-    expect(host.querySelector('.cast-error-banner')?.textContent).toContain('direct HTTP(S)')
+    expect(host.querySelector('.cast-error-banner')?.textContent).toContain('receiver-safe native HLS playback relay')
+    expect(rawCast).not.toHaveBeenCalled()
   })
+  it('shows actual DLNA refusal and retry, then acknowledgement without invented playback or telemetry', async () => {
+    vi.spyOn(native,'isTauri').mockReturnValue(true)
+    vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    const sharedId='cast-192.168.1.51'
+    const dlna={id:sharedId,admissionId:'1'.repeat(32),name:'Fixture receiver',manufacturer:'Authored fixture',model:'DLNA',location:'http://192.168.1.50:8080/desc.xml',
+      avTransportUrl:'http://192.168.1.50:8080/AVTransport',renderingControlUrl:'http://192.168.1.50:8080/RenderingControl',ip:'192.168.1.50',port:8080}
+    const discovery=vi.spyOn(native,'discoverDlnaRenderers').mockResolvedValue([dlna])
+    vi.spyOn(native,'discoverKinoraServers').mockResolvedValue([])
+    vi.spyOn(native,'discoverGoogleCast').mockResolvedValue([{id:sharedId,name:'Fixture Chromecast',ip:'192.168.1.51',model:'Authored Cast'}])
+    const receipt='c'.repeat(32), source='http://kstream.localhost/'+'a'.repeat(32)
+    const cast=vi.spyOn(native,'castDlnaMedia').mockResolvedValueOnce(null).mockResolvedValueOnce(receipt)
+    let command=0
+    const control=vi.spyOn(native,'controlDlnaPlayback').mockImplementation(async(_device,_receipt,action)=>action==='status'||++command%2===0)
+    await act(async()=>root.render(<CastModal open onClose={()=>{}} media={{title:'Authored source',streamUrl:'https://example.invalid/private/secret',receiverSource:source,position:90,duration:123}}/>))
+    const receiver=()=>host.querySelector<HTMLButtonElement>('.cast-device-item')!
+    await act(async()=>receiver().click())
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('did not acknowledge')
+    expect(castingManager.getSession()).toBeNull()
+    expect(receiver().disabled).toBe(false)
+    await act(async()=>receiver().click())
+    expect(cast).toHaveBeenCalledTimes(2)
+    expect(cast).toHaveBeenLastCalledWith(sharedId,'http://192.168.1.50:8080/AVTransport','1'.repeat(32),source,'Authored source')
+    const session=castingManager.getSession()!
+    expect(session).toMatchObject({state:'connected',volume:null,isMuted:null,currentTime:null,duration:null})
+    expect(session.media?.streamUrl).toBe('')
+    expect(host.textContent).toContain('Request acknowledged; playback unverified')
+    expect(host.textContent).not.toContain('Playing:')
+    expect(host.textContent).toContain('Receiver volume and mute are unknown')
+    expect(host.querySelector('input[type="range"]')).toBeNull()
+    const rows=()=>Array.from(host.querySelectorAll<HTMLButtonElement>('.cast-device-item'))
+    expect(rows()).toHaveLength(2)
+    expect(rows().find(row=>row.textContent?.includes('Fixture receiver'))?.classList.contains('is-connected')).toBe(true)
+    expect(rows().find(row=>row.textContent?.includes('Fixture Chromecast'))?.classList.contains('is-connected')).toBe(false)
+    expect(castingManager.getDevices().map(device=>[device.protocol,device.status])).toEqual([['dlna','connected'],['chromecast','available']])
+    discovery.mockResolvedValue([{...dlna,admissionId:'2'.repeat(32)}])
+    await act(async()=>castingManager.startDiscovery())
+    expect(castingManager.getSession()?.sessionId).toBe(session.sessionId)
+    expect(castingManager.getDevices().map(device=>[device.protocol,device.status])).toEqual([['dlna','connected'],['chromecast','available']])
+    expect(rows().find(row=>row.textContent?.includes('Fixture Chromecast'))?.classList.contains('is-connected')).toBe(false)
+    const play=host.querySelector<HTMLButtonElement>('[aria-label="Request receiver play"]')!
+    await act(async()=>play.click())
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('did not acknowledge play')
+    expect(castingManager.getSession()?.state).toBe('connected')
+    await act(async()=>play.click())
+    expect(castingManager.getSession()?.lastAcknowledgedCommand).toContain('play request acknowledged')
+    expect(castingManager.getSession()?.state).toBe('connected')
+    const stop=host.querySelector<HTMLButtonElement>('[aria-label="Request receiver stop"]')!
+    await act(async()=>stop.click())
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('did not acknowledge stop')
+    expect(castingManager.getSession()?.state).toBe('connected')
+    await act(async()=>stop.click())
+    expect(castingManager.getSession()).toBeNull()
+    expect(control.mock.calls.filter(call=>call[2]!=='status')).toEqual([
+      [sharedId,receipt,'play',undefined],[sharedId,receipt,'play',undefined],
+      [sharedId,receipt,'stop',undefined],[sharedId,receipt,'stop',undefined],
+    ])
+  })
+
+  it('does not publish a late native acknowledgement after tracking was abandoned', async () => {
+    vi.spyOn(native,'isTauri').mockReturnValue(true)
+    const device={id:'held-dlna',admissionId:'2'.repeat(32),name:'Held fixture',protocol:'dlna' as const,status:'available' as const,avTransportUrl:'http://192.168.1.50:8080/AVTransport'}
+    castingManager.registerDevice(device)
+    let resolve!: (value:string|null)=>void
+    const source='http://kstream.localhost/'+'b'.repeat(32),receipt='d'.repeat(32)
+    const cast=vi.spyOn(native,'castDlnaMedia').mockImplementation(()=>new Promise(done=>{resolve=done}))
+    const cleanup=vi.spyOn(native,'controlDlnaPlayback').mockResolvedValue(true)
+    const first=castingManager.connect(device,{title:'Fixture',streamUrl:'',receiverSource:source})
+    expect(await castingManager.connect(device,{title:'Duplicate',streamUrl:'',receiverSource:source})).toBe(false)
+    castingManager.disconnect()
+    resolve(receipt)
+    expect(await first).toBe(false)
+    expect(cast).toHaveBeenCalledTimes(1)
+    expect(cleanup).toHaveBeenCalledWith('held-dlna',receipt,'stop')
+    expect(castingManager.getSession()).toBeNull()
+    expect(castingManager.getError()).toContain('may already have been delivered')
+  })
+
+  it('does not cast to a discovered but unpaired Kinora receiver', async()=>{
+    const device={id:'unpaired-kinora',name:'Unpaired fixture',protocol:'kinora' as const,status:'available' as const,location:'https://192.168.1.88:5198'}
+    castingManager.registerDevice(device)
+    const {clientSyncManager}=await import('../lib/clientSync')
+    const cast=vi.spyOn(clientSyncManager,'castMedia')
+    await act(async()=>root.render(<CastModal open onClose={()=>{}} media={{title:'Fixture',streamUrl:'https://example.invalid/media'}}/>))
+    await act(async()=>host.querySelector<HTMLButtonElement>('.cast-device-item')!.click())
+    expect(cast).not.toHaveBeenCalled()
+    expect(castingManager.getSession()).toBeNull()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Pair and verify this exact HTTPS Kinora server')
+  })
+
 })

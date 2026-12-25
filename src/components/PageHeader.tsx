@@ -970,8 +970,8 @@ export function PageHeader({
             <button
               type="button"
               className={`icon-btn header-cast-btn ${isConnected ? 'is-connected' : ''}`}
-              aria-label={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
-              title={isConnected ? `Casting to ${session?.device.name}` : 'Cast to device'}
+              aria-label={isConnected ? session?.state==='connected' ? `Cast request acknowledged by ${session.device.name}` : `Casting to ${session?.device.name}` : 'Cast to device'}
+              title={isConnected ? session?.state==='connected' ? `Cast request acknowledged by ${session.device.name}` : `Casting to ${session?.device.name}` : 'Cast to device'}
               onClick={() => setCastOpen(true)}
             >
               <Icon name="cast" size={18} />

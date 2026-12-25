@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import { useCasting } from '../lib/casting/manager'
-import type { CastMedia } from '../lib/casting/types'
+import { CastTransportControls, CastVolumeControls, castSessionLabel, castDisconnectLabel } from './CastReceiverControls'
+import { castingManager, useCasting } from '../lib/casting/manager'
+import { receiverKey, sameReceiverIdentity, type CastMedia } from '../lib/casting/types'
 import { receiverSource } from '../lib/playback'
 import { inNativeShell } from '../lib/native'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -147,7 +148,7 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                   <strong style={{ fontSize: '1rem', color: 'var(--text)' }}>{session.device.name}</strong>
                   {session.media && (
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
-                      {session.state === 'paused' ? 'Paused' : session.state === 'buffering' ? 'Buffering' : 'Playing'}: {session.media.title}
+                      {castSessionLabel(session)}: {session.media.title}
                     </div>
                   )}
                 </div>
@@ -155,48 +156,16 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={disconnect}
+                  disabled={session.commandPending}
                 >
-                  Disconnect
+                  {castDisconnectLabel(session)}
                 </button>
               </div>
 
-              <div className="cast-transport-row">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={session.state === 'playing' ? pause : play}
-                  aria-label={session.state === 'playing' ? 'Pause cast playback' : 'Play cast playback'}
-                >
-                  <Icon name={session.state === 'playing' ? 'pause' : 'play'} size={14} />
-                  <span>{session.state === 'playing' ? 'Pause' : 'Play'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
-                  onClick={disconnect}
-                  aria-label="Stop cast playback"
-                >
-                  <Icon name="close" size={14} />
-                  <span>Stop</span>
-                </button>
-              </div>
+              <CastTransportControls session={session} play={play} pause={pause} disconnect={disconnect}/>
+              <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>
+              {session.lastAcknowledgedCommand&&<p role="status" className="faint">{session.lastAcknowledgedCommand}</p>}
 
-              <div className="cast-volume-slider">
-                <button type="button" onClick={toggleMute} aria-label={session.isMuted ? 'Unmute' : 'Mute'}>
-                  <Icon name={session.isMuted ? 'mute' : 'volume'} size={18} />
-                </button>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={session.isMuted ? 0 : session.volume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  aria-label="Casting Volume"
-                />
-                <span className="tnum" style={{ fontSize: '0.75rem', width: '32px', color: 'var(--text-3)', textAlign: 'right' }}>
-                  {session.isMuted ? '0%' : `${session.volume}%`}
-                </span>
-              </div>
             </div>
           )}
 
@@ -222,14 +191,14 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
               )
             ) : (
               devices.map((device) => {
-                const active = session?.device.id === device.id
+                const active = Boolean(session && sameReceiverIdentity(session.device, device))
                 const isGoogleCast = device.protocol === 'chromecast'
                 return (
                   <button
                     type="button"
-                    key={device.id}
+                    key={receiverKey(device)}
                     className={`cast-device-item ${active ? 'is-connected' : ''}`}
-                    disabled={device.status === 'connecting' || (isGoogleCast && !active && !availableSource)}
+                    disabled={device.status === 'connecting'||Boolean(active&&session?.commandPending) || (isGoogleCast && !active && !availableSource)}
                     onClick={() => {
                       if (active) disconnect()
                       else if (isGoogleCast && activeMedia && availableSource) {
@@ -240,11 +209,12 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                           position: activeMedia.position,
                           receiverSource: availableSource,
                         }).then((ok) => {
-                          if (ok && receiverSource(videoRef.current) === availableSource) pauseLocal()
+                          if (ok && castingManager.getSession()?.state === 'playing' && receiverSource(videoRef.current) === availableSource) pauseLocal()
                         })
-                      } else if (!isGoogleCast) void connect(device, activeMedia)
+                      } else if (device.protocol==='dlna' && activeMedia) void connect(device, {...activeMedia,streamUrl:'',receiverSource:availableSource??activeMedia.receiverSource})
+                      else if (!isGoogleCast) void connect(device, activeMedia)
                     }}
-                    aria-label={`${active ? 'Disconnect from' : isGoogleCast ? 'Cast to' : 'Connect to'} ${device.name}${isGoogleCast ? ` (${device.ip})` : ''}`}
+                    aria-label={`${active && session ? castDisconnectLabel(session) + ':' : isGoogleCast ? 'Cast to' : 'Connect to'} ${device.name}${isGoogleCast ? ` (${device.ip})` : ''}`}
                   >
                     <div className="cast-device-info">
                       <span className="cast-device-name">{device.name}</span>
@@ -253,11 +223,12 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                         <span>{isGoogleCast ? [device.model, device.ip].filter(Boolean).join(' · ') : device.location || device.model}</span>
                       </span>
                       {isGoogleCast && !active && !availableSource && <span className="cast-device-sub">Start HLS video to cast.</span>}
+                      {device.protocol==='dlna' && !active && !availableSource && !activeMedia?.receiverSource && <span className="cast-device-sub">Start supported HLS video to use a private playback relay.</span>}
                     </div>
                     <div>
                       {active ? (
                         <span style={{ color: 'var(--accent-text)', fontSize: '0.8125rem', fontWeight: 600 }}>
-                          Connected
+                          {session?.device.protocol==='chromecast'?'Connected':'Request acknowledged'}
                         </span>
                       ) : (
                         device.status === 'connecting' ? <span>Connecting…</span> : <Icon name="right" size={16} />

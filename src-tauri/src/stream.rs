@@ -932,6 +932,7 @@ fn valid_content_range(value: &str, requested: (u64, Option<u64>), body_len: u64
 }
 
 /// Builds the webview response. Only the headers assembled by `Streams` are sent.
+#[cfg(feature = "desktop")]
 pub fn into_response(reply: Reply) -> tauri::http::Response<Vec<u8>> {
     let mut builder = tauri::http::Response::builder().status(reply.status);
     for (name, value) in &reply.headers {

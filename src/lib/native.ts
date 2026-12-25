@@ -4200,6 +4200,8 @@ export async function fetchTrakt(
 
 /** Discovered DLNA / UPnP MediaRenderer device from SSDP scan. */
 export interface DlnaDevice {
+  /** Native scan receipt, distinct from the device id and cast session receipt. */
+  admissionId: string
   id: string
   name: string
   model: string
@@ -4348,7 +4350,13 @@ export async function disconnectClientServerSse(): Promise<void> {
 /** Discovers DLNA / UPnP MediaRenderer devices across the local subnet. */
 export async function discoverDlnaRenderers(): Promise<DlnaDevice[]> {
   if (!isTauri()) return []
-  return invoke<DlnaDevice[]>('discover_dlna_renderers')
+  const result=await invoke<unknown>('discover_dlna_renderers')
+  if (!Array.isArray(result) || !result.every((entry): entry is DlnaDevice =>
+    typeof entry==='object' && entry!==null && typeof entry.id==='string' &&
+    typeof entry.admissionId==='string' && /^[0-9a-f]{32}$/.test(entry.admissionId) &&
+    typeof entry.avTransportUrl==='string'
+  )) throw new Error('Native receiver discovery did not return an exact admission receipt. Scan again.')
+  return result
 }
 
 export interface GoogleCastDevice {
@@ -4408,28 +4416,38 @@ export async function controlGoogleCast(action: GoogleCastAction): Promise<Googl
   return result === null ? null : parseGoogleCastStatus(result)
 }
 
-/** Casts media to a DLNA MediaRenderer by setting its URI and initiating playback. */
+/** Starts a receiver-bound native HLS relay. A receipt confirms delivery only. */
 export async function castDlnaMedia(
+  deviceId: string,
   controlUrl: string,
-  mediaUrl: string,
-  title: string
-): Promise<boolean> {
-  if (!isTauri()) return false
-  return invoke<boolean>('cast_dlna_media', { controlUrl, mediaUrl, title })
+  admissionId: string,
+  source: string,
+  title: string,
+): Promise<string | null> {
+  if (!isTauri() || !/^[0-9a-f]{32}$/.test(admissionId) || !/^(?:kstream:\/\/localhost|http:\/\/kstream\.localhost)\/[0-9a-f]{32}$/.test(source)) return null
+  try {
+    const receipt = await invoke<unknown>('cast_dlna_media', { deviceId, controlUrl, admissionId, source, title })
+    return typeof receipt === 'string' && /^[0-9a-f]{32}$/.test(receipt) ? receipt : null
+  } catch (error) {
+    throw toIngestError(error, 'The receiver-safe playback relay could not start.')
+  }
 }
 
-/** Dispatches a playback command (play, pause, stop, volume) to the DLNA renderer. */
+/** An exact previously admitted native receipt owns every DLNA command.
+ * Status confirms only the local relay lifetime, never remote decoder state. */
 export async function controlDlnaPlayback(
-  controlUrl: string,
-  action: string,
-  volume?: number
+  deviceId: string,
+  sessionId: string,
+  action: 'play' | 'pause' | 'stop' | 'volume' | 'status',
+  volume?: number,
 ): Promise<boolean> {
-  if (!isTauri()) return false
-  return invoke<boolean>('control_dlna_playback', {
-    controlUrl,
-    action,
-    volume: volume ?? null,
-  })
+  if (!isTauri() || !/^[0-9a-f]{32}$/.test(sessionId)) return false
+  if (action === 'volume' && (!Number.isInteger(volume) || volume === undefined || volume < 0 || volume > 100)) return false
+  try {
+    return (await invoke<unknown>('control_dlna_playback', { deviceId, sessionId, action, volume: volume ?? null })) === true
+  } catch (error) {
+    throw toIngestError(error, 'The receiver command could not be confirmed.')
+  }
 }
 
 /** Checks whether the optional native Linux offline speech helper is available. */

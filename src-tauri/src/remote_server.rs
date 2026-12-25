@@ -2632,28 +2632,69 @@ async fn handle_connection<S, F>(
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
 
-                // Audit the command
-                {
+                if cmd_str == "cast_media" {
+                    // Preserve the alias's stricter all-three policy and recheck
+                    // current owner/capabilities at the synchronous dispatch point.
                     let mut state = manager.inner.lock().await;
+                    let (owner_id, owner_name) = match current_cast_dispatch_owner(
+                        &state.trusted_devices,
+                        &caller.id,
+                        auth_token.as_deref(),
+                        required,
+                    ) {
+                        Ok(owner) => (owner.id.clone(), owner.name.clone()),
+                        Err(CastDispatchRefusal::Unauthorized) => {
+                            drop(state);
+                            send_unauthorized(&mut stream).await;
+                            return;
+                        }
+                        Err(CastDispatchRefusal::MissingCapability) => {
+                            drop(state);
+                            send_forbidden(
+                                &mut stream,
+                                "Device lacks capability for this remote command",
+                            )
+                            .await;
+                            return;
+                        }
+                    };
                     record_audit_action(
                         &mut state.audit_log,
-                        &caller.id,
-                        &caller.name,
+                        &owner_id,
+                        &owner_name,
                         "RemoteControl",
                         &cmd_str,
                         "Remote command dispatched",
                         "dispatched",
                     );
+                    on_command(RemoteCommandEvent {
+                        command: cmd_str,
+                        payload,
+                        client_id: Some(owner_id),
+                        timestamp: now_unix_secs(),
+                    });
+                    drop(state);
+                } else {
+                    // Keep unrelated command behavior unchanged.
+                    {
+                        let mut state = manager.inner.lock().await;
+                        record_audit_action(
+                            &mut state.audit_log,
+                            &caller.id,
+                            &caller.name,
+                            "RemoteControl",
+                            &cmd_str,
+                            "Remote command dispatched",
+                            "dispatched",
+                        );
+                    }
+                    on_command(RemoteCommandEvent {
+                        command: cmd_str,
+                        payload,
+                        client_id: Some(caller.id),
+                        timestamp: now_unix_secs(),
+                    });
                 }
-
-                let evt = RemoteCommandEvent {
-                    command: cmd_str,
-                    payload,
-                    client_id: Some(caller.id),
-                    timestamp: now_unix_secs(),
-                };
-
-                on_command(evt);
 
                 let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{\"ok\":true}";
                 let _ = stream.write_all(resp.as_bytes()).await;
@@ -3285,47 +3326,53 @@ async fn handle_connection<S, F>(
                 return;
             }
             let caller = caller_opt.unwrap();
-            if !caller.capabilities.contains(&DeviceCapability::MediaCast)
-                && !caller
-                    .capabilities
-                    .contains(&DeviceCapability::PlaybackControl)
-                && !caller
-                    .capabilities
-                    .contains(&DeviceCapability::RemoteControl)
-            {
+            if !caller.capabilities.contains(&DeviceCapability::MediaCast) {
                 send_forbidden(&mut stream, "Device lacks MediaCast capability").await;
                 return;
             }
 
             let body = extract_body(&req_str);
             if let Ok(cast_obj) = serde_json::from_str::<serde_json::Value>(body) {
-                let title = cast_obj
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Media")
-                    .to_string();
+                // The first token check was a snapshot. A revoke or capability
+                // removal may win before this admission point. Keep validation,
+                // audit and synchronous event dispatch ordered under the same
+                // state lock, but release it before sending the network response.
+                let mut state = manager.inner.lock().await;
+                let (owner_id, owner_name) = match current_cast_dispatch_owner(
+                    &state.trusted_devices,
+                    &caller.id,
+                    auth_token.as_deref(),
+                    &[DeviceCapability::MediaCast],
+                ) {
+                    Ok(owner) => (owner.id.clone(), owner.name.clone()),
+                    Err(CastDispatchRefusal::Unauthorized) => {
+                        drop(state);
+                        send_unauthorized(&mut stream).await;
+                        return;
+                    }
+                    Err(CastDispatchRefusal::MissingCapability) => {
+                        drop(state);
+                        send_forbidden(&mut stream, "Device lacks MediaCast capability").await;
+                        return;
+                    }
+                };
+                record_audit_action(
+                    &mut state.audit_log,
+                    &owner_id,
+                    &owner_name,
+                    "MediaCast",
+                    "CastMedia",
+                    "Received media cast request",
+                    "dispatched",
+                );
 
-                {
-                    let mut state = manager.inner.lock().await;
-                    record_audit_action(
-                        &mut state.audit_log,
-                        &caller.id,
-                        &caller.name,
-                        "MediaCast",
-                        "CastMedia",
-                        &format!("Received media cast: {title}"),
-                        "dispatched",
-                    );
-                }
-
-                let evt = RemoteCommandEvent {
+                on_command(RemoteCommandEvent {
                     command: "cast_media".to_string(),
                     payload: cast_obj,
-                    client_id: Some(caller.id),
+                    client_id: Some(owner_id),
                     timestamp: now_unix_secs(),
-                };
-
-                on_command(evt);
+                });
+                drop(state);
 
                 let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{\"ok\":true}";
                 let _ = stream.write_all(resp.as_bytes()).await;
@@ -3391,6 +3438,33 @@ async fn handle_connection<S, F>(
             let _ = stream.write_all(not_found.as_bytes()).await;
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CastDispatchRefusal {
+    Unauthorized,
+    MissingCapability,
+}
+
+fn current_cast_dispatch_owner<'a>(
+    devices: &'a [TrustedDevice],
+    caller_id: &str,
+    token: Option<&str>,
+    required: &[DeviceCapability],
+) -> Result<&'a TrustedDevice, CastDispatchRefusal> {
+    let owner = devices
+        .iter()
+        .find(|device| {
+            device.id == caller_id && !device.revoked && Some(device.auth_token.as_str()) == token
+        })
+        .ok_or(CastDispatchRefusal::Unauthorized)?;
+    if !required
+        .iter()
+        .all(|scope| owner.capabilities.contains(scope))
+    {
+        return Err(CastDispatchRefusal::MissingCapability);
+    }
+    Ok(owner)
 }
 
 fn remote_command_capabilities(command: &str) -> Option<&'static [DeviceCapability]> {
@@ -6544,6 +6618,265 @@ mod tests {
         assert!(manager.revoke_device(&device.device_id).await.is_err());
         assert!(!manager.is_device_active(&device.device_id).await);
         let _ = fs::remove_file(blocker);
+    }
+
+    #[tokio::test]
+    async fn cast_dispatch_rechecks_current_owner_after_initial_token_snapshot() {
+        let manager = RemoteServerManager::new(None);
+        let pin = manager.inner.lock().await.pairing_pin.clone();
+        let paired = handle_pair_request(
+            &manager,
+            &format!(r#"{{"pin":"{pin}","deviceName":"Scope fixture","deviceType":"tablet"}}"#),
+            "192.0.2.203".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        let snapshot = get_device_by_token(&manager, Some(&paired.token))
+            .await
+            .unwrap();
+        assert!(snapshot.capabilities.contains(&DeviceCapability::MediaCast));
+        let mut state = manager.inner.lock().await;
+        assert!(current_cast_dispatch_owner(
+            &state.trusted_devices,
+            &snapshot.id,
+            Some(&paired.token),
+            &[DeviceCapability::MediaCast]
+        )
+        .is_ok());
+        let alias = remote_command_capabilities("cast_media").unwrap();
+        assert!(current_cast_dispatch_owner(
+            &state.trusted_devices,
+            &snapshot.id,
+            Some(&paired.token),
+            alias
+        )
+        .is_ok());
+        state
+            .trusted_devices
+            .iter_mut()
+            .find(|device| device.id == snapshot.id)
+            .unwrap()
+            .capabilities
+            .retain(|scope| scope != &DeviceCapability::PlaybackControl);
+        assert_eq!(
+            current_cast_dispatch_owner(
+                &state.trusted_devices,
+                &snapshot.id,
+                Some(&paired.token),
+                alias
+            )
+            .unwrap_err(),
+            CastDispatchRefusal::MissingCapability
+        );
+        assert!(current_cast_dispatch_owner(
+            &state.trusted_devices,
+            &snapshot.id,
+            Some(&paired.token),
+            &[DeviceCapability::MediaCast]
+        )
+        .is_ok());
+        state
+            .trusted_devices
+            .iter_mut()
+            .find(|device| device.id == snapshot.id)
+            .unwrap()
+            .capabilities
+            .retain(|scope| scope != &DeviceCapability::MediaCast);
+        assert_eq!(
+            current_cast_dispatch_owner(
+                &state.trusted_devices,
+                &snapshot.id,
+                Some(&paired.token),
+                &[DeviceCapability::MediaCast]
+            )
+            .unwrap_err(),
+            CastDispatchRefusal::MissingCapability
+        );
+        state
+            .trusted_devices
+            .iter_mut()
+            .find(|device| device.id == snapshot.id)
+            .unwrap()
+            .revoked = true;
+        assert_eq!(
+            current_cast_dispatch_owner(
+                &state.trusted_devices,
+                &snapshot.id,
+                Some(&paired.token),
+                &[DeviceCapability::MediaCast]
+            )
+            .unwrap_err(),
+            CastDispatchRefusal::Unauthorized
+        );
+        assert!(snapshot.capabilities.contains(&DeviceCapability::MediaCast));
+    }
+
+    #[tokio::test]
+    async fn cast_route_requires_media_cast_and_rejects_revoked_device() {
+        let manager = RemoteServerManager::new(None);
+        let pin = manager.inner.lock().await.pairing_pin.clone();
+        let paired = handle_pair_request(
+            &manager,
+            &format!(
+                r#"{{"pin":"{pin}","deviceName":"Receiver scope fixture","deviceType":"tablet"}}"#
+            ),
+            "192.0.2.203".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        let deliveries = Arc::new(std::sync::Mutex::new(Vec::<RemoteCommandEvent>::new()));
+        let received = deliveries.clone();
+        let callback = Arc::new(move |event| received.lock().unwrap().push(event));
+        let body = r#"{"title":"Authored dispatch fixture"}"#;
+        for (capabilities, expected, dispatched) in [
+            (vec![DeviceCapability::PlaybackControl], 403, false),
+            (vec![DeviceCapability::RemoteControl], 403, false),
+            (
+                vec![
+                    DeviceCapability::PlaybackControl,
+                    DeviceCapability::RemoteControl,
+                ],
+                403,
+                false,
+            ),
+            (vec![DeviceCapability::MediaCast], 200, true),
+            (
+                vec![DeviceCapability::MediaCast, DeviceCapability::RemoteControl],
+                200,
+                true,
+            ),
+        ] {
+            {
+                let mut state = manager.inner.lock().await;
+                state
+                    .trusted_devices
+                    .iter_mut()
+                    .find(|device| device.id == paired.device_id)
+                    .unwrap()
+                    .capabilities = capabilities;
+            }
+            let before = deliveries.lock().unwrap().len();
+            let request = format!(
+                "POST /api/cast HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                paired.token,
+                body.len()
+            );
+            let (mut client, server) = tokio::io::duplex(4096);
+            let task = tokio::spawn(handle_connection(
+                server,
+                "192.0.2.203:5000".parse().unwrap(),
+                None,
+                manager.clone(),
+                callback.clone(),
+            ));
+            client.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            task.await.unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected} ")));
+            let events = deliveries.lock().unwrap();
+            assert_eq!(events.len(), before + usize::from(dispatched));
+            if dispatched {
+                let event = events.last().unwrap();
+                assert_eq!(event.command, "cast_media");
+                assert_eq!(event.client_id.as_deref(), Some(paired.device_id.as_str()));
+                assert_eq!(event.payload["title"], "Authored dispatch fixture");
+            }
+        }
+        let alias_body = r#"{"command":"cast_media","payload":{"title":"Authored alias fixture"}}"#;
+        for (capabilities, expected, dispatched) in [
+            (vec![DeviceCapability::MediaCast], 403, false),
+            (
+                vec![
+                    DeviceCapability::MediaCast,
+                    DeviceCapability::PlaybackControl,
+                ],
+                403,
+                false,
+            ),
+            (
+                vec![DeviceCapability::MediaCast, DeviceCapability::RemoteControl],
+                403,
+                false,
+            ),
+            (
+                vec![
+                    DeviceCapability::PlaybackControl,
+                    DeviceCapability::RemoteControl,
+                ],
+                403,
+                false,
+            ),
+            (
+                vec![
+                    DeviceCapability::MediaCast,
+                    DeviceCapability::PlaybackControl,
+                    DeviceCapability::RemoteControl,
+                ],
+                200,
+                true,
+            ),
+        ] {
+            {
+                let mut state = manager.inner.lock().await;
+                state
+                    .trusted_devices
+                    .iter_mut()
+                    .find(|device| device.id == paired.device_id)
+                    .unwrap()
+                    .capabilities = capabilities;
+            }
+            let before = deliveries.lock().unwrap().len();
+            let request = format!(
+                "POST /api/command HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{alias_body}",
+                paired.token,
+                alias_body.len(),
+            );
+            let (mut client, server) = tokio::io::duplex(4096);
+            let task = tokio::spawn(handle_connection(
+                server,
+                "192.0.2.203:5000".parse().unwrap(),
+                None,
+                manager.clone(),
+                callback.clone(),
+            ));
+            client.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            task.await.unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected} ")));
+            let events = deliveries.lock().unwrap();
+            assert_eq!(events.len(), before + usize::from(dispatched));
+            if dispatched {
+                let event = events.last().unwrap();
+                assert_eq!(event.command, "cast_media");
+                assert_eq!(event.client_id.as_deref(), Some(paired.device_id.as_str()));
+                assert_eq!(event.payload["title"], "Authored alias fixture");
+            }
+        }
+        assert!(manager.revoke_device(&paired.device_id).await.unwrap());
+        let before = deliveries.lock().unwrap().len();
+        let request = format!(
+            "POST /api/cast HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+            paired.token,
+            body.len()
+        );
+        let (mut client, server) = tokio::io::duplex(4096);
+        let task = tokio::spawn(handle_connection(
+            server,
+            "192.0.2.203:5000".parse().unwrap(),
+            None,
+            manager,
+            callback,
+        ));
+        client.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).await.unwrap();
+        task.await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 401 "));
+        assert_eq!(deliveries.lock().unwrap().len(), before);
     }
 
     #[test]

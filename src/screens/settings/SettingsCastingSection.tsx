@@ -1,11 +1,13 @@
 import { Icon } from '../../components/Icon'
+import { CastTransportControls, CastVolumeControls, castSessionLabel, castDisconnectLabel } from '../../components/CastReceiverControls'
 import { useCasting } from '../../lib/casting/manager'
+import { receiverKey, sameReceiverIdentity } from '../../lib/casting/types'
 import { setFeatureFlag, useFeatureFlag } from '../../lib/featureFlags'
 import { isTauri } from '../../lib/native'
 import { Group, Row } from './SettingsPrimitives'
 
 export function CastingSettings() {
-  const { isScanning, devices, session, error, startDiscovery, connect, disconnect, setVolume } = useCasting()
+  const { isScanning, devices, session, error, startDiscovery, disconnect, setVolume, play, pause, toggleMute } = useCasting()
   const isCastingEnabled = useFeatureFlag('dlnaCasting')
   const canDiscoverCastTargets = isTauri()
 
@@ -39,7 +41,7 @@ export function CastingSettings() {
             <div className="set-text">
               <span className="set-title">{session.device.name}</span>
               <span className="faint">
-                {session.device.model} ({session.device.protocol.toUpperCase()}) - Connected at {session.device.ip}
+                {session.device.model} ({session.device.protocol.toUpperCase()}) · {castSessionLabel(session)}
               </span>
             </div>
             <div className="set-control">
@@ -47,28 +49,23 @@ export function CastingSettings() {
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={() => disconnect()}
+                disabled={session.commandPending}
               >
-                Disconnect
+                {castDisconnectLabel(session)}
               </button>
             </div>
           </div>
           <div className="set-row" id="setting-cast-volume" tabIndex={-1} role="group" aria-label="Receiver volume">
             <div className="set-text">
               <span className="set-title">Receiver Volume</span>
-              <span className="faint">{session.volume}%</span>
+              <span className="faint">{session.volume===null?'Unknown':session.volume+'%'}</span>
             </div>
             <div className="set-control">
-              <input
-                type="range"
-                aria-label="Receiver volume"
-                min="0"
-                max="100"
-                value={session.volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                style={{ width: 140 }}
-              />
+              <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>
             </div>
           </div>
+          <CastTransportControls session={session} play={play} pause={pause} disconnect={disconnect}/>
+          {session.lastAcknowledgedCommand&&<p className="faint" role="status">{session.lastAcknowledgedCommand}</p>}
         </Group>
       )}
 
@@ -90,7 +87,7 @@ export function CastingSettings() {
         </div>
 
         {devices.map((device) => (
-          <div key={device.id} className="set-row" data-setting-record-kind="discovered-receiver">
+          <div key={receiverKey(device)} className="set-row" data-setting-record-kind="discovered-receiver">
             <div className="set-text">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span className="set-title">{device.name}</span>
@@ -117,19 +114,10 @@ export function CastingSettings() {
               <span className="faint">{device.model} ({device.ip})</span>
             </div>
             <div className="set-control">
-              {session?.device.id === device.id ? (
+              {session && sameReceiverIdentity(session.device, device) ? (
                 <span style={{ color: 'var(--accent)', fontWeight: 600, fontSize: '0.875rem' }}>Active</span>
-              ) : device.protocol === 'chromecast' ? (
-                <span className="muted">Select from Cast while watching</span>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
-                  onClick={() => connect(device)}
-                  disabled={device.status === 'busy' || isScanning}
-                >
-                  Connect
-                </button>
+                <span className="muted">Select from Cast while watching</span>
               )}
             </div>
           </div>
@@ -137,8 +125,8 @@ export function CastingSettings() {
       </Group>
 
       <Group title="Discovery Protocols">
-        <Row title="DLNA / UPnP AV" hint="Discover DLNA MediaRenderer devices and network media streamers on your local network.">
-          <span className="muted">{canDiscoverCastTargets ? 'Supported (UPnP AV)' : 'Unavailable in this browser'}</span>
+        <Row title="DLNA / UPnP AV" hint="Discover compatible DLNA MediaRenderer devices. Start supported HLS video in Kinora before casting via a receiver-bound playback relay; direct source addresses are not sent.">
+          <span className="muted">{canDiscoverCastTargets ? 'HLS relay (UPnP AV)' : 'Unavailable in this browser'}</span>
         </Row>
         <Row title="Google Cast (Chromecast)" hint="Start HLS video in Kinora, then select your receiver from the Cast menu.">
           <span className="muted">HLS video</span>

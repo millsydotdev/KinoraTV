@@ -15,6 +15,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 describe('DLNA & UPnP Discovery and Casting', () => {
   const mockDevice: DlnaDevice = {
     id: 'sony-bravia-1234',
+    admissionId: '1'.repeat(32),
     name: 'Sony Bravia OLED',
     model: 'XR-65A80J',
     manufacturer: 'Sony',
@@ -38,16 +39,19 @@ describe('DLNA & UPnP Discovery and Casting', () => {
 
   it('handles castDlnaMedia outside native shell', async () => {
     const result = await castDlnaMedia(
+      mockDevice.id,
       'http://192.168.1.55:8080/upnp/control/AVTransport',
+      mockDevice.admissionId,
       'https://example.com/video.mp4',
       'Demo Title'
     )
-    expect(result).toBe(false)
+    expect(result).toBeNull()
   })
 
   it('handles controlDlnaPlayback outside native shell', async () => {
     const result = await controlDlnaPlayback(
-      'http://192.168.1.55:8080/upnp/control/AVTransport',
+      mockDevice.id,
+      'a'.repeat(32),
       'play'
     )
     expect(result).toBe(false)
@@ -101,6 +105,27 @@ describe('DLNA & UPnP Discovery and Casting', () => {
     expect(castingManager.getDevices()[0]?.status).toBe('available')
   })
 
+  it('retires only the current local tracking when native relay expires, without claiming a remote stop', async () => {
+    const core=await import('@tauri-apps/api/core')
+    vi.mocked(core.isTauri).mockReturnValue(true)
+    vi.useFakeTimers()
+    try {
+      const source='http://kstream.localhost/'+'c'.repeat(32),receipt='d'.repeat(32)
+      castingManager.registerDevice({id:mockDevice.id,name:mockDevice.name,protocol:'dlna',status:'available',admissionId:mockDevice.admissionId,avTransportUrl:mockDevice.avTransportUrl!})
+      vi.mocked(core.invoke).mockResolvedValueOnce(receipt).mockResolvedValueOnce(false)
+      expect(await castingManager.connect(castingManager.getDevices()[0]!,{title:'Owned HLS',streamUrl:'',receiverSource:source})).toBe(true)
+      expect(castingManager.getSession()?.state).toBe('connected')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(castingManager.getSession()).toBeNull()
+      expect(castingManager.getError()).toContain('Remote playback was not confirmed stopped')
+      expect(core.invoke).toHaveBeenLastCalledWith('control_dlna_playback',{deviceId:mockDevice.id,sessionId:receipt,action:'status',volume:null})
+      expect(vi.mocked(core.invoke).mock.calls).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+      vi.mocked(core.isTauri).mockReturnValue(false)
+    }
+  })
+
   it('invokes backend commands when running inside native shell', async () => {
     const core = await import('@tauri-apps/api/core')
     vi.mocked(core.isTauri).mockReturnValue(true)
@@ -110,29 +135,34 @@ describe('DLNA & UPnP Discovery and Casting', () => {
     expect(core.invoke).toHaveBeenCalledWith('discover_dlna_renderers')
     expect(found).toEqual([mockDevice])
 
-    vi.mocked(core.invoke).mockResolvedValueOnce(true)
-    const castOk = await castDlnaMedia(
-      mockDevice.avTransportUrl!,
-      'https://cdn.example/live.m3u8',
-      'BBC News'
-    )
+    const source='http://kstream.localhost/'+'a'.repeat(32), receipt='b'.repeat(32)
+    vi.mocked(core.invoke).mockResolvedValueOnce([{...mockDevice,admissionId:'invalid'}])
+    await expect(discoverDlnaRenderers()).rejects.toThrow('exact admission receipt')
+    vi.mocked(core.invoke).mockResolvedValueOnce(receipt)
+    const castOk = await castDlnaMedia(mockDevice.id,mockDevice.avTransportUrl!,mockDevice.admissionId,source,'BBC News')
     expect(core.invoke).toHaveBeenCalledWith('cast_dlna_media', {
-      controlUrl: mockDevice.avTransportUrl,
-      mediaUrl: 'https://cdn.example/live.m3u8',
-      title: 'BBC News',
+      deviceId:mockDevice.id,controlUrl:mockDevice.avTransportUrl,admissionId:mockDevice.admissionId,source,title:'BBC News',
     })
-    expect(castOk).toBe(true)
+    expect(castOk).toBe(receipt)
 
     vi.mocked(core.invoke).mockResolvedValueOnce(true)
-    const ctrlOk = await controlDlnaPlayback(
-      mockDevice.avTransportUrl!,
-      'pause'
-    )
+    const ctrlOk = await controlDlnaPlayback(mockDevice.id,receipt,'pause')
     expect(core.invoke).toHaveBeenCalledWith('control_dlna_playback', {
-      controlUrl: mockDevice.avTransportUrl,
-      action: 'pause',
-      volume: null,
+      deviceId:mockDevice.id,sessionId:receipt,action:'pause',volume:null,
     })
     expect(ctrlOk).toBe(true)
+    vi.mocked(core.invoke).mockClear()
+    for(const raw of ['https://user:secret@public.example/video.m3u8','https://public.example/live.m3u8?token=secret','https://public.example/private/token/video','https://public.example/public.m3u8','http://192.168.1.55/secret']) {
+      expect(await castDlnaMedia(mockDevice.id,mockDevice.avTransportUrl!,mockDevice.admissionId,raw,'Private fixture')).toBeNull()
+    }
+    expect(await castDlnaMedia(mockDevice.id,mockDevice.avTransportUrl!,'invalid',source,'Unowned scan')).toBeNull()
+    expect(await controlDlnaPlayback(mockDevice.id,'invalid','stop')).toBe(false)
+    expect(await controlDlnaPlayback(mockDevice.id,receipt,'volume')).toBe(false)
+    expect(await controlDlnaPlayback(mockDevice.id,receipt,'volume',101)).toBe(false)
+    expect(core.invoke).not.toHaveBeenCalled()
+    vi.mocked(core.invoke).mockResolvedValueOnce(true)
+    expect(await castDlnaMedia(mockDevice.id,mockDevice.avTransportUrl!,mockDevice.admissionId,source,'Nonreceipt')).toBeNull()
+    vi.mocked(core.invoke).mockResolvedValueOnce({ok:true})
+    expect(await controlDlnaPlayback(mockDevice.id,receipt,'play')).toBe(false)
   })
 })

@@ -387,24 +387,52 @@ describe('clientSyncManager', () => {
     expect(clientSyncManager.isMembershipBatchPending('watchlist')).toBe(false)
   })
 
-  it('casts media to target Kinora device', async () => {
-    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) } as Response)
-    globalThis.fetch = fetchSpy
+  it('refuses arbitrary browser receivers and does not forward any pairing token', async () => {
+    const fetchSpy=vi.fn();globalThis.fetch=fetchSpy
+    expect(await clientSyncManager.castMedia('https://192.168.1.80:5198',{title:'Fixture',streamUrl:'https://example.invalid/media'},'foreign-token')).toBe(false)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
 
-    const sent = await clientSyncManager.castMedia('https://192.168.1.80:5198', {
-      title: 'Night of the Living Dead',
-      streamUrl: 'http://example.com/stream.m3u8',
-      position: 120,
-      isLive: false,
-    }, 'target-token-xyz')
-
-    expect(sent).toBe(true)
-    expect(fetchSpy).toHaveBeenCalledWith('https://192.168.1.80:5198/api/cast', expect.objectContaining({
-      method: 'POST',
-      headers: expect.objectContaining({
-        Authorization: 'Bearer target-token-xyz',
-      }),
-    }))
+  it('only casts through the exact native-pinned current pairing, and requires a dispatch receipt', async () => {
+    tauriMock.isTauri.mockReturnValue(true)
+    tauriMock.listen.mockResolvedValue(()=>{})
+    const fetchSpy=vi.fn();globalThis.fetch=fetchSpy
+    const server='https://192.168.1.50:5198',token='fixture-paired-token',fingerprint='A'.repeat(64)
+    const media={title:'Authored cast fixture',streamUrl:'https://example.invalid/media',position:120,isLive:false}
+    let castReceipt:unknown={ok:true}
+    let pending:((value:unknown)=>void)|undefined
+    let hold=false
+    tauriMock.invoke.mockImplementation(async(cmd:string,args?:Record<string,unknown>)=>{
+      if(cmd==='client_server_request'){
+        const path=args?.path
+        if(path==='/pair')return{status:200,ok:true,body:JSON.stringify({ok:true,token})}
+        if(path==='/api/cast'){
+          if(hold)return new Promise(resolve=>{pending=resolve})
+          return{status:200,ok:true,body:JSON.stringify(castReceipt)}
+        }
+        const body=path==='/api/info'?{appName:'Kinora',version:'0.7.0',mode:'server',localIp:'192.168.1.50',port:5198,serverUrl:server}:path==='/api/library'?{favourites:[],watchlist:[],watchProgress:[]}:[]
+        return{status:200,ok:true,body:JSON.stringify(body)}
+      }
+      if(cmd==='client_server_sse_connect')return true
+      return null
+    })
+    expect(await clientSyncManager.pairWithServer(server,'7492',fingerprint)).toBe(true)
+    const requests=()=>tauriMock.invoke.mock.calls.filter(([cmd,args])=>cmd==='client_server_request'&&(args as {path?:string})?.path==='/api/cast')
+    for(const target of ['http://192.168.1.50:5198','https://192.168.1.80:5198','https://user@192.168.1.50:5198',server+'/other',server+'?query=1'])expect(await clientSyncManager.castMedia(target,media)).toBe(false)
+    expect(await clientSyncManager.castMedia(server,media,'unowned-token')).toBe(false)
+    expect(requests()).toHaveLength(0)
+    expect(await clientSyncManager.castMedia(server,media)).toBe(true)
+    expect(requests()[0]).toEqual(['client_server_request',{serverUrl:server,fingerprint,method:'POST',path:'/api/cast',authToken:token,body:JSON.stringify(media)}])
+    castReceipt={ok:false};expect(await clientSyncManager.castMedia(server,media)).toBe(false)
+    castReceipt={message:'not acknowledged'};expect(await clientSyncManager.castMedia(server,media)).toBe(false)
+    hold=true
+    const late=clientSyncManager.castMedia(server,media)
+    expect(pending).toBeDefined()
+    clientSyncManager.disconnect()
+    pending!({status:200,ok:true,body:'{"ok":true}'})
+    expect(await late).toBe(false)
+    expect(await clientSyncManager.castMedia(server,media)).toBe(false)
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('opens and closes a proxied stream session on the server without exposing upstream URLs', async () => {

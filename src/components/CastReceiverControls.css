@@ -1,0 +1,22 @@
+.cast-transport-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cast-volume-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cast-volume-slider input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.cast-transport-row, .cast-volume-slider { flex-wrap: wrap; min-width: 0; }
+.cast-volume-slider .faint { flex: 1 1 100%; overflow-wrap: anywhere; }
+.cast-volume-slider input[type='number'] { min-width: 0; width: 8ch; min-height: 44px; }
+.cast-transport-row button, .cast-volume-slider button { min-height: 44px; }
+.cast-volume-slider input[type='range'] { min-width: 0; min-height: 44px; }

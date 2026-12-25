@@ -18,6 +18,7 @@ const SESSION_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
 pub(crate) struct ReceiverRelay {
     pub(crate) url: String,
     task: JoinHandle<()>,
+    source_lifetime: tokio::sync::watch::Receiver<()>,
 }
 
 impl ReceiverRelay {
@@ -55,6 +56,12 @@ impl ReceiverRelay {
         let address = listener
             .local_addr()
             .map_err(|_| "Could not read the playback relay address.")?;
+        // A route/listener can take time to acquire. Do not publish a relay if
+        // the source owner was already closed while those awaits were pending.
+        if !matches!(source_closed.has_changed(), Ok(false)) {
+            return Err("The playback source closed before its relay was admitted.".into());
+        }
+        let source_lifetime = source_closed.clone();
         let streams = Arc::new(streams);
         let host = address.to_string();
         let receiver_ip = *receiver.ip();
@@ -88,11 +95,12 @@ impl ReceiverRelay {
         Ok(Self {
             url: format!("http://{address}/{root}"),
             task,
+            source_lifetime,
         })
     }
 
     pub(crate) fn is_running(&self) -> bool {
-        !self.task.is_finished()
+        !self.task.is_finished() && matches!(self.source_lifetime.has_changed(), Ok(false))
     }
 
     pub(crate) fn abort_handle(&self) -> tokio::task::AbortHandle {
@@ -233,4 +241,26 @@ async fn read_headers(socket: &mut TcpStream, buffer: &mut [u8]) -> io::Result<O
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn source_close_is_immediately_visible_before_relay_task_cancellation() {
+        let (source, source_lifetime) = tokio::sync::watch::channel(());
+        let task = tokio::spawn(std::future::pending::<()>());
+        let relay = ReceiverRelay {
+            url: "http://192.0.2.203/authored".into(),
+            task,
+            source_lifetime,
+        };
+        assert!(relay.is_running());
+        drop(source);
+        // The task is deliberately still pending. The source owner, not the
+        // scheduling of cancellation, determines whether commands are admitted.
+        assert!(!relay.task.is_finished());
+        assert!(!relay.is_running());
+    }
 }

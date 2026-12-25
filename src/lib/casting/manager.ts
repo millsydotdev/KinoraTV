@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect } from 'react'
-import type { CastDevice, CastMedia, CastSession } from './types'
+import { receiverKey, sameReceiverIdentity, type CastDevice, type CastMedia, type CastSession } from './types'
 import {
   isTauri,
   discoverDlnaRenderers,
@@ -18,26 +18,11 @@ import {
   type GoogleCastAction,
   type GoogleCastStatus,
   discoverKinoraServers,
-  getTrustedDevices,
 } from '../native'
 import { clientSyncManager } from '../clientSync'
 
 function resolveAvTransportUrl(device: CastDevice): string {
-  if (device.avTransportUrl) return device.avTransportUrl
-  if (device.location && !device.location.includes('RenderingControl')) return device.location
-  if (device.ip && device.port) return `http://${device.ip}:${device.port}/upnp/control/AVTransport`
-  return device.location || ''
-}
-
-function resolveRenderingControlUrl(device: CastDevice): string {
-  if (device.renderingControlUrl) return device.renderingControlUrl
-  if (device.location && device.location.includes('RenderingControl')) return device.location
-  if (device.ip && device.port) return `http://${device.ip}:${device.port}/upnp/control/RenderingControl`
-  return ''
-}
-
-function isDirectHttpUrl(url?: string | null): boolean {
-  return Boolean(url && (url.startsWith('http://') || url.startsWith('https://')))
+  return device.avTransportUrl ?? ''
 }
 
 class CastingManager {
@@ -46,11 +31,29 @@ class CastingManager {
   private listeners = new Set<() => void>()
   private isScanning = false
   private lastError: string | null = null
-  private preMuteVolume = 80
+  private connectionAttempt: { device: CastDevice; abandoned: boolean } | null = null
+  private nextSessionId = 0
+  private kinoraPairingRevision: number | null = null
+  private dlnaReceipt: {deviceId:string; id:string} | null = null
+  private dlnaPolling = false
   private castRequests = 0
   private pendingCastVolume: number | undefined
   private pendingCastAction: GoogleCastAction | undefined
   private castTimer: ReturnType<typeof setInterval> | undefined
+
+  constructor() {
+    // Outbound pairing ownership can be revoked/replaced after the initial
+    // acknowledgement. Never keep presenting that stale tracking session.
+    clientSyncManager.subscribe(() => {
+      const session=this.session
+      if(session?.device.protocol!=='kinora')return
+      const state=clientSyncManager.getState()
+      if(this.kinoraPairingRevision!==clientSyncManager.getCastPairingRevision()||state.status==='disconnected'||state.status==='error'){
+        this.lastError='The verified receiver pairing changed. Local tracking ended; remote playback was not confirmed stopped.'
+        this.endTracking(session)
+      }
+    })
+  }
 
   public getDevices(): CastDevice[] {
     return [...this.devices]
@@ -62,7 +65,7 @@ class CastingManager {
   }
 
   public registerDevice(device: CastDevice): void {
-    if (!this.devices.some((d) => d.id === device.id)) {
+    if (!this.devices.some(d => receiverKey(d) === receiverKey(device))) {
       this.devices.push(device)
       this.notify()
     }
@@ -106,10 +109,12 @@ class CastingManager {
 
     try {
       if (isTauri()) {
-        const [discoveredDlna, discoveredKinora, trustedDevs, discoveredCast] = await Promise.all([
-          discoverDlnaRenderers().catch(() => []),
+        const [discoveredDlna, discoveredKinora, discoveredCast] = await Promise.all([
+          discoverDlnaRenderers().catch(() => {
+            this.lastError = 'DLNA receiver discovery could not confirm current device admission. Scan again.'
+            return []
+          }),
           discoverKinoraServers(1).catch(() => []),
-          getTrustedDevices().catch(() => []),
           discoverGoogleCast().catch(() => {
             this.lastError = 'Google Cast discovery could not run on this network.'
             return []
@@ -123,11 +128,11 @@ class CastingManager {
           model: `${d.manufacturer} ${d.model}`.trim(),
           location: d.location || d.avTransportUrl || undefined,
           avTransportUrl: d.avTransportUrl ?? undefined,
+          admissionId: d.admissionId,
           renderingControlUrl: d.renderingControlUrl ?? undefined,
           ip: d.ip,
           port: d.port,
           status: 'available' as const,
-          signalStrength: 95,
         }))
 
         const kinoraDevices: CastDevice[] = discoveredKinora.map((s) => ({
@@ -135,27 +140,11 @@ class CastingManager {
           name: `${s.name} (Kinora TV)`,
           protocol: 'kinora' as const,
           model: `Kinora v${s.version} (${s.mode})`,
-          location: `http://${s.ip}:${s.port}`,
+          location: `https://${s.ip.includes(':') ? '[' + s.ip + ']' : s.ip}:${s.port}`,
           ip: s.ip,
           port: s.port,
           status: 'available' as const,
-          signalStrength: 100,
         }))
-
-        for (const td of trustedDevs) {
-          if (!td.revoked && td.capabilities.some((c) => c.toLowerCase().includes('cast'))) {
-            if (!kinoraDevices.some((kd) => kd.name.includes(td.name))) {
-              kinoraDevices.push({
-                id: td.id,
-                name: `${td.name} (Trusted)`,
-                protocol: 'kinora' as const,
-                model: `Paired ${td.deviceType}`,
-                status: 'available' as const,
-                signalStrength: 90,
-              })
-            }
-          }
-        }
 
         const castDevices: CastDevice[] = discoveredCast.map((device) => ({
           ...device,
@@ -164,7 +153,12 @@ class CastingManager {
           protocol: 'chromecast',
           status: 'available',
         }))
-        this.devices = [...kinoraDevices, ...dlnaDevices, ...castDevices]
+        this.devices = [...kinoraDevices, ...dlnaDevices, ...castDevices].map(device => ({
+          ...device,
+          status: this.connectionAttempt && sameReceiverIdentity(device, this.connectionAttempt.device)
+            && device.admissionId === this.connectionAttempt.device.admissionId ? 'connecting'
+            : this.session && sameReceiverIdentity(device, this.session.device) ? 'connected' : device.status,
+        }))
         this.isScanning = false
         this.notify()
         return
@@ -173,236 +167,212 @@ class CastingManager {
       this.lastError = 'Network device discovery failed.'
     }
 
-    // Outside native Tauri shell or when native discovery throws, stop scanning cleanly without inventing receivers.
-    setTimeout(() => {
-      this.isScanning = false
-      this.devices = []
-      this.notify()
-    }, 300)
+    // Browser preview and failed native discovery finish immediately.
+    this.isScanning = false
+    this.devices = []
+    this.notify()
+  }
+
+  private setDeviceStatus(receiver: CastDevice, status: CastDevice['status']): void {
+    this.devices = this.devices.map(device => sameReceiverIdentity(device, receiver) ? { ...device, status } : device)
   }
 
   public async connect(device: CastDevice, media?: CastMedia): Promise<boolean> {
-    if (this.castRequests) return false
+    if (this.castRequests || this.connectionAttempt || this.session) {
+      this.lastError = this.session ? 'End the current receiver session before selecting another receiver.' : 'A receiver request is already pending.'
+      this.notify()
+      return false
+    }
     this.lastError = null
-    if (!media) {
+    if (!media || (device.protocol === 'kinora' && !media.streamUrl.trim())) {
       this.lastError = 'Start playback in Kinora before casting to another device.'
-      this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
+      this.setDeviceStatus(device, 'available')
       this.notify()
       return false
     }
-    this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'connecting' } : d))
+    const attempt = {device: {...device}, abandoned: false}
+    this.connectionAttempt = attempt
+    this.setDeviceStatus(device, 'connecting')
     this.notify()
 
-    let nextState: CastSession['state'] = 'connected'
     let remoteStatus: GoogleCastStatus | null = null
-
-    if (this.session?.device.protocol === 'chromecast') await this.stopGoogleCast()
-
-    if (device.protocol === 'chromecast') {
-      if (!media?.receiverSource) {
-        this.lastError = 'Start HLS video in Kinora, then choose a Google Cast receiver.'
-      } else {
-        this.castRequests++
-        try {
-          remoteStatus = await startGoogleCast({
-            deviceId: device.id,
-            source: media.receiverSource,
-            live: !!media.live,
-            position: media.position,
+    let pairingRevision: number | null = null
+    let dlnaReceipt: {deviceId:string; id:string} | null = null
+    const admitted = () => this.devices.some(current => sameReceiverIdentity(current, device)
+      && current.admissionId === device.admissionId)
+    try {
+      switch (device.protocol) {
+        case 'chromecast': {
+          if (!media.receiverSource) throw Error('Start HLS video in Kinora, then choose a Google Cast receiver.')
+          if (!admitted()) throw Error('Receiver is no longer available. Scan again.')
+          remoteStatus = await startGoogleCast({deviceId:device.id,source:media.receiverSource,live:!!media.live,position:media.position})
+          if (!remoteStatus || remoteStatus.state === 'idle') throw Error('Google Cast receiver did not report active playback.')
+          break
+        }
+        case 'kinora': {
+          const target = device.location
+          if (!admitted() || !target || !clientSyncManager.canCastTo(target)) throw Error('Pair and verify this exact HTTPS Kinora server in Settings before casting.')
+          pairingRevision=clientSyncManager.getCastPairingRevision()
+          const accepted = await clientSyncManager.castMedia(target,{
+            title:media.title,streamUrl:media.streamUrl,subtitle:media.subtitle,position:media.position,isLive:media.live,artUrl:media.artUrl,
           })
-        } catch (err) {
-          this.lastError = typeof err === 'string' ? err : 'The Google Cast receiver could not start playback.'
-        } finally {
-          this.castRequests--
+          if (accepted !== true || pairingRevision!==clientSyncManager.getCastPairingRevision() || !clientSyncManager.canCastTo(target)) throw Error('The Kinora receiver did not acknowledge the cast request. Check the pairing and try again.')
+          break
         }
-      }
-      if (!remoteStatus) {
-        this.lastError ??= 'Google Cast needs the Kinora desktop app.'
-        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-        this.notify()
-        return false
-      }
-      nextState = remoteStatus.state
-    } else if (device.protocol === 'kinora' && media) {
-      const targetUrl = device.location || (device.ip && device.port ? `https://${device.ip}:${device.port}` : '')
-      if (!targetUrl) {
-        this.lastError = `Receiver "${device.name}" has no reachable Kinora Server address.`
-        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-        this.notify()
-        return false
-      }
-      try {
-        await clientSyncManager.castMedia(targetUrl, {
-          title: media.title,
-          streamUrl: media.streamUrl,
-          subtitle: media.subtitle,
-          position: media.position,
-          isLive: media.live,
-          artUrl: media.artUrl,
-        })
-        nextState = 'playing'
-      } catch (err) {
-        this.lastError = err instanceof Error ? err.message : `Could not hand off playback to ${device.name}.`
-        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-        this.notify()
-        return false
-      }
-    } else if (device.protocol === 'dlna' && media) {
-      if (!isDirectHttpUrl(media.streamUrl)) {
-        this.lastError = 'External DLNA receivers require a direct HTTP(S) stream URL. Proxied or local desktop streams can only hand off to another Kinora TV receiver.'
-        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-        this.notify()
-        return false
-      }
-      if (isTauri()) {
-        const controlUrl = resolveAvTransportUrl(device)
-        if (!controlUrl) {
-          this.lastError = `Receiver "${device.name}" does not advertise an AVTransport control endpoint.`
-          this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-          this.notify()
-          return false
+        case 'dlna': {
+          if (!isTauri()) throw Error('DLNA casting requires the Kinora desktop app.')
+          if (!media.receiverSource) throw Error('DLNA needs a current receiver-safe native HLS playback relay. Direct or unverified URLs are not sent to receivers.')
+          if (!admitted()) throw Error('Receiver is no longer available. Scan again.')
+          const endpoint = resolveAvTransportUrl(device)
+          if (!endpoint) throw Error('The receiver does not advertise an AVTransport control endpoint.')
+          if (!device.admissionId || !/^[0-9a-f]{32}$/.test(device.admissionId)) throw Error('Receiver admission is missing. Scan again.')
+          const receipt = await castDlnaMedia(device.id,endpoint,device.admissionId,media.receiverSource,media.title)
+          if (typeof receipt !== 'string' || !/^[0-9a-f]{32}$/.test(receipt)) throw Error('The DLNA receiver did not acknowledge the cast request. Try again.')
+          dlnaReceipt={deviceId:device.id,id:receipt}
+          break
         }
-        try {
-          await castDlnaMedia(controlUrl, media.streamUrl, media.title)
-          nextState = 'playing'
-        } catch (err) {
-          this.lastError = err instanceof Error ? err.message : `Failed to start DLNA playback on ${device.name}.`
-          this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-          this.notify()
-          return false
+        default: throw Error('This receiver protocol is not supported in this build.')
+      }
+      if (attempt.abandoned || this.connectionAttempt !== attempt || !admitted()) {
+        this.lastError='Receiver admission changed before confirmation. The request may already have been delivered.'
+        if(remoteStatus)try{await controlGoogleCast({kind:'stop'})}catch{this.lastError='Receiver tracking ended; relay stop could not be confirmed.'}
+        if(dlnaReceipt)try{
+          await controlDlnaPlayback(dlnaReceipt.deviceId,dlnaReceipt.id,'stop')
+        }catch{
+          // Native ownership may already have revoked the relay. Never claim remote stop.
         }
-      } else {
-        this.lastError = 'DLNA casting requires the Kinora desktop app.'
-        this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-        this.notify()
         return false
       }
-    } else if (device.protocol === 'airplay') {
-      this.lastError = 'AirPlay casting is not supported in this build.'
-      this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'available' } : d))
-      this.notify()
+      this.kinoraPairingRevision = pairingRevision
+      this.dlnaReceipt = dlnaReceipt
+      this.session = {
+        sessionId: 'cast-sess-' + (++this.nextSessionId),
+        device: {...device,status:'connected'},
+        state: remoteStatus?.state ?? 'connected',
+        // Acknowledged dispatch is not decoded playback. No speculative
+        // volume, mute, duration or position and no retained raw stream URL.
+        media: {title:media.title,streamUrl:'',live:media.live},
+        volume: remoteStatus?.volume ?? null,
+        isMuted: remoteStatus?.muted ?? null,
+        currentTime: remoteStatus?.position ?? null,
+        duration: remoteStatus?.duration ?? null,
+        ...(!remoteStatus ? {lastAcknowledgedCommand:'Cast request acknowledged; receiver playback is not verified.'} : {}),
+      }
+      if (remoteStatus) this.castTimer = setInterval(() => void this.sendGoogleCast({kind:'status'}),2000)
+      if (dlnaReceipt) this.castTimer = setInterval(() => void this.refreshDlnaRelay(),2000)
+      this.setDeviceStatus(device,'connected')
+      return true
+    } catch (err) {
+      if (!attempt.abandoned) this.lastError = err instanceof Error ? err.message : 'The receiver request failed. Try again.'
       return false
-    } else {
-      await new Promise((r) => setTimeout(r, 150))
+    } finally {
+      if (this.connectionAttempt === attempt) {
+        this.connectionAttempt = null
+        if (!this.session || !sameReceiverIdentity(this.session.device, device)) this.setDeviceStatus(device,'available')
+        this.notify()
+      }
     }
-
-    this.session = {
-      sessionId: `cast-sess-${Date.now()}`,
-      device: { ...device, status: 'connected' },
-      state: nextState,
-      media: remoteStatus && media ? { title: media.title, streamUrl: '', live: media.live } : media ?? null,
-      volume: remoteStatus?.volume ?? 80,
-      isMuted: remoteStatus?.muted ?? false,
-      currentTime: remoteStatus?.position ?? media?.position ?? 0,
-      duration: remoteStatus?.duration ?? media?.duration ?? 0,
-    }
-
-    if (remoteStatus) this.castTimer = setInterval(() => void this.sendGoogleCast({ kind: 'status' }), 2000)
-    this.devices = this.devices.map((d) => (d.id === device.id ? { ...d, status: 'connected' } : d))
-    this.notify()
-    return true
   }
 
   public disconnect(): void {
-    if (!this.session) return
-    if (this.session.device.protocol === 'chromecast') {
-      void this.stopGoogleCast()
+    if (this.connectionAttempt) {
+      this.connectionAttempt.abandoned = true
+      this.lastError = 'Receiver request is no longer tracked. If it was already delivered, the receiver may still act.'
+      this.notify()
       return
     }
-    const devId = this.session.device.id
-    if (isTauri() && this.session.device.protocol === 'dlna') {
-      const controlUrl = resolveAvTransportUrl(this.session.device)
-      if (controlUrl) void controlDlnaPlayback(controlUrl, 'stop').catch(() => {})
-    }
-    this.devices = this.devices.map((d) => (d.id === devId ? { ...d, status: 'available' } : d))
+    const session = this.session
+    if (!session) return
+    if (session.device.protocol === 'chromecast') { void this.stopGoogleCast(); return }
+    if (session.device.protocol === 'dlna') { void this.sendDlna('stop'); return }
+    this.endTracking(session)
+  }
+
+  private endTracking(session: CastSession): void {
+    if (this.session?.sessionId !== session.sessionId) return
     this.session = null
+    this.kinoraPairingRevision = null
+    this.dlnaReceipt = null
+    clearInterval(this.castTimer)
+    this.castTimer = undefined
+    this.setDeviceStatus(session.device,'available')
     this.notify()
+  }
+
+  /** DLNA SOAP acknowledgement is delivery only. Do not publish invented
+   * playing/paused/mute/volume/position values, including on command failure. */
+  private async sendDlna(action: 'play' | 'pause' | 'stop' | 'volume', value?: number): Promise<void> {
+    const session = this.session
+    if (!session || session.device.protocol !== 'dlna' || session.commandPending) return
+    const receipt = this.dlnaReceipt
+    if (!isTauri() || !receipt || receipt.deviceId !== session.device.id) {
+      this.lastError = 'This receiver session no longer owns a native relay.'
+      this.notify()
+      return
+    }
+    this.lastError = null
+    this.session = {...session,commandPending:true}
+    this.notify()
+    try {
+      const accepted = await controlDlnaPlayback(receipt.deviceId,receipt.id,action,value)
+      if (this.session?.sessionId !== session.sessionId) return
+      if (accepted !== true) throw Error('Receiver did not acknowledge ' + action + '. Try again.')
+      if (action === 'stop') { this.endTracking(session); return }
+      this.session = {...this.session,commandPending:false,lastAcknowledgedCommand:action==='volume' ? 'Volume request acknowledged ('+value+'%); actual receiver volume is unknown.' : action+' request acknowledged; receiver playback is not verified.'}
+      this.notify()
+    } catch (err) {
+      if (this.session?.sessionId !== session.sessionId) return
+      this.lastError = err instanceof Error ? err.message : 'Receiver command failed. Try again.'
+      this.session = {...this.session,commandPending:false}
+      this.notify()
+    }
+  }
+
+  private async refreshDlnaRelay(): Promise<void> {
+    const session=this.session, receipt=this.dlnaReceipt
+    if (!session || session.device.protocol!=='dlna' || !receipt || this.dlnaPolling || session.commandPending) return
+    this.dlnaPolling=true
+    try {
+      const alive=await controlDlnaPlayback(receipt.deviceId,receipt.id,'status')
+      if (this.session?.sessionId!==session.sessionId || this.dlnaReceipt!==receipt || this.session.commandPending) return
+      if (alive!==true) {
+        this.lastError='Receiver-safe local relay ended. Remote playback was not confirmed stopped.'
+        this.endTracking(session)
+      }
+    } catch {
+      // Transport contention or an unavailable status receipt is not positive proof of a stop.
+      if (this.session?.sessionId===session.sessionId && this.dlnaReceipt===receipt && !this.session.commandPending) {
+        this.lastError='Could not confirm the local receiver relay. Retry the receiver or stop request.'
+        this.notify()
+      }
+    } finally { this.dlnaPolling=false }
   }
 
   public play(): void {
-    if (this.session) {
-      if (this.session.device.protocol === 'chromecast') {
-        void this.sendGoogleCast({ kind: 'play' })
-        return
-      }
-      this.session.state = 'playing'
-      if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = resolveAvTransportUrl(this.session.device)
-        if (controlUrl) void controlDlnaPlayback(controlUrl, 'play').catch(() => {})
-      }
-      this.notify()
-    }
+    if (this.session?.device.protocol === 'chromecast') void this.sendGoogleCast({kind:'play'})
+    else if (this.session?.device.protocol === 'dlna') void this.sendDlna('play')
   }
 
   public pause(): void {
-    if (this.session) {
-      if (this.session.device.protocol === 'chromecast') {
-        void this.sendGoogleCast({ kind: 'pause' })
-        return
-      }
-      this.session.state = 'paused'
-      if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = resolveAvTransportUrl(this.session.device)
-        if (controlUrl) void controlDlnaPlayback(controlUrl, 'pause').catch(() => {})
-      }
-      this.notify()
-    }
+    if (this.session?.device.protocol === 'chromecast') void this.sendGoogleCast({kind:'pause'})
+    else if (this.session?.device.protocol === 'dlna') void this.sendDlna('pause')
   }
 
   public setVolume(vol: number): void {
-    if (this.session) {
-      const clamped = Math.max(0, Math.min(100, Math.round(vol)))
-      if (this.session.device.protocol === 'chromecast') {
-        void this.sendGoogleCast({ kind: 'volume', value: clamped })
-        return
-      }
-      if (clamped > 0) this.preMuteVolume = clamped
-      this.session.volume = clamped
-      this.session.isMuted = clamped === 0
-      if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = resolveRenderingControlUrl(this.session.device)
-        if (controlUrl) void controlDlnaPlayback(controlUrl, 'volume', clamped).catch(() => {})
-      }
-      this.notify()
-    }
+    if (!Number.isFinite(vol)) return
+    const clamped = Math.max(0,Math.min(100,Math.round(vol)))
+    if (this.session?.device.protocol === 'chromecast') void this.sendGoogleCast({kind:'volume',value:clamped})
+    else if (this.session?.device.protocol === 'dlna') void this.sendDlna('volume',clamped)
   }
 
   public toggleMute(): void {
-    if (!this.session) return
-    const nextMuted = !this.session.isMuted
-    if (this.session.device.protocol === 'chromecast') {
-      void this.sendGoogleCast({ kind: 'mute', value: nextMuted })
-      return
+    if (this.session?.device.protocol === 'chromecast' && this.session.isMuted !== null) {
+      void this.sendGoogleCast({kind:'mute',value:!this.session.isMuted})
     }
-    if (nextMuted) {
-      if (this.session.volume > 0) this.preMuteVolume = this.session.volume
-      this.session.isMuted = true
-      this.session.volume = 0
-      if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = resolveRenderingControlUrl(this.session.device)
-        if (controlUrl) void controlDlnaPlayback(controlUrl, 'volume', 0).catch(() => {})
-      }
-    } else {
-      const restored = this.preMuteVolume > 0 ? this.preMuteVolume : 80
-      this.session.isMuted = false
-      this.session.volume = restored
-      if (isTauri() && this.session.device.protocol === 'dlna') {
-        const controlUrl = resolveRenderingControlUrl(this.session.device)
-        if (controlUrl) void controlDlnaPlayback(controlUrl, 'volume', restored).catch(() => {})
-      }
-    }
-    this.notify()
   }
 
   public seek(seconds: number): void {
-    if (this.session) {
-      if (this.session.device.protocol === 'chromecast') {
-        void this.sendGoogleCast({ kind: 'seek', value: seconds })
-        return
-      }
-      this.session.currentTime = Math.max(0, Math.min(this.session.duration, seconds))
-      this.notify()
-    }
+    if (this.session?.device.protocol === 'chromecast' && Number.isFinite(seconds)) void this.sendGoogleCast({kind:'seek',value:seconds})
   }
 
   private clearGoogleCast(): void {
@@ -410,9 +380,9 @@ class CastingManager {
     this.castTimer = undefined
     this.pendingCastVolume = undefined
     this.pendingCastAction = undefined
-    const id = this.session?.device.id
+    const receiver = this.session?.device
     this.session = null
-    this.devices = this.devices.map((device) => device.id === id ? { ...device, status: 'available' } : device)
+    if (receiver) this.setDeviceStatus(receiver, 'available')
     this.notify()
   }
 

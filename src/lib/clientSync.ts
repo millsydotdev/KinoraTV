@@ -678,6 +678,27 @@ class ClientSyncManager {
     }
   }
 
+  /** Opaque connection generation, without exposing a token or fingerprint. */
+  public getCastPairingRevision(): number { return this.connectionGeneration }
+
+  /** Outbound casting reuses only the already admitted native client
+   * pairing. Inbound trusted-device names are not outbound credentials. */
+  public canCastTo(targetUrl: string): boolean {
+    const canonicalOrigin = (value: string | null): string | null => {
+      if (!value || value !== value.trim()) return null
+      try {
+        const parsed = new URL(value)
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+            parsed.pathname !== '/' || parsed.search || parsed.hash) return null
+        return parsed.origin
+      } catch { return null }
+    }
+    const target = canonicalOrigin(targetUrl)
+    const configured = canonicalOrigin(this.state.serverUrl)
+    return inNativeShell() && this.state.status === 'connected' && Boolean(target && target === configured &&
+      this.state.authToken && /^[A-Fa-f0-9]{64}$/.test(this.state.tlsFingerprint ?? ''))
+  }
+
   public async castMedia(
     targetUrl: string,
     media: {
@@ -690,13 +711,21 @@ class ClientSyncManager {
     },
     token?: string
   ): Promise<boolean> {
-    const cleanUrl = targetUrl.replace(/\/+$/, '')
-    if (!cleanUrl.startsWith('https://')) return false
-    const effectiveToken = token || this.state.authToken
+    if (!this.canCastTo(targetUrl)) return false
+    const { serverUrl, authToken, tlsFingerprint } = this.state
+    if (!serverUrl || !authToken || !tlsFingerprint || (token !== undefined && token !== authToken)) return false
+    const generation = this.connectionGeneration
+    const current = () => generation === this.connectionGeneration && serverUrl === this.state.serverUrl &&
+      authToken === this.state.authToken && tlsFingerprint === this.state.tlsFingerprint && this.canCastTo(targetUrl)
 
     try {
-      const res = await this.lanRequest(cleanUrl, 'POST', '/api/cast', effectiveToken, media)
-      return res.ok
+      // Use the configured URL, pinned certificate and exact admitted token.
+      // A valid HTTP response is not playback proof; require the typed
+      // dispatch receipt and recheck the connection owner after every await.
+      const res = await this.lanRequest(serverUrl, 'POST', '/api/cast', authToken, media, tlsFingerprint)
+      if (!current() || !res.ok) return false
+      const body = await res.json<{ ok?: unknown }>()
+      return current() && body?.ok === true
     } catch {
       return false
     }
