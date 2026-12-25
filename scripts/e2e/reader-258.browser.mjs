@@ -163,25 +163,31 @@ try{
   report.outside.push(u.href);return route.abort()
  })
  await context.addInitScript(({version})=>{
-  if(sessionStorage.getItem('reader-258-seeded'))return
-  sessionStorage.setItem('reader-258-seeded','1')
-  localStorage.setItem('kinora.version.v1',version)
-  localStorage.setItem('kinora.prefs.v2',JSON.stringify({demoMode:false,contextualGuidance:false,soundFeedback:false}))
-  const setup={version:2,status:'completed',path:'easy',step:'done',interests:['books'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}
-  localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Reader Owner',avatarColor:'#0044aa',avatarIcon:'user',isKids:false,createdAt:1},{id:'qa-reader-guest',name:'Reader Guest',avatarColor:'#008866',avatarIcon:'user',isKids:false,createdAt:2}]))
-  localStorage.setItem('kinora.active_profile.v1','default')
-  for(const id of ['default','qa-reader-guest']){
-   localStorage.setItem(id==='default'?'kinora.onboarding.v2':'kinora.onboarding.v2.'+id,JSON.stringify(setup))
-   localStorage.setItem('kinora.whats_new_seen.v2.'+id,JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
-  }
+  // A new document must reinstall observation, but never reseed persisted
+  // reader/profile data. The session marker survives an actual page reload.
+  const seed=!sessionStorage.getItem('reader-258-seeded')
+  window.reader258Document={id:crypto.randomUUID(),seeded:seed}
   const ownerKey='kinora.reader_prefs.v1.default', guestKey='kinora.reader_prefs.v1.qa-reader-guest'
-  localStorage.setItem(ownerKey,'{"theme":"dark","fontSize":18,"retained":"owner-fixture"}')
-  localStorage.setItem(guestKey,'{"theme":"light","fontSize":24,"retained":"guest-fixture"}')
+  if(seed){
+   sessionStorage.setItem('reader-258-seeded','1')
+   localStorage.setItem('kinora.version.v1',version)
+   localStorage.setItem('kinora.prefs.v2',JSON.stringify({demoMode:false,contextualGuidance:false,soundFeedback:false}))
+   const setup={version:2,status:'completed',path:'easy',step:'done',interests:['books'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}
+   localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Reader Owner',avatarColor:'#0044aa',avatarIcon:'user',isKids:false,createdAt:1},{id:'qa-reader-guest',name:'Reader Guest',avatarColor:'#008866',avatarIcon:'user',isKids:false,createdAt:2}]))
+   localStorage.setItem('kinora.active_profile.v1','default')
+   for(const id of ['default','qa-reader-guest']){
+    localStorage.setItem(id==='default'?'kinora.onboarding.v2':'kinora.onboarding.v2.'+id,JSON.stringify(setup))
+    localStorage.setItem('kinora.whats_new_seen.v2.'+id,JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+   }
+   localStorage.setItem(ownerKey,'{"theme":"dark","fontSize":18,"retained":"owner-fixture"}')
+   localStorage.setItem(guestKey,'{"theme":"light","fontSize":24,"retained":"guest-fixture"}')
+  }
   // One exact owner-key write throws after its actual browser write.
   // A failed receipt must not roll it back or claim the new theme prematurely.
   const set=Storage.prototype.setItem
-  window.reader099Write={armed:false,calls:0,uncertain:0}
+  window.reader099Write={armed:false,calls:0,peerCalls:0,uncertain:0}
   Storage.prototype.setItem=function(k,v){
+   if(this===localStorage&&k===guestKey)window.reader099Write.peerCalls++
    if(this!==localStorage||k!==ownerKey)return set.call(this,k,v)
    window.reader099Write.calls++
    if(window.reader099Write.armed){
@@ -393,6 +399,37 @@ try{
  await hit(button(notice,'Dismiss offline notice'));await notice.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>navigator.onLine),false)
  check('Offline notice remained visible during both profile switches and was separately dismissed by actual input')
  check('Separate actual profile receipts and exact edition identities',{ownerKeys:ownerShelf.map(row=>row.id),guestKeys:(await shelf('qa-reader-guest')).map(row=>row.id)})
+ assert.equal(await page.evaluate(()=>window.reader258Executed===true),false)
+ // Cold document reload, not an in-place appearance refresh or a process
+ // restart. Keep the same browser storage/IDB, with no test reseeding.
+ const beforeDocument=await page.evaluate(()=>({...window.reader258Document,peerCalls:window.reader099Write.peerCalls}))
+ assert.equal(beforeDocument.seeded,true);assert.equal(beforeDocument.peerCalls,0)
+ await page.reload({waitUntil:'domcontentloaded'})
+ await opener.waitFor()
+ const afterDocument=await page.evaluate(()=>window.reader258Document)
+ assert.notEqual(afterDocument.id,beforeDocument.id,'Expected a fresh JavaScript document')
+ assert.equal(afterDocument.seeded,false,'Cold document must not reseed fixture data')
+ assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.active_profile.v1')),'default')
+ assert.equal(await appearanceRaw(),uncertainBytes)
+ assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
+ assert.deepEqual(await page.evaluate(()=>window.reader099Write),{armed:false,calls:0,peerCalls:0,uncertain:0})
+ assert.equal(await page.evaluate(()=>navigator.onLine),false)
+ const coldShelfBook=button(page,epubTitle+' (EPUB)')
+ await hit(coldShelfBook)
+ const coldReader=dialog(epubTitle)
+ await coldReader.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
+ assert.equal(await coldReader.evaluate(el=>el.classList.contains('theme-black')),true)
+ assert.equal((await shelf()).filter(row=>row.id===epubKey&&row.hasCachedFile&&!row.cachePending).length,1)
+ assert.equal(await appearanceRaw(),uncertainBytes)
+ assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
+ assert.deepEqual(await page.evaluate(()=>window.reader099Write),{armed:false,calls:0,peerCalls:0,uncertain:0})
+ await shot('reader-099-cold-document-exact-cached-epub')
+ if(touch)await hit(button(coldReader,'Close reader'));else await page.keyboard.press('Escape')
+ await coldReader.waitFor({state:'hidden'})
+ assert.equal(await appearanceRaw(),uncertainBytes)
+ assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
+ assert.deepEqual(await page.evaluate(()=>window.reader099Write),{armed:false,calls:0,peerCalls:0,uncertain:0})
+ check('Cold browser document, no reseed, exact cached EPUB and owner/peer appearance bytes unchanged',{beforeDocument,afterDocument,ownerRawSha:sha(uncertainBytes),peerRawSha:sha(originalGuest),appearanceWrites:0,peerAppearanceWrites:0})
  assert.equal(await page.evaluate(()=>window.reader258Executed===true),false)
  assert.deepEqual(report.requests,[{url:origin+canary+'fixture-control',method:'GET'}],'Untrusted HTML/EPUB/PDF must not initiate any canary request')
  assert.deepEqual(report.outside,[],'No external requests allowed');assert.deepEqual(report.errors,[],'No uncaught browser errors')
