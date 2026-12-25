@@ -88,6 +88,51 @@ describe('Art candidate recovery', () => {
     } finally {await act(async()=>{for(const id of ids)retireOwnedStalkerVod(id)})}
   })
 
+  it('does not mount external browser artwork while offline, preserves local fallbacks and re-admits only the current owner online', async () => {
+    vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(false)
+    const state=vi.fn(),transport=vi.fn()
+    const a='https://fixtures.invalid/a.png',b='https://fixtures.invalid/b.png',local='/art/owned.png'
+    const image=()=>host.querySelector<HTMLImageElement>('img:not(.art-ambient-blur)')
+    const render=(owner:string,src:string,candidates:string[]=[])=>act(async()=>root.render(<Art eager contentId={owner} src={src} candidateSrcs={candidates} onArtworkState={state} onError={transport}/>))
+    const network=(available:boolean)=>act(async()=>{online.mockReturnValue(available);window.dispatchEvent(new Event(available?'online':'offline'))})
+    await render('movie:a',a)
+    expect(image()).toBeNull()
+    expect(state).toHaveBeenLastCalledWith({status:'unavailable'})
+    expect(transport).not.toHaveBeenCalled()
+    await render('movie:a',a,[local])
+    expect(image()?.getAttribute('src')).toBe(local)
+    await network(true)
+    expect(image()?.getAttribute('src')).toBe(a)
+    await act(async()=>image()?.dispatchEvent(new Event('error')))
+    expect(image()?.getAttribute('src')).toBe(local)
+    await network(false)
+    expect(image()?.getAttribute('src')).toBe(local)
+    await network(true)
+    expect(image()?.getAttribute('src')).toBe(a)
+    await network(false)
+    await render('movie:b',b)
+    expect(image()).toBeNull()
+    expect(state).toHaveBeenLastCalledWith({status:'unavailable'})
+    await network(true)
+    expect(image()?.getAttribute('src')).toBe(b)
+    await network(false)
+    await render('movie:local',local)
+    expect(image()?.getAttribute('src')).toBe(local)
+    await render('movie:data','data:image/png;base64,AAAB')
+    expect(image()?.getAttribute('src')).toBe('data:image/png;base64,AAAB')
+  })
+
+  it('keeps guarded native cached artwork available through an offline browser report',async()=>{
+    vi.spyOn(navigator,'onLine','get').mockReturnValue(false)
+    vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    const bytes='data:image/png;base64,AAAB',src='https://fixtures.invalid/owned.png'
+    const load=vi.spyOn(native,'loadCachedArtwork').mockResolvedValue(bytes)
+    await act(async()=>root.render(<Art eager contentId="movie:owned" src={src}/>))
+    expect(load).toHaveBeenCalledWith('art:movie:owned:'+src,src)
+    expect(host.querySelector('img')?.getAttribute('src')).toBe(bytes)
+  })
+
   it('advances to the next valid candidate when the selected image fails to decode', async () => {
     await act(async () => {
       root.render(<Art src="https://images.example/primary.jpg" candidateSrcs={["https://images.example/backup.jpg"]} alt="A title" />)

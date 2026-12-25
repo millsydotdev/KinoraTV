@@ -12,6 +12,7 @@ import { declaredProgrammeArtworkAddress } from '../lib/programmeArtworkAddress'
 import { useArtworkRegistryRevision } from '../lib/useArtwork'
 import type { CustomArtworkType } from '../state/customArtwork'
 import { normalizeProgressPercent } from './design-system/Feedback'
+import { requiresBrowserArtworkNetwork, useBrowserArtworkConnection } from '../lib/browserArtworkNetwork'
 
 const subscribeNoStalkerRevision=()=>()=>{}
 const noStalkerRevision=()=>0
@@ -91,12 +92,24 @@ function ArtImage({
   const observesStalker=stalkerContent||allCandidates.some(isOwnedStalkerArtwork)
   const readStalkerRevision=observesStalker?getStalkerRevision:noStalkerRevision
   useSyncExternalStore(observesStalker?subscribeStalkerRevision:subscribeNoStalkerRevision,readStalkerRevision,readStalkerRevision)
-  const candidates = allCandidates.filter(url=>isOwnedStalkerArtwork(url)
+  const ownedCandidates = allCandidates.filter(url=>isOwnedStalkerArtwork(url)
     ? isExactStalkerPoster(contentId,url)
     : !stalkerContent || url===custom?.dataUrl)
+  const native = inNativeShell()
+  const browserConnection = useBrowserArtworkConnection(ownedCandidates, native)
+  // Admission happens before creating an image element, not after its error.
+  // Local/data fallback and authenticated native cache/typed source paths
+  // keep their original precedence and ownership.
+  const candidates = browserConnection ? ownedCandidates : ownedCandidates.filter(url=>!requiresBrowserArtworkNetwork(url))
   const candidateKey = JSON.stringify([contentId, artworkType, candidates])
   const [failedCandidates, setFailedCandidates] = useState<{ key: string; urls: string[] }>({ key: '', urls: [] })
   const failedUrls = failedCandidates.key === candidateKey ? failedCandidates.urls : []
+  useEffect(() => {
+    if (!browserConnection) setFailedCandidates(current => {
+      const urls=current.urls.filter(url=>!requiresBrowserArtworkNetwork(url))
+      return urls.length===current.urls.length ? current : {...current,urls}
+    })
+  }, [browserConnection])
   const effectiveSrc = candidates.find((candidate) => !failedUrls.includes(candidate)) || ''
   const usingPosterFallback = Boolean(effectiveSrc && !primaryCandidates.includes(effectiveSrc) && posterFallbackSources?.includes(effectiveSrc))
   const containerRef = useRef<HTMLDivElement>(null)
@@ -132,8 +145,6 @@ function ArtImage({
   const stalkerArt=isOwnedStalkerArtwork(effectiveSrc)
   const currentStalkerArt=!stalkerArt||isExactStalkerPoster(contentId,effectiveSrc)
   const isRemote = stalkerArt||Boolean(effectiveSrc && (effectiveSrc.startsWith('http://') || effectiveSrc.startsWith('https://')))
-  const native = inNativeShell()
-
   const renderOwnerKey = JSON.stringify([contentId, artworkType, effectiveSrc])
   const [resolvedImage, setResolvedImage] = useState(() => ({
     owner: renderOwnerKey,
