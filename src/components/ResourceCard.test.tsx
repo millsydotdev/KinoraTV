@@ -136,6 +136,48 @@ describe('ResourceCard interaction semantics', () => {
     expect(onToggleLibrary).not.toHaveBeenCalled()
   })
 
+  it.each(['compact','poster'] as const)('keeps offline browser %s cards network-free and retries only the current cover on reconnect', async variant => {
+    const first = 'https://images.example.test/first-cover.png'
+    const second = 'https://images.example.test/second-cover.png'
+    const local = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR42mNk+M9QzwAEAAH+Afm22o3NAAAAAElFTkSuQmCC'
+    const descriptor = Object.getOwnPropertyDescriptor(navigator,'onLine')
+    const network = (online: boolean) => {
+      Object.defineProperty(navigator,'onLine',{configurable:true,value:online})
+      window.dispatchEvent(new Event(online?'online':'offline'))
+    }
+    vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const guarded = vi.spyOn(native,'loadProgrammeArtwork')
+    const render = (artworkUrl: string) => act(async () => root.render(
+      <MemoryRouter><StoreProvider initialDemo><ToastProvider>
+        <ResourceCard resource={{...resource,artworkUrl}} variant={variant} inLibrary={false} isFavourite={false}
+          onToggleLibrary={vi.fn()} onToggleFavourite={vi.fn()} onOpenDetails={vi.fn()} />
+      </ToastProvider></StoreProvider></MemoryRouter>,
+    ))
+    const image = () => host.querySelector<HTMLImageElement>('article.res-card img')
+    const fallback = () => host.querySelector(variant==='compact'?'.res-compact-fallback':'.res-card-cinematic-fallback')
+    try {
+      network(false)
+      await render(first)
+      expect(image()).toBeNull()
+      expect(fallback()).not.toBeNull()
+      await render(second)
+      expect(image()).toBeNull()
+      expect(fallback()).not.toBeNull()
+      await act(async()=>network(true))
+      expect(image()?.getAttribute('src')).toBe(second)
+      expect(image()?.getAttribute('src')).not.toBe(first)
+      await act(async()=>network(false))
+      expect(image()).toBeNull()
+      expect(fallback()).not.toBeNull()
+      await render(local)
+      expect(image()?.getAttribute('src')).toBe(local)
+      expect(guarded).not.toHaveBeenCalled()
+    } finally {
+      if(descriptor) Object.defineProperty(navigator,'onLine',descriptor)
+      else Reflect.deleteProperty(navigator,'onLine')
+    }
+  })
+
   it.each([
     ['compact', '.res-compact-fallback', 'load'],
     ['compact', '.res-compact-fallback', 'error'],

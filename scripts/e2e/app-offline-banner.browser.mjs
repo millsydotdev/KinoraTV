@@ -22,6 +22,12 @@ const browser = await chromium.launch({ executablePath: process.env.KINORA_CHROM
 const cases = [
   { route:'/settings/about', text:'About Kinora', width:1440, height:900, touch:false, completed:true },
   { route:'/setup', text:'Spatial Configuration Studio', width:390, height:844, touch:true, completed:false },
+  ...[
+    { width:1440,height:900,touch:false },
+    { width:390,height:844,touch:true },
+    { width:844,height:390,touch:true },
+    { width:320,height:568,touch:true },
+  ].map(c=>({...c,route:'/books',text:'Books, Ebooks & Reading',completed:true,books:true})),
 ]
 try {
   for (const c of cases) {
@@ -58,6 +64,30 @@ try {
       await alert.waitFor()
       const box = await alert.boundingBox()
       assert(box && box.x >= -1 && box.x + box.width <= c.width + 1)
+      if(c.books){
+        const profile=page.getByRole('button',{name:/^Profile:/})
+        const checkBookNotice=async notice=>{
+          const profileBox=await profile.boundingBox()
+          const noticeBox=await notice.boundingBox()
+          const dismissBox=await notice.getByRole('button').boundingBox()
+          assert(profileBox&&noticeBox&&dismissBox)
+          assert(noticeBox.y+noticeBox.height<=profileBox.y+1,'Notice overlaps the profile control')
+          assert(dismissBox.width>=44&&dismissBox.height>=44,'Dismiss action smaller than 44px')
+          const hit=await profile.evaluate(el=>{
+            const b=el.getBoundingClientRect()
+            return el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
+          })
+          assert(hit,'Profile control must receive its own pointer hit')
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=c.width+1)
+        }
+        await checkBookNotice(alert)
+        await dismiss(profile)
+        const menu=page.getByRole('menu',{name:'Profile Switcher'})
+        await menu.waitFor()
+        await page.keyboard.press('Escape')
+        await menu.waitFor({state:'hidden'})
+        await checkBookNotice(alert)
+      }
       await dismiss(alert.getByRole('button',{name:'Dismiss offline notice'}))
       await alert.waitFor({ state:'hidden' })
       assert.equal(await page.evaluate(() => navigator.onLine),false)

@@ -49,3 +49,32 @@
   opacity: 1;
   background: rgba(255, 255, 255, 0.2);
 }
+
+/* Books is a local/offline-capable route: its status notice takes intrinsic
+ * space rather than covering the profile switcher or local reader opener.
+ * The shell already provides its safe-area padding. Keep the notice in the
+ * document flow (including its dismiss button), not above the mobile drawer.
+ * Setup and Settings own their separate existing flow rules. */
+.shell.is-books:has(> .offline-banner) {
+  grid-template-rows: auto 1fr;
+}
+.shell.is-books > .offline-banner {
+  position: relative;
+  inset: auto;
+  grid-column: 1 / -1;
+  z-index: auto;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.shell.is-books > .offline-banner .offline-banner-content {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.shell.is-books > .offline-banner .offline-banner-content > svg {
+  flex: 0 0 auto;
+}
+.shell.is-books > .offline-banner .offline-banner-dismiss {
+  flex: 0 0 auto;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}

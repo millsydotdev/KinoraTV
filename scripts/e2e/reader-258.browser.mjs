@@ -82,7 +82,7 @@ assert.equal(git(['status','--porcelain','--untracked-files=no']),'')
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 const sha=b=>createHash('sha256').update(b).digest('hex')
-const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','scripts/e2e/reader-258.browser.mjs']
+const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','src/App.tsx','src/components/OfflineBanner.css','src/components/ResourceCard.tsx','scripts/e2e/reader-258.browser.mjs']
 const source={}
 for(const name of srcs) {
  source[name]=sha(await readFile(name));assert.equal(source[name],sha(execFileSync('git',['show',head+':'+name])))
@@ -314,14 +314,27 @@ try{
  // Separate profile cannot see the owner's authored shelf/progress, and must create its own exact receipt.
  const ownerShelf=await shelf(),ownerProgress=await progress()
  assert.deepEqual(new Set(ownerShelf.map(row=>row.id)),new Set([htmlKey,epubKey,nextKey,comicKey,pdfKey]))
- await switchProfile('Owner','Guest');assert.deepEqual(await shelf('qa-reader-guest'),[]);assert.deepEqual(await progress('qa-reader-guest'),{})
+ // This hosted runner has an actual loopback-only network, not an injected navigator value.
+ await page.waitForFunction(()=>navigator.onLine===false)
+ const notice=page.locator('.offline-banner[role="alert"]'),profileButton=button(page,'Profile: Reader Owner')
+ await notice.waitFor();await notice.scrollIntoViewIfNeeded();await profileButton.scrollIntoViewIfNeeded()
+ const bannerRect=await notice.boundingBox(),profileRect=await profileButton.boundingBox(),dismissRect=await button(notice,'Dismiss offline notice').boundingBox()
+ assert.ok(bannerRect&&profileRect&&dismissRect,'Offline notice and profile/dismiss controls must have actual geometry')
+ assert.ok(bannerRect.y>=-1&&bannerRect.y+bannerRect.height<=profileRect.y+1,'Offline notice covers the profile control')
+ assert.ok(dismissRect.width>=44&&dismissRect.height>=44,'Offline dismiss target must be at least 44 CSS pixels')
+ assert.ok(await profileButton.evaluate(el=>{const box=el.getBoundingClientRect();return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))}),'Actual profile midpoint is intercepted while offline notice is visible')
+ await shot('offline-profile-before');check('Actual offline notice and profile hit geometry',{bannerRect,profileRect,dismissRect})
+ await switchProfile('Owner','Guest');assert.equal(await notice.isVisible(),true);assert.equal(await page.evaluate(()=>navigator.onLine),false);assert.deepEqual(await shelf('qa-reader-guest'),[]);assert.deepEqual(await progress('qa-reader-guest'),{})
  assert.equal(await page.getByText(epubTitle,{exact:true}).count(),0)
  await choose(opener,'Authored EPUB.epub','application/epub+zip',epub)
  const guest=dialog(epubTitle);await guest.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
  await saved('qa-reader-guest','epub',epub)
  assert.deepEqual(await shelf(),ownerShelf);assert.deepEqual(await progress(),ownerProgress)
  await shot('guest-own-edition');await close(guest);await switchProfile('Guest','Owner')
- assert.deepEqual(await shelf(),ownerShelf)
+ assert.deepEqual(await shelf(),ownerShelf);assert.deepEqual(await progress(),ownerProgress)
+ assert.equal(await notice.isVisible(),true);assert.equal(await page.evaluate(()=>navigator.onLine),false)
+ await hit(button(notice,'Dismiss offline notice'));await notice.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>navigator.onLine),false)
+ check('Offline notice remained visible during both profile switches and was separately dismissed by actual input')
  check('Separate actual profile receipts and exact edition identities',{ownerKeys:ownerShelf.map(row=>row.id),guestKeys:(await shelf('qa-reader-guest')).map(row=>row.id)})
  assert.equal(await page.evaluate(()=>window.reader258Executed===true),false)
  assert.deepEqual(report.requests,[{url:origin+canary+'fixture-control',method:'GET'}],'Untrusted HTML/EPUB/PDF must not initiate any canary request')

@@ -1017,7 +1017,7 @@ function Shell() {
   return (
     <NavMenuContext.Provider value={openNav}>
       <a href="#main" className="skip-link">Skip to content</a>
-      <div className={isSetupRoute ? 'shell is-setup' : inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
+      <div className={isSetupRoute ? 'shell is-setup' : inPlayer ? '' : `shell${pathname === '/books' ? ' is-books' : ''}${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
       <OfflineBanner />
       {!inPlayer && !isSetupRoute && <Sidebar open={navOpen} onClose={closeNav} />}
       <main id="main" data-podcast-dock-scroll={pathname === '/podcasts' ? 'true' : undefined} className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>

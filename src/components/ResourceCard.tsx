@@ -1,6 +1,6 @@
 import { ToastContext } from './Toast'
 import { NotificationContext } from './Notifications'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isNewsPublisherFeedRecord, isSportsPublisherFeedRecord, type MediaResource } from '../data/personalLibrary'
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { isEducationLesson } from '../lib/educationLessons'
@@ -13,6 +13,29 @@ import { inNativeShell, loadProgrammeArtwork } from '../lib/native'
 import { Icon, type IconName } from './Icon'
 import { MediaContextMenu } from './MediaContextMenu'
 import './ResourceCard.css'
+
+// Browser cards have no native guarded artwork/cache receipt. Do not
+// initiate a cross-origin image request while the browser reports offline.
+// Local and same-origin assets do not depend on that external connection.
+function requiresBrowserNetwork(src: string | undefined): boolean {
+  if (!src || typeof window === 'undefined') return false
+  try {
+    const address = new URL(src, window.location.href)
+    return (address.protocol === 'http:' || address.protocol === 'https:') && address.origin !== window.location.origin
+  } catch { return false }
+}
+const readBrowserOnline = () => typeof navigator !== 'undefined' && navigator.onLine !== false
+const browserOfflineSnapshot = () => false
+const alwaysAvailableSnapshot = () => true
+const subscribeNoNetwork = () => () => {}
+function subscribeBrowserNetwork(notify: () => void) {
+  window.addEventListener('online', notify)
+  window.addEventListener('offline', notify)
+  return () => {
+    window.removeEventListener('online', notify)
+    window.removeEventListener('offline', notify)
+  }
+}
 
 export type ResourceCardVariant = 'compact' | 'square' | 'poster' | 'wide'
 
@@ -138,7 +161,16 @@ export function ResourceCard({
   const roleLabel = getRoleLabel(resource)
   const monogram = getMonogram(resource.name)
   const nativeShell = inNativeShell()
-  const sourceArtworkUrl = resourceCardArtworkUrl(resource)
+  const declaredArtworkUrl = resourceCardArtworkUrl(resource)
+  const observesNetwork = !nativeShell && requiresBrowserNetwork(declaredArtworkUrl)
+  const connectionAvailable = useSyncExternalStore(
+    observesNetwork ? subscribeBrowserNetwork : subscribeNoNetwork,
+    observesNetwork ? readBrowserOnline : alwaysAvailableSnapshot,
+    observesNetwork ? browserOfflineSnapshot : alwaysAvailableSnapshot,
+  )
+  // Include the admitted URL in the render owner before an effect runs, so
+  // an offline/online change or a retarget cannot briefly mount stale art.
+  const sourceArtworkUrl = connectionAvailable ? declaredArtworkUrl : undefined
   const imageOwner = JSON.stringify([resource.id, sourceArtworkUrl])
   const [resolvedImage, setResolvedImage] = useState<{owner: string; src: string | null}>(() => ({owner: imageOwner, src: nativeShell ? null : sourceArtworkUrl ?? null}))
   const resolvedSrc = resolvedImage.owner === imageOwner ? resolvedImage.src : null
