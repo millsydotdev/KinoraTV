@@ -63,12 +63,20 @@ try{
   })
   await ctx.addInitScript(({version,stream,source,receipt,staleReceipt,sourceEndedReceipt,oldControl,nextControl,volumeControl})=>{
    const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v))
+   // Existing prefs/onboarding require an exact admitted household owner.
+   // This is authored fixture state, never a production recovery bypass.
+   put('kinora.profiles.v1',[{id:'default',name:'Authored receiver owner',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}])
+   localStorage.setItem('kinora.active_profile.v1','default')
    localStorage.setItem('kinora.version.v1',version)
    put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
    put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['live'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
    put('kinora.prefs.v2',{demoMode:false,viewMode:'desktop',layoutMode:'standard',refreshSchedule:'manual',soundFeedback:false,contextualGuidance:false})
    put('kinora.feature_flags.v1',{dlnaCasting:true})
-   const channel={key:'owned-203',tvgId:'owned-203',chno:1,name:'Authored receiver station',group:'Receiver QA',logo:null,language:null,country:null,streamUrl:stream,streamDisplay:'Owned fixture',catchup:null,catchupDays:null,catchupSource:null}
+   const playlistUrl='https://fixture.invalid/owned.m3u'
+   const channel={key:'owned-203',tvgId:'owned-203',chno:1,name:'Authored receiver station',group:'Receiver QA',broadcastRole:'channel',logo:null,language:null,country:null,streamUrl:stream,streamDisplay:'Owned fixture',catchup:null,catchupDays:null,catchupSource:null}
+   // Saved-source IPC only exposes saved metadata; the exact guarded refresh supplies stream address.
+   const savedChannel={key:channel.key,tvgId:channel.tvgId,chno:channel.chno,name:channel.name,group:channel.group,broadcastRole:channel.broadcastRole}
+   const emptyPodcastProfile=JSON.stringify({subscriptions:[],episodes:{},queue:[]})
    let endpoint=oldControl,castCount=0,release,commandCount=0,scanCount=0,selection,relayClosed=false
    const events=[],bad=[]
    window.receiverFixture={events,bad,replaceEndpoint(){endpoint=nextControl},endRelay(){relayClosed=true},release(){if(!release)throw Error('No held receiver call');const fn=release;release=undefined;fn(staleReceipt)}}
@@ -79,9 +87,11 @@ try{
     async invoke(cmd,args={}){
      switch(cmd){
       case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
-      case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
-      case 'load_sources':return{sources:[{id:'pl-203',name:'Authored receiver source',origin:'url',url:'https://fixture.invalid/owned.m3u',label:'Owned fixture',addedAt:1,lastSuccess:2,skipped:0,duplicates:0,channels:[channel]}],guides:[],mappings:[],xtreamSources:[],notice:null}
-      case 'fetch_playlist':return{channels:[channel],skipped:0,duplicates:0,warnings:[],host:'fixture.invalid'}
+      case 'get_platform_mode':return{mode:'standalone',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+      case 'get_trusted_devices':return[]
+      case 'load_podcast_profile':if(args.profileId!=='default')return refuse(cmd,args);events.push(['profile-vault',args.profileId]);return emptyPodcastProfile
+      case 'load_sources':case 'read_saved_sources_receipt':events.push(['saved-source',cmd]);return{sources:[{id:'pl-203',name:'Authored receiver source',origin:'url',url:playlistUrl,label:'Owned fixture',addedAt:1,lastSuccess:2,skipped:0,duplicates:0,channels:[savedChannel]}],guides:[],mappings:[],xtreamSources:[],notice:null}
+      case 'fetch_playlist':if(args.url!==playlistUrl)return refuse(cmd,args);events.push(['refresh-source',args.url]);return{channels:[channel],skipped:0,duplicates:0,warnings:[],host:'fixture.invalid'}
       case 'get_local_media_catalogue':return{movies:[],series:[],music:[],totalMediaBytes:0}
       case 'get_local_libraries':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':case 'check_local_media_changes':return[]
       case 'open_stream':if(args.url!==stream)return refuse(cmd,args);events.push(['open',args.url]);return{url:source,session:203,format:'hls'}
@@ -134,6 +144,11 @@ try{
    await page.evaluate(()=>document.fonts.ready)
    const fonts=await page.evaluate(()=>{const ctx=document.createElement('canvas').getContext('2d');ctx.font='16px sans-serif';return {metric:ctx.measureText('Kinora').width,loaded:[...document.fonts].filter(f=>f.status==='loaded').length}})
    assert.ok(fonts.metric>10&&fonts.loaded>0,JSON.stringify(fonts))
+   await count('profile-vault')
+   await count('saved-source')
+   await count('refresh-source')
+   const owner=await page.evaluate(()=>({active:localStorage.getItem('kinora.active_profile.v1'),registry:JSON.parse(localStorage.getItem('kinora.profiles.v1')),recovery:document.querySelector('#profile-registry-recovery')!==null}))
+   assert.deepEqual(owner,{active:'default',registry:[{id:'default',name:'Authored receiver owner',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}],recovery:false})
    await count('open')
    await page.waitForFunction(()=>[...document.querySelectorAll('video')].some(video=>video.readyState>=2&&video.videoWidth===640&&video.videoHeight===360&&video.currentTime>0.2))
    const decoder=await page.evaluate(()=>{const v=[...document.querySelectorAll('video')].find(v=>v.videoWidth===640&&v.videoHeight===360);return{width:v.videoWidth,height:v.videoHeight,currentTime:v.currentTime,readyState:v.readyState}})
@@ -216,7 +231,13 @@ try{
    assert.ok(mediaRequests.some(e=>e.leaf.startsWith('A-video-')&&e.leaf.endsWith('.m4s')&&e.method==='GET'))
    assert.deepEqual(await page.evaluate(()=>window.receiverFixture.bad),[])
    assert.deepEqual(networkAttempts,[]);assert.deepEqual(denied,[]);assert.deepEqual(errors,[])
-   writeFileSync(path.join(evidence,width+'.json'),JSON.stringify({head,index,width,height,touch,fonts,decoder,authored,mediaRequests,events,shots,networkAttempts,denied,errors,scope:'Real Player/HLS browser decoder and modal; mocked narrow native IPC receiver/relay receipts; no physical receiver or native relay transport proof'},null,2)+'\n')
+   writeFileSync(path.join(evidence,width+'.json'),JSON.stringify({head,index,width,height,touch,fonts,owner,decoder,authored,mediaRequests,events,shots,networkAttempts,denied,errors,scope:'Real Player/HLS browser decoder and modal; mocked narrow native IPC receiver/relay receipts; no physical receiver or native relay transport proof'},null,2)+'\n')
+  }catch(error){
+   // Keep exact failure evidence even if the player never opens or mounts.
+   const observed=await page.evaluate(()=>({location:location.pathname,heading:document.querySelector('h1')?.textContent??null,registryRecovery:document.querySelector('#profile-registry-recovery')!==null,activeProfile:localStorage.getItem('kinora.active_profile.v1'),events:window.receiverFixture?.events??[],bad:window.receiverFixture?.bad??[]})).catch(()=>null)
+   try{const img=await page.screenshot({animations:'disabled'}),name=width+'-failure.png';writeFileSync(path.join(evidence,name),img);shots.push({name,sha256:sha(img)})}catch{}
+   writeFileSync(path.join(evidence,width+'-failure.json'),JSON.stringify({head,index,width,height,touch,failure:String(error),observed,authored,mediaRequests,shots,networkAttempts,denied,errors},null,2)+'\n')
+   throw error
   }finally{await ctx.close()}
  }
 }finally{await browser.close()}

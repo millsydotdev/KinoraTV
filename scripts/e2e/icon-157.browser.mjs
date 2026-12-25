@@ -23,7 +23,7 @@ for(const route of ['/live','/movies']){
 }
 const version=JSON.parse(await readFile('package.json','utf8')).version
 const source={}
-for(const file of ['src/components/Icon.tsx','src/components/BouquetManagerModal.tsx','src/components/CategoryDrawer.tsx','src/components/Tiles.tsx','src/components/design-system/ContextMenu.tsx','src/screens/LiveTV.tsx','src/lib/bouquetManager.ts','src/state/profileRegistry.ts','src/state/store.tsx','scripts/e2e/icon-157.browser.mjs']){
+for(const file of ['src/components/Icon.tsx','src/components/BouquetManagerModal.tsx','src/components/CategoryDrawer.tsx','src/components/Tiles.tsx','src/components/StreamingComponents.tsx','src/components/design-system/ContextMenu.tsx','src/screens/Movies.tsx','src/screens/LiveTV.tsx','src/lib/bouquetManager.ts','src/state/profileRegistry.ts','src/state/store.tsx','scripts/e2e/icon-157.browser.mjs']){
  source[file]=sha(await readFile(file))
  assert.equal(source[file],sha(execFileSync('git',['show',head+':'+file])))
 }
@@ -134,8 +134,27 @@ try {
    await hit(button(manager,'Close'));await manager.waitFor({state:'hidden'})
    checks.push('Actual guide drawer, retained picker identity, unrelated rename preserves unknown raw icon, explicit selection changes only that owner')
    await page.goto(origin+'/movies',{waitUntil:'domcontentloaded'})
-   const tile=page.locator('a.card-poster[href="/movies/low-orbit"]').first()
-   await tile.waitFor({state:'visible'});await tile.scrollIntoViewIfNeeded()
+   // Movies opens its streaming landing, where real links are StreamingCard
+   // (not PosterCard). Use the actual browsing control to reach the intended
+   // catalogue tile rather than changing the fixture, forcing a route, or
+   // selecting a different component with a similar title.
+   const browsing=page.getByRole('navigation',{name:'Movies browsing sections',exact:true})
+   const allMovies=button(browsing,'All Movies'),az=button(browsing,'A-Z')
+   await allMovies.waitFor({state:'visible'})
+   assert.equal(await allMovies.getAttribute('aria-pressed'),'true')
+   const landingMovie=page.locator('a:is(.streaming-card-poster,.streaming-card-wide)[href="/movies/low-orbit"]').first()
+   await landingMovie.waitFor({state:'visible'})
+   assert.match(await landingMovie.getAttribute('aria-label'),/^Low Orbit(?:,|$)/)
+   await hit(az)
+   assert.equal(await az.getAttribute('aria-pressed'),'true')
+   assert.equal(await allMovies.getAttribute('aria-pressed'),'false')
+   const tile=page.locator('.grid-posters a.card-poster[href="/movies/low-orbit"]')
+   await tile.waitFor({state:'visible'})
+   assert.equal(await tile.count(),1)
+   assert.match(await tile.getAttribute('aria-label'),/^Low Orbit(?:,|$)/)
+   assert.equal(new URL(page.url()).pathname,'/movies')
+   await tile.scrollIntoViewIfNeeded()
+   checks.push('Actual Movies landing Low Orbit and A-Z browsing selection reached its unique exact PosterCard')
    // Observe only the exact sample-library storage slot over the actual menu
    // and destination operation. Same-value writes are still counted; preserve
    // the browser's real Storage method outcomes and all unrelated keys.
