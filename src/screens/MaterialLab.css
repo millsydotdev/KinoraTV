@@ -34,6 +34,14 @@
 .material-lab-environment.is-amber-room .material-lab-backdrop { background: linear-gradient(135deg, rgb(var(--scrim) / .42), rgb(var(--scrim) / .2)), url('./material-lab-assets/amber-room.jpg') center / cover; }
 .material-lab-environment.is-blue-hour-room .material-lab-backdrop { background: linear-gradient(135deg, rgb(var(--scrim) / .42), rgb(var(--scrim) / .2)), url('./material-lab-assets/blue-hour-room.jpg') center / cover; }
 .material-lab-environment.is-overlap .material-lab-backdrop { background: radial-gradient(ellipse at 25% 25%, color-mix(in srgb, var(--accent) 54%, transparent), transparent 35%), linear-gradient(135deg, var(--surface-3), var(--bg) 55%, var(--surface-1)); }
+/* The shared stage samples a genuine local video rather than animating an image. */
+.material-lab-environment.is-video .material-lab-backdrop { inset: 0; animation: none; background: var(--bg) url('/art/low-orbit.jpg') center / cover no-repeat; }
+.material-lab-video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.material-lab-video[data-video-state='unavailable'] { visibility: hidden; }
+.material-lab-video-status { position: relative; margin: 0 0 12px; padding: 8px 12px; border-radius: var(--radius-md); background: var(--surface-1); color: var(--text); font-size: .8125rem; }
+.material-lab-environment.is-video .material-lab-compare-heading { padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-1); color: var(--text); }
+.material-lab-environment.is-video .material-lab-compare-heading p { color: var(--text-muted); }
+.material-lab-motion-policy { margin: 0; color: var(--text-muted); font-size: .8125rem; }
 .material-lab-environment[data-art-tone='ok'] { --lab-art-tone: var(--ok); }
 .material-lab-environment[data-art-tone='warn'] { --lab-art-tone: var(--warn); }
 .material-lab-environment[data-art-tone='bad'] { --lab-art-tone: var(--bad); }

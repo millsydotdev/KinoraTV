@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { PageHeader } from '../components/PageHeader'
 import { Button, Card, Checkbox, DropdownSelect, Input, Modal, RadioGroup, SliderControl, SwitchControl, Tabs, Tooltip } from '../components/design-system'
 import { ContextMenu, type ContextMenuItem } from '../components/design-system/ContextMenu'
@@ -12,6 +12,8 @@ import { defaultGeometry, resolveGeometry } from '../lib/geometry'
 import { defaultTypography, resolveTypography } from '../lib/typography'
 import { useStore } from '../state/store'
 import harbourLightsArtwork from './material-lab-assets/harbour-lights.jpg'
+import { resolveMotion } from '../lib/motion'
+import labMotion from '../components/prism-controls/assets/lab-motion-owned.webm?url'
 import './MaterialLab.css'
 
 const environments = [
@@ -29,6 +31,7 @@ const environments = [
   ['artwork', 'Owned artwork'],
   ['amber-room', 'Warm glass room'],
   ['blue-hour-room', 'Blue hour glass room'],
+  ['video', 'Moving video (silent local sample)'],
   ['overlap', 'Overlapping glass layers'],
 ] as const
 type LabEnvironment = (typeof environments)[number][0]
@@ -171,11 +174,65 @@ function CompositionExamples() {
   )
 }
 
+/** Decorative, local silent video; true decoder events drive the status. */
+function LabVideoBackdrop({ running }: { running: boolean }) {
+  const video = useRef<HTMLVideoElement>(null)
+  const [state, setState] = useState<'paused' | 'starting' | 'playing' | 'unavailable'>('paused')
+  useEffect(() => {
+    const player = video.current
+    if (!player) return
+    let current = true
+    if (player.error) setState('unavailable')
+    else if (!running) {
+      player.pause()
+      setState(previous => previous === 'unavailable' ? previous : 'paused')
+    } else {
+      setState('starting')
+      void player.play().catch(() => {
+        if (current) {
+          player.pause()
+          setState('unavailable')
+        }
+      })
+    }
+    return () => { current = false; player.pause() }
+  }, [running])
+  return <>
+    <div className="material-lab-backdrop" aria-hidden="true">
+      <video ref={video} className="material-lab-video" data-video-state={state}
+        src={labMotion} poster="/art/low-orbit.jpg" muted loop playsInline preload="metadata"
+        onPlaying={() => { if (running) setState('playing'); else video.current?.pause() }}
+        onPause={() => setState(previous => previous === 'unavailable' ? previous : 'paused')}
+        onWaiting={() => { if (running) setState(previous => previous === 'unavailable' ? previous : 'starting') }}
+        onError={() => { video.current?.pause(); setState('unavailable') }} />
+    </div>
+    <p className="material-lab-video-status" role="status">
+      {state === 'unavailable' ? 'Local video unavailable; showing still artwork.' :
+        !running || state === 'paused' ? 'Silent local video paused.' :
+        state === 'playing' ? 'Playing silent local video.' : 'Starting silent local video…'}
+    </p>
+  </>
+}
+
 export function MaterialLab() {
   const { prefs, activeProfile } = useStore()
   const [config, setConfig] = useState<MaterialConfig>(() => structuredClone(defaultSpatialMaterial))
   const [environment, setEnvironment] = useState<LabEnvironment>('amber-room')
   const [motion, setMotion] = useState(true)
+  const [systemReducedMotion, setSystemReducedMotion] = useState(() =>
+    typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false))
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setSystemReducedMotion(query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  const reducedMotion = resolveMotion(prefs.motion, {
+    reduceMotion: prefs.reduceMotion, animatedTransitions: prefs.animatedTransitions, systemReducedMotion,
+  }).reduced
+  const effectiveMotion = motion && !reducedMotion
   const [selectedPreset, setSelectedPreset] = useState<MaterialPreset>('spatial')
   const [filter, setFilter] = useState('')
   const [showConstraints, setShowConstraints] = useState(true)
@@ -329,6 +386,7 @@ export function MaterialLab() {
         </select>
       </label>
       <Button variant={motion ? 'primary' : 'secondary'} aria-pressed={motion} onClick={() => setMotion((value) => !value)}>{motion ? 'Pause environment motion' : 'Resume environment motion'}</Button>
+      {motion && reducedMotion && <p className="material-lab-motion-policy" role="status">Motion limited by application or system accessibility settings.</p>}
       <Button variant="secondary" onClick={exportScenario}>Export scenario</Button>
       <label className="material-lab-import">Import scenario<input type="file" accept="application/json,.json" onChange={(event) => void importScenario(event.currentTarget.files?.[0])} /></label>
       <label className="material-lab-select">Artwork color
@@ -352,8 +410,8 @@ export function MaterialLab() {
       {previewLayers.map((layer) => <Checkbox key={layer} checked={layers[layer]} label={{ fill: 'Surface fill', backdrop: 'Backdrop sampling', edge: 'Edge definition', highlight: 'Highlight', reflection: 'Reflection cue', shadow: 'Contact shadow' }[layer]} onChange={(event) => setLayers((current) => ({ ...current, [layer]: event.target.checked }))} />)}
     </fieldset>
 
-    <section className={`material-lab-environment is-${environment}${motion ? ' is-moving' : ''}`} data-art-tone={artTone} data-lab-scenario={scenarioId} aria-label={`${environments.find(([id]) => id === environment)?.[1]} material environment`}>
-      <div className="material-lab-backdrop" aria-hidden="true" />
+    <section className={`material-lab-environment is-${environment}${effectiveMotion ? ' is-moving' : ''}`} data-art-tone={artTone} data-lab-scenario={scenarioId} aria-label={`${environments.find(([id]) => id === environment)?.[1]} material environment`}>
+      {environment === 'video' ? <LabVideoBackdrop running={effectiveMotion} /> : <div className="material-lab-backdrop" aria-hidden="true" />}
       <div className="material-lab-card-grid" style={{ '--material-border-width': `${labOptics.thickness}px`, '--lab-curvature': `${labOptics.curvature}px`, '--lab-light-angle': `${labOptics.lightAngle}deg` } as CSSProperties} {...Object.fromEntries(previewLayers.map((layer) => [`data-lab-layer-${layer}`, layers[layer] ? 'on' : 'off']))}>
         <div className="material-lab-compare-heading"><h3>Controlled Spatial Glass comparison</h3><p>Same role, artwork, title and geometry. The candidate adds edge and highlight strength through the production resolver plus a directional light cue.</p></div>
         {renderSample('spatial-baseline', 'spatial', 'Spatial Glass baseline', false, true)}

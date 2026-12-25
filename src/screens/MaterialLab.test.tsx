@@ -22,6 +22,7 @@ describe('MaterialLab', () => {
     expect(html).toContain('Warm glass room')
     expect(html).toContain('Blue hour glass room')
     expect(html).toContain('Overlapping glass layers')
+    expect(html).toContain('Moving video (silent local sample)')
     expect(html).toContain('Theme accent shifted Harbour Lights demonstration artwork')
     expect(html).toContain('material-lab-assets/harbour-lights.jpg')
     expect(html).toContain('Harbour Lights demonstration artwork')
@@ -80,6 +81,7 @@ describe('MaterialLab', () => {
       kind: 'scenario',
       state: { environment: 'texture', selectedPreset: 'liquid', componentPopover: 'dialog', componentTab: 'media' },
     })
+    expect(parseMaterialLabImport({ ...scenario, environment: 'video', motion: true })).toMatchObject({ kind: 'scenario', state: { environment: 'video', motion: true } })
     expect(parseMaterialLabImport({ ...scenario, environment: 'https://example.org/remote-image' })).toBeNull()
     expect(parseMaterialLabImport({ ...scenario, version: 2 })).toBeNull()
     expect(parseMaterialLabImport({ material: defaultSpatialMaterial, format: 'kinora-material-lab', version: 1 })).toBeNull()
