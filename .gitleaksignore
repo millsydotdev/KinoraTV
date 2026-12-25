@@ -1,1 +1,7 @@
 d6eb7e07216c5888ce5ba2be0e304d10c1e00a20:src/screens/Player.tsx:generic-api-key:223
+113c00a4612f2b4f4b957d0a88f744447b8e7387:src/screens/HomeRedesignLayout.test.tsx:generic-api-key:69
+f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/components/EncryptedBackupModal.test.tsx:generic-api-key:121
+f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/lib/bouquetManager.test.ts:generic-api-key:155
+f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/screens/PlaylistScreens.test.tsx:generic-api-key:63
+f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/screens/Setup.test.tsx:generic-api-key:1242
+f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/screens/Setup.test.tsx:generic-api-key:1477
