@@ -4,8 +4,8 @@
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
 use std::fs;
-use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -178,7 +178,6 @@ struct StalkerSession {
 }
 
 pub struct StalkerEngine {
-    data_dir: Option<PathBuf>,
     policy: Policy,
     session: Mutex<Option<StalkerSession>>,
     generation: AtomicU64,
@@ -186,9 +185,8 @@ pub struct StalkerEngine {
 }
 
 impl StalkerEngine {
-    pub fn new(data_dir: Option<PathBuf>) -> Self {
+    fn new() -> Self {
         Self {
-            data_dir,
             policy: Policy::default(),
             session: Mutex::new(None),
             generation: AtomicU64::new(0),
@@ -217,34 +215,8 @@ impl StalkerEngine {
         Ok(cleaned)
     }
 
-    /// Normalizes a Stalker portal URL to its primary server load endpoint.
-    #[allow(dead_code)]
-    pub fn normalize_portal_url(raw: &str) -> Result<Url, IngestError> {
-        let trimmed = raw.trim();
-        let mut url = Url::parse(trimmed).map_err(|_| {
-            IngestError::new(ErrorCode::InvalidUrl, "Invalid Stalker portal address.")
-        })?;
-
-        let policy = Policy::default();
-        fetch::check_url(url.as_str(), &policy)?;
-
-        let path = url.path().trim_end_matches('/');
-        if !path.ends_with("load.php") && !path.ends_with("portal.php") {
-            let new_path = if path.is_empty() || path == "/" {
-                "/server/load.php".to_string()
-            } else if path.ends_with("/c") {
-                let prefix = path.strip_suffix("/c").unwrap_or("");
-                format!("{prefix}/server/load.php")
-            } else {
-                format!("{path}/server/load.php")
-            };
-            url.set_path(&new_path);
-        }
-
-        Ok(url)
-    }
-
     /// Generates ordered candidate API endpoints across Stalker / Ministra / XC-portal variants.
+    #[cfg(test)]
     pub fn candidate_portal_urls(raw: &str) -> Result<Vec<Url>, IngestError> {
         Self::candidate_portal_urls_with_policy(raw, &Policy::default())
     }
@@ -600,12 +572,6 @@ impl StalkerEngine {
         Ok(session)
     }
 
-    pub async fn load_catalogue(&self) -> Result<StalkerCatalogue, IngestError> {
-        let session = self.session_snapshot()?;
-        self.load_catalogue_owned(&session.portal_url, &session.mac)
-            .await
-    }
-
     /// The expected source is required; a separately completed handshake does
     /// not authorize importing another portal that won the active session.
     pub async fn load_catalogue_owned(
@@ -697,22 +663,6 @@ impl StalkerEngine {
         sess.catalogue = Some(catalogue.clone());
 
         Ok(catalogue)
-    }
-
-    /// Generates an authenticated playback URL for a live TV channel cmd via create_link.
-    pub async fn create_playback_link(&self, cmd: &str) -> Result<String, IngestError> {
-        self.create_playback_link_typed(cmd, "itv").await
-    }
-
-    /// Generates an authenticated playback URL for either live TV ("itv") or VOD ("vod").
-    pub async fn create_playback_link_typed(
-        &self,
-        cmd: &str,
-        media_type: &str,
-    ) -> Result<String, IngestError> {
-        let session = self.session_snapshot()?;
-        self.create_playback_link_owned(&session.portal_url, &session.mac, cmd, media_type)
-            .await
     }
 
     pub async fn create_playback_link_owned(
@@ -890,32 +840,11 @@ impl StalkerEngine {
         Ok(result)
     }
 
-    /// Clears active session and removes stored portal cache.
-    pub fn disconnect(&self) {
-        let mut lock = self.session.lock().unwrap();
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        *lock = None;
-        if let Some(dir) = &self.data_dir {
-            let path = dir.join("stalker-catalogue.json");
-            let _ = fs::remove_file(path);
-        }
-    }
-
     fn retire_owner(&self) {
         let mut lock = self.session.lock().unwrap();
         self.retired.store(true, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
         *lock = None;
-    }
-
-    pub fn is_connected(&self) -> bool {
-        self.session.lock().unwrap().is_some()
-    }
-
-    /// Re-authenticates with the Stalker portal using the stored MAC address and active endpoint.
-    pub async fn reauthenticate(&self) -> Result<String, IngestError> {
-        let generation = self.session_snapshot()?.generation;
-        self.reauthenticate_owned(generation).await
     }
 
     async fn reauthenticate_owned(&self, generation: u64) -> Result<String, IngestError> {
@@ -960,18 +889,6 @@ impl StalkerEngine {
         Ok(token)
     }
 
-    /// Fetches and detects portal capabilities including live TV, VOD, EPG and catch-up support.
-    pub async fn get_capabilities(&self) -> Result<StalkerCapabilities, IngestError> {
-        let text = self
-            .send_authed_json(
-                "type=stb&action=get_profile",
-                "checking portal capabilities",
-            )
-            .await?;
-
-        Ok(Self::parse_capabilities(&text))
-    }
-
     /// Pure parser for Stalker capabilities from profile or configuration response.
     pub fn parse_capabilities(raw: &str) -> StalkerCapabilities {
         let val: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
@@ -997,19 +914,6 @@ impl StalkerEngine {
             supports_catchup: true,
             server_version,
         }
-    }
-
-    /// Fetches short EPG for a specific channel ID with automatic token refresh.
-    pub async fn get_short_epg(
-        &self,
-        channel_id: &str,
-    ) -> Result<Vec<StalkerEpgProgramme>, IngestError> {
-        let query = format!(
-            "type=itv&action=get_short_epg&ch_id={}",
-            urlencoding::encode(channel_id)
-        );
-        let text = self.send_authed_json(&query, "loading Stalker EPG").await?;
-        Ok(Self::parse_epg_response(&text, channel_id))
     }
 
     /// Parses EPG timetable items from a Stalker get_short_epg response.
@@ -1245,6 +1149,7 @@ impl StalkerEngine {
         res
     }
 
+    #[cfg(test)]
     pub fn parse_max_page_items(raw: &str) -> usize {
         let val: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
         val.pointer("/js/max_page_items")
@@ -1587,7 +1492,7 @@ impl StalkerOwners {
             ));
         }
         let sequence = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut engine = StalkerEngine::new(None);
+        let mut engine = StalkerEngine::new();
         engine.policy = self.policy.clone();
         let engine = Arc::new(engine);
         let slot = slots.entry(owner.to_owned()).or_insert_with(|| OwnerSlot {
@@ -1891,6 +1796,7 @@ impl StalkerOwners {
             .and_then(|s| s.ready.clone())
             .ok_or_else(StalkerEngine::retired)
     }
+    #[cfg(test)]
     fn check_current(
         &self,
         owner: &str,
@@ -2174,6 +2080,7 @@ impl StalkerOwners {
             }
         }
     }
+    #[cfg(test)]
     pub fn remove(&self, owner: &str) {
         if let Some(slot) = self.slots.lock().unwrap().remove(owner) {
             if let Some(pending) = slot.pending_engine {
@@ -2752,7 +2659,7 @@ mod tests {
 
     #[test]
     fn older_generation_cannot_admit_catalogue_or_credentials() {
-        let engine = StalkerEngine::new(None);
+        let engine = StalkerEngine::new();
         *engine.session.lock().unwrap() = Some(StalkerSession {
             generation: 0,
             portal_url: "https://example.com/portal.php".into(),
@@ -2768,8 +2675,10 @@ mod tests {
         assert!(engine
             .require_owner("https://example.com/portal.php", "00:00:00:00:00:02")
             .is_err());
-        engine.disconnect();
+        engine.retire_owner();
         assert!(engine.require_generation(0).is_err());
+        assert!(engine.session_snapshot().is_err());
+        assert!(engine.retired.load(Ordering::SeqCst));
     }
 
     #[test]

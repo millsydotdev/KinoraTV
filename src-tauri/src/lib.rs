@@ -37,6 +37,8 @@ pub mod parking;
 mod person_artwork;
 #[cfg(any(feature = "desktop", test))]
 mod profile_preference_writer;
+#[cfg(any(feature = "desktop", test))]
+mod provider_ipc;
 // Unit-test the native PIN authority without enabling the desktop shell.
 #[cfg(any(feature = "desktop", test))]
 mod pin;
@@ -829,20 +831,35 @@ mod desktop {
         providers.connection_status(&source_id)
     }
 
+    // Deserialize the existing flat renderer payload as a typed request.
+    // State remains explicitly injected by Tauri; raw binary and malformed
+    // arguments are rejected without reflecting credential-bearing input.
+    fn provider_command_args<T: serde::de::DeserializeOwned>(
+        request: &tauri::ipc::Request<'_>,
+    ) -> Result<T, ingest::IngestError> {
+        let tauri::ipc::InvokeBody::Json(payload) = request.body() else {
+            return Err(provider_ipc::invalid_request());
+        };
+        provider_ipc::decode(payload)
+    }
+
     // Exact persisted Stalker source authority. These commands return only
     // safe catalogue metadata or native stream receipts, never portal tokens,
     // commands, MAC addresses, artwork URLs or raw playback URLs.
     #[tauri::command]
     async fn stalker_add_saved(
-        owner_id: String,
-        portal_url: String,
-        mac: String,
-        name: String,
-        operation_id: String,
+        request: tauri::ipc::Request<'_>,
         owners: tauri::State<'_, stalker::StalkerOwners>,
         store: tauri::State<'_, sources::Store>,
         requests: tauri::State<'_, setup_fetch::Registry>,
     ) -> Result<stalker::OwnedStalkerSourceReceipt, ingest::IngestError> {
+        let provider_ipc::StalkerAddSaved {
+            owner_id,
+            portal_url,
+            mac,
+            name,
+            operation_id,
+        } = provider_command_args(&request)?;
         requests
             .with_cancellation_admission(Some(operation_id), |fence| async move {
                 owners
@@ -941,15 +958,18 @@ mod desktop {
 
     #[tauri::command]
     async fn stalker_open_catchup_saved(
-        owner_id: String,
-        item_id: String,
-        start_timestamp: u64,
-        duration_sec: u32,
-        publication: u64,
+        request: tauri::ipc::Request<'_>,
         owners: tauri::State<'_, stalker::StalkerOwners>,
         store: tauri::State<'_, sources::Store>,
         streams: tauri::State<'_, stream::Streams>,
     ) -> Result<stream::Opened, ingest::IngestError> {
+        let provider_ipc::StalkerOpenCatchupSaved {
+            owner_id,
+            item_id,
+            start_timestamp,
+            duration_sec,
+            publication,
+        } = provider_command_args(&request)?;
         if duration_sec == 0 {
             return Err(ingest::IngestError::new(
                 ingest::ErrorCode::InvalidSchedule,
@@ -1112,16 +1132,19 @@ mod desktop {
 
     #[tauri::command]
     async fn open_xtream_stream(
-        source_id: String,
-        stream_type: String,
-        item_id: String,
-        extension: Option<String>,
-        publication: String,
-        parent_series: Option<String>,
-        detail_publication: Option<String>,
+        request: tauri::ipc::Request<'_>,
         providers: tauri::State<'_, xtream::Providers>,
         streams: tauri::State<'_, stream::Streams>,
     ) -> Result<stream::Opened, ingest::IngestError> {
+        let provider_ipc::OpenXtreamStream {
+            source_id,
+            stream_type,
+            item_id,
+            extension,
+            publication,
+            parent_series,
+            detail_publication,
+        } = provider_command_args(&request)?;
         providers.with_exact_stream_url(
             xtream::ExactStreamRequest {
                 source_id: &source_id,
@@ -1158,15 +1181,18 @@ mod desktop {
 
     #[tauri::command]
     async fn open_xtream_catchup(
-        source_id: String,
-        stream_id: String,
-        start_timestamp: i64,
-        duration_mins: u32,
-        publication: String,
-        owner: Option<xtream::CatchupOwnerProof>,
+        request: tauri::ipc::Request<'_>,
         providers: tauri::State<'_, xtream::Providers>,
         streams: tauri::State<'_, stream::Streams>,
     ) -> Result<stream::Opened, ingest::IngestError> {
+        let provider_ipc::OpenXtreamCatchup {
+            source_id,
+            stream_id,
+            start_timestamp,
+            duration_mins,
+            publication,
+            owner,
+        } = provider_command_args(&request)?;
         providers.with_catchup_url(
             xtream::CatchupOpenRequest {
                 source_id: &source_id,

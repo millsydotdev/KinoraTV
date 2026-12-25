@@ -928,7 +928,9 @@ impl Store {
         }
     }
 
-    /// Replaces source metadata atomically. Provider credentials are intentionally never saved.
+    /// Borrowed convenience for native unit fixtures; production consumes the
+    /// source document through save_owned or save_owned_with_receipt.
+    #[cfg(test)]
     pub fn save(&self, saved: &Saved) -> Result<(), IngestError> {
         self.save_owned(saved.clone())
     }

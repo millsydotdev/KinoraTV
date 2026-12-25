@@ -794,6 +794,9 @@ impl Recording {
         }.into()));
     }
 
+    // Historical test fixture for recovered, unverified rows; production
+    // deletion uses the checked cleanup-intent transaction.
+    #[cfg(test)]
     fn quarantine_failed_scheduled_delete(&mut self) {
         // A failed recursive deletion can have already removed some of the
         // files, whether this row was active, completed, or partial.
@@ -4027,6 +4030,9 @@ impl DvrEngine {
         Ok(())
     }
 
+    // Unit-test entry point without source admission. Production uses
+    // evaluate_series_rules_with_recording_sources instead.
+    #[cfg(test)]
     pub fn evaluate_series_rules_for_programmes(
         &self,
         programmes: &[ProgrammeCandidate],
