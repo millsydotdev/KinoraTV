@@ -363,14 +363,18 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
       tracks: update(state.profileId === profileId ? state.tracks : loadRecentStations(profileId)),
     }) : state)
   }, [profileId, ownerCurrent])
-  const [sleepTimerState, setSleepTimerState] = useState(() => ({ profileId, remaining: null as number | null }))
-  const sleepTimerRemaining = sleepTimerState.profileId === profileId ? sleepTimerState.remaining : null
-  const sleepDeadline = useRef<{ profileId: string; wall: number; monotonic: number } | null>(null)
+  const [sleepTimerState, setSleepTimerState] = useState(() => ({ owner: queueOwner, remaining: null as number | null }))
+  const sleepTimerRemaining = sleepTimerState.owner === queueOwner && sleepTimerState.remaining !== null && ownerCurrent()
+    ? sleepTimerState.remaining : null
+  const sleepDeadline = useRef<{ owner: object; monotonic: number } | null>(null)
+  const liveSleepOwner = useRef<object | null>(null)
   useLayoutEffect(() => {
+    liveSleepOwner.current = queueOwner
     return () => {
-      if (sleepDeadline.current?.profileId === profileId) sleepDeadline.current = null
+      if (liveSleepOwner.current === queueOwner) liveSleepOwner.current = null
+      if (sleepDeadline.current?.owner === queueOwner) sleepDeadline.current = null
     }
-  }, [profileId])
+  }, [queueOwner])
 
   useEffect(() => {
     // On an ownership transition, do not admit a previous generation's cached
@@ -402,7 +406,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setIsAudioPlaying(false)
     setAudioError(null)
     setAudioHistory([])
-    setSleepTimerState({ profileId, remaining: null })
+    setSleepTimerState({ owner: queueOwner, remaining: null })
     setAudioStateProfileId(profileId)
   }, [profileId, queueOwner])
 
@@ -435,7 +439,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     const stoppedDeadline = sleepDeadline.current
     if (stoppedDeadline) {
       sleepDeadline.current = null
-      setSleepTimerState((state) => state.profileId === stoppedDeadline.profileId && state.remaining !== null
+      setSleepTimerState((state) => state.owner === stoppedDeadline.owner && state.remaining !== null
         ? { ...state, remaining: null } : state)
     }
     setQueuedMusicReplay(null)
@@ -449,43 +453,58 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     if (currentAudio && isImportedRadio(currentAudio.track) && !mayPlay(currentAudio.track)) stopAudio()
   }, [currentAudio, mayPlay, stopAudio])
 
-  const sleepTimerActive = sleepTimerRemaining !== null
+  const sleepTimerActive = sleepTimerState.owner === queueOwner && sleepTimerState.remaining !== null
   useEffect(() => {
     if (!sleepTimerActive) return
     const checkDeadline = () => {
       const deadline = sleepDeadline.current
-      if (!deadline || deadline.profileId !== profileId) return
-      const remainingMs = Math.min(deadline.wall - Date.now(), deadline.monotonic - performance.now())
+      if (!deadline || deadline.owner !== queueOwner || liveSleepOwner.current !== queueOwner || currentQueueView.current.owner !== queueOwner) return
+      if (!ownerCurrent()) {
+        // Revocation while a view is still mounted cannot leave a timer that
+        // may stop a later admission of the same profile.
+        sleepDeadline.current = null
+        setSleepTimerState(state => state.owner === queueOwner ? { ...state, remaining: null } : state)
+        return
+      }
+      const remainingMs = deadline.monotonic - performance.now()
       if (remainingMs <= 0) {
         sleepDeadline.current = null
-        setSleepTimerState({ profileId, remaining: null })
+        setSleepTimerState({ owner: queueOwner, remaining: null })
         stopAudio()
         return
       }
       const remaining = Math.ceil(remainingMs / 1000)
-      setSleepTimerState((state) => state.profileId === profileId && state.remaining === remaining
-        ? state : { profileId, remaining })
+      setSleepTimerState((state) => state.owner !== queueOwner || state.remaining === remaining
+        ? state : { owner: queueOwner, remaining })
     }
+    const onVisibility = () => { if (document.visibilityState === 'visible') checkDeadline() }
+    checkDeadline()
+    if (sleepDeadline.current?.owner !== queueOwner) return
     const interval = window.setInterval(checkDeadline, 1000)
-    document.addEventListener('visibilitychange', checkDeadline)
+    document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('focus', checkDeadline)
+    window.addEventListener('pageshow', checkDeadline)
     return () => {
       window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', checkDeadline)
+      document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('focus', checkDeadline)
+      window.removeEventListener('pageshow', checkDeadline)
     }
-  }, [sleepTimerActive, profileId, stopAudio])
+  }, [sleepTimerActive, queueOwner, ownerCurrent, stopAudio])
 
   const setSleepTimer = useCallback((minutes: number | null) => {
+    if (!ownerCurrent() || liveSleepOwner.current !== queueOwner || currentQueueView.current.owner !== queueOwner) return
     if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
-      sleepDeadline.current = null
-      setSleepTimerState({ profileId, remaining: null })
+      if (sleepDeadline.current?.owner === queueOwner) sleepDeadline.current = null
+      setSleepTimerState({ owner: queueOwner, remaining: null })
       return
     }
     const elapsed = minutes * 60_000
-    sleepDeadline.current = { profileId, wall: Date.now() + elapsed, monotonic: performance.now() + elapsed }
-    setSleepTimerState({ profileId, remaining: Math.ceil(elapsed / 1000) })
-  }, [profileId])
+    // Duration timers follow elapsed monotonic time, not civil-clock changes.
+    if (!Number.isFinite(elapsed)) return
+    sleepDeadline.current = { owner: queueOwner, monotonic: performance.now() + elapsed }
+    setSleepTimerState({ owner: queueOwner, remaining: Math.ceil(elapsed / 1000) })
+  }, [queueOwner, ownerCurrent])
 
   const addToQueue = useCallback((track: AudioTrackState): boolean => {
     if (isImportedRadio(track) || !ownerCurrent() || currentQueueView.current.owner!==queueOwner || !queueView.available || currentQueueStatus.current==='conflict' || currentQueueStatus.current==='retired-legacy') return false

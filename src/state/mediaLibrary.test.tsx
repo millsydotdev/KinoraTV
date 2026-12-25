@@ -787,6 +787,66 @@ let currentRadioOwner: ((track: AudioTrackState) => boolean) | undefined
     }
   })
 
+  it('binds the audio sleep timer to the exact admitted owner and reconciles elapsed time on page return', async () => {
+    const track = (id:string):AudioTrackState => ({id,name:id,provider:'Authored fixture',streamUrl:'https://fixture.invalid/'+id+'.wav',mediaType:'audiobook'})
+    vi.useFakeTimers({toFake:['setInterval','clearInterval','Date']})
+    let elapsed=0
+    const clock=vi.spyOn(performance,'now').mockImplementation(()=>elapsed)
+    const visible=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+    const focus=()=>act(async()=>window.dispatchEvent(new Event('focus')))
+    const show=()=>act(async()=>window.dispatchEvent(new Event('pageshow')))
+    const visibility=(state:DocumentVisibilityState)=>act(async()=>{visible.mockReturnValue(state);document.dispatchEvent(new Event('visibilitychange'))})
+    try {
+      currentProfileId='profile-a'
+      currentOwner={}
+      await act(async()=>root.render(<TestHookComponent/>))
+      await act(async()=>{currentLib.playAudio(track('first'));currentLib.setSleepTimer(1)})
+      const oldTimer=currentLib.setSleepTimer
+      expect(currentLib.sleepTimerRemaining).toBe(60)
+      await visibility('hidden')
+      elapsed=15_000
+      vi.setSystemTime(new Date(Date.now()+86_400_000))
+      await visibility('visible')
+      expect(currentLib.currentAudio?.id).toBe('first')
+      expect(currentLib.sleepTimerRemaining).toBe(45)
+
+      // A same-ID re-admission is a new owner, even without changing profileId.
+      currentOwner={}
+      await act(async()=>root.render(<TestHookComponent/>))
+      expect(currentLib.sleepTimerRemaining).toBeNull()
+      await act(async()=>{currentLib.playAudio(track('replacement'));currentLib.setSleepTimer(2)})
+      await act(async()=>{oldTimer(1);oldTimer(null)})
+      expect(currentLib.sleepTimerRemaining).toBe(120)
+      elapsed=61_000
+      await show()
+      expect(currentLib.currentAudio?.id).toBe('replacement')
+      expect(currentLib.sleepTimerRemaining).toBe(74)
+
+      // Leaving and reacquiring the profile cannot resurrect either timer.
+      currentProfileId='profile-b';currentOwner={}
+      await act(async()=>root.render(<TestHookComponent/>))
+      currentProfileId='profile-a';currentOwner={}
+      await act(async()=>root.render(<TestHookComponent/>))
+      await act(async()=>{currentLib.playAudio(track('returned'));currentLib.setSleepTimer(1)})
+      elapsed=120_999
+      await focus()
+      expect(currentLib.currentAudio?.id).toBe('returned')
+      expect(currentLib.sleepTimerRemaining).toBe(1)
+      elapsed=121_000
+      // No interval ticks: page return must expire this exact active timer.
+      await show()
+      expect(currentLib.currentAudio).toBeNull()
+      expect(currentLib.isAudioPlaying).toBe(false)
+      expect(currentLib.sleepTimerRemaining).toBeNull()
+      await act(async()=>currentLib.playAudio(track('after-expiry')))
+      await show();await focus()
+      expect(currentLib.currentAudio?.id).toBe('after-expiry')
+      expect(currentLib.isAudioPlaying).toBe(true)
+    } finally {
+      visible.mockRestore();clock.mockRestore();vi.useRealTimers()
+    }
+  })
+
   it('keeps custom radio URLs in memory but out of persisted station history', async () => {
     const customStation = {
       id: 'custom-radio-test',
