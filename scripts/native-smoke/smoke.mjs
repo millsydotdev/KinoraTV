@@ -864,8 +864,39 @@ try {
         guideTimeline:!!document.querySelector('[data-testid=live-dual-timeline]'),noGuideTimeline:!!document.querySelector('[data-testid=live-no-epg-timeline]'),
         currentProgramme:document.querySelector('.player')?.textContent.includes(arguments[0])??false,
         choices:[...document.querySelectorAll('.menu-item')].map(e=>e.textContent.trim())}`,programmeTitle091)
-    await js("const v=document.querySelector('video.player-video');if(!v||!v.currentSrc)throw Error('Missing exact decoder');window.__091ProgrammeVideo=v;window.__091ProgrammeSource=v.currentSrc;return true")
-    const guideReady091=`(()=>{const v=document.querySelector('video.player-video');return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&document.querySelector('[data-testid=live-dual-timeline]')&&!document.querySelector('[data-testid=live-no-epg-timeline]')&&document.querySelector('.player')?.textContent.includes(${JSON.stringify(programmeTitle091)})})()`
+    await js("const v=document.querySelector('video.player-video');if(!v||!v.currentSrc)throw Error('Missing exact decoder');window.__091ProgrammeVideo=v;window.__091ProgrammeSource=v.currentSrc;window.__091ProgrammeRoute=location.pathname;return true")
+    const guideReady091=`(()=>{const v=document.querySelector('video.player-video');return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&location.pathname===window.__091ProgrammeRoute&&document.querySelector('[data-testid=live-dual-timeline]')&&!document.querySelector('[data-testid=live-no-epg-timeline]')&&document.querySelector('.player')?.textContent.includes(${JSON.stringify(programmeTitle091)})})()`
+    const menuGeometry091=`(()=>{const panes=[...document.querySelectorAll('.menu-pop[aria-label="Playback options"],.player-compact-menu[aria-label="Playback options"]')],pane=panes.length===1?panes[0]:null;
+      const items=pane?[...pane.querySelectorAll('button.menu-item')].filter(e=>e.textContent.trim()===${JSON.stringify(timerChoice091)}):[],item=items.length===1?items[0]:null;
+      const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
+      const p=rect(pane),b=rect(item),x=b?Math.floor(b.left+b.width/2):null,y=b?Math.floor(b.top+b.height/2):null,hit=b?document.elementFromPoint(x,y):null;
+      const hitOwned=!!(pane&&item&&b.width&&b.height&&b.top>=Math.max(0,p.top)&&b.bottom<=Math.min(innerHeight,p.bottom)&&b.left>=Math.max(0,p.left)&&b.right<=Math.min(innerWidth,p.right)&&hit&&(hit===item||item.contains(hit)));
+      return {paneCount:panes.length,itemCount:items.length,pane:p,item:b,scrollTop:pane?.scrollTop??null,scrollHeight:pane?.scrollHeight??null,clientHeight:pane?.clientHeight??null,hitOwned,hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),class:String(hit.className).slice(0,120)}:null}})()`
+    const scrollProgrammeChoice091=async()=>{
+      const before=await until(`(()=>{const g=(${menuGeometry091});return g.paneCount===1&&g.itemCount===1?g:null})()`,5000)
+      assert.ok(before,'Exact live programme option was not mounted in Playback options')
+      note('091 actual timer option before native scroll',JSON.stringify(before))
+      for(let attempt=0;attempt<4;attempt++){
+        const geometry=await js('return ('+menuGeometry091+')');if(geometry.hitOwned)return geometry
+        const plan=await js(`const panes=[...document.querySelectorAll('.menu-pop[aria-label="Playback options"],.player-compact-menu[aria-label="Playback options"]')],pane=panes.length===1?panes[0]:null;
+          if(!pane||!(${guideReady091})||pane.scrollHeight<=pane.clientHeight)return null;
+          const items=[...pane.querySelectorAll('button.menu-item')].filter(e=>e.textContent.trim()===${JSON.stringify(timerChoice091)});if(items.length!==1)return null;
+          const r=pane.getBoundingClientRect(),b=items[0].getBoundingClientRect(),l=Math.max(0,r.left),t=Math.max(0,r.top),w=Math.min(innerWidth,r.right)-l,h=Math.min(innerHeight,r.bottom)-t;
+          if(w<20||h<20)return null;let point=null;
+          for(const fy of [.5,.3,.7])for(const fx of [.5,.3,.7]){const x=Math.floor(l+w*fx),y=Math.floor(t+h*fy),hit=document.elementFromPoint(x,y);if(!point&&hit&&pane.contains(hit))point={x,y};}
+          if(!point)return null;const delta=Math.round(b.top+b.height/2-(t+h/2)),distance=Math.round(Math.max(-pane.scrollTop,Math.min(pane.scrollHeight-pane.clientHeight-pane.scrollTop,delta)));
+          if(!distance)return null;window.__091MenuWheel?.controller.abort();const controller=new AbortController(),probe={controller,pane,before:pane.scrollTop,trusted:0};window.__091MenuWheel=probe;
+          pane.addEventListener('wheel',e=>{if(e.isTrusted&&e.composedPath().includes(pane)&&Math.sign(e.deltaY)===Math.sign(distance))probe.trusted++},{capture:true,passive:true,signal:controller.signal});return {...point,deltaY:distance,before:probe.before}`)
+        assert.ok(plan,'Exact option clipped but no genuine scrollable, hit-owned Playback options target')
+        try{
+          await wd('POST',`${S}/actions`,{actions:[{type:'wheel',id:'native-programme-wheel',actions:[{type:'scroll',duration:100,origin:'viewport',x:plan.x,y:plan.y,deltaX:0,deltaY:plan.deltaY}]}]})
+          const moved=await until(`(()=>{const q=window.__091MenuWheel,g=(${menuGeometry091});return q?.pane.isConnected&&q.pane===document.querySelector('.menu-pop[aria-label="Playback options"],.player-compact-menu[aria-label="Playback options"]')&&q.trusted>0&&Number.isFinite(g.scrollTop)&&q.pane.scrollTop===g.scrollTop&&Math.sign(g.scrollTop-q.before)===Math.sign(${plan.deltaY})?{trusted:q.trusted,before:q.before,after:g.scrollTop,geometry:g}:null})()`,2500)
+          note('091 actual trusted menu wheel',JSON.stringify(moved??{plan,geometry:await js('return ('+menuGeometry091+')')}))
+          assert.ok(moved,'Native wheel did not produce observed trusted scrolling in the exact menu pane')
+        }finally{await js('window.__091MenuWheel?.controller.abort();delete window.__091MenuWheel;return true').catch(()=>{})}
+      }
+      const after=await js('return ('+menuGeometry091+')');assert.ok(after.hitOwned,'Exact programme option still clipped after bounded native scrolling');return after
+    }
     // Jump to Live intentionally lands 0.5s behind the rolling seekable end.
     // The next actual 2s segment may arrive while the current tail buffers.
     // Do not mistake a momentary menu option or READY2 tail for live playback.
@@ -874,8 +905,7 @@ try {
       const time=v.currentTime,edge=r.end(r.length-1),lag=edge-time;let future=0;
       for(let i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=time&&v.buffered.end(i)>=time)future=Math.max(future,v.buffered.end(i)-time);
       if(!Number.isFinite(lag)||lag<.5||lag>4||future<.5)return null;
-      const b=menu[0],rect=b.getBoundingClientRect(),hit=document.elementFromPoint(Math.floor(rect.left+rect.width/2),Math.floor(rect.top+rect.height/2));
-      if(!rect.width||!rect.height||!hit||!(hit===b||b.contains(hit)))return null;
+      const geometry=(${menuGeometry091});if(!geometry.hitOwned)return null;
       return {time,edge,lag,future,ready:v.readyState,header:document.querySelector('[data-testid=live-edge-badge]').textContent,timeline:document.querySelector('[data-testid=live-dual-timeline] .live-dual-pill.is-live').textContent}})()`
     try{
       assert(await until(guideReady091,10000),'Actual owned programme timeline unavailable after guide admission')
@@ -902,6 +932,9 @@ try {
       await capture('091-native-programme-live-edge.png')
       await reveal091()
       await clickReady091('[aria-label="Playback options"]','programme-live-options')
+      const scrolled=await scrollProgrammeChoice091()
+      assert.ok(scrolled.hitOwned,'Exact timer option must be fully visible and hit-owned before decoder qualification')
+      note('091 actual timer option after native scroll',JSON.stringify(scrolled))
       await js('delete window.__091ProgrammeHealthy;return true')
       const healthy=await until(`(()=>{const q=(${liveSelection091});if(!q||q.future<1||q.lag<1){delete window.__091ProgrammeHealthy;return null}
         const previous=window.__091ProgrammeHealthy;if(!previous){window.__091ProgrammeHealthy=q;return null;}
@@ -909,7 +942,7 @@ try {
       assert.ok(healthy,'Actual rolling decoder never established sustained buffered live-edge programme eligibility and exact menu option')
       note('091 actual sustained live-edge timer eligibility',JSON.stringify(healthy))
     }catch(error){
-      try{note('091 native programme acceptance failure',JSON.stringify(await timerDiagnostic091()));await capture('091-native-programme-failure.png')}catch{}
+      try{note('091 native programme acceptance failure',JSON.stringify({decoder:await timerDiagnostic091(),menu:await js('return ('+menuGeometry091+')')}));await capture('091-native-programme-failure.png')}catch{}
       throw error
     }
     const owner=await js("const v=document.querySelector('video.player-video');window.__091Owner=v;window.__091Pause=[];v.addEventListener('pause',e=>{if(e.isTrusted)window.__091Pause.push({at:Date.now(),time:v.currentTime,src:v.currentSrc})});return {src:v.currentSrc,time:v.currentTime}")
