@@ -907,19 +907,59 @@ try {
       if(!Number.isFinite(lag)||lag<.5||lag>4||future<.5)return null;
       const geometry=(${menuGeometry091});if(!geometry.hitOwned)return null;
       return {time,edge,lag,future,ready:v.readyState,header:document.querySelector('[data-testid=live-edge-badge]').textContent,timeline:document.querySelector('[data-testid=live-dual-timeline] .live-dual-pill.is-live').textContent}})()`
+    // The rolling decoder can naturally cross the product's rounded 4s
+    // delayed boundary between a state sample and the menu click. Qualify
+    // the real retained window with spare headroom and recheck it at the
+    // trusted click and at the same DOM observation as the negative claim.
+    const delayedSelection091=`(()=>{const v=document.querySelector('video.player-video'),r=v?.seekable,header=document.querySelector('[data-testid=timeshift-delay-badge]'),pill=document.querySelector('[data-testid=live-dual-timeline] .live-dual-pill.is-delayed');
+      if(!(${guideReady091})||!r?.length||v.paused||v.seeking||v.readyState<3||v.videoWidth<=0||!header||!pill||document.querySelector('[data-testid=live-edge-badge]'))return null;
+      const time=v.currentTime,start=r.start(r.length-1),edge=r.end(r.length-1),lag=edge-time;let future=0;
+      for(let i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=time&&v.buffered.end(i)>=time)future=Math.max(future,v.buffered.end(i)-time);
+      if(![time,start,edge,lag,future].every(Number.isFinite)||edge<=start||lag<8||future<1)return null;
+      return {time,start,edge,lag,future,ready:v.readyState,header:header.textContent,timeline:pill.textContent,route:location.pathname,observedAt:performance.now()}})()`
     try{
       assert(await until(guideReady091,10000),'Actual owned programme timeline unavailable after guide admission')
       note('091 actual guide programme before eligibility',JSON.stringify(await timerDiagnostic091()))
-      await reveal091()
-      if(!(await js("return !!document.querySelector('[data-testid=timeshift-delay-badge]')"))){
-        // Exercise the real retained-window rewind if initially at the edge.
+      await reveal091('programme-delayed-hud')
+      const initialDelay=await js('return ('+delayedSelection091+')')
+      if(!initialDelay||initialDelay.lag<10){
+        // Use the ordinary 15-second retained-window control even when the
+        // initial decoder is technically delayed but has too little margin.
+        const rewindBefore=await until(`(()=>{const v=document.querySelector('video.player-video'),r=v?.seekable;
+          if(!(${guideReady091})||!r?.length||v.paused||v.seeking||v.readyState<2||v.videoWidth<=0)return null;
+          const time=v.currentTime,start=r.start(r.length-1),edge=r.end(r.length-1);
+          return [time,start,edge].every(Number.isFinite)&&edge-start>=12&&time-start>=2?{time,start,edge}:null})()`,10000)
+        assert.ok(rewindBefore,'Actual retained window never exposed enough seekable history for a delayed programme test')
+        await reveal091('programme-delayed-rewind-hud')
         await clickReady091('[data-testid="timeshift-rewind-btn"]','programme-delayed-rewind')
+        const rewound=await until(`(()=>{const q=(${delayedSelection091});return q&&q.lag>=10&&q.time<${rewindBefore.time-.5}?q:null})()`,10000)
+        assert.ok(rewound,'Actual retained-window rewind did not move the same advancing decoder behind the live edge')
+        note('091 actual retained-window delayed rewind',JSON.stringify({before:rewindBefore,after:rewound}))
       }
-      assert(await until(`(()=>{const v=document.querySelector('video.player-video'),r=v?.seekable;return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&r?.length&&r.end(r.length-1)>r.start(r.length-1)&&Math.round(r.end(r.length-1)-v.currentTime)>4&&!v.paused&&!v.seeking&&!!document.querySelector('[data-testid=timeshift-delay-badge]')})()`,10000),'Actual delayed owner was not established')
-      await clickReady091('[aria-label="Playback options"]','programme-delayed-options')
-      assert(await until(`[...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes('15 minutes'))`),'Actual delayed playback options unavailable')
-      assert.equal(await js(`return [...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes(arguments[0]))`,timerChoice091),false,'Delayed owner must not offer current broadcast programme end')
-      note('091 actual delayed owner refuses current programme timer',JSON.stringify(await timerDiagnostic091()))
+      await js('delete window.__091DelayedHealthy;return true')
+      const delayedHealthy=await until(`(()=>{const q=(${delayedSelection091});if(!q||q.lag<10){delete window.__091DelayedHealthy;return null}
+        const previous=window.__091DelayedHealthy;if(!previous||q.observedAt-previous.observedAt>1500||q.time<previous.time){window.__091DelayedHealthy=q;return null}
+        return q.time>=previous.time+.12?{previous,current:q}:null})()`,10000)
+      assert.ok(delayedHealthy,'Actual retained-window decoder never advanced with sufficient delayed programme headroom')
+      note('091 actual sustained delayed programme eligibility',JSON.stringify(delayedHealthy))
+      await reveal091('programme-delayed-options-hud')
+      const delayedClickArmed=await js(`const items=[...document.querySelectorAll('button[aria-label="Playback options"]')];if(items.length!==1||!(${delayedSelection091}))return false;
+        const button=items[0],controller=new AbortController(),probe={controller,count:0,eligible:null};window.__091DelayedClick=probe;
+        button.addEventListener('click',event=>{if(event.isTrusted&&(event.target===button||button.contains(event.target))){probe.count++;probe.eligible=(${delayedSelection091})}},{capture:true,signal:controller.signal});return true`)
+      assert.ok(delayedClickArmed,'Actual delayed owner was no longer qualified before opening playback options')
+      let delayedClick
+      try{
+        await clickReady091('button[aria-label="Playback options"]','programme-delayed-options')
+        delayedClick=await js('const p=window.__091DelayedClick;return {count:p?.count??0,eligible:p?.eligible??null}')
+        assert.ok(delayedClick.count===1&&delayedClick.eligible,'Actual trusted playback-options click must still belong to the same sufficiently delayed decoder')
+      }finally{await js('window.__091DelayedClick?.controller.abort();delete window.__091DelayedClick;delete window.__091DelayedHealthy;return true').catch(()=>{})}
+      const delayedMenu=await until(`(()=>{const q=(${delayedSelection091}),panes=[...document.querySelectorAll('.menu-pop[aria-label="Playback options"],.player-compact-menu[aria-label="Playback options"]')];
+        if(!q||panes.length!==1)return null;
+        const labels=[...panes[0].querySelectorAll('button.menu-item')].map(e=>e.textContent.trim());
+        return labels.filter(label=>label==='15 minutes').length===1?{owner:q,endChoices:labels.filter(label=>label.startsWith('End of show ('))}:null})()`,5000)
+      assert.ok(delayedMenu,'Actual sufficiently delayed decoder and playback-options menu did not coexist at the negative assertion')
+      assert.deepEqual(delayedMenu.endChoices,[],'Delayed owner must not offer current broadcast programme end')
+      note('091 actual delayed owner refuses current programme timer',JSON.stringify({healthy:delayedHealthy,click:delayedClick,menu:delayedMenu,decoder:await timerDiagnostic091()}))
       await capture('091-native-programme-delayed.png')
       await pressEscape()
       assert(await until(`![...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes('15 minutes'))&&(${guideReady091})`),'Playback options did not close on the same owned programme')
