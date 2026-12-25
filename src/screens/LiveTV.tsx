@@ -1,4 +1,5 @@
 import { uiScrollBehavior } from '../lib/motion'
+import { recordingFinishPending } from '../lib/recordingPlayback'
 import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -2999,6 +3000,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const membership = useSavedMembershipAction()
   const { prefs } = store
   const runRecording = useTrackedRecordingChange(store.activeProfile.id)
+  const recordingProfiles = useProfiles()
   const dvrIdentity = JSON.stringify([p.channelId, p.id, p.start])
   const pendingDvrRef = useRef(new Set<string>())
   const [pendingDvr, setPendingDvr] = useState<ReadonlySet<string>>(() => new Set())
@@ -3013,6 +3015,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const isFav = channel ? store.library.favourites.includes(channelRef(channel.id)) : false
   const mins = Math.round((p.stop - p.start) / MIN)
   const existingRec = store.getRecordingForProgramme(p.id, channel?.id, p.start)
+  const needsCaptureReview = Boolean(existingRec && (recordingFinishPending(existingRec) || store.recordingCaptureReviewIds?.has(existingRec.id)))
   const previousAttempt = existingRec ? undefined : store.recordings
     .filter((rec) => rec.channelId === channel?.id && rec.programmeId === p.id && (rec.status === 'failed' || rec.status === 'cancelled'))
     .sort((a, b) => b.createdAt - a.createdAt)[0]
@@ -3054,9 +3057,9 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
       }
       const result = await runRecording(expectation, action)
       if (!result.isCurrent()) return
-      if (result.ok) toast(success)
+      if (result.ok) toast(result.warning ? result.message : success)
       else {
-        const message = result.error instanceof Error ? result.error.message : result.message
+        const message = result.message
         setDvrError({ identity: dvrIdentity, message })
       }
     } catch (error) {
@@ -3064,6 +3067,26 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     } finally {
       pendingDvrRef.current.delete(dvrIdentity)
       setPendingDvr(new Set(pendingDvrRef.current))
+    }
+  }
+
+  const reviewCurrentCapture = async (recording: NonNullable<typeof existingRec>) => {
+    const owner = recordingProfiles.getProfileOwnershipSnapshot()
+    const currentOwner = () => {
+      const current = recordingProfiles.getProfileOwnershipSnapshot()
+      return recordingProfiles.isProfileOwnershipCurrent() && current?.profileId === owner?.profileId && current?.epoch === owner?.epoch
+    }
+    if (!currentOwner() || pendingDvrRef.current.has(dvrIdentity)) return
+    pendingDvrRef.current.add(dvrIdentity)
+    setPendingDvr(new Set(pendingDvrRef.current))
+    try {
+      const checked = await store.reviewRecordingCapture(recording, recording.status === 'scheduled' ? 'cancel' : 'stop')
+      if (currentOwner()) setDvrError({ identity: dvrIdentity, message: checked.message })
+    } catch {
+      if (currentOwner()) setDvrError({ identity: dvrIdentity, message: 'Recording state could not be checked. Try again before retrying.' })
+    } finally {
+      pendingDvrRef.current.delete(dvrIdentity)
+      if (currentOwner()) setPendingDvr(new Set(pendingDvrRef.current))
     }
   }
 
@@ -3289,18 +3312,24 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             <Icon name="rotateCw" size={16} />{startOverAvailability === 'unknown' ? 'Try Start Over' : 'Start Over'}
           </Link>
         )}
-        {canManageRecording && existingRec?.status === 'recording' && (
-          <button type="button" className="btn btn-ghost" disabled={dvrBusy}
-            onClick={() => void runDvrAction(() => store.stopRecording(existingRec.id), `Stopped recording "${p.title}"`, {
-              action: 'stop', channelId: existingRec.channelId, recordingId: existingRec.id,
+        {canManageRecording && existingRec && needsCaptureReview && (
+          <button type="button" className="btn btn-ghost" disabled={dvrBusy || store.recordingScheduleChangeIds.has(existingRec.id)}
+            onClick={() => void reviewCurrentCapture(existingRec)}>
+            <Icon name="refresh" size={16} />Check recording state
+          </button>
+        )}
+        {canManageRecording && !needsCaptureReview && existingRec?.status === 'recording' && (
+          <button type="button" className="btn btn-ghost" disabled={dvrBusy || store.recordingScheduleChangeIds.has(existingRec.id)}
+            onClick={() => void runDvrAction(() => store.changeRecordingCapture(existingRec, 'stop'), `Stopped recording "${p.title}"`, {
+              action: 'stop', channelId: existingRec.channelId, recordingId: existingRec.id, captureExpected: existingRec,
             })}>
             <Icon name="close" size={16} />Stop Recording
           </button>
         )}
-        {canManageRecording && existingRec?.status === 'scheduled' && (
-          <button type="button" className="btn btn-ghost" disabled={dvrBusy}
-            onClick={() => void runDvrAction(() => store.cancelRecording(existingRec.id), `Cancelled scheduled recording for "${p.title}"`, {
-              action: 'cancel', channelId: existingRec.channelId, recordingId: existingRec.id,
+        {canManageRecording && !needsCaptureReview && existingRec?.status === 'scheduled' && (
+          <button type="button" className="btn btn-ghost" disabled={dvrBusy || store.recordingScheduleChangeIds.has(existingRec.id)}
+            onClick={() => void runDvrAction(() => store.changeRecordingCapture(existingRec, 'cancel'), `Cancelled scheduled recording for "${p.title}"`, {
+              action: 'cancel', channelId: existingRec.channelId, recordingId: existingRec.id, captureExpected: existingRec,
             })}>
             <Icon name="close" size={16} />Cancel Recording
           </button>

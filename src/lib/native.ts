@@ -1231,6 +1231,8 @@ export interface Recording {
   captureStartedAt?: number | null
   captureEndedAt?: number | null
   partialReason?: RecordingPartialReason | null
+  /** Native output-only projection: terminal finish or recovery is not durable yet. */
+  finishPending?: boolean | null
   paddingStartMins: number
   paddingEndMins: number
   status: RecordingStatus
@@ -1354,17 +1356,26 @@ export async function dvrStartRecording(
   }
 }
 
-export async function dvrStopRecording(recordingId: string): Promise<Recording> {
+export type RecordingStopOwner = { schedule: RecordingCancelOwner; captureStartedAt: number | null }
+
+export function recordingStopOwner(row: Recording): RecordingStopOwner {
+  return { schedule: recordingCancelOwner(row), captureStartedAt: row.captureStartedAt ?? null }
+}
+
+export async function dvrStopRecording(expected: RecordingStopOwner): Promise<Recording> {
   if (!isTauri()) {
-    const rec = mockRecordings.find((r) => r.id === recordingId)
-    if (!rec) throw new IngestError('storage', 'Recording not found.')
+    const matches = mockRecordings.filter((r) => r.id === expected.schedule.id)
+    const rec = matches.length === 1 ? matches[0] : undefined
+    if (!rec || rec.status !== 'recording' || JSON.stringify(recordingStopOwner(rec)) !== JSON.stringify(expected)) {
+      throw new IngestError('storage', 'Recording owner or capture state changed; stop refused.')
+    }
     rec.status = 'completed'
     rec.endTime = Math.floor(Date.now() / 1000)
     rec.durationSecs = Math.max(1, rec.endTime - rec.startTime)
     return { ...rec }
   }
   try {
-    const raw = await invoke('dvr_stop_recording', { recordingId })
+    const raw = await invoke('dvr_stop_recording', { expected })
     return raw as Recording
   } catch (e) {
     throw toIngestError(e, 'Kinora could not stop recording.')
@@ -1434,15 +1445,30 @@ export async function dvrScheduleRecording(
   }
 }
 
-export async function dvrCancelRecording(recordingId: string): Promise<Recording> {
+export type RecordingCancelOwner = Pick<Recording, 'id' | 'channelId' | 'programmeId' | 'startTime' | 'endTime' |
+  'paddingStartMins' | 'paddingEndMins' | 'seriesRuleId' | 'createdAt'> & { scheduledCapture: boolean | null }
+
+export function recordingCancelOwner(row: Recording): RecordingCancelOwner {
+  return {
+    id: row.id, channelId: row.channelId, programmeId: row.programmeId,
+    startTime: row.startTime, endTime: row.endTime,
+    paddingStartMins: row.paddingStartMins, paddingEndMins: row.paddingEndMins,
+    seriesRuleId: row.seriesRuleId, createdAt: row.createdAt, scheduledCapture: row.scheduledCapture ?? null,
+  }
+}
+
+export async function dvrCancelRecording(expected: RecordingCancelOwner): Promise<Recording> {
   if (!isTauri()) {
-    const rec = mockRecordings.find((r) => r.id === recordingId)
-    if (!rec) throw new IngestError('storage', 'Recording not found.')
+    const matches = mockRecordings.filter((r) => r.id === expected.id)
+    const rec = matches.length === 1 ? matches[0] : undefined
+    if (!rec || rec.status !== 'scheduled' || JSON.stringify(recordingCancelOwner(rec)) !== JSON.stringify(expected)) {
+      throw new IngestError('storage', 'Recording owner or schedule state changed; cancellation refused.')
+    }
     rec.status = 'cancelled'
     return { ...rec }
   }
   try {
-    const raw = await invoke('dvr_cancel_recording', { recordingId })
+    const raw = await invoke('dvr_cancel_recording', { expected })
     return raw as Recording
   } catch (e) {
     throw toIngestError(e, 'Kinora could not cancel recording.')

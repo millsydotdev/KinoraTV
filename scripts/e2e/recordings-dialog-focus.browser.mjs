@@ -113,11 +113,21 @@ function seed({ times, taskMode, consentMode }) {
         }
         return recordings
       }
-      if (taskMode && command === 'dvr_cancel_recording' && args.recordingId === 'rec-clock-earlier') {
-        trace.calls.push({ command, id: args.recordingId, actor: localStorage.getItem('kinora.active_profile.v1') })
+      if (taskMode && command === 'dvr_cancel_recording' && (consentMode === 'red' ? args.recordingId : args.expected?.id) === 'rec-clock-earlier') {
+        const candidate = recordings.find(item => item.id === 'rec-clock-earlier')
+        if (consentMode !== 'red') {
+          const expected = Object.fromEntries(['id','channelId','programmeId','startTime','endTime','createdAt','paddingStartMins','paddingEndMins','seriesRuleId','scheduledCapture'].map(key=>[key,candidate[key] ?? null]))
+          if (candidate.status !== 'scheduled' || Object.keys(args).length !== 1
+            || Object.keys(args.expected).length !== Object.keys(expected).length
+            || Object.entries(expected).some(([key,value])=>args.expected[key] !== value)) {
+            trace.unexpected.push('invalid cancellation ownership')
+            throw {code:'storage',message:'Exact cancellation owner was not supplied'}
+          }
+        }
+        trace.calls.push({ command, id: candidate.id, actor: localStorage.getItem('kinora.active_profile.v1') })
         await new Promise(resolve => { trace.releaseCancel = resolve })
         trace.releaseCancel = null
-        const updated = { ...recordings.find(item => item.id === args.recordingId), status: 'cancelled' }
+        const updated = { ...candidate, status: 'cancelled' }
         recordings = recordings.map(item => item.id === updated.id ? updated : item)
         return updated
       }
@@ -229,7 +239,11 @@ try {
         observe.phases.push('Guest cannot see the pending/completed task or old profile toast')
         await switchTo('Guest Recorder Tester', 'Owned Recorder Tester', 'default')
         await openTasks()
-        await cancellation.getByText('Scheduled recording cancelled.', { exact: true }).waitFor()
+        if (consentMode === 'red') await cancellation.getByText('Scheduled recording cancelled.', { exact: true }).waitFor()
+        else {
+          await cancellation.getByText('Not confirmed', { exact: true }).waitFor()
+          assert.equal(await cancellation.getByText('Scheduled recording cancelled.', { exact: true }).count(), 0)
+        }
         await hit(trigger)
         const deletion = dialog('Confirm Delete Recording')
         const deleteEvening = card('evening').getByRole('button', { name: 'Delete Owned Evening Schedule', exact: true })

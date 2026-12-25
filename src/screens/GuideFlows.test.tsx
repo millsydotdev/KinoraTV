@@ -16,7 +16,7 @@ import {
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
 import { StoreProvider, useStore } from '../state/store'
-import { ProfileProvider } from '../state/profiles'
+import { ProfileProvider, useProfiles, type ProfileRestoreLease } from '../state/profiles'
 import { executeInputAction } from '../lib/remoteNav'
 import { resetInputModality } from '../lib/inputManager'
 import { setFeatureFlag } from '../lib/featureFlags'
@@ -31,7 +31,7 @@ const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => false), inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(),
-  dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(),
+  dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(), dvrStopRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 vi.mock('@tauri-apps/api/window', () => ({
@@ -107,6 +107,12 @@ function Navigator() {
   activeStore = useStore()
   return null
 }
+let acquireRecordingRestore: (() => ProfileRestoreLease | null) | null = null
+function RecordingProfileProbe() {
+  const profiles = useProfiles()
+  acquireRecordingRestore = () => profiles.acquireProfileRestoreLease(profiles.getProfileOwnershipSnapshot())
+  return <button data-recording-owner-cycle onClick={() => { profiles.switchProfile('guest'); profiles.switchProfile('default') }}>Cycle recording owner</button>
+}
 function TaskProbe() {
   const { tasks } = useBackgroundTasks()
   return <output data-recording-tasks hidden>{JSON.stringify(tasks)}</output>
@@ -123,6 +129,7 @@ async function mount(path: string, withProfile = false, withTasks = false) {
         <StoreProvider>
           <Tasks><ToastProvider>
             {withTasks && <TaskProbe />}
+            {withProfile && <RecordingProfileProbe />}
             <Navigator />
             <Routes>
               <Route path="/" element={<Home />} />
@@ -1254,10 +1261,113 @@ describe('Live TV with a guide', () => {
     expect(button('Cancel Recording')).toBeTruthy()
 
     native.dvrCancelRecording.mockResolvedValueOnce({ ...own, status: 'cancelled' })
-    native.dvrGetRecordings.mockResolvedValueOnce([legacy])
+    native.dvrGetRecordings.mockResolvedValueOnce([legacy, scheduled, own])
+      .mockResolvedValueOnce([legacy, {...own,status:'cancelled'}])
     await click(button('Cancel Recording'))
-    expect(native.dvrCancelRecording).toHaveBeenCalledExactlyOnceWith(own.id)
+    expect(native.dvrCancelRecording).toHaveBeenCalledExactlyOnceWith({
+      id: own.id, channelId: own.channelId, programmeId: own.programmeId,
+      startTime: own.startTime, endTime: own.endTime, createdAt: own.createdAt,
+      paddingStartMins: own.paddingStartMins, paddingEndMins: own.paddingEndMins,
+      seriesRuleId: own.seriesRuleId, scheduledCapture: own.scheduledCapture ?? null,
+    })
     expect(activeStore.getRecordingForProgramme(p.id, channel.id, p.start)?.id).toBe(legacy.id)
+  })
+
+  it('holds an unconfirmed capture request across surfaces until an explicit checked read admits a new action', async () => {
+    const recording: Recording = {
+      id:'shared-review',channelId:'source-owned',channelName:'Authored',channelLogo:null,programmeId:'same',title:'Authored',description:null,
+      startTime:1800000000,endTime:1800003600,durationSecs:15,paddingStartMins:0,paddingEndMins:0,
+      scheduledCapture:true,captureStartedAt:1800000000,status:'recording',errorMessage:null,
+      filePath:'/fixture/playlist.m3u8',fileSizeBytes:100,isProtected:false,seriesRuleId:null,createdAt:1799999999,
+    }
+    const complete = {...recording,status:'completed' as const}
+    native.dvrGetRecordings.mockResolvedValue([recording])
+    await mount('/live')
+    native.dvrStopRecording.mockResolvedValueOnce(complete)
+    native.dvrGetRecordings.mockResolvedValueOnce([recording]).mockRejectedValueOnce(new Error('authored read refusal'))
+    await act(async()=>{ await activeStore.changeRecordingCapture(recording,'stop') })
+    expect(activeStore.recordingCaptureReviewIds.has(recording.id)).toBe(true)
+    expect(native.dvrStopRecording).toHaveBeenCalledOnce()
+    await act(async()=>{
+      await expect(activeStore.changeRecordingCapture(recording,'stop')).rejects.toThrow('Check the current recording state')
+      await expect(activeStore.protectRecording(recording.id,true)).rejects.toThrow('Check the current recording state')
+    })
+    expect(native.dvrStopRecording).toHaveBeenCalledOnce()
+    // Native read returns a pending failed projection, not a committed end.
+    native.dvrGetRecordings.mockResolvedValueOnce([{...recording,status:'failed',finishPending:true,durationSecs:0}])
+    await act(async()=>{ expect(await activeStore.reviewRecordingCapture(recording,'stop')).toMatchObject({retry:false,resolved:false}) })
+    expect(activeStore.recordingCaptureReviewIds.has(recording.id)).toBe(true)
+    await act(async()=>{
+      await expect(activeStore.changeRecordingCapture(recording,'stop')).rejects.toThrow('Check the current recording state')
+      await expect(activeStore.startRecording(recording.channelId,recording.channelName,recording.title)).rejects.toThrow('Check the previous recording state')
+      await expect(activeStore.scheduleRecording(recording.channelId,recording.channelName,recording.title,recording.startTime,recording.endTime)).rejects.toThrow('Check the previous recording state')
+    })
+    expect(native.dvrStopRecording).toHaveBeenCalledOnce()
+    expect(native.dvrStartRecording).not.toHaveBeenCalled()
+    expect(native.dvrScheduleRecording).not.toHaveBeenCalled()
+    await act(async()=>{ expect(await activeStore.reviewRecordingCapture(recording,'stop')).toMatchObject({retry:true}) })
+    expect(activeStore.recordingCaptureReviewIds.has(recording.id)).toBe(false)
+    expect(native.dvrStopRecording).toHaveBeenCalledOnce()
+    native.dvrGetRecordings.mockResolvedValueOnce([recording]).mockResolvedValueOnce([complete])
+    native.dvrStopRecording.mockResolvedValueOnce(complete)
+    await act(async()=>{await activeStore.changeRecordingCapture(recording,'stop')})
+    expect(native.dvrStopRecording).toHaveBeenCalledTimes(2)
+    expect(native.dvrStopRecording).toHaveBeenLastCalledWith({
+      schedule: {id:recording.id, channelId:recording.channelId, programmeId:recording.programmeId,
+        startTime:recording.startTime,endTime:recording.endTime,paddingStartMins:0,paddingEndMins:0,
+        seriesRuleId:null,createdAt:recording.createdAt,scheduledCapture:true},
+      captureStartedAt:recording.captureStartedAt,
+    })
+    expect(activeStore.recordingCaptureReviewIds.has(recording.id)).toBe(false)
+  })
+
+  it('does not dispatch typed DVR stop after the admitted profile retired during held preflight', async () => {
+    const user = {avatarColor:'#123abc',avatarIcon:'user',isKids:false,createdAt:now}
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{...user,id:'default',name:'Owner'},{...user,id:'guest',name:'Guest',createdAt:now+1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    const recording: Recording = {
+      id:'held-preflight',channelId:'source-owned',channelName:'Authored',channelLogo:null,programmeId:'one',title:'Authored',description:null,
+      startTime:1800000000,endTime:1800003600,durationSecs:15,paddingStartMins:0,paddingEndMins:0,
+      status:'recording',errorMessage:null,filePath:'/fixture/playlist.m3u8',fileSizeBytes:100,isProtected:false,seriesRuleId:null,createdAt:1799999999,
+    }
+    native.dvrGetRecordings.mockResolvedValue([recording])
+    await mount('/live',true)
+    const held = deferred<Recording[]>()
+    native.dvrGetRecordings.mockReturnValueOnce(held.promise)
+    let request!: Promise<unknown>
+    await act(async()=>{request=activeStore.changeRecordingCapture(recording,'stop').catch(error=>error)})
+    await click(document.querySelector('[data-recording-owner-cycle]')!)
+    await act(async()=>{held.resolve([recording]);await request})
+    expect(await request).toBeInstanceOf(Error)
+    expect(native.dvrStopRecording).not.toHaveBeenCalled()
+  })
+
+  it('refuses DVR capture dispatch if a profile restoration lease starts during held preflight', async () => {
+    const user={avatarColor:'#123abc',avatarIcon:'user',isKids:false,createdAt:now}
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{...user,id:'default',name:'Owner'}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    const recording: Recording={id:'lease-held',channelId:'source-owned',channelName:'Authored',channelLogo:null,programmeId:'one',title:'Authored',description:null,
+      startTime:1800000000,endTime:1800003600,durationSecs:15,paddingStartMins:0,paddingEndMins:0,status:'recording',
+      errorMessage:null,filePath:'/fixture/playlist.m3u8',fileSizeBytes:100,isProtected:false,seriesRuleId:null,createdAt:1799999999}
+    native.dvrGetRecordings.mockResolvedValue([recording])
+    await mount('/live',true)
+    const held=deferred<Recording[]>()
+    native.dvrGetRecordings.mockReturnValueOnce(held.promise)
+    let pending!:Promise<unknown>
+    await act(async()=>{pending=activeStore.changeRecordingCapture(recording,'stop').catch(error=>error)})
+    const lease=acquireRecordingRestore?.()
+    expect(lease).toBeTruthy()
+    try {
+      await act(async()=>{held.resolve([recording]);await pending})
+      expect(await pending).toBeInstanceOf(Error)
+      expect(native.dvrStopRecording).not.toHaveBeenCalled()
+      await act(async()=>{
+        await expect(activeStore.startRecording(recording.channelId,recording.channelName,recording.title)).rejects.toThrow('owner is no longer current')
+        await expect(activeStore.scheduleRecording(recording.channelId,recording.channelName,recording.title,recording.startTime,recording.endTime)).rejects.toThrow('owner is no longer current')
+      })
+      expect(native.dvrStartRecording).not.toHaveBeenCalled()
+      expect(native.dvrScheduleRecording).not.toHaveBeenCalled()
+    } finally {lease?.release()}
   })
 
   it('uses actual DVR status on both sides of the broadcast window, including padding', async () => {

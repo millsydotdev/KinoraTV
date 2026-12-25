@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Recording } from './native'
-import { confirmedRecordingProtection, hasSavedRecordingMedia, isSavedPartial, recordingFeedbackKey, recordingOutcomeFeedback, recordingOwners } from './recordingPlayback'
+import { canProtectRecording, confirmedRecordingProtection, hasSavedRecordingMedia, isSavedPartial, recordingFeedbackKey, recordingOutcomeFeedback, recordingOwners } from './recordingPlayback'
 
 const rec: Recording = {
   id: 'rec-exact', channelId: 'channel', channelName: 'Channel', channelLogo: null,
@@ -11,6 +11,14 @@ const rec: Recording = {
 }
 
 describe('shared recording receipt eligibility', () => {
+  it('withholds playback, protection and terminal feedback for typed pending native finishes',()=>{
+    const pending={...rec,finishPending:true}
+    expect(hasSavedRecordingMedia(pending)).toBe(false)
+    expect(canProtectRecording(pending)).toBe(false)
+    expect(recordingOutcomeFeedback(pending)).toBeNull()
+    expect(recordingFeedbackKey(pending)).toBe('finish-unconfirmed')
+    expect(recordingOutcomeFeedback({...pending,finishPending:false})).toMatchObject({level:'success'})
+  })
   it('requires measured integer saved duration, nonblank media path, and an eligible status', () => {
     expect(hasSavedRecordingMedia(rec)).toBe(true)
     for (const durationSecs of [0, -1, Infinity, Number.NaN, 1.5, Number.MAX_SAFE_INTEGER + 1]) {

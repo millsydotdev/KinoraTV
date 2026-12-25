@@ -9,7 +9,8 @@ import { StateBlock } from '../components/ui'
 import { recordingRef } from '../data/refs'
 import { isTauri, type Recording, type SeriesRule } from '../lib/native'
 import { guideDetailClock, useNow } from '../lib/time'
-import { canProtectRecording, hasSavedRecordingMedia, isSavedPartial, recordingOwners, recordingPartialReasonLabel } from '../lib/recordingPlayback'
+import { canProtectRecording, hasSavedRecordingMedia, isSavedPartial, recordingFinishPending, recordingOwners, recordingPartialReasonLabel } from '../lib/recordingPlayback'
+import { recordingCaptureFeedback, sameRecordingLogicalOwner, type RecordingCaptureAction } from '../lib/recordingCaptureFeedback'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { useStore } from '../state/store'
 import './Recordings.css'
@@ -97,15 +98,29 @@ function RecordingTiming({ rec, format, diagnostics = false }: { rec: Recording;
 }
 
 export function Recordings() {
-  const { activeProfile } = useProfiles()
-  return <RecordingsView key={activeProfile.id} />
+  const profiles = useProfiles()
+  const { id, createdAt } = profiles.activeProfile
+  const epoch = profiles.getProfileOwnershipSnapshot()?.epoch ?? 'preview'
+  return <RecordingsView key={`${id}:${createdAt}:${epoch}`} />
 }
 
 function RecordingsView() {
   const store = useStore()
   const toast = useToast()
   const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
+  const profiles = useProfiles()
+  const latestProfiles = useRef(profiles)
+  latestProfiles.current = profiles
+  const ownerAtMount = useRef({ id: profiles.activeProfile.id, createdAt: profiles.activeProfile.createdAt,
+    epoch: profiles.getProfileOwnershipSnapshot()?.epoch ?? null })
   const visibleView = useRef(true)
+  const currentView = () => {
+    const latest = latestProfiles.current, expected = ownerAtMount.current
+    const now = latest.getProfileOwnershipSnapshot()
+    return visibleView.current && latest.isProfileOwnershipCurrent()
+      && latest.activeProfile.id === expected.id && latest.activeProfile.createdAt === expected.createdAt
+      && (now?.epoch ?? null) === expected.epoch
+  }
   useLayoutEffect(() => {
     visibleView.current = true
     return () => { visibleView.current = false }
@@ -153,7 +168,10 @@ function RecordingsView() {
   const dismissDelete = () => {
     if (!deleteLock.current) setDeleteTarget(null)
   }
-  const [cancellingRecordingId, setCancellingRecordingId] = useState<string | null>(null)
+  type CaptureNotice = { expected: Recording; action: RecordingCaptureAction; message: string; reviewRequired: boolean; checkPending?: boolean }
+  const captureLocks = useRef(new Set<string>())
+  const [capturePending, setCapturePending] = useState<ReadonlySet<string>>(new Set())
+  const [captureNotices, setCaptureNotices] = useState<Record<string, CaptureNotice>>({})
 
   // Shared create/edit form state
   const [ruleTitle, setRuleTitle] = useState('')
@@ -240,24 +258,24 @@ function RecordingsView() {
       const removed = snapshot !== undefined && snapshot.every((entry) => entry.id && entry.id !== rec.id)
       if (removed) completeTask(task, 'Recording removed.')
       else unconfirmTask(task, 'The recording list could not confirm the deletion. Open Recordings to check its current state.')
-      if (!visibleView.current) return
+      if (!currentView()) return
       requestAnimationFrame(() => {
-        if (visibleView.current && document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true })
+        if (currentView() && document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true })
       })
       toast(removed ? `Deleted "${rec.title}"` : 'Deletion could not be confirmed. Refresh Recordings to check.')
       setDeleteTarget(null)
     } catch {
       failTask(task, 'Could not delete the recording.')
-      if (!visibleView.current) return
+      if (!currentView()) return
       setDeleteFailure({ id: rec.id, title: rec.title })
       try {
         await store.refreshDvrState()
       } finally {
-        if (visibleView.current) setDeleteTarget(null)
+        if (currentView()) setDeleteTarget(null)
       }
     } finally {
       deleteLock.current = false
-      if (visibleView.current) setDeletingRecordingId(null)
+      if (currentView()) setDeletingRecordingId(null)
     }
   }
   const storage = store.dvrStorageInfo
@@ -266,12 +284,13 @@ function RecordingsView() {
   const lastKnownUnconfirmed = unknownDeleteStatus ? recordings.find(rec => rec.id === unknownDeleteStatus) : undefined
   const unconfirmedTab = lastKnownUnconfirmed?.status === 'cancelled' ? 'failed' : lastKnownUnconfirmed?.status
   const counts = useMemo(() => {
+    const confirmed = recordings.filter(row=>!recordingFinishPending(row))
     return {
       all: recordings.length,
-      recording: recordings.filter((r) => r.status === 'recording').length,
-      scheduled: recordings.filter((r) => r.status === 'scheduled').length,
-      completed: recordings.filter((r) => r.status === 'completed').length,
-      failed: recordings.filter((r) => r.status === 'failed' || r.status === 'cancelled').length,
+      recording: confirmed.filter((r) => r.status === 'recording').length,
+      scheduled: confirmed.filter((r) => r.status === 'scheduled').length,
+      completed: confirmed.filter((r) => r.status === 'completed').length,
+      failed: confirmed.filter((r) => r.status === 'failed' || r.status === 'cancelled').length,
       rules: rules.length,
     }
   }, [recordings, rules])
@@ -279,6 +298,7 @@ function RecordingsView() {
   const filteredRecordings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const matches = recordings.filter((r) => {
+      if (tab !== 'all' && recordingFinishPending(r)) return false
       if (tab === 'recording' && r.status !== 'recording') return false
       if (tab === 'scheduled' && r.status !== 'scheduled') return false
       if (tab === 'completed' && r.status !== 'completed') return false
@@ -309,72 +329,85 @@ function RecordingsView() {
     navigate(`/watch/${encodeURIComponent(recordingRef(rec.id))}`)
   }
 
-  const stoppingIds = useRef(new Set<string>())
-  const handleStop = async (rec: Recording) => {
-    if (!hasExactOwner(rec) || stoppingIds.current.has(rec.id)) return
-    stoppingIds.current.add(rec.id)
-    const task = startTask('Stop recording', 'Waiting for the recorder…', undefined, 'profile', 'recording-stop')
+  const noticeFor = (rec: Recording) => {
+    const notice = captureNotices[rec.id]
+    return notice && sameRecordingLogicalOwner(notice.expected, rec) ? notice : undefined
+  }
+  const requiresCaptureReview = (rec: Recording) => recordingFinishPending(rec) || noticeFor(rec)?.reviewRequired === true || store.recordingCaptureReviewIds?.has(rec.id) === true
+  const captureBlocked = (rec: Recording) => capturePending.has(rec.id) || requiresCaptureReview(rec)
+  const handleCaptureChange = async (rec: Recording, action: RecordingCaptureAction) => {
+    if (!currentView() || !hasExactOwner(rec) || captureLocks.current.has(rec.id) || captureBlocked(rec)
+      || isCheckingDvr || cannotReadDvr || scheduleChangePending(rec.id)) return
+    captureLocks.current.add(rec.id)
+    setCapturePending(new Set(captureLocks.current))
+    const genericName = action === 'stop' ? 'Stop recording' : 'Cancel scheduled recording'
+    const prefix = nativeDvr ? '' : 'Preview only: '
+    const task = startTask(prefix + genericName, 'Waiting for the recorder…', undefined, 'profile',
+      nativeDvr ? action === 'stop' ? 'recording-stop' : 'recording-cancel' : undefined)
     try {
-      const stopped = await store.stopRecording(rec.id)
-      if (stopped.id === rec.id && stopped.status === 'completed') {
-        completeTask(task, 'Capture stopped.')
-        if (visibleView.current) toast(`Stopped recording "${rec.title}"`)
-      } else if (stopped.id === rec.id && stopped.status === 'failed' && stopped.partialReason === 'stopped_early' && isSavedPartial(stopped)) {
-        completeTask(task, 'Capture stopped early. Only the saved portion is available.')
-        if (visibleView.current) toast('Capture stopped early. Only the saved portion is available.')
-      } else if (stopped.id === rec.id && stopped.status === 'failed') {
-        failTask(task, 'The recorder reported a capture failure.')
-        if (visibleView.current) toast('The recorder reported a capture failure. Check Recording diagnostics.')
-      } else {
-        unconfirmTask(task, 'The recorder did not confirm that capture stopped.')
-        if (visibleView.current) toast('Could not confirm that capture stopped.')
-      }
+      const receipt = await store.changeRecordingCapture(rec, action)
+      const result = recordingCaptureFeedback(rec, action, receipt)
+      const message = prefix + result.message
+      if (result.status === 'completed') completeTask(task, message)
+      else if (result.status === 'warning') completeTask(task, message, 1)
+      else if (result.status === 'failed') failTask(task, message)
+      else unconfirmTask(task, message)
+      if (!currentView()) return
+      setCaptureNotices(previous => ({ ...previous, [rec.id]: { expected: rec, action, message, reviewRequired: result.status === 'unconfirmed' } }))
+      toast(message)
     } catch {
-      failTask(task, 'Could not stop the recording.')
-      if (visibleView.current) toast('Could not stop recording')
+      const message = prefix + (action === 'stop' ? 'Could not stop the recording.' : 'Could not cancel the recording.')
+      // A rejected transport may have acted before losing its response. The
+      // current state must be checked before offering an explicit retry.
+      unconfirmTask(task, message + ' Check current recording state before retrying.')
+      if (currentView()) {
+        setCaptureNotices(previous => ({ ...previous, [rec.id]: { expected: rec, action, message: message + ' Check current recording state before retrying.', reviewRequired: true } }))
+        toast(message)
+      }
     } finally {
-      stoppingIds.current.delete(rec.id)
+      captureLocks.current.delete(rec.id)
+      if (currentView()) setCapturePending(new Set(captureLocks.current))
     }
   }
-
-  const handleCancel = async (rec: Recording) => {
-    if (!hasExactOwner(rec) || cancellingRecordingId || scheduleChangePending(rec.id)) return
-    setCancellingRecordingId(rec.id)
-    const task = startTask('Cancel scheduled recording', 'Waiting for the recorder…', undefined, 'profile', 'recording-cancel')
+  const checkCaptureState = async (rec: Recording) => {
+    const notice = noticeFor(rec) ?? { expected: rec, action: rec.status === 'scheduled' ? 'cancel' as const : 'stop' as const,
+      reviewRequired: true, message: 'A prior recording request needs a current state check.' }
+    if (!currentView() || !requiresCaptureReview(rec) || captureLocks.current.has(rec.id) || scheduleChangePending(rec.id)) return
+    captureLocks.current.add(rec.id)
+    setCapturePending(new Set(captureLocks.current))
+    setCaptureNotices(previous => ({ ...previous, [rec.id]: { ...notice, checkPending: true } }))
     try {
-      const cancelled = await store.cancelRecording(rec.id)
-      if (cancelled.id === rec.id && cancelled.status === 'cancelled') {
-        completeTask(task, 'Scheduled recording cancelled.')
-        if (visibleView.current) toast(`Cancelled scheduled recording "${rec.title}"`)
-      } else {
-        unconfirmTask(task, 'The recorder did not confirm that the schedule was cancelled.')
-        if (visibleView.current) toast('Could not confirm that the schedule was cancelled.')
-      }
+      const result = await store.reviewRecordingCapture(notice.expected, notice.action)
+      if (currentView()) setCaptureNotices(previous => ({ ...previous, [rec.id]: {
+        ...notice, message: result.message, reviewRequired: !result.resolved, checkPending: false,
+      } }))
     } catch {
-      failTask(task, 'Could not cancel the recording.')
-      if (visibleView.current) toast('Could not cancel recording')
+      if (currentView()) setCaptureNotices(previous => ({ ...previous, [rec.id]: { ...notice,
+        message: 'Recording state could not be checked. Try checking again before retrying.', checkPending: false,
+      } }))
     } finally {
-      if (visibleView.current) setCancellingRecordingId(null)
+      captureLocks.current.delete(rec.id)
+      if (currentView()) setCapturePending(new Set(captureLocks.current))
     }
   }
 
   const protectionPending = useRef(new Set<string>())
   const canChangeProtection = (rec: Recording) => hasExactOwner(rec) && canProtectRecording(rec)
     && !isCheckingDvr && !cannotReadDvr && unknownDeleteStatus !== rec.id
-    && !scheduleChangePending(rec.id)
+    && !scheduleChangePending(rec.id) && !captureBlocked(rec)
   const handleProtect = async (rec: Recording) => {
     if (!canChangeProtection(rec) || protectionPending.current.has(rec.id)) return
     protectionPending.current.add(rec.id)
     try {
       const next = !rec.isProtected
       const updated = await store.protectRecording(rec.id, next)
-      if (visibleView.current) {
+      if (currentView()) {
         toast(updated?.id === rec.id && updated.isProtected === next
           ? next ? `"${rec.title}" is now protected from auto-cleanup` : `Removed protection from "${rec.title}"`
           : 'Could not confirm recording protection.')
       }
     } catch {
-      if (visibleView.current) toast('Could not update protection')
+      if (currentView()) toast('Could not update protection')
     } finally {
       protectionPending.current.delete(rec.id)
     }
@@ -710,6 +743,8 @@ function RecordingsView() {
                   <div className="recording-badges">
                     {!hasExactOwner(rec) ? (
                       <span className="rec-badge status-unconfirmed">Recording identity unconfirmed</span>
+                    ) : recordingFinishPending(rec) ? (
+                      <span className="rec-badge status-unconfirmed">Finish not confirmed</span>
                     ) : unknownDeleteStatus === rec.id ? (
                       <span className="rec-badge status-unconfirmed">Status unconfirmed</span>
                     ) : rec.status === 'failed' ? (
@@ -765,7 +800,7 @@ function RecordingsView() {
               </div>
 
               <div className="recording-actions">
-                {rec.status === 'recording' && !hasSavedRecordingMedia(rec) && (
+                {rec.status === 'recording' && !recordingFinishPending(rec) && !hasSavedRecordingMedia(rec) && (
                   <span className="recording-meta">Watch becomes available after the first segment is saved.</span>
                 )}
                 {rec.status === 'completed' && !hasSavedRecordingMedia(rec) && (
@@ -785,10 +820,11 @@ function RecordingsView() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
-                    disabled={cannotReadDvr}
-                    onClick={() => handleStop(rec)}
+                    disabled={isCheckingDvr || cannotReadDvr || captureBlocked(rec) || scheduleChangePending(rec.id)}
+                    aria-busy={capturePending.has(rec.id)}
+                    onClick={() => handleCaptureChange(rec, 'stop')}
                   >
-                    <Icon name="close" size={14} /> Stop
+                    <Icon name="close" size={14} /> {noticeFor(rec)?.checkPending ? 'Checking…' : capturePending.has(rec.id) ? 'Stopping…' : 'Stop'}
                   </button>
                 )}
 
@@ -796,13 +832,21 @@ function RecordingsView() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
-                    disabled={cannotReadDvr || Boolean(cancellingRecordingId) || scheduleChangePending(rec.id)}
-                    aria-busy={cancellingRecordingId === rec.id}
-                    onClick={() => handleCancel(rec)}
+                    disabled={isCheckingDvr || cannotReadDvr || captureBlocked(rec) || scheduleChangePending(rec.id)}
+                    aria-busy={capturePending.has(rec.id)}
+                    onClick={() => handleCaptureChange(rec, 'cancel')}
                   >
-                    <Icon name="close" size={14} /> {cancellingRecordingId === rec.id ? 'Cancelling...' : 'Cancel'}
+                    <Icon name="close" size={14} /> {noticeFor(rec)?.checkPending ? 'Checking…' : capturePending.has(rec.id) ? 'Cancelling…' : 'Cancel'}
                   </button>
                 )}
+
+                {(noticeFor(rec) || requiresCaptureReview(rec)) && <div className="recording-meta" role="status">
+                  <span>{noticeFor(rec)?.message ?? 'A prior recording request needs a current state check.'}</span>
+                  {requiresCaptureReview(rec) && <button type="button" className="btn btn-secondary btn-small"
+                    disabled={capturePending.has(rec.id) || scheduleChangePending(rec.id)} onClick={() => checkCaptureState(rec)}>
+                    {noticeFor(rec)?.checkPending ? 'Checking recording state…' : 'Check recording state'}
+                  </button>}
+                </div>}
 
                 {hasExactOwner(rec) && canProtectRecording(rec) && (
                   <button
@@ -819,7 +863,7 @@ function RecordingsView() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
-                  disabled={!hasExactOwner(rec) || cannotReadDvr || scheduleChangePending(rec.id)}
+                  disabled={!hasExactOwner(rec) || isCheckingDvr || cannotReadDvr || scheduleChangePending(rec.id) || captureBlocked(rec)}
                   onClick={() => handleDelete(rec)}
                   aria-label={`Delete ${rec.title}`}
                 >

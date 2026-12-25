@@ -1339,10 +1339,10 @@ mod desktop {
 
     #[tauri::command]
     fn dvr_stop_recording(
-        recording_id: String,
+        expected: dvr::RecordingStopOwner,
         dvr: tauri::State<'_, dvr::DvrEngine>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
-        dvr.stop_recording(&recording_id)
+        dvr.stop_recording(&expected)
     }
 
     #[tauri::command]
@@ -1416,6 +1416,7 @@ mod desktop {
                 padding_end,
                 series_rule_id,
                 owner,
+                true, // Explicit IPC request, regardless of optional rule ID.
             )?;
             // Only non-provider URLs may enter the in-memory generic binding map.
             // Xtream rows persist the native account/channel receipt, never a URL.
@@ -1473,10 +1474,10 @@ mod desktop {
 
     #[tauri::command]
     fn dvr_cancel_recording(
-        recording_id: String,
+        expected: dvr::RecordingCancelOwner,
         dvr: tauri::State<'_, dvr::DvrEngine>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
-        dvr.cancel_recording(&recording_id)
+        dvr.cancel_recording(&expected)
     }
 
     #[tauri::command]

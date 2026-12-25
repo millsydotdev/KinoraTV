@@ -13,7 +13,7 @@ import {
   disconnectXtream, commitPreparedXtreamSource, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, restartApp, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
   addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, cancelSetupFetch, type OwnedStalkerSourceReceipt,
   removeGuide as forgetGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
-  dvrGetRecordings, dvrStartRecording, dvrStopRecording, dvrScheduleRecording, dvrCancelRecording, dvrDeleteRecording, dvrProtectRecording,
+  dvrGetRecordings, dvrStartRecording, dvrStopRecording, recordingStopOwner, dvrScheduleRecording, dvrCancelRecording, recordingCancelOwner, dvrDeleteRecording, dvrProtectRecording,
   dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
   type XtreamCategory, type XtreamLiveStream, type XtreamUserInfo, type XtreamServerInfo, type XtreamCapabilities, type XtreamEpisode,
@@ -23,7 +23,8 @@ import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { ownedXtreamStreamUrl } from '../lib/xtreamPlaybackRef'
 import { mapPairedXtreamCatalogue,projectPairedXtreamMedia } from '../lib/pairedXtreamArtwork'
 import { scheduledSourceBindings } from './scheduledSources'
-import { canProtectRecording, confirmedRecordingProtection, recordingOwners } from '../lib/recordingPlayback'
+import { canProtectRecording, confirmedRecordingProtection, recordingFinishPending, recordingOwners } from '../lib/recordingPlayback'
+import { captureActionEligible, recordingCaptureFeedback, recheckRecordingCapture, type RecordingCaptureAction } from '../lib/recordingCaptureFeedback'
 import { createGuideRequestTracker, withoutGuideDays } from './guideRequests'
 import { DEFAULT_TASK_FEEDBACK_DETAIL, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } from '../lib/taskFeedback'
 import { createGuideScope, readGuideScopeReceipts, type GuideWindowReadiness } from './guideScope'
@@ -3496,6 +3497,11 @@ function useStoreValue(
     }).catch(() => {})
   }, [seriesRules, channels, days.size, guide, refreshDvrState])
 
+  // This shared renderer-level review fence survives route and profile switches.
+  // A separate explicit read may retire it, never an automatic retry/mutation.
+  const captureReview = useRef(new Map<string, { expected: Recording; action: RecordingCaptureAction }>())
+  const [recordingCaptureReviewIds, setRecordingCaptureReviewIds] = useState<ReadonlySet<string>>(new Set())
+  const publishCaptureReview = useCallback(() => setRecordingCaptureReviewIds(new Set(captureReview.current.keys())), [])
   const activeScheduleChanges = useRef(new Set<string>())
   const [recordingScheduleChangeIds, setRecordingScheduleChangeIds] = useState<ReadonlySet<string>>(() => new Set())
   const withRecordingScheduleChange = useCallback(async <T,>(recordingId: string, mutate: () => Promise<T>): Promise<T> => {
@@ -3521,15 +3527,48 @@ function useStoreValue(
     ) => {
       const ch = findChannel(channelId)
       const streamUrl = opts?.streamUrl ?? ch?.streamUrl ?? null
+      if (!canPublishProfileRestore()) throw new Error('Recording request owner is no longer current.')
+      if (recordings.some(row => row.channelId === channelId && recordingFinishPending(row)) || [...captureReview.current.values()].some(entry => entry.expected.channelId === channelId)) throw new Error('Check the previous recording state before starting another capture on this channel.')
       const rec = await dvrStartRecording(channelId, channelName, title, { ...opts, streamUrl })
       await refreshDvrState()
       return rec
     },
-    stopRecording: async (recordingId: string) => {
-      const rec = await dvrStopRecording(recordingId)
-      await refreshDvrState()
-      return rec
-    },
+    // The Recordings action has an exact preflight row and one checked
+    // post-mutation readback; the IPC receipt alone is not current state.
+    changeRecordingCapture: (expected: Recording, action: RecordingCaptureAction) => withRecordingScheduleChange(expected.id, async () => {
+      if (!canPublishProfileRestore()) throw new Error('Recording request owner is no longer current.')
+      if (captureReview.current.has(expected.id)) throw new Error('Check the current recording state before retrying.')
+      const before = await refreshDvrState()
+      const current = before && recordingOwners(before).get(expected.id)
+      if (!captureActionEligible(expected, current, action)) throw new Error('Recording owner or state changed; refresh before retrying.')
+      // A batched A-B-A switch while preflight was held must not dispatch.
+      if (!canPublishProfileRestore()) throw new Error('Recording request owner is no longer current.')
+      captureReview.current.set(expected.id, { expected, action })
+      publishCaptureReview()
+      const acknowledged = await (action === 'stop' ? dvrStopRecording(recordingStopOwner(expected)) : dvrCancelRecording(recordingCancelOwner(expected)))
+      const readback = await refreshDvrState()
+      const receipt = { acknowledged, readback }
+      if (recordingCaptureFeedback(expected, action, receipt).status !== 'unconfirmed') {
+        captureReview.current.delete(expected.id)
+        publishCaptureReview()
+      }
+      return receipt
+    }),
+    reviewRecordingCapture: (expected: Recording, action: RecordingCaptureAction) => withRecordingScheduleChange(expected.id, async () => {
+      if (!canWriteProfileOwner()) throw new Error('Recording review owner is no longer current.')
+      const reserved = captureReview.current.get(expected.id)
+      const target = reserved ?? { expected, action }
+      const rows = await refreshDvrState()
+      if (!canWriteProfileOwner()) throw new Error('Recording review owner is no longer current.')
+      const result = recheckRecordingCapture(target.expected, target.action, rows)
+      // A verified terminal or absent original can retire the local replay
+      // fence without ever certifying the earlier request as successful.
+      if (result.resolved) {
+        captureReview.current.delete(expected.id)
+        publishCaptureReview()
+      }
+      return result
+    }),
     scheduleRecording: async (
       channelId: string,
       channelName: string,
@@ -3540,20 +3579,19 @@ function useStoreValue(
     ) => {
       const ch = findChannel(channelId)
       const streamUrl = opts?.streamUrl ?? ch?.streamUrl ?? null
+      if (!canPublishProfileRestore()) throw new Error('Recording request owner is no longer current.')
+      if (recordings.some(row => row.channelId === channelId && recordingFinishPending(row)) || [...captureReview.current.values()].some(entry => entry.expected.channelId === channelId)) throw new Error('Check the previous recording state before scheduling another capture on this channel.')
       const rec = await dvrScheduleRecording(channelId, channelName, title, startTime, endTime, { ...opts, streamUrl })
       await refreshDvrState()
       return rec
     },
-    cancelRecording: (recordingId: string) => withRecordingScheduleChange(recordingId, async () => {
-      const rec = await dvrCancelRecording(recordingId)
-      await refreshDvrState()
-      return rec
-    }),
     deleteRecording: (recordingId: string, deleteFiles = true) => withRecordingScheduleChange(recordingId, async () => {
+      if (captureReview.current.has(recordingId) || recordings.some(row => row.id === recordingId && recordingFinishPending(row))) throw new Error('Check the current recording state before deleting.')
       await dvrDeleteRecording(recordingId, deleteFiles)
       return refreshDvrState()
     }),
     protectRecording: (recordingId: string, isProtected: boolean) => withRecordingScheduleChange(recordingId, async () => {
+      if (captureReview.current.has(recordingId) || recordings.some(row => row.id === recordingId && recordingFinishPending(row))) throw new Error('Check the current recording state before changing protection.')
       const before = recordingOwners(recordings).get(recordingId)
       if ((inNativeShell() && dvrAvailability !== 'available') || !before || !canProtectRecording(before)) {
         throw new Error('Recording protection owner is not currently confirmed.')
@@ -3582,7 +3620,7 @@ function useStoreValue(
       const startSecs = startTimeMs ? Math.floor(startTimeMs / 1000) : undefined
       let legacy: Recording | undefined
       for (const r of recordings) {
-        if (r.status === 'cancelled' || r.status === 'failed' || (channelId && r.channelId !== channelId)) continue
+        if ((!recordingFinishPending(r) && (r.status === 'cancelled' || r.status === 'failed')) || (channelId && r.channelId !== channelId)) continue
         if (programmeId && r.programmeId === programmeId) return r
         // A nearby timestamp can match older records without a programme identity, but must not
         // override conflicting identities or another channel's scheduled recording.
@@ -3591,7 +3629,7 @@ function useStoreValue(
       }
       return legacy
     },
-  }), [refreshDvrState, recordings, dvrAvailability, clientSync, findChannel, withRecordingScheduleChange])
+  }), [refreshDvrState, recordings, dvrAvailability, clientSync, findChannel, withRecordingScheduleChange, canWriteProfileOwner, canPublishProfileRestore, publishCaptureReview])
 
   const effectiveLibrary = useMemo(
     () =>
@@ -3751,6 +3789,7 @@ function useStoreValue(
     dvrAvailability,
     dvrStorageInfo,
     recordingScheduleChangeIds,
+    recordingCaptureReviewIds,
     ...dvrActions,
     /** The channel catalogue every screen shows: playlist channels, synced server channels, the sample set, or nothing. */
     channels,

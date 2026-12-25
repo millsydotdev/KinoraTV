@@ -7,6 +7,7 @@ import { ProfileProvider, useProfiles } from '../state/profiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Recording, SeriesRule } from '../lib/native'
 import { StoreContext } from '../state/store'
+import { recheckRecordingCapture, type RecordingCaptureAction } from '../lib/recordingCaptureFeedback'
 import { Recordings } from './Recordings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -57,6 +58,7 @@ function mount(store: Record<string, unknown>, useTaskProjection = false) {
 }
 
 function storeWith(recordings: Recording[]) {
+  const refreshDvrState = vi.fn()
   return {
     recordings,
     seriesRules: [],
@@ -65,9 +67,12 @@ function storeWith(recordings: Recording[]) {
     dvrConfig: null,
     findChannel: vi.fn(),
     recordingScheduleChangeIds: new Set<string>(),
-    cancelRecording: vi.fn(),
+    changeRecordingCapture: vi.fn(),
+    dvrAvailability: 'available',
     deleteRecording: vi.fn(),
-    refreshDvrState: vi.fn(),
+    recordingCaptureReviewIds: new Set<string>(),
+    refreshDvrState,
+    reviewRecordingCapture: vi.fn(async (expected: Recording, action: RecordingCaptureAction) => recheckRecordingCapture(expected, action, await refreshDvrState())),
   }
 }
 
@@ -272,17 +277,62 @@ describe('Recordings action recovery', () => {
     } finally { unmount() }
   })
 
+  it('shows native pending finish as unconfirmed and offers checked review without capture replay', async () => {
+    isTauri.mockReturnValue(true)
+    const pending:Recording={...recording,status:'failed',finishPending:true,durationSecs:0,errorMessage:'Finish pending'}
+    const store=storeWith([pending])
+    store.refreshDvrState.mockResolvedValue([pending])
+    const {host,unmount}=mount(store)
+    try {
+      expect(host.textContent).toContain('Finish not confirmed')
+      const check=()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(btn=>btn.textContent==='Check recording state')!
+      const remove=host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!
+      expect(remove.disabled).toBe(true)
+      expect(host.textContent).not.toContain('Watch saved portion')
+      await act(async()=>check().click())
+      expect(host.textContent).toContain('Recording finish is not yet saved')
+      expect(remove.disabled).toBe(true)
+      expect(store.changeRecordingCapture).not.toHaveBeenCalled()
+      expect(store.reviewRecordingCapture).toHaveBeenCalledOnce()
+    } finally {unmount()}
+  })
+
+  it('shows held Stop state and requires an exact successful current read before retrying a wrong-owner receipt', async () => {
+    isTauri.mockReturnValue(true)
+    const active: Recording = { ...recording, status: 'recording', scheduledCapture: true }
+    const acknowledged: Recording = { ...active, status: 'completed', fileSizeBytes: 2000, filePath: '/fixture/playlist.m3u8', durationSecs: 15 }
+    const action = deferred<{ acknowledged: Recording; readback: Recording[] }>()
+    const store = storeWith([active])
+    store.changeRecordingCapture.mockReturnValueOnce(action.promise).mockResolvedValueOnce({acknowledged,readback:[acknowledged]})
+    store.refreshDvrState.mockResolvedValueOnce([{ ...active, createdAt: active.createdAt + 1 }]).mockResolvedValueOnce([active])
+    const {host,unmount} = mount(store)
+    const stop = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn=>/^(Stop|Stopping…)$/.test(btn.textContent?.trim() ?? ''))!
+    const check = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn=>btn.textContent==='Check recording state')!
+    try {
+      await act(async()=>{stop().click();stop().click()})
+      expect(stop().disabled).toBe(true);expect(stop().getAttribute('aria-busy')).toBe('true')
+      expect(store.changeRecordingCapture).toHaveBeenCalledExactlyOnceWith(active,'stop')
+      await act(async()=>action.resolve({acknowledged,readback:[{ ...acknowledged, createdAt: active.createdAt+1 }]}))
+      expect(stop().disabled).toBe(true);expect(host.textContent).toContain('did not confirm this request')
+      await act(async()=>check().click());expect(stop().disabled).toBe(true)
+      await act(async()=>check().click());expect(stop().disabled).toBe(false)
+      await act(async()=>stop().click());expect(toast).toHaveBeenLastCalledWith('Capture stopped.')
+      expect(store.changeRecordingCapture).toHaveBeenCalledTimes(2)
+    } finally {unmount()}
+  })
+
   it('reports typed manual early stop as saved partial and requires exact protection acknowledgment', async () => {
     const active: Recording = { ...recording, status: 'recording', scheduledCapture: true }
     const stopped: Recording = {
       ...active, status: 'failed', partialReason: 'stopped_early', filePath: '/fixture/playlist.m3u8',
       durationSecs: 17, fileSizeBytes: 2048, errorMessage: 'Capture stopped early.',
     }
-    const stop = vi.fn().mockResolvedValue(stopped)
-    const initial = mount({ ...storeWith([active]), stopRecording: stop })
+    isTauri.mockReturnValue(true)
+    const stop = vi.fn().mockResolvedValue({ acknowledged: stopped, readback: [stopped] })
+    const initial = mount({ ...storeWith([active]), changeRecordingCapture: stop })
     try {
       await act(async () => [...initial.host.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Stop')!.click())
-      expect(stop).toHaveBeenCalledExactlyOnceWith(active.id)
+      expect(stop).toHaveBeenCalledExactlyOnceWith(active, 'stop')
       expect(toast).toHaveBeenCalledWith('Capture stopped early. Only the saved portion is available.')
       expect(toast).not.toHaveBeenCalledWith('Stopped recording "Fixture Programme"')
     } finally { initial.unmount() }
@@ -369,12 +419,15 @@ describe('Recordings action recovery', () => {
   })
 
   it('retires a private cancellation after A-B-A and accepts only a fresh same-owner acknowledgment', async () => {
-    const action = deferred<Recording>()
+    isTauri.mockReturnValue(true)
+    const action = deferred<{acknowledged: Recording; readback: Recording[]}>()
     const unrelated = { ...recording, id: 'rec-other', status: 'cancelled' as const }
     const store = storeWith([recording])
-    store.cancelRecording.mockReturnValueOnce(action.promise)
-      .mockResolvedValueOnce(unrelated)
-      .mockResolvedValueOnce({ ...recording, status: 'cancelled' })
+    const cancelled = { ...recording, status: 'cancelled' as const }
+    store.changeRecordingCapture.mockReturnValueOnce(action.promise)
+      .mockResolvedValueOnce({ acknowledged: unrelated, readback: [unrelated] })
+      .mockResolvedValueOnce({ acknowledged: cancelled, readback: [cancelled] })
+    store.refreshDvrState.mockResolvedValue([recording])
     const profileKey = 'kinora.profiles.v1'
     const activeKey = 'kinora.active_profile.v1'
     const profiles = localStorage.getItem(profileKey)
@@ -397,7 +450,7 @@ describe('Recordings action recovery', () => {
       expect(row()?.textContent).not.toContain(recording.title)
       await click('#guest-rec-profile')
       expect(host.querySelector('.ds-task-btn')).toBeNull()
-      await act(async () => action.resolve({ ...recording, status: 'cancelled' }))
+      await act(async () => action.resolve({ acknowledged: cancelled, readback: [cancelled] }))
       expect(host.querySelector('.ds-task-btn')).toBeNull()
       expect(toast).not.toHaveBeenCalled()
       await click('#owner-rec-profile')
@@ -414,8 +467,12 @@ describe('Recordings action recovery', () => {
       expect(row()?.textContent).toContain('Not confirmed')
       expect(row()?.textContent).not.toContain('Scheduled recording cancelled.')
       expect(receipts().map(value => value.status).sort()).toEqual(['running','unconfirmed'])
-      // The fixture still advertises the same scheduled item. A fresh action in
-      // the selected owner can now accept its exact acknowledgement.
+      // The older request was unconfirmed, so only an explicit current read
+      // may admit a new same-owner action.
+      expect(host.querySelector<HTMLButtonElement>(cancel)?.disabled).toBe(true)
+      const check = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Check recording state')!
+      await act(async () => check.click())
+      expect(host.querySelector<HTMLButtonElement>(cancel)?.disabled).toBe(false)
       await click(cancel)
       expect(row()?.textContent).toContain('Scheduled recording cancelled.')
       expect(receipts().map(value => value.status).sort()).toEqual(['completed','running','unconfirmed'])
@@ -434,20 +491,25 @@ describe('Recordings action recovery', () => {
   it('prevents duplicate cancellation while the backend is pending and restores the action after failure', async () => {
     const action = deferred<Recording>()
     const store = storeWith([recording])
-    store.cancelRecording.mockReturnValue(action.promise)
+    isTauri.mockReturnValue(true)
+    store.changeRecordingCapture.mockReturnValue(action.promise)
+    store.refreshDvrState.mockResolvedValue([recording])
     const { host, unmount } = mount(store)
     const cancel = host.querySelector<HTMLButtonElement>('[data-testid="recording-card-rec-fixture"] .recording-actions button')!
 
     await act(async () => { cancel.click() })
     expect(cancel.disabled).toBe(true)
-    expect(cancel.textContent).toContain('Cancelling...')
+    expect(cancel.textContent).toContain('Cancelling…')
     await act(async () => { cancel.click() })
-    expect(store.cancelRecording).toHaveBeenCalledTimes(1)
+    expect(store.changeRecordingCapture).toHaveBeenCalledTimes(1)
 
     await act(async () => { action.reject(new Error('fixture cancellation failure')); await action.promise.catch(() => undefined) })
-    expect(cancel.disabled).toBe(false)
+    expect(cancel.disabled).toBe(true)
     expect(cancel.textContent?.trim()).toBe('Cancel')
-    expect(toast).toHaveBeenCalledWith('Could not cancel recording')
+    expect(toast).toHaveBeenCalledWith('Could not cancel the recording.')
+    const check = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn=>btn.textContent==='Check recording state')!
+    await act(async()=>check.click())
+    expect(cancel.disabled).toBe(false)
     unmount()
   })
 

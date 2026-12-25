@@ -7,7 +7,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { channelRef, episodeCode, findNextEpisodeFromRef, resolve, type Resolved } from '../data/refs'
 import { describeSavedVideo } from '../lib/downloadPlayback'
-import { hasSavedRecordingMedia, recordingOwners } from '../lib/recordingPlayback'
+import { hasSavedRecordingMedia, recordingFinishPending, recordingOwners } from '../lib/recordingPlayback'
 import { useSavedVideo } from '../state/useSavedVideo'
 import { Dialog } from '../components/Dialog'
 import { Icon, type IconName } from '../components/Icon'
@@ -1019,6 +1019,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
   const realStreamUrl = fromPlaylist ? (streamOption?.streamUrl ?? null) : itemStreamUrl
 
   const runRecording = useTrackedRecordingChange(store.activeProfile.id)
+  const recordingProfiles = useProfiles()
   const playerDvrRequests = useRef(new Set<string>())
   const playerDvrAvailable = isTauri() && store.dvrAvailability === 'available' && Boolean(store.dvrConfig)
   const recordingStreamFor = (target: Channel) => (
@@ -1027,11 +1028,29 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
   const playerRecordingFor = (target: Channel) => store.recordings.find(
     (recording) => recording.channelId === target.id && recording.status === 'recording',
   )
-  const canTogglePlayerRecording = (target: Channel) => playerDvrAvailable && Boolean(
+  const playerCaptureReview = (target: Channel) => store.recordings.find(recording =>
+    recording.channelId === target.id && (recordingFinishPending(recording) || store.recordingCaptureReviewIds?.has(recording.id)))
+  const canTogglePlayerRecording = (target: Channel) => playerDvrAvailable && !playerCaptureReview(target) && Boolean(
     playerRecordingFor(target)
     || (target.sourceId && /^(?:https?|xtream|stalker):\/\//i.test(recordingStreamFor(target) ?? '')),
   )
   const togglePlayerRecording = async (target: Channel, selected?: Programme) => {
+    const review = playerCaptureReview(target)
+    if (review && playerDvrAvailable) {
+      const owner = recordingProfiles.getProfileOwnershipSnapshot()
+      const currentOwner = () => {
+        const current = recordingProfiles.getProfileOwnershipSnapshot()
+        return recordingProfiles.isProfileOwnershipCurrent() && current?.profileId === owner?.profileId && current?.epoch === owner?.epoch
+      }
+      if (!currentOwner() || store.recordingScheduleChangeIds.has(review.id)) return
+      try {
+        const result = await store.reviewRecordingCapture(review, review.status === 'scheduled' ? 'cancel' : 'stop')
+        if (currentOwner()) toast(result.message)
+      } catch {
+        if (currentOwner()) toast('Recording state could not be checked. Open Recordings and try again.')
+      }
+      return
+    }
     if (!canTogglePlayerRecording(target)) {
       toast('Recording is unavailable for this channel.')
       return
@@ -1041,9 +1060,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     try {
       const existing = playerRecordingFor(target)
       if (existing) {
-        const result = await runRecording({ action: 'stop', channelId: target.id, recordingId: existing.id },
-          () => store.stopRecording(existing.id))
-        if (result.isCurrent()) toast(result.ok ? `Stopped recording "${existing.title}"` : result.error !== null ? 'Could not change recording. Check the source and DVR storage, then try again.' : result.message)
+        const result = await runRecording({ action: 'stop', channelId: target.id, recordingId: existing.id, captureExpected: existing },
+          () => store.changeRecordingCapture(existing, 'stop'))
+        if (result.isCurrent()) toast(result.ok ? result.warning ? result.message : `Stopped recording "${existing.title}"` : result.message)
       } else {
         const title = selected?.title ?? `${target.name} Live Broadcast`
         const result = await runRecording({ action: 'start', channelId: target.id, programmeId: selected?.id },
@@ -3507,16 +3526,17 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
                       </button>
                     </div>
                   )}
-                  {canTogglePlayerRecording(channelItem) && <button
+                  {(canTogglePlayerRecording(channelItem) || (playerDvrAvailable && playerCaptureReview(channelItem))) && <button
                     type="button"
                     className={`dock-pill-btn ${activeChannelRecording ? 'is-rec' : ''}`}
+                    disabled={store.recordingScheduleChangeIds.has(playerCaptureReview(channelItem)?.id ?? '')}
                     onClick={() => void togglePlayerRecording(channelItem, programme)}
-                    aria-label={activeChannelRecording ? 'Stop recording' : 'Record live TV'}
-                    data-tip={activeChannelRecording ? 'Stop Recording' : 'Record Live TV'}
+                    aria-label={playerCaptureReview(channelItem) ? 'Check recording state' : activeChannelRecording ? 'Stop recording' : 'Record live TV'}
+                    data-tip={playerCaptureReview(channelItem) ? 'Check recording state' : activeChannelRecording ? 'Stop Recording' : 'Record Live TV'}
                     data-testid="player-record-btn"
                   >
                     <Icon name="record" size={15} />
-                    <span className="dock-pill-text">{activeChannelRecording ? 'REC' : 'Rec'}</span>
+                    <span className="dock-pill-text">{playerCaptureReview(channelItem) ? 'Check' : activeChannelRecording ? 'REC' : 'Rec'}</span>
                   </button>}
                 </>
               )}

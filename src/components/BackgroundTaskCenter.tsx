@@ -459,7 +459,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
                     </Badge>
                   </div>
                   {detail !== 'essential' && warningCount > 0 && (
-                    <span className="ds-task-item-stage">{warningCount} import {warningCount === 1 ? 'warning' : 'warnings'}. See source details.</span>
+                    <span className="ds-task-item-stage">{warningCount} {t.receiptKind === 'recording-stop' ? 'recording' : 'import'} {warningCount === 1 ? 'warning' : 'warnings'}. {t.receiptKind === 'recording-stop' ? 'See Recordings.' : 'See source details.'}</span>
                   )}
                   {detail !== 'essential' && message && <span className="ds-task-item-stage">{message}</span>}
                   {t.receiptKind && t.receiptSaved === false && <span className="ds-task-item-stage" role="status">This outcome is session only. Task history could not be saved.</span>}
