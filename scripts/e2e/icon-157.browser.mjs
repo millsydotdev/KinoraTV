@@ -16,14 +16,14 @@ const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 const index=sha(await readFile('dist/index.html'))
-for(const route of ['/live','/movies']){
+for(const route of ['/live','/movies?year=2025']){
  const r=await fetch(origin+route,{redirect:'error'})
  assert.equal(r.status,200)
  assert.equal(sha(Buffer.from(await r.arrayBuffer())),index)
 }
 const version=JSON.parse(await readFile('package.json','utf8')).version
 const source={}
-for(const file of ['src/components/Icon.tsx','src/components/BouquetManagerModal.tsx','src/components/CategoryDrawer.tsx','src/components/Tiles.tsx','src/components/StreamingComponents.tsx','src/components/design-system/ContextMenu.tsx','src/screens/Movies.tsx','src/screens/LiveTV.tsx','src/lib/bouquetManager.ts','src/state/profileRegistry.ts','src/state/store.tsx','scripts/e2e/icon-157.browser.mjs']){
+for(const file of ['src/components/Icon.tsx','src/components/BouquetManagerModal.tsx','src/components/CategoryDrawer.tsx','src/components/Tiles.tsx','src/components/StreamingComponents.tsx','src/components/design-system/ContextMenu.tsx','src/screens/Movies.tsx','src/data/catalog.ts','src/data/openCatalogue.ts','src/screens/LiveTV.tsx','src/lib/bouquetManager.ts','src/state/profileRegistry.ts','src/state/store.tsx','scripts/e2e/icon-157.browser.mjs']){
  source[file]=sha(await readFile(file))
  assert.equal(source[file],sha(execFileSync('git',['show',head+':'+file])))
 }
@@ -133,28 +133,34 @@ try {
    await capture('explicit-save-replaces-only-owned-mark',manager)
    await hit(button(manager,'Close'));await manager.waitFor({state:'hidden'})
    checks.push('Actual guide drawer, retained picker identity, unrelated rename preserves unknown raw icon, explicit selection changes only that owner')
-   await page.goto(origin+'/movies',{waitUntil:'domcontentloaded'})
-   // Movies opens its streaming landing, where real links are StreamingCard
-   // (not PosterCard). Use the actual browsing control to reach the intended
-   // catalogue tile rather than changing the fixture, forcing a route, or
-   // selecting a different component with a similar title.
+   // Real URL filter selects only the three authored fictional 2025 films.
+   // The full catalogue intentionally includes unrelated archive/Wikimedia
+   // artwork; this isolated icon scenario is not an online artwork test.
+   // Do not stub the catalogue/network state or exempt any external request.
+   await page.goto(origin+'/movies?year=2025',{waitUntil:'domcontentloaded'})
    const browsing=page.getByRole('navigation',{name:'Movies browsing sections',exact:true})
    const allMovies=button(browsing,'All Movies'),az=button(browsing,'A-Z')
    await allMovies.waitFor({state:'visible'})
    assert.equal(await allMovies.getAttribute('aria-pressed'),'true')
-   const landingMovie=page.locator('a:is(.streaming-card-poster,.streaming-card-wide)[href="/movies/low-orbit"]').first()
-   await landingMovie.waitFor({state:'visible'})
-   assert.match(await landingMovie.getAttribute('aria-label'),/^Low Orbit(?:,|$)/)
+   const tile=page.locator('.grid-posters a.card-poster[href="/movies/low-orbit"]')
+   const assertAuthoredCatalogue=async()=>{
+    await tile.waitFor({state:'visible'})
+    const rows=await page.locator('.grid-posters a.card-poster').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('href')).sort())
+    assert.deepEqual(rows,['/movies/low-orbit','/movies/paper-kingdoms','/movies/salt-meridian'])
+    assert.equal(new URL(page.url()).searchParams.get('year'),'2025')
+    assert.match(await tile.getAttribute('aria-label'),/^Low Orbit(?:,|$)/)
+   }
+   await assertAuthoredCatalogue()
+   report.moviesNetwork=await page.evaluate(()=>({browserOnline:navigator.onLine,offlineNotice:document.querySelector('.offline-banner')?.textContent??null}))
+   assert.equal(typeof report.moviesNetwork.browserOnline,'boolean')
    await hit(az)
    assert.equal(await az.getAttribute('aria-pressed'),'true')
    assert.equal(await allMovies.getAttribute('aria-pressed'),'false')
-   const tile=page.locator('.grid-posters a.card-poster[href="/movies/low-orbit"]')
-   await tile.waitFor({state:'visible'})
+   await assertAuthoredCatalogue()
    assert.equal(await tile.count(),1)
-   assert.match(await tile.getAttribute('aria-label'),/^Low Orbit(?:,|$)/)
    assert.equal(new URL(page.url()).pathname,'/movies')
    await tile.scrollIntoViewIfNeeded()
-   checks.push('Actual Movies landing Low Orbit and A-Z browsing selection reached its unique exact PosterCard')
+   checks.push('Actual 2025 Movies filter and A-Z selection preserve exact authored catalogue and unique Low Orbit PosterCard')
    // Observe only the exact sample-library storage slot over the actual menu
    // and destination operation. Same-value writes are still counted; preserve
    // the browser's real Storage method outcomes and all unrelated keys.
