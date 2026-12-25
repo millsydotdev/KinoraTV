@@ -109,39 +109,59 @@ export function parsePodcastXml(xmlText: string, feedUrl: string): PodcastParseR
     throw new Error('Malformed XML document received from podcast feed.')
   }
 
-  // Detect Atom vs RSS
-  const isAtom = doc.documentElement.nodeName.toLowerCase() === 'feed'
-  if (isAtom) {
-    return parseAtomFeed(doc, feedUrl)
+  const root = doc.documentElement
+  // Preserve legacy unnamespaced Atom only when the root and all standard
+  // children are also unnamespaced. A foreign namespace never supplies fields.
+  if (isElement(root, 'feed', ATOM_NS) || isElement(root, 'feed', null)) {
+    return parseAtomFeed(root, feedUrl)
   }
-  return parseRssFeed(doc, feedUrl)
+  if (isElement(root, 'rss', null)) return parseRssFeed(root, feedUrl)
+  throw new Error('Unsupported podcast feed: expected RSS or Atom.')
 }
 
-function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
-  const channel = doc.querySelector('channel')
+const ATOM_NS = 'http://www.w3.org/2005/Atom'
+const ITUNES_NS = 'http://www.itunes.com/dtds/podcast-1.0.dtd'
+const CONTENT_NS = 'http://purl.org/rss/1.0/modules/content/'
+
+function isElement(element: Element, localName: string, namespaceURI: string | null): boolean {
+  return element.localName === localName && element.namespaceURI === namespaceURI
+}
+
+// Scope identity and media metadata to direct children of the correct owner.
+// Prefixes are aliases for exact namespace URIs, never identity on their own.
+function directChildren(parent: Element | undefined, localName: string, namespaceURI: string | null = null): Element[] {
+  return parent ? Array.from(parent.children).filter(child => isElement(child, localName, namespaceURI)) : []
+}
+
+function directChild(parent: Element | undefined, localName: string, namespaceURI: string | null = null): Element | undefined {
+  return directChildren(parent, localName, namespaceURI)[0]
+}
+
+function parseRssFeed(root: Element, feedUrl: string): PodcastParseResult {
+  const channel = directChild(root, 'channel')
   if (!channel) {
     throw new Error('Invalid podcast feed: missing <channel> element.')
   }
 
-  const title = channel.querySelector('title')?.textContent?.trim() || 'Untitled Podcast'
-  const description = cleanHtmlText(channel.querySelector('description')?.textContent || '')
-  const link = channel.querySelector('link')?.textContent?.trim() || feedUrl
+  const title = directChild(channel, 'title')?.textContent?.trim() || 'Untitled Podcast'
+  const description = cleanHtmlText(directChild(channel, 'description')?.textContent || '')
+  const link = directChild(channel, 'link')?.textContent?.trim() || feedUrl
 
   // Channel author
-  const itunesAuthor = channel.getElementsByTagName('itunes:author')[0]?.textContent?.trim()
-  const author = itunesAuthor || channel.querySelector('managingEditor')?.textContent?.trim() || undefined
+  const itunesAuthor = directChild(channel, 'author', ITUNES_NS)?.textContent?.trim()
+  const author = itunesAuthor || directChild(channel, 'managingEditor')?.textContent?.trim() || undefined
 
   // Resolve authored cover addresses against the feed, never against Kinora's page.
-  const itunesImg = channel.getElementsByTagName('itunes:image')[0]
+  const itunesImg = directChild(channel, 'image', ITUNES_NS)
   const artworkUrl = webUrl(itunesImg?.getAttribute('href')?.trim(), feedUrl)
-    || webUrl(channel.querySelector('image > url')?.textContent?.trim(), feedUrl)
+    || webUrl(directChild(directChild(channel, 'image'), 'url')?.textContent?.trim(), feedUrl)
     || null
 
-  const language = channel.querySelector('language')?.textContent?.trim()
-  const lastBuildDate = channel.querySelector('lastBuildDate')?.textContent?.trim()
+  const language = directChild(channel, 'language')?.textContent?.trim()
+  const lastBuildDate = directChild(channel, 'lastBuildDate')?.textContent?.trim()
 
   const categories: string[] = []
-  const catNodes = channel.querySelectorAll('category')
+  const catNodes = directChildren(channel, 'category')
   catNodes.forEach((node) => {
     const text = node.textContent?.trim()
     if (text && !categories.includes(text)) categories.push(text)
@@ -150,28 +170,28 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
   const podcastId = `pod-${identity(feedUrl)}`
 
   // Parse items
-  const itemNodes = channel.querySelectorAll('item')
+  const itemNodes = directChildren(channel, 'item')
   const episodes: PodcastEpisode[] = []
   const seenGuids = new Set<string>()
   const seenUrls = new Set<string>()
 
   let epIndex = 1
   itemNodes.forEach((item) => {
-    const itemTitle = item.querySelector('title')?.textContent?.trim() || `Episode ${epIndex}`
+    const itemTitle = directChild(item, 'title')?.textContent?.trim() || `Episode ${epIndex}`
     const itemDesc = cleanHtmlText(
-      item.getElementsByTagName('content:encoded')[0]?.textContent ||
-        item.getElementsByTagName('itunes:summary')[0]?.textContent ||
-        item.querySelector('description')?.textContent ||
+      directChild(item, 'encoded', CONTENT_NS)?.textContent ||
+        directChild(item, 'summary', ITUNES_NS)?.textContent ||
+        directChild(item, 'description')?.textContent ||
         '',
     )
-    const pubDate = item.querySelector('pubDate')?.textContent?.trim() || ''
+    const pubDate = directChild(item, 'pubDate')?.textContent?.trim() || ''
 
-    const enclosure = firstAudioEnclosure(item.querySelectorAll('enclosure'), 'url', feedUrl)
+    const enclosure = firstAudioEnclosure(directChildren(item, 'enclosure'), 'url', feedUrl)
     if (!enclosure) return
     const { audioUrl, mimeType, fileSize } = enclosure
 
     // Guid for deduplication
-    const guid = item.querySelector('guid')?.textContent?.trim() || audioUrl
+    const guid = directChild(item, 'guid')?.textContent?.trim() || audioUrl
     const normalizedUrl = audioUrl
 
     if (seenGuids.has(guid) || seenUrls.has(normalizedUrl)) {
@@ -181,16 +201,16 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
     seenUrls.add(normalizedUrl)
 
     // Duration
-    const itunesDur = item.getElementsByTagName('itunes:duration')[0]?.textContent
+    const itunesDur = directChild(item, 'duration', ITUNES_NS)?.textContent
     const { text: duration, ms: durationMs } = parsePodcastDuration(itunesDur)
 
     // Episode & Season numbers
-    const itunesEp = item.getElementsByTagName('itunes:episode')[0]?.textContent
-    const itunesSeason = item.getElementsByTagName('itunes:season')[0]?.textContent
+    const itunesEp = directChild(item, 'episode', ITUNES_NS)?.textContent
+    const itunesSeason = directChild(item, 'season', ITUNES_NS)?.textContent
     const episodeNumber = itunesEp ? parseInt(itunesEp, 10) : epIndex
     const seasonNumber = itunesSeason ? parseInt(itunesSeason, 10) : null
 
-    const itemItunesImg = item.getElementsByTagName('itunes:image')[0]
+    const itemItunesImg = directChild(item, 'image', ITUNES_NS)
     const epArt = webUrl(itemItunesImg?.getAttribute('href')?.trim(), feedUrl)
 
     episodes.push({
@@ -231,34 +251,34 @@ function parseRssFeed(doc: Document, feedUrl: string): PodcastParseResult {
   }
 }
 
-function parseAtomFeed(doc: Document, feedUrl: string): PodcastParseResult {
-  const feed = doc.documentElement
-  const title = feed.querySelector('title')?.textContent?.trim() || 'Atom Feed'
-  const description = cleanHtmlText(feed.querySelector('subtitle')?.textContent || '')
-  const link = feed.querySelector('link[rel="alternate"]')?.getAttribute('href') || feedUrl
-  const author = feed.querySelector('author > name')?.textContent?.trim() || undefined
-  const artworkUrl = webUrl(feed.querySelector('logo')?.textContent?.trim(), feedUrl)
-    || webUrl(feed.querySelector('icon')?.textContent?.trim(), feedUrl)
+function parseAtomFeed(feed: Element, feedUrl: string): PodcastParseResult {
+  const ns = feed.namespaceURI
+  const title = directChild(feed, 'title', ns)?.textContent?.trim() || 'Atom Feed'
+  const description = cleanHtmlText(directChild(feed, 'subtitle', ns)?.textContent || '')
+  const link = directChildren(feed, 'link', ns).find(link => link.getAttribute('rel') === 'alternate')?.getAttribute('href') || feedUrl
+  const author = directChild(directChild(feed, 'author', ns), 'name', ns)?.textContent?.trim() || undefined
+  const artworkUrl = webUrl(directChild(feed, 'logo', ns)?.textContent?.trim(), feedUrl)
+    || webUrl(directChild(feed, 'icon', ns)?.textContent?.trim(), feedUrl)
     || null
 
   const podcastId = `pod-${identity(feedUrl)}`
-  const entryNodes = feed.querySelectorAll('entry')
+  const entryNodes = directChildren(feed, 'entry', ns)
   const episodes: PodcastEpisode[] = []
   const seenGuids = new Set<string>()
   const seenUrls = new Set<string>()
 
   let index = 1
   entryNodes.forEach((entry) => {
-    const entryTitle = entry.querySelector('title')?.textContent?.trim() || `Entry ${index}`
-    const entryDesc = cleanHtmlText(entry.querySelector('summary')?.textContent || entry.querySelector('content')?.textContent || '')
-    const pubDate = entry.querySelector('published')?.textContent?.trim() || entry.querySelector('updated')?.textContent?.trim() || ''
+    const entryTitle = directChild(entry, 'title', ns)?.textContent?.trim() || `Entry ${index}`
+    const entryDesc = cleanHtmlText(directChild(entry, 'summary', ns)?.textContent || directChild(entry, 'content', ns)?.textContent || '')
+    const pubDate = directChild(entry, 'published', ns)?.textContent?.trim() || directChild(entry, 'updated', ns)?.textContent?.trim() || ''
 
-    const enclosure = firstAudioEnclosure(entry.querySelectorAll('link[rel="enclosure"]'), 'href', feedUrl)
+    const enclosure = firstAudioEnclosure(directChildren(entry, 'link', ns).filter(link => link.getAttribute('rel') === 'enclosure'), 'href', feedUrl)
     if (!enclosure) return
     const { audioUrl, mimeType, fileSize } = enclosure
-    const epArt = webUrl(entry.getElementsByTagName('itunes:image')[0]?.getAttribute('href')?.trim(), feedUrl)
+    const epArt = webUrl(directChild(entry, 'image', ITUNES_NS)?.getAttribute('href')?.trim(), feedUrl)
 
-    const guid = entry.querySelector('id')?.textContent?.trim() || audioUrl
+    const guid = directChild(entry, 'id', ns)?.textContent?.trim() || audioUrl
     if (seenGuids.has(guid) || seenUrls.has(audioUrl)) return
     seenGuids.add(guid)
     seenUrls.add(audioUrl)

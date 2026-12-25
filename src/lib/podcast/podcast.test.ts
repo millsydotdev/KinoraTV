@@ -123,6 +123,95 @@ describe('Podcast RSS and Atom Parser', () => {
     expect(another.episodes[0]?.id).not.toBe(original.episodes[0]?.id)
   })
 
+  it('keeps feed-level publisher, description and cover separate from RSS and Atom episode metadata', () => {
+    const source = 'https://owner.example/podcasts/feed.xml'
+    const rss = (channelIdentity: string) => `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+      ${channelIdentity}
+      <item><title>Guest episode</title><description>Episode description, not a publisher</description>
+        <itunes:author>Episode guest</itunes:author><itunes:image href="episode.png"/><category>Episode category</category>
+        <guid>episode-one</guid><enclosure url="episode.m4a" type="audio/mp4"/>
+      </item></channel></rss>`
+    const atom = (feedIdentity: string) => `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+      ${feedIdentity}
+      <entry><title>Guest episode</title><author><name>Episode guest</name></author>
+        <summary>Episode description, not a publisher</summary><logo>episode-only.png</logo>
+        <itunes:image href="episode.png"/><link rel="alternate" href="episode-only.html"/>
+        <id>urn:episode-one</id><link rel="enclosure" href="episode.m4a" type="audio/mp4"/>
+      </entry></feed>`
+    for (const [xml, fallback] of [[rss(''), 'Untitled Podcast'], [atom(''), 'Atom Feed']] as const) {
+      const result = parsePodcastXml(xml, source)
+      expect(result.podcast).toMatchObject({ title: fallback, author: undefined, description: '', artworkUrl: null, link: source })
+      expect(result.podcast.categories).not.toContain('Episode category')
+      expect(result.episodes).toHaveLength(1)
+      expect(result.episodes[0]).toMatchObject({
+        title: 'Guest episode', description: 'Episode description, not a publisher',
+        artworkUrl: 'https://owner.example/podcasts/episode.png', audioUrl: 'https://owner.example/podcasts/episode.m4a',
+      })
+    }
+    const rssOwned = parsePodcastXml(rss('<title>Confirmed show</title><description>Show summary</description><itunes:author>Actual publisher</itunes:author><itunes:image href="show.png"/>'), source)
+    const atomOwned = parsePodcastXml(atom('<title>Confirmed show</title><subtitle>Show summary</subtitle><author><name>Actual publisher</name></author><logo>show.png</logo>'), source)
+    for (const result of [rssOwned, atomOwned]) {
+      expect(result.podcast).toMatchObject({ title: 'Confirmed show', description: 'Show summary', author: 'Actual publisher',
+        artworkUrl: 'https://owner.example/podcasts/show.png' })
+      expect(result.episodes[0]!.artworkUrl).toBe('https://owner.example/podcasts/episode.png')
+    }
+  })
+
+  it('accepts prefixed Atom but never lets foreign or nested extension metadata own feed or enclosure identity', () => {
+    const source = 'https://owner.example/podcasts/feed.xml'
+    const xml = `<a:feed xmlns:a="http://www.w3.org/2005/Atom" xmlns:i="http://www.itunes.com/dtds/podcast-1.0.dtd">
+      <title xmlns="urn:foreign">Impostor show</title><subtitle xmlns="urn:foreign">Impostor description</subtitle>
+      <author xmlns="urn:foreign"><name>Impostor publisher</name></author>
+      <logo xmlns="urn:foreign">wrong.png</logo><link xmlns="urn:foreign" rel="alternate" href="wrong.html"/>
+      <a:title>Actual show</a:title><a:subtitle>Actual summary</a:subtitle>
+      <a:author><name xmlns="urn:foreign">Nested impostor</name><a:name>Actual publisher</a:name></a:author>
+      <a:logo>correct.png</a:logo><a:link rel="alternate" href="correct.html"/>
+      <entry xmlns="urn:foreign"><title>Fake entry</title><link rel="enclosure" href="wrong.m4a"/></entry>
+      <a:entry><title xmlns="urn:foreign">Wrong episode</title><a:title>Actual episode</a:title>
+        <a:id>urn:correct</a:id><a:summary>Actual episode text</a:summary>
+        <link xmlns="urn:foreign" rel="enclosure" href="wrong.m4a" type="audio/mp4"/>
+        <a:link rel="enclosure" href="https://bad:secret@owner.example/unsafe.m4a" type="audio/mp4"/>
+        <a:link rel="enclosure" href="correct.m4a" type="audio/mp4"/>
+        <i:image href="episode.png"/></a:entry></a:feed>`
+    const result = parsePodcastXml(xml, source)
+    expect(result.podcast).toMatchObject({ title: 'Actual show', author: 'Actual publisher', description: 'Actual summary',
+      artworkUrl: 'https://owner.example/podcasts/correct.png', link: 'correct.html' })
+    expect(result.episodes).toHaveLength(1)
+    expect(result.episodes[0]).toMatchObject({ title: 'Actual episode', description: 'Actual episode text', guid: 'urn:correct',
+      audioUrl: 'https://owner.example/podcasts/correct.m4a', artworkUrl: 'https://owner.example/podcasts/episode.png' })
+    expect(() => parsePodcastXml('<feed xmlns="urn:foreign"><title>Impostor</title></feed>', source)).toThrow('Unsupported podcast feed')
+  })
+
+  it('requires a direct unnamespaced RSS channel and ignores foreign RSS fields and spoofed iTunes prefixes', () => {
+    const source = 'https://owner.example/podcasts/feed.xml'
+    const xml = `<rss xmlns:itunes="urn:foreign" xmlns:official="http://www.itunes.com/dtds/podcast-1.0.dtd">
+      <extension><channel><title>Nested impostor</title><item><enclosure url="wrong.m4a"/></item></channel></extension>
+      <channel xmlns="urn:foreign"><title>Foreign impostor</title></channel>
+      <channel><title xmlns="urn:foreign">Wrong title</title><title>Actual show</title>
+        <itunes:author>Impostor publisher</itunes:author><official:author>Actual publisher</official:author>
+        <description xmlns="urn:foreign">Wrong description</description><description>Actual summary</description>
+        <itunes:image href="wrong.png"/><official:image href="show.png"/>
+        <item xmlns="urn:foreign"><title>Foreign episode</title><enclosure url="wrong.m4a"/></item>
+        <item><title>Actual episode</title><guid>correct</guid>
+          <enclosure xmlns="urn:foreign" url="wrong.m4a" type="audio/mp4"/>
+          <extension><enclosure url="nested.m4a" type="audio/mp4"/></extension>
+          <enclosure url="file:///not-allowed.m4a" type="audio/mp4"/>
+          <enclosure url="correct.m4a" type="audio/mp4"/><official:image href="episode.png"/>
+        </item></channel></rss>`
+    const result = parsePodcastXml(xml, source)
+    expect(result.podcast).toMatchObject({ title: 'Actual show', author: 'Actual publisher', description: 'Actual summary',
+      artworkUrl: 'https://owner.example/podcasts/show.png' })
+    expect(result.episodes).toHaveLength(1)
+    expect(result.episodes[0]).toMatchObject({ title: 'Actual episode', guid: 'correct',
+      audioUrl: 'https://owner.example/podcasts/correct.m4a', artworkUrl: 'https://owner.example/podcasts/episode.png' })
+    expect(() => parsePodcastXml('<rss><extension><channel><title>Nested impostor</title></channel></extension></rss>', source)).toThrow('missing <channel>')
+    expect(() => parsePodcastXml('<rss><channel xmlns="urn:foreign"><title>Foreign impostor</title></channel></rss>', source)).toThrow('missing <channel>')
+    // Legacy Atom without an explicit namespace remains compatible only with unnamespaced direct children.
+    const legacy = parsePodcastXml('<feed><title xmlns="urn:foreign">Wrong</title><title>Legacy</title><entry><title>Episode</title><link rel="enclosure" href="legacy.m4a"/></entry></feed>', source)
+    expect(legacy.podcast.title).toBe('Legacy')
+    expect(legacy.episodes[0]?.audioUrl).toBe('https://owner.example/podcasts/legacy.m4a')
+  })
+
   it('parses Atom podcast feeds correctly', () => {
     const result = parsePodcastXml(sampleAtomXml, 'https://example.com/atom.xml')
     expect(result.podcast.title).toBe('Independent Science Weekly')
