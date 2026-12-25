@@ -1,9 +1,12 @@
 # KinoraTV Centralised Versioning System and Application-Wide Synchronisation
 
-**Date:** 2026-11-16  
-**Status:** Complete, Verified, and Production-Ready  
-**Current Authoritative Version:** `0.5.0`  
-**Git Branch:** `main`
+**Historical baseline:** 2026-11-16 (`0.5.0`)
+
+**Current status:** 0.7.0 unreleased development; production acceptance remains open
+
+**Current authoritative version:** `0.7.0`
+
+**Development branch:** `v0.7.0`
 
 ---
 
@@ -18,7 +21,7 @@ Any version drift or mismatch across metadata files, build artifacts, or git tag
 ## 2. The Single Authoritative Version Source
 
 - **Location:** `package.json` at repository root (`/package.json`)
-- **Field:** `"version": "0.5.0"`
+- **Current development value:** `"version": "0.7.0"` (unreleased, `v0.7.0`)
 - **Standard:** Semantic Versioning 2.0.0 (`MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`)
 
 Tauri 2 officially supports dynamic inheritance of the package version via `"version": "../package.json"` in `src-tauri/tauri.conf.json`. Cargo requires a static literal in `src-tauri/Cargo.toml`, which is synchronized automatically via `scripts/sync-version.cjs` and checked at compile time by a dedicated Rust unit test (`cargo_version_matches_package_json` in `src-tauri/src/lib.rs`).
@@ -135,24 +138,15 @@ npm run test:rust
 bash scripts/quality-gate.sh
 ```
 
-### Step 3: Commit to Main
+### Step 3: Commit to the development branch
 
-All changes must be committed directly to `main`:
+Commit synchronized version changes to the versioned development branch. Require the applicable local and full hosted checks and review before any merge to `main`.
 
-```bash
-git add package.json package-lock.json src-tauri/Cargo.toml
-git commit -m "chore(release): bump authoritative version to 0.6.0"
-```
+### Step 4: Verify release and distribution approval
 
-### Step 4: Tag and Push
+Only the owner approves merging to `main`, release creation or publication. Verify the exact main commit, reviewed release notes, signed artifacts, checksums and applicable platform acceptance before any tag or publication. Green development CI is not release authorization.
 
-```bash
-git tag v0.6.0
-git push origin main
-git push origin v0.6.0
-```
-
-GitHub Actions will execute `.github/workflows/release.yml`, validate the git tag against `package.json`, build all platform targets, generate `latest.json`, and publish the release.
+Android package identities and version codes are independent. `scripts/android-version.cjs` derives stable codes from the authoritative root version using the historical TV radix 1000 and Remote radix 100; minor and patch must be below each radix. The development candidates for `0.7.0` are TV `7000` and Remote `700`. These are arithmetic values, not evidence of accepted store updates. Verify both published version-code floors and signed APK/AAB identities before a release. Android prerelease and build-metadata numbering require a separately reviewed monotone reserved-code policy and fail closed until one exists; desktop prerelease channels are unchanged.
 
 ---
 

@@ -387,13 +387,14 @@ jobs:
           OUT_DIR="android-tv-dist"
           mkdir -p "$OUT_DIR"
 
-          apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*release*.apk' ! -name '*unsigned*' -print -quit)"
-          if [ -z "$apk" ]; then
-            echo "::error::Signed KinoraTV release APK not found."
+          mapfile -d '' apks < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*release*.apk' ! -name '*unsigned*' -print0)
+          if ((${#apks[@]} != 1)); then
+            echo "::error::Expected exactly one signed KinoraTV release APK."
             find src-tauri/gen/android/app/build/outputs -type f -print || true
             exit 1
           fi
-          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" | grep -F "package: name='io.github.millsydotdev.kinora'"
+          apk="${apks[0]}"
+          node scripts/android-version.cjs verify-apks tv "$ANDROID_HOME/build-tools/37.0.0/aapt" "$apk"
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
           cp "$apk" "$OUT_DIR/KinoraTV_${VERSION}_android-universal.apk"
 
@@ -438,6 +439,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
       - name: Select preinstalled JDK 17 and Android SDK
         shell: bash
         run: |
@@ -450,6 +456,16 @@ jobs:
           echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$sdk_home" >> "$GITHUB_ENV"
           echo "$java_home/bin" >> "$GITHUB_PATH"
+          if [ ! -x "$sdk_home/build-tools/36.0.0/aapt" ] || [ ! -x "$sdk_home/build-tools/36.0.0/apksigner" ]; then
+            sdkmanager="$sdk_home/cmdline-tools/latest/bin/sdkmanager"
+            test -x "$sdkmanager"
+            set +o pipefail
+            yes | "$sdkmanager" --sdk_root="$sdk_home" --licenses >/dev/null
+            set -o pipefail
+            "$sdkmanager" --sdk_root="$sdk_home" "build-tools;36.0.0"
+          fi
+          test -x "$sdk_home/build-tools/36.0.0/aapt"
+          test -x "$sdk_home/build-tools/36.0.0/apksigner"
 
       - name: Cache Gradle dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -506,10 +522,11 @@ jobs:
 
           apk="apps/kinora-remote/app/build/outputs/apk/release/app-release.apk"
           aab="apps/kinora-remote/app/build/outputs/bundle/release/app-release.aab"
-          test -f "$apk"
-          build_tools="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
-          "$ANDROID_HOME/build-tools/$build_tools/aapt" dump badging "$apk" | grep -F "package: name='io.github.millsydotdev.kinora.remote'"
-          "$ANDROID_HOME/build-tools/$build_tools/apksigner" verify --print-certs "$apk"
+          mapfile -d '' apks < <(find apps/kinora-remote/app/build/outputs/apk/release -type f -name '*release*.apk' ! -name '*unsigned*' -print0)
+          ((${#apks[@]} == 1))
+          test "${apks[0]}" = "$apk"
+          node scripts/android-version.cjs verify-apks remote "$ANDROID_HOME/build-tools/36.0.0/aapt" "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk"
           cp "$apk" "$OUT_DIR/KinoraRemote_${VERSION}_android.apk"
           if [ -f "$aab" ]; then
             cp "$aab" "$OUT_DIR/KinoraRemote_${VERSION}_android.aab"

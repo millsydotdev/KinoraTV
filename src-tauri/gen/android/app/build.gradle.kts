@@ -14,6 +14,23 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val kinoraRoot = rootProject.file("../../../")
+val androidMetadata = groovy.json.JsonSlurper().parseText(
+    providers.exec {
+        workingDir(kinoraRoot)
+        commandLine("node", "scripts/android-version.cjs", "metadata", "tv")
+    }.standardOutput.asText.get()
+) as Map<*, *>
+val derivedVersionName = androidMetadata["versionName"] as String
+val derivedVersionCode = (androidMetadata["versionCode"] as Number).toInt()
+require(androidMetadata["packageName"] == "io.github.millsydotdev.kinora")
+tauriProperties.getProperty("tauri.android.versionName")?.let {
+    require(it == derivedVersionName) { "Tauri Android versionName disagrees with root package.json." }
+}
+tauriProperties.getProperty("tauri.android.versionCode")?.let {
+    require(it == derivedVersionCode.toString()) { "Tauri Android versionCode disagrees with version policy." }
+}
+
 val keystoreProperties = Properties().apply {
     val propFile = rootProject.file("keystore.properties")
     if (propFile.exists()) {
@@ -43,8 +60,8 @@ android {
         applicationId = "io.github.millsydotdev.kinora"
         minSdk = 24
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionCode = derivedVersionCode
+        versionName = derivedVersionName
     }
     signingConfigs {
         if (hasReleaseSigning) {

@@ -24,6 +24,7 @@ npm run lint:markdown
 npm run version:check
 npm run changelog:validate
 node --test scripts/version-guard.node-test.cjs
+node --test scripts/android-version.node-test.cjs
 echo "PASS: Security/IPC/CSP guard, authoritative version, and changelog are valid."
 
 # Gate 1: TypeScript Static Typecheck

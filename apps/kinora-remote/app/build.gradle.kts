@@ -5,35 +5,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val rootPkgFile = rootProject.file("../../package.json")
-val derivedVersionName = run {
-    val override = providers.gradleProperty("kinoraVersion").orNull
-        ?: System.getenv("KINORA_APP_VERSION")
-    if (!override.isNullOrBlank()) {
-        override.trim().removePrefix("v")
-    } else if (rootPkgFile.exists()) {
-        Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
-            .find(rootPkgFile.readText())
-            ?.groupValues
-            ?.getOrNull(1)
-            ?: "0.1.0"
-    } else {
-        "0.1.0"
-    }
+val kinoraRoot = rootProject.file("../../")
+val androidMetadata = groovy.json.JsonSlurper().parseText(
+    providers.exec {
+        workingDir(kinoraRoot)
+        commandLine("node", "scripts/android-version.cjs", "metadata", "remote")
+    }.standardOutput.asText.get()
+) as Map<*, *>
+val derivedVersionName = androidMetadata["versionName"] as String
+val derivedVersionCode = (androidMetadata["versionCode"] as Number).toInt()
+require(androidMetadata["packageName"] == "io.github.millsydotdev.kinora.remote")
+listOfNotNull(providers.gradleProperty("kinoraVersion").orNull, System.getenv("KINORA_APP_VERSION")).forEach {
+    require(it == derivedVersionName) { "Kinora Remote version override disagrees with root package.json." }
 }
-
-val derivedVersionCode = run {
-    val override = (providers.gradleProperty("kinoraVersionCode").orNull
-        ?: System.getenv("KINORA_VERSION_CODE"))?.toIntOrNull()
-    if (override != null && override > 0) {
-        override
-    } else {
-        val parts = derivedVersionName.substringBefore("-").split(".")
-        val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
-        val minor = parts.getOrNull(1)?.toIntOrNull() ?: 1
-        val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
-        maxOf(1, major * 10000 + minor * 100 + patch)
-    }
+listOfNotNull(providers.gradleProperty("kinoraVersionCode").orNull, System.getenv("KINORA_VERSION_CODE")).forEach {
+    require(it == derivedVersionCode.toString()) { "Kinora Remote version-code override disagrees with version policy." }
 }
 
 val keystoreProps = Properties().apply {

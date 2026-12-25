@@ -7,6 +7,7 @@ npm run lint:markdown
 npm run version:check
 npm run changelog:validate
 node --test scripts/version-guard.node-test.cjs
+node --test scripts/android-version.node-test.cjs
 node --test scripts/pre-push-order.node-test.mjs
 node --test scripts/pre-push-dev.node-test.mjs
 npm run typecheck
