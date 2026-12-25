@@ -95,24 +95,35 @@ const nativeControlState = selector => js(`const nodes=[...document.querySelecto
   const hit=x>=0&&y>=0&&x<innerWidth&&y<innerHeight?document.elementFromPoint(x,y):null;
   const closed=e.closest('details:not([open])');
   const collapsed=!!closed&&!(e.matches('summary')&&e.parentElement===closed&&closed.querySelector(':scope > summary')===e);
-  const ancestors=[];let visible=!collapsed,busy=false;
+  const ancestors=[],scrollParents=[];let visible=!collapsed,busy=false;
   for(let n=e;n instanceof HTMLElement;n=n.parentElement){const cs=getComputedStyle(n);
     if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=0.01)visible=false;
     if(n.matches('.player-bottom,.player-drawer,.audio-now-playing-overlay')&&n.getAnimations?.().some(a=>a.playState==='running'||a.pending))busy=true;
-    if(n.matches('.player-bottom,.player-drawer,.player,.audio-now-playing-overlay,details'))ancestors.push({class:n.className,opacity:cs.opacity,pointerEvents:cs.pointerEvents,transform:cs.transform})}
+    if(n.matches('.player-bottom,.player-drawer,.player,.audio-now-playing-overlay,details'))ancestors.push({class:n.className,opacity:cs.opacity,pointerEvents:cs.pointerEvents,transform:cs.transform});
+    if(n!==e&&(n===document.scrollingElement||/^(auto|scroll|overlay)$/.test(cs.overflowY)||/^(auto|scroll|overlay)$/.test(cs.overflowX))&&(n.scrollHeight>n.clientHeight+1||n.scrollWidth>n.clientWidth+1)){
+      const p=n.getBoundingClientRect();scrollParents.push({class:n.className,tag:n.tagName,top:p.top,bottom:p.bottom,scrollTop:n.scrollTop,scrollLeft:n.scrollLeft,clientHeight:n.clientHeight,scrollHeight:n.scrollHeight})}}
   const inViewport=r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;
-  const ready=inViewport&&visible&&!busy&&e.matches('button:not(:disabled),summary')&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]')&&!!hit&&(hit===e||e.contains(hit));
-  return {count:nodes.length,ready,inViewport,collapsed,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector)
+  const actionable=e.matches('button:not(:disabled),summary')&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]');
+  const hitOwned=!!hit&&(hit===e||e.contains(hit));
+  const ready=inViewport&&visible&&!busy&&actionable&&hitOwned;
+  return {count:nodes.length,ready,inViewport,collapsed,actionable,hitOwned,scrollParents,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector)
 const clickStableNative = async (selector,label,{scroll=false}={}) => {
   const deadline=Date.now()+10000
   let actual=null,prior=null,stable=0,scrolled=false
   try {
     while(Date.now()<deadline){
       actual=await nativeControlState(selector)
-      if(scroll&&!scrolled&&actual.count===1&&actual.visible&&!actual.collapsed&&!actual.inViewport&&!actual.busy){
-        // Scroll actual content only; never inject a component activation.
-        await js(`const e=document.querySelector(arguments[0]);e?.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return !!e`,selector)
-        scrolled=true;stable=0;prior=null;await wait(100);continue
+      if(scroll&&!scrolled&&actual.count===1&&actual.visible&&!actual.collapsed&&actual.actionable&&!actual.ready&&!actual.busy&&actual.scrollParents?.length){
+        // A control may be in the browser viewport yet clipped by its own pane
+        // or behind a sticky header. Center the real scrollable content, not
+        // the overlay/header, and still require an exact stable hit below.
+        const before=actual.scrollParents
+        assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null;if(!e)return false;e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return true`,selector),'Actual scroll target disappeared')
+        scrolled=true;stable=0;prior=null;await wait(100)
+        const after=await nativeControlState(selector)
+        const moved=before.some((row,index)=>row.class===after.scrollParents?.[index]?.class&&row.tag===after.scrollParents[index].tag&&(row.scrollTop!==after.scrollParents[index].scrollTop||row.scrollLeft!==after.scrollParents[index].scrollLeft))
+        note('actual native pane scroll '+label,JSON.stringify({before,after:after.scrollParents,moved,hitOwned:after.hitOwned}))
+        continue
       }
       const geometry=actual.ready&&prior?.ready&&['left','top','width','height'].every(key=>Math.abs(actual.rect[key]-prior.rect[key])<=.25)
       const transforms=geometry&&JSON.stringify(actual.ancestors)===JSON.stringify(prior.ancestors)
@@ -745,9 +756,28 @@ try {
     const enlarged=await activeOwnedCue091('175%')
     assert.ok(enlarged,'Exact owned active cue must remain visible at 175% on advancing decoder')
     await capture('091-native-readability.png')
+    // Record a separate unobstructed native video frame. The active cue and
+    // CSS size are measured on the identical decoder; visual raster inspection
+    // of the captured image remains separate from the DOM receipt.
+    if(!await js('return !!document.querySelector(\'.player-drawer[data-player-drawer=controls]\')'))throw new Error('Actual readability controls missing before close')
+    await clickStableNative('[aria-label="Close Playback Control Hub"]','091-caption-readability-close')
+    const unobstructed=await until(`(()=>{const r=window.__091CaptionSelection,v=document.querySelector('video.player-video'),track=r?.ownedTrack,t=r?.ownedTextTrack,p=document.querySelector('.player'),bottom=document.querySelector('.player-bottom');
+      if(!r||v!==r.v||v.currentSrc!==r.src||v.paused||v.readyState<2||v.currentTime<=${enlarged.time+.15}||!track?.isConnected||track.parentElement!==v||track.track!==t||track.readyState!==2||t?.mode!=='showing'||v.style.getPropertyValue('--cue-font-size')!=='175%'||!p?.classList.contains('controls-hidden')||document.querySelector('.player-drawer'))return null;
+      if(bottom){const cs=getComputedStyle(bottom),rect=bottom.getBoundingClientRect();if(cs.display!=='none'&&cs.visibility!=='hidden'&&Number(cs.opacity)>.01&&rect.top<innerHeight&&rect.bottom>0)return null}
+      const cue=[...(t.activeCues??[])].find(c=>c.text==='Owned native readability cue.'&&c.startTime===r.expectedCue?.start&&c.endTime===r.expectedCue?.end&&v.currentTime>=c.startTime&&v.currentTime<c.endTime);
+      return cue?{time:v.currentTime,start:cue.startTime,end:cue.endTime,size:'175%',controlsHidden:true}:null})()`,10000)
+    assert.ok(unobstructed,'Identical advancing enlarged native cue must remain active with controls hidden')
+    note('091 actual native cue with unobstructed HUD',JSON.stringify(unobstructed))
+    await capture('091-native-readability-unobstructed.png')
+    await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'091-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:viewport091.x,y:viewport091.y}]}]})
+    await clickReady091('[data-testid="player-control-hub-btn"]','readability-reopen-hub')
+    assert(await until("document.querySelector('[data-testid=player-control-hub-btn]')?.getAttribute('aria-expanded')==='true'&&!!document.querySelector('.player-drawer[data-player-drawer=controls]')"),'Actual readability controls did not reopen')
+    if(!await js("return !!document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')"))await clickReady091('.player-drawer[data-player-drawer=controls] [data-testid="pch-cat-subtitles"]','readability-reopen-subtitles')
+    assert(await until("document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')&&[...document.querySelectorAll('.pch-slider-row')].some(l=>l.textContent.includes('Font Size'))"),'Actual subtitle controls did not reopen')
+    assert(await js("const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.textContent.includes('Font Size'))?.querySelector('input');if(!s||Number(s.value)!==175)return false;s.focus();return document.activeElement===s"),'Exact enlarged slider did not restore real keyboard focus')
     await pressKey('\uE011') // Home
     for(let n=75;n<font;n+=5)await pressKey('\uE014') // ArrowRight
-    const restored=await activeOwnedCue091(font+'%',enlarged.time+.15)
+    const restored=await activeOwnedCue091(font+'%',unobstructed.time+.15)
     assert.ok(restored,'Exact owned active cue must remain visible at restored font size')
     note('091 real owned cue before removal',JSON.stringify({enlarged,restored}))
     const remove091='.player-drawer[data-player-drawer=controls] [aria-label="Loaded external captions"] button'
