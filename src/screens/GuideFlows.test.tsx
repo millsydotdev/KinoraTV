@@ -970,8 +970,11 @@ describe('Live TV with a guide', () => {
 
     native.dvrScheduleRecording.mockRejectedValueOnce(new Error('synthetic schedule failure'))
     await click(button('Schedule Recording'))
-    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('synthetic schedule failure')
+    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('The recorder could not complete this request.')
+    expect(text()).not.toContain('synthetic schedule failure')
     expect(text()).not.toContain('Scheduled recording for "Next Show"')
+    expect(native.dvrScheduleRecording).toHaveBeenCalledTimes(1)
+    expect(button('Schedule Recording').disabled).toBe(false)
   })
 
   it('keeps Guide and Player recording feedback tied to the requested channel, programme and native outcome', async () => {
@@ -1051,8 +1054,13 @@ describe('Live TV with a guide', () => {
     expect(button('Record Now').disabled).toBe(false)
     await act(async () => { pending.reject(new Error('Next Show fixture failure')) })
     expect(document.querySelector('.panel-actions [role="alert"]')).toBeNull()
+    expect(text()).not.toContain('Next Show fixture failure')
     await select('Next Show')
-    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('Next Show fixture failure')
+    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('The recorder could not complete this request.')
+    expect(text()).not.toContain('Next Show fixture failure')
+    expect(text()).not.toContain('Scheduled recording for "Next Show"')
+    expect(native.dvrScheduleRecording).toHaveBeenCalledTimes(1)
+    expect(native.dvrStartRecording).not.toHaveBeenCalled()
     expect(button('Schedule Recording').disabled).toBe(false)
   })
 
