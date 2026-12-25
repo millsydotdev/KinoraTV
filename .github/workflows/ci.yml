@@ -81,15 +81,18 @@ jobs:
       contents: read
     steps:
       - name: Checkout exact run revision
+        id: visual_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Setup Node.js 22
+        id: visual_node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
       - name: Install Ubuntu fixture authoring prerequisites
+        id: visual_fixture_tools
         shell: bash
         run: |
           set -euo pipefail
@@ -98,6 +101,7 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
       - name: Verify revision and prepare bounded evidence directory
+        id: visual_revision
         shell: bash
         run: |
           set -euo pipefail
@@ -109,6 +113,7 @@ jobs:
           command -v ffprobe
           google-chrome --version > "$RUNNER_TEMP/kinora-visual-evidence/browser.txt"
       - name: Install locked dependencies and build the actual app
+        id: visual_build
         shell: bash
         run: |
           set -euo pipefail
@@ -118,6 +123,7 @@ jobs:
           find dist -type f -print0 | sort -z | xargs -0 -r sha256sum > "$RUNNER_TEMP/kinora-visual-evidence/dist-SHA256SUMS.txt"
           test -s "$RUNNER_TEMP/kinora-visual-evidence/dist-SHA256SUMS.txt"
       - name: Prepare integrity-locked Playwright tool for the existing hosted visual checkers
+        id: visual_playwright
         shell: bash
         run: |
           set -euo pipefail
@@ -130,6 +136,7 @@ jobs:
           printf '%s\n' '{"private":true}' > "$tool/package.json"
           node -e 'if(require(process.argv[1]).version!=="1.55.0")process.exit(1)' "$tool/node_modules/playwright-core/package.json"
       - name: Required application visual acceptance in isolated loopback network
+        id: visual_acceptance
         shell: bash
         run: |
           set -euo pipefail
@@ -160,6 +167,7 @@ jobs:
               bash scripts/e2e/run-hosted-visual.sh
           ' _ "$uid" "$gid" "$visual_home" "$GITHUB_WORKSPACE" "$evidence" "$GITHUB_SHA" "$chrome_bin" "$node_bin" "$RUNNER_TEMP/kinora-playwright/package.json"
       - name: Bind visual evidence to exact revision
+        id: visual_bind
         if: always()
         shell: bash
         run: |
@@ -171,6 +179,7 @@ jobs:
           fi
           (cd "$evidence" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
       - name: Retain bounded visual acceptance evidence
+        id: visual_full_upload
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -181,6 +190,82 @@ jobs:
             ${{ runner.temp }}/kinora-visual-evidence/**/*.txt
             ${{ runner.temp }}/kinora-visual-evidence/SHA256SUMS
           if-no-files-found: error
+          retention-days: 7
+      # This separate diagnostics download is intentionally text-only and
+      # best-effort. It changes no acceptance command, deadline or full artifact.
+      # Retain required full evidence first; optional diagnostics must not
+      # consume the time needed by that required upload.
+      - name: Prepare compact visual diagnostics
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.visual_checkout.outcome }}
+          NODE_OUTCOME: ${{ steps.visual_node.outcome }}
+          FIXTURE_TOOLS_OUTCOME: ${{ steps.visual_fixture_tools.outcome }}
+          REVISION_OUTCOME: ${{ steps.visual_revision.outcome }}
+          BUILD_OUTCOME: ${{ steps.visual_build.outcome }}
+          PLAYWRIGHT_OUTCOME: ${{ steps.visual_playwright.outcome }}
+          ACCEPTANCE_OUTCOME: ${{ steps.visual_acceptance.outcome }}
+          BIND_OUTCOME: ${{ steps.visual_bind.outcome }}
+          FULL_UPLOAD_OUTCOME: ${{ steps.visual_full_upload.outcome }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/kinora-visual-evidence"
+          compact="$RUNNER_TEMP/kinora-visual-compact"
+          mkdir -p "$compact/evidence"
+          # The expected run SHA is known even if checkout/setup failed.
+          # The actual revision file and bind result are separate evidence.
+          {
+            printf 'expected_run_sha=%s\n' "$GITHUB_SHA"
+            printf 'run_id=%s\nrun_attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'checkout=%s\nnode=%s\nfixture_tools=%s\nrevision=%s\nbuild=%s\nplaywright=%s\nacceptance=%s\nbind=%s\nfull_upload=%s\n' \
+              "${CHECKOUT_OUTCOME:-unknown}" "${NODE_OUTCOME:-unknown}" "${FIXTURE_TOOLS_OUTCOME:-unknown}" "${REVISION_OUTCOME:-unknown}" \
+              "${BUILD_OUTCOME:-unknown}" "${PLAYWRIGHT_OUTCOME:-unknown}" "${ACCEPTANCE_OUTCOME:-unknown}" "${BIND_OUTCOME:-unknown}" "${FULL_UPLOAD_OUTCOME:-unknown}"
+            if test -f "$evidence/revision.txt"; then
+              printf 'recorded_revision='
+              cat "$evidence/revision.txt"
+            else
+              printf 'recorded_revision=not_available\n'
+            fi
+            printf '%s\n' 'No images or raw runner environment are included.'
+            printf '%s\n' 'A compact receipt is not a substitute for the full visual evidence or required job result.'
+          } > "$compact/summary.txt"
+          # Only the existing public CI evidence's allowed text formats and
+          # manifest are copied. Do not copy the checkout, home, media, PNGs,
+          # arbitrary file types, or any secret-bearing GitHub environment.
+          # 16 MiB total, 4 MiB per file; omitted receipts are listed explicitly.
+          : > "$compact/omitted.txt"
+          count=0
+          bytes=0
+          max_bytes=$((16 * 1024 * 1024))
+          max_file=$((4 * 1024 * 1024))
+          if test -d "$evidence"; then
+            while IFS= read -r -d '' file; do
+              rel="${file#"$evidence"/}"
+              size=$(stat -c '%s' "$file")
+              if (( size > max_file || bytes + size > max_bytes || count >= 512 )); then
+                printf '%s\t%s bytes\n' "$rel" "$size" >> "$compact/omitted.txt"
+                continue
+              fi
+              mkdir -p "$compact/evidence/$(dirname "$rel")"
+              cp -- "$file" "$compact/evidence/$rel"
+              count=$((count + 1))
+              bytes=$((bytes + size))
+            done < <(find "$evidence" -type f ! -path '*/.*' \( -name '*.json' -o -name '*.txt' -o -name SHA256SUMS \) -print0 | sort -z)
+          fi
+          printf 'retained_evidence_files=%s\nretained_evidence_bytes=%s\n' "$count" "$bytes" >> "$compact/summary.txt"
+          (cd "$compact" && find . -type f ! -name COMPACT-SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > COMPACT-SHA256SUMS)
+      - name: Retain compact visual diagnostics
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-visual-compact-${{ github.sha }}
+          path: ${{ runner.temp }}/kinora-visual-compact/
+          if-no-files-found: warn
           retention-days: 7
 
   secret-scan:
