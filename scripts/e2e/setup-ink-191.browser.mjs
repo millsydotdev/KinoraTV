@@ -175,11 +175,11 @@ try{
   }
   try{
    await page.goto(new URL('/setup',origin).href)
+   const heading=page.getByRole('heading',{level:1,name:mode==='tv'?'Your personal media center, your way':'Welcome to Kinora'})
+   await heading.waitFor()
    const fontProof=await page.evaluate(async()=>{await document.fonts.ready; const canvas=document.createElement('canvas').getContext('2d');canvas.font='20px Arial';return {width:canvas.measureText('Kinora typography').width,loaded:[...document.fonts].filter(font=>font.family.includes('Hanken Grotesk')&&font.status==='loaded').length}})
    assert.ok(fontProof.width>0&&fontProof.loaded>0,'Visual renderer font prerequisite failed: '+JSON.stringify(fontProof))
    shots.push({fontProof})
-   const heading=page.getByRole('heading',{level:1,name:mode==='tv'?'Your personal media center, your way':'Welcome to Kinora'})
-   await heading.waitFor()
    await capture('welcome-wordmark',page.locator('.setup-head .logo-badge'))
    await capture('welcome-version',page.locator('.setup-welcome .setup-version-brand'))
    if(mode==='desktop'){
