@@ -2968,8 +2968,17 @@ pub(crate) mod tests {
         }))
         .is_none());
         assert!(catalogue_backdrop(&serde_json::json!({
-            "backdrop_path": ["http://127.0.0.1/image", "https://user:password@images.example.com/image"]
+            "backdrop_path": ["http://169.254.169.254/image", "https://user:password@images.example.com/image"]
         })).is_none());
+        let loopback = "http://127.0.0.1/image";
+        let fixture = catalogue_backdrop(&serde_json::json!({
+            "backdrop_path": [loopback, "https://user:password@images.example.com/image"]
+        }));
+        if cfg!(all(feature = "loopback-fixtures", dev)) {
+            assert_eq!(fixture.as_deref(), Some(loopback));
+        } else {
+            assert!(fixture.is_none());
+        }
         let mut oversized = vec![Value::Null; MAX_BACKDROP_CANDIDATES];
         oversized.push(Value::String(primary.to_owned()));
         assert!(catalogue_backdrop(&serde_json::json!({ "backdrop_path": oversized })).is_none());
@@ -3098,11 +3107,33 @@ pub(crate) mod tests {
         assert_eq!(provider.backdrop_address(&film).as_deref(), Some(url));
         assert!(admit("xt-owner-a", &generation_b, "movie", Some(url)).is_none());
         assert!(admit("xt-owner-a", &generation_a, "movie", None).is_none());
+        let loopback = "http://127.0.0.1/image";
+        let fixture = {
+            let owners = provider.connected.lock().unwrap();
+            provider.admit_detail_backdrop(
+                "xt-owner-a",
+                &owners,
+                &generation_a,
+                "movie",
+                "26",
+                Some(loopback),
+            )
+        };
+        if cfg!(all(feature = "loopback-fixtures", dev)) {
+            let handle = fixture.expect("dev fixture loopback must be admitted");
+            assert!(handle.contains(":movie:26:backdrop:"));
+            assert_eq!(
+                provider.backdrop_address(&handle).as_deref(),
+                Some(loopback)
+            );
+        } else {
+            assert!(fixture.is_none());
+        }
         assert!(admit(
             "xt-owner-a",
             &generation_a,
             "movie",
-            Some("http://127.0.0.1/image")
+            Some("http://169.254.169.254/image")
         )
         .is_none());
         assert!(admit(

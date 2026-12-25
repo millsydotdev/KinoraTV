@@ -2520,13 +2520,30 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none());
-            assert!(
-                cold.get_or_fetch_logo(Some(&url), Some(owner_b), Some(tvg_id))
-                    .await
-                    .unwrap()
-                    .is_none(),
-                "production blocked loopback is not allowed even if a test-only cache exists"
-            );
+            let public_logo = cold
+                .get_or_fetch_logo(Some(&url), Some(owner_b), Some(tvg_id))
+                .await
+                .unwrap();
+            if cfg!(all(feature = "loopback-fixtures", dev)) {
+                let art = public_logo.expect("dev fixture loopback must retain exact owner cache");
+                assert_eq!(art.mime_type, "image/png");
+                assert_eq!(art.bytes, blue);
+            } else {
+                assert!(
+                    public_logo.is_none(),
+                    "production blocked loopback is not allowed even if a test-only cache exists"
+                );
+            }
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            assert!(cold
+                .get_or_fetch_logo(
+                    Some("http://169.254.169.254/logo.png"),
+                    Some(owner_b),
+                    Some(tvg_id),
+                )
+                .await
+                .unwrap()
+                .is_none());
             assert!(cold
                 .get_or_fetch_logo_impl(Some(&missing), Some(owner_b), &policy)
                 .await
