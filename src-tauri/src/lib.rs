@@ -3011,7 +3011,8 @@ pub use desktop::run;
 /// identity. Only the production desktop bundle can enter this legacy mode.
 #[cfg(feature = "desktop")]
 pub fn desktop_headless_allowed() -> bool {
-    updater::UpdateBundleLane::from_identifier(&tauri::generate_context!().config().identifier)
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    updater::UpdateBundleLane::from_identifier(&context.config().identifier)
         == updater::UpdateBundleLane::Production
 }
 

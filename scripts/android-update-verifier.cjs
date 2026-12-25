@@ -19,6 +19,33 @@ function hashFile(file) {
  finally { fs.closeSync(fd); }
  return {size,hash:hash.digest('hex')};
 }
+function parseApkSignerDigest(output) {
+ const digests=[];
+ for(const raw of output.split(/\r?\n/)){
+   const line=raw.trim();
+   if(!/^Signer #.* certificate SHA-256 digest:.*$/i.test(line))continue;
+   const match=/^Signer #([1-9][0-9]*) certificate SHA-256 digest: ([0-9a-f]{64})$/i.exec(line);
+   assert.ok(match&&match[1]==='1','Expected one exact APK signing certificate');
+   digests.push(match[2].toLowerCase());
+ }
+ assert.equal(digests.length,1,'Expected one exact APK signing certificate');
+ return digests[0];
+}
+function sameDebugApkSigner(directOutput,storeOutput) {
+ const direct=parseApkSignerDigest(directOutput),store=parseApkSignerDigest(storeOutput);
+ assert.equal(store,direct,'Store debug APK signer differs from the direct debug APK signer');
+ return direct;
+}
+function verifyStoreDebugApk(app,version,dir,storeApk,aapt,apksigner) {
+ const expected=identity(app,version),direct=path.join(dir,expected.apk);
+ inspectApk(storeApk,expected,aapt,'store');
+ const signerSha256=sameDebugApkSigner(run(apksigner,['verify','--print-certs',direct]),run(apksigner,['verify','--print-certs',storeApk]));
+ const directBytes=hashFile(direct),storeBytes=hashFile(storeApk);
+ assert.notEqual(storeBytes.hash,directBytes.hash,'Store debug APK must be distinct from direct debug APK');
+ const receipt={purpose:'CI disposable debug signature verification, not a release artifact',packageName:expected.packageName,versionName:expected.versionName,versionCode:expected.versionCode,signerSha256,directApk:{sha256:directBytes.hash,size:directBytes.size},storeApk:{sha256:storeBytes.hash,size:storeBytes.size},storeManifestAndAbiVerified:true};
+ fs.writeFileSync(path.join(dir,expected.label+'_store-debug-apk-receipt.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});
+ console.log('Verified actual store debug APK signer matches signed direct APK:',expected.packageName,version,signerSha256);
+}
 function verifyEnvelope(envelope,expected,apkDigest,certificateDigest,publicKey) {
  assert.ok(Buffer.byteLength(envelope)<=16384);
  const lines=envelope.trimEnd().split('\n'); assert.equal(lines.length,2);
@@ -91,4 +118,4 @@ function inspectCommand(app,version,lane,artifact,aapt,bundletool) {
  else inspectApk(artifact,expected,aapt,lane);
 }
 if(require.main===module) { const [app,version,lane,artifact,aapt,bundletool]=process.argv.slice(2); assert.ok(['direct','store'].includes(lane)); inspectCommand(app,version,lane,artifact,aapt,bundletool); }
-module.exports={identity,verifyEnvelope,verifyRelease,inspectApk,inspectAab};
+module.exports={identity,verifyEnvelope,verifyRelease,inspectApk,inspectAab,parseApkSignerDigest,sameDebugApkSigner,verifyStoreDebugApk};

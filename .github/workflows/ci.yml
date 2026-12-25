@@ -447,6 +447,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
+      - name: Prepare disposable Remote Android debug signing identity
+        run: |
+          bash scripts/stage-android-debug-release-evidence.sh prepare
+          "$JAVA_HOME/bin/java" scripts/SignAndroidUpdate.java --self-test-signer-output
+
       - name: Test Kinora Remote and build debug APK
         working-directory: apps/kinora-remote
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
@@ -484,7 +489,7 @@ jobs:
           (cd apps/kinora-remote && ./gradlew --no-daemon assembleDebug bundleDebug -PkinoraDistribution=store)
           node scripts/android-update-verifier.cjs remote "$VERSION" store apps/kinora-remote/app/build/outputs/apk/debug/app-debug.apk "$ANDROID_HOME/build-tools/36.0.0/aapt"
           node scripts/android-update-verifier.cjs remote "$VERSION" store apps/kinora-remote/app/build/outputs/bundle/debug/app-debug.aab "$ANDROID_HOME/build-tools/36.0.0/aapt" "$KINORA_BUNDLETOOL"
-          bash scripts/stage-android-debug-release-evidence.sh remote store apps/kinora-remote/app/build/outputs/bundle/debug/app-debug.aab "$ANDROID_HOME/build-tools/36.0.0"
+          bash scripts/stage-android-debug-release-evidence.sh remote store apps/kinora-remote/app/build/outputs/bundle/debug/app-debug.aab "$ANDROID_HOME/build-tools/36.0.0" apps/kinora-remote/app/build/outputs/apk/debug/app-debug.apk
           node --test scripts/android-update-verifier.node-test.cjs
 
       - name: Retain genuine Remote debug verification fixtures (not release assets)
@@ -549,6 +554,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
+      - name: Prepare disposable TV Android debug signing identity
+        run: |
+          bash scripts/stage-android-debug-release-evidence.sh prepare
+          "$JAVA_HOME/bin/java" scripts/SignAndroidUpdate.java --self-test-signer-output
+
       - name: Cache Android Rust dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -608,7 +618,15 @@ jobs:
           mapfile -d '' aabs < <(find src-tauri/gen/android/app/build/outputs/bundle -type f -name '*.aab' -print0)
           (("${#aabs[@]}"==1))
           node scripts/android-update-verifier.cjs tv "$VERSION" store "${aabs[0]}" "$ANDROID_HOME/build-tools/37.0.0/aapt" "$KINORA_BUNDLETOOL"
-          bash scripts/stage-android-debug-release-evidence.sh tv store "${aabs[0]}" "$ANDROID_HOME/build-tools/37.0.0"
+          bash scripts/stage-android-debug-release-evidence.sh tv store "${aabs[0]}" "$ANDROID_HOME/build-tools/37.0.0" src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+
+      - name: Retain exact TV store debug APK signer receipt (not a release asset)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kinoratv-store-debug-apk-signer-receipt
+          path: ${{ runner.temp }}/kinora-tv-android-release-fixture/KinoraTV_store-debug-apk-receipt.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Retrieve genuine Remote debug verification fixtures
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

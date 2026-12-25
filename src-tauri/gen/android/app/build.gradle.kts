@@ -52,6 +52,18 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
+// Hosted verifier fixtures share one explicit disposable debug identity.
+val ciDebugKeystore = System.getenv("KINORA_CI_ANDROID_DEBUG_KEYSTORE")?.let { supplied ->
+    require(System.getenv("GITHUB_ACTIONS") == "true") { "CI debug signing identity is hosted-runner only." }
+    val runnerTemp = requireNotNull(System.getenv("RUNNER_TEMP"))
+    val expected = file(runnerTemp).canonicalFile.resolve("kinora-ci-android-debug-signing/debug.keystore")
+    val candidate = file(supplied)
+    require(candidate.isFile && candidate.canonicalFile == expected && candidate.absoluteFile == expected) {
+        "Prepared disposable CI debug signing identity is missing or invalid."
+    }
+    candidate
+}
+
 val kinoraDistribution = providers.gradleProperty("kinoraDistribution").orElse("direct").get()
 require(kinoraDistribution in listOf("direct", "store"))
 
@@ -70,6 +82,15 @@ android {
         versionName = derivedVersionName
     }
     signingConfigs {
+        if (ciDebugKeystore != null) {
+            getByName("debug") {
+                storeFile = ciDebugKeystore
+                storeType = "JKS"
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)

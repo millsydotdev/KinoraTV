@@ -5,7 +5,38 @@ import java.util.zip.ZipFile;
 import java.io.*;
 
 class SignAndroidUpdate {
+  static void requireExactSignerDigest(String output,String certHash) {
+    var signerDigest=java.util.regex.Pattern.compile("^Signer #([1-9][0-9]*) certificate SHA-256 digest: ([0-9a-f]{64})$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    List<String> actualDigests=new ArrayList<>();
+    for(String line:output.lines().toList()) {
+      String observed=line.trim();
+      if(!observed.toLowerCase(Locale.ROOT).matches("^signer #.* certificate sha-256 digest:.*$")) continue;
+      var match=signerDigest.matcher(observed);
+      if(!match.matches() || !match.group(1).equals("1"))throw new SecurityException("Expected one exact APK signing certificate");
+      actualDigests.add(match.group(2).toLowerCase(Locale.ROOT));
+    }
+    if(!actualDigests.equals(List.of(certHash)))throw new SecurityException("APK signed identity does not match release signing certificate");
+  }
+  static void selfTestSignerOutput() {
+    String digest="fbe19e9c46ff65909e327d20b5eba466b9d4e9afa8fc094064599f3149abde0f";
+    String conventional="Signer #1 certificate DN: C=US, O=Android, CN=Android Debug\n"+
+      "Signer #1 certificate SHA-256 digest: "+digest+"\n"+
+      "Signer #1 certificate SHA-1 digest: f927f7c6202ba9550b5b8fe523625240c34e92b4\n"+
+      "Signer #1 certificate MD5 digest: 0217fb093e7f18b9a80310c2f07cc82d\n";
+    requireExactSignerDigest(conventional,digest);
+    requireExactSignerDigest(conventional.replace("\n","\r\n"),digest);
+    for(String invalid:List.of("",conventional.replace(digest,digest.substring(1)),
+      conventional.replace(digest,digest+"0"),conventional+conventional,
+      conventional+"Signer #2 certificate SHA-256 digest: "+digest+"\n",
+      conventional.replace(digest,"b".repeat(64)))) {
+      boolean refused=false;
+      try { requireExactSignerDigest(invalid,digest); } catch(SecurityException expected) { refused=true; }
+      if(!refused)throw new IllegalStateException("Invalid APK signing certificate output was accepted");
+    }
+    System.out.println("Signer digest parser self-test passed (historical diagnostic format, not APK signature proof)");
+  }
   public static void main(String[] args) throws Exception {
+    if(args.length==1 && args[0].equals("--self-test-signer-output")) { selfTestSignerOutput(); return; }
     if(args.length!=4) throw new IllegalArgumentException("Expected app version apk apksigner");
     String app=args[0],version=args[1];
     boolean tv=app.equals("tv");
@@ -37,7 +68,8 @@ class SignAndroidUpdate {
       String certHash=HexFormat.of().formatHex(sha.digest(certificate.getEncoded()));
       Process tool=new ProcessBuilder(args[3],"verify","--print-certs",apk.toString()).redirectErrorStream(true).start();
       String output=new String(tool.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-      if(tool.waitFor()!=0 || !output.toLowerCase(Locale.ROOT).contains("signer #1 certificate sha-256 digest: "+certHash) || output.toLowerCase(Locale.ROOT).contains("signer #2 certificate sha-256 digest:")) throw new SecurityException("APK signed identity does not match release signing certificate");
+      if(tool.waitFor()!=0) throw new SecurityException("APK signature verification command failed");
+      requireExactSignerDigest(output,certHash);
       String payload=String.join("\n","KINORA-ANDROID-UPDATE-1",packageName,version,Long.toString(code),Long.toString(length),hash,filename,"direct","24",abis.isEmpty()?"none":String.join(",",abis),certHash,"");
       byte[] bytes=payload.getBytes(java.nio.charset.StandardCharsets.UTF_8);
       String algorithm=switch(key.getAlgorithm()){case "RSA" -> "SHA256withRSA"; case "EC" -> "SHA256withECDSA"; default -> throw new SecurityException("Unsupported key algorithm");};
