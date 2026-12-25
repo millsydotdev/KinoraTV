@@ -557,6 +557,74 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     }
   })
 
+  it.each([false, true])('does not query native seekable ranges before a positive owned duration (phone=%s)', async (phone) => {
+    const match = window.matchMedia.bind(window)
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => {
+      const result = match(query)
+      if (query.startsWith('(max-width: 640px)')) Object.defineProperty(result, 'matches', { value: phone })
+      return result
+    })
+    const track: AudioTrackState = { ...sampleTrack, id: 'preroll-spoken', mediaType: 'podcast' }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    const setPositionState = vi.fn()
+    Object.defineProperty(navigator, 'mediaSession', {
+      value: { setPositionState, setActionHandler: vi.fn(), playbackState: 'none' }, configurable: true,
+    })
+    let allowRanges = false
+    const readRanges = vi.spyOn(HTMLMediaElement.prototype, 'seekable', 'get').mockImplementation(() => {
+      // Model the critical native contract: querying seekable before a finite
+      // metadata receipt is observably wrong, even if it returns no ranges.
+      return allowRanges
+        ? { length: 1, start: () => 0, end: () => 30 } as TimeRanges
+        : { length: 0, start: () => 0, end: () => 0 } as TimeRanges
+    })
+    const render = (active: AudioTrackState) => act(async () => root.render(
+      <AudioPlayerBar track={active} isPlaying volume={0.8} profileId="preroll-owner"
+        onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    try {
+      await render(track)
+      await settle()
+      const audio = host.querySelector('audio')!
+      const emit = (name: string) => act(async () => { audio.dispatchEvent(new Event(name)) })
+      for (const invalid of [NaN, 0, Infinity]) {
+        Object.defineProperty(audio, 'duration', { value: invalid, configurable: true })
+        await emit('loadedmetadata')
+        await emit('durationchange')
+        await emit('canplay')
+        await emit('playing')
+        await emit('timeupdate')
+      }
+      expect(host.querySelector('.audio-player-quiet') !== null).toBe(phone)
+      await act(async () => { host.querySelector<HTMLButtonElement>('.audio-player-info')!.click() })
+      expect(readRanges).not.toHaveBeenCalled()
+      expect(setPositionState).not.toHaveBeenCalled()
+      expect(document.querySelector('[aria-label="Seek audio position"]')).toBeNull()
+
+      allowRanges = true
+      Object.defineProperty(audio, 'duration', { value: 30, configurable: true })
+      audio.currentTime = 3
+      await emit('durationchange')
+      await emit('canplay')
+      expect(readRanges).toHaveBeenCalled()
+      expect(setPositionState).toHaveBeenLastCalledWith({ duration: 30, position: 3, playbackRate: 1 })
+      expect(document.querySelector('[aria-label="Seek audio position"]')).not.toBeNull()
+      expect(document.querySelector('[aria-label="Skip forward 30 seconds"]')).not.toBeNull()
+
+      // A replacement may be pending while the previous element still owns
+      // decoder state. A render must not read its retired range.
+      readRanges.mockClear()
+      native.openStream.mockReturnValueOnce(new Promise(() => {}))
+      await render({ ...track, id: 'preroll-retired', streamUrl: 'https://radio.example.com/other.mp3' })
+      await settle()
+      expect(readRanges).not.toHaveBeenCalled()
+      expect(document.querySelector('[aria-label="Seek audio position"]')).toBeNull()
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
   it('uses the Media Session relative offset only within the ready audio source', async () => {
     const track: AudioTrackState = { ...sampleTrack, id: 'offset-episode', mediaType: 'podcast' }
     const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()

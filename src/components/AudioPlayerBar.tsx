@@ -1314,12 +1314,17 @@ export function AudioPlayerBar({
     const updatePosition = () => {
       const ready = sourceReadyRef.current
       if (activeVideoRef.current || !ready || pendingAudioSeekRef.current || ready.element !== el || ready.profileId !== profileId || ready.id !== track.id ||
-          ready.streamUrl !== track.streamUrl || el.error || !el.seekable?.length ||
+          ready.streamUrl !== track.streamUrl || el.error ||
           !Number.isFinite(el.duration) || el.duration <= 0 || !Number.isFinite(el.currentTime) ||
           !Number.isFinite(el.playbackRate) || el.playbackRate <= 0) {
         clearPosition()
         return
       }
+      // WebKitGTK's seekable getter can recalculate and cache duration. Do
+      // not query it before the owned decoder reports a positive duration.
+      try {
+        if (!el.seekable?.length) { clearPosition(); return }
+      } catch { clearPosition(); return }
       updateMediaSessionPositionState(el.currentTime, el.duration, el.playbackRate)
       published = true
     }
@@ -1449,7 +1454,16 @@ export function AudioPlayerBar({
     : playbackPhase === 'buffering' ? 'Buffering' : playbackPhase === 'resolving' ? 'Resolving' : 'Connecting'
   const spokenTrack = track.mediaType === 'podcast' || track.mediaType === 'audiobook'
   const embeddedSpokenQueue = !phone && nowPlayingExpanded && spokenTrack
-  const spokenSeekable = !spokenTrack || !!audioRef.current?.seekable?.length
+  // The decoder event handlers own range queries. Reading seekable during
+  // render can mutate WebKitGTK's duration cache before preroll, trapping
+  // finite audio in a durationchange feedback loop. Use the same exact
+  // owner-qualified receipt for the compact, expanded and phone controls.
+  const isOnDemandAudio = track.mediaType !== 'radio'
+  const isSeekable = isOnDemandAudio && Number.isFinite(duration) && duration > 0 &&
+    !!compactSeekOwner && compactSeekOwner === sourceReadyRef.current &&
+    compactSeekOwner.profileId === profileId && compactSeekOwner.id === track.id &&
+    compactSeekOwner.streamUrl === track.streamUrl
+  const spokenSeekable = !spokenTrack || isSeekable
   const mediaKind = track.mediaType === 'radio' ? 'Live radio'
     : track.mediaType === 'audiobook' ? 'Audiobook' : track.mediaType === 'podcast' ? 'Podcast'
     : track.mediaType === 'music' ? 'Music' : 'Audio'
@@ -1600,7 +1614,7 @@ export function AudioPlayerBar({
       queueCount={queue.length}
       onToggleSpokenQueue={setQueueOpen}
       phoneTimerRemaining={sleepTimerRemaining}
-      phoneSeekable={track.mediaType !== 'radio' && !!audioRef.current?.seekable?.length}
+      phoneSeekable={isSeekable}
       canSetPhoneTimer={!!onSetSleepTimer}
       onOpenPhonePane={openPhonePane}
       phoneReturnActionRef={phoneActionRef}
@@ -1635,12 +1649,6 @@ export function AudioPlayerBar({
       } : undefined}
     />
   ) : null
-
-  const isOnDemandAudio = track.mediaType !== 'radio'
-  const isSeekable = isOnDemandAudio && Number.isFinite(duration) && duration > 0 &&
-    !!compactSeekOwner && compactSeekOwner === sourceReadyRef.current &&
-    compactSeekOwner.profileId === profileId && compactSeekOwner.id === track.id &&
-    compactSeekOwner.streamUrl === track.streamUrl
 
   return (
     <>

@@ -738,10 +738,52 @@ try {
     assert.ok(/Guide read: 1 channels?/.test(guide??''),'Actual authored guide not admitted')
     assert.ok(await until(`location.pathname==='/sources'`,15000),'Guide preview never received durable Add Source acknowledgement')
     await open091('programme-timer')
+    // A real rolling HLS decoder can advance several seconds behind broadcast.
+    // The production programme timer deliberately refuses delayed playback.
+    const programmeTitle091='Owned native timer programme'
+    const timerChoice091='End of show ('+programmeTitle091+')'
+    const timerDiagnostic091=()=>js(`const v=document.querySelector('video.player-video'),r=v?.seekable,edge=r&&r.length>0?r.end(r.length-1):null,start=r&&r.length>0?r.start(r.length-1):null;
+      return {same:v===window.__091ProgrammeVideo,route:decodeURIComponent(location.pathname),sameSource:v?.currentSrc===window.__091ProgrammeSource,time:v?.currentTime,edge,start,lag:edge===null||!v?null:edge-v.currentTime,paused:v?.paused,seeking:v?.seeking,ready:v?.readyState,
+        liveBadge:document.querySelector('[data-testid=live-edge-badge]')?.textContent??null,delayedBadge:document.querySelector('[data-testid=timeshift-delay-badge]')?.textContent??null,
+        guideTimeline:!!document.querySelector('[data-testid=live-dual-timeline]'),noGuideTimeline:!!document.querySelector('[data-testid=live-no-epg-timeline]'),
+        currentProgramme:document.querySelector('.player')?.textContent.includes(arguments[0])??false,
+        choices:[...document.querySelectorAll('.menu-item')].map(e=>e.textContent.trim())}`,programmeTitle091)
+    await js("const v=document.querySelector('video.player-video');if(!v||!v.currentSrc)throw Error('Missing exact decoder');window.__091ProgrammeVideo=v;window.__091ProgrammeSource=v.currentSrc;return true")
+    const guideReady091=`(()=>{const v=document.querySelector('video.player-video');return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&document.querySelector('[data-testid=live-dual-timeline]')&&!document.querySelector('[data-testid=live-no-epg-timeline]')&&document.querySelector('.player')?.textContent.includes(${JSON.stringify(programmeTitle091)})})()`
+    const reveal091=()=>wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'091-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:viewport091.x,y:viewport091.y}]}]})
+    try{
+      assert(await until(guideReady091,10000),'Actual owned programme timeline unavailable after guide admission')
+      note('091 actual guide programme before eligibility',JSON.stringify(await timerDiagnostic091()))
+      await reveal091()
+      if(!(await js("return !!document.querySelector('[data-testid=timeshift-delay-badge]')"))){
+        // Exercise the real retained-window rewind if initially at the edge.
+        await clickReady091('[data-testid="timeshift-rewind-btn"]','programme-delayed-rewind')
+      }
+      assert(await until(`(()=>{const v=document.querySelector('video.player-video'),r=v?.seekable;return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&r?.length&&r.end(r.length-1)>r.start(r.length-1)&&Math.round(r.end(r.length-1)-v.currentTime)>4&&!v.paused&&!v.seeking&&!!document.querySelector('[data-testid=timeshift-delay-badge]')})()`,10000),'Actual delayed owner was not established')
+      await clickReady091('[aria-label="Playback options"]','programme-delayed-options')
+      assert(await until(`[...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes('15 minutes'))`),'Actual delayed playback options unavailable')
+      assert.equal(await js(`return [...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes(arguments[0]))`,timerChoice091),false,'Delayed owner must not offer current broadcast programme end')
+      note('091 actual delayed owner refuses current programme timer',JSON.stringify(await timerDiagnostic091()))
+      await capture('091-native-programme-delayed.png')
+      await pressEscape()
+      assert(await until(`![...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes('15 minutes'))&&(${guideReady091})`),'Playback options did not close on the same owned programme')
+      await reveal091()
+      await clickReady091('[data-testid="jump-to-live-btn"]','programme-jump-live')
+      const liveEdge091=`(()=>{const v=document.querySelector('video.player-video'),r=v?.seekable;
+        return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&r?.length&&r.end(r.length-1)>r.start(r.length-1)&&Math.round(Math.max(0,r.end(r.length-1)-v.currentTime))<=4&&!v.paused&&!v.seeking&&v.readyState>=2&&v.videoWidth>0&&!!document.querySelector('[data-testid=live-edge-badge]')&&!document.querySelector('[data-testid=timeshift-delay-badge]')})()`
+      assert(await until(`(${liveEdge091})&&(${guideReady091})`,15000),'Actual Jump to Live did not establish the owned live programme')
+      note('091 actual same decoder at live edge',JSON.stringify(await timerDiagnostic091()))
+      await capture('091-native-programme-live-edge.png')
+      await reveal091()
+      await clickReady091('[aria-label="Playback options"]','programme-live-options')
+      assert(await until(`[...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes(${JSON.stringify(timerChoice091)}))`,10000),'Confirmed actual live-edge programme unavailable')
+      assert(await js(`return (${liveEdge091})&&(${guideReady091})`),'Exact current live-edge programme changed before timer selection')
+    }catch(error){
+      try{note('091 native programme acceptance failure',JSON.stringify(await timerDiagnostic091()));await capture('091-native-programme-failure.png')}catch{}
+      throw error
+    }
     const owner=await js("const v=document.querySelector('video.player-video');window.__091Owner=v;window.__091Pause=[];v.addEventListener('pause',e=>{if(e.isTrusted)window.__091Pause.push({at:Date.now(),time:v.currentTime,src:v.currentSrc})});return {src:v.currentSrc,time:v.currentTime}")
     assert.ok(owner.src)
-    await options()
-    assert(await until("[...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes('End of show (Owned native timer programme)'))",10000),'Confirmed actual live-edge programme unavailable')
     assert.ok(stop-Date.now()>8000,'Fixture admitted too late to test the deadline')
     await choose('End of show (Owned native timer programme)')
     assert(await until("document.querySelector('[data-testid=player-sleep-timer-badge]')"))
