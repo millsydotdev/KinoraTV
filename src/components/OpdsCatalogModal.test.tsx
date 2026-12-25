@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpdsCatalogModal } from './OpdsCatalogModal'
 import { BackgroundTaskProvider, BackgroundTaskTrigger } from './BackgroundTaskCenter'
 import type { OpdsEntry, OpdsFeedResult } from '../lib/opds'
+import { OPDS_CATALOGS_STORAGE_KEY } from '../state/opdsCatalogs'
 
 const { fetchOpdsCatalogue, fetchFeedXml, loadCachedArtwork, startDownload, toast, catalogs, markOpdsCatalogValidated } = vi.hoisted(() => ({
   fetchOpdsCatalogue: vi.fn(),
@@ -24,13 +25,17 @@ vi.mock(import('../lib/opds'), async (importOriginal) => ({
   ...await importOriginal(),
   fetchOpdsCatalogue,
 }))
-vi.mock('../state/opdsCatalogs', () => ({
-  OPDS_CATALOGS_STORAGE_KEY:'kinora.opds.catalogs.v1',
-  OPDS_CATALOG_CHANGED:'kinora:opds-catalogues-changed',
-  getOpdsCatalogs: () => catalogs,
-  markOpdsCatalogValidated,
-  saveOpdsCatalog: () => true,
-}))
+vi.mock('../state/opdsCatalogs', async (importOriginal) => {
+  const { OPDS_CATALOGS_STORAGE_KEY, OPDS_CATALOG_CHANGED } =
+    await importOriginal<typeof import('../state/opdsCatalogs')>()
+  return {
+    OPDS_CATALOGS_STORAGE_KEY,
+    OPDS_CATALOG_CHANGED,
+    getOpdsCatalogs: () => catalogs,
+    markOpdsCatalogValidated,
+    saveOpdsCatalog: () => true,
+  }
+})
 vi.mock('../lib/native', () => ({
   fetchFeedXml,
   inNativeShell: () => true,
@@ -517,7 +522,7 @@ describe('OPDS current configured source quarantine',()=>{
       await act(async()=>[...host.querySelectorAll('button')].find(x=>x.textContent?.includes('Next Page'))?.click())
       const before=JSON.stringify(catalogs)
       catalogs.splice(catalogs.indexOf(source),1)
-      await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:'kinora.opds.catalogs.v1',oldValue:before,newValue:JSON.stringify(catalogs)})))
+      await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:OPDS_CATALOGS_STORAGE_KEY,oldValue:before,newValue:JSON.stringify(catalogs)})))
       await act(async()=>release(feed('retired',[entry('retired-entry')])))
       expect(host.textContent).not.toContain('Book retired-entry')
       expect(host.textContent).toContain('no longer configured')

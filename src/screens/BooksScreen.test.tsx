@@ -61,15 +61,19 @@ vi.mock('../components/OpdsCatalogModal', () => ({
 vi.mock('../components/Icon', () => ({ Icon: () => null }))
 vi.mock('../components/Toast', () => ({ useToast: () => toast }))
 vi.mock('../lib/opds', () => ({ fetchOpdsCatalogue: vi.fn() }))
-vi.mock('../state/opdsCatalogs', () => ({
-  OPDS_CATALOGS_STORAGE_KEY:'kinora.opds.catalogs.v1',
-  OPDS_CATALOG_CHANGED:'kinora:opds-catalogues-changed',
-  readOpdsCatalogReceipt:()=>({status:'ready',raw:null,catalogues:catalogs}),
-  getOpdsCatalogs: () => catalogs,
-  markOpdsCatalogValidated: () => true,
-  removeOpdsCatalog: () => {},
-  saveOpdsCatalog: () => true,
-}))
+vi.mock('../state/opdsCatalogs', async (importOriginal) => {
+  const { OPDS_CATALOGS_STORAGE_KEY, OPDS_CATALOG_CHANGED } =
+    await importOriginal<typeof import('../state/opdsCatalogs')>()
+  return {
+    OPDS_CATALOGS_STORAGE_KEY,
+    OPDS_CATALOG_CHANGED,
+    readOpdsCatalogReceipt:()=>({status:'ready',raw:null,catalogues:catalogs}),
+    getOpdsCatalogs: () => catalogs,
+    markOpdsCatalogValidated: () => true,
+    removeOpdsCatalog: () => {},
+    saveOpdsCatalog: () => true,
+  }
+})
 vi.mock('../state/bookshelf', () => ({
   BOOKSHELF_CAPACITY: 60,
   cacheBookFile,

@@ -49,7 +49,7 @@ try {
 const owner='Owned Task Tester',guest='Guest Task Tester',guestId='qa-task-guest'
 const library={id:'lib_098_fd',name:'Owned Task Scan Folder',mediaType:'movies',folders:['/fixture-owned-task098/media'],lastScannedAt:null,autoScan:false,scanIntervalHours:24}
 const sentinel='owned-failure-private-sentinel'
-const prefsKey='kinora.prefs.v2'
+const prefsStorageSlot='kinora.prefs.v2'
 const phases=[],errors=[],foreign=[]
 const report={head,tree:git(['rev-parse','HEAD^{tree}']),index,source,actualSource,width,authoredNativeFixture:true,phases,errors,foreign,shots:[],failure:null}
 page.on('pageerror',e=>errors.push(e.message))
@@ -87,7 +87,7 @@ try{
   if(u.origin===origin||u.protocol==='data:'||u.href.startsWith('blob:'+origin+'/'))return r.continue()
   foreign.push(u.origin);return r.abort()
  })
-   await ctx.addInitScript(({owner,guest,guestId,library,sentinel,prefsKey,version})=>{
+   await ctx.addInitScript(({owner,guest,guestId,library,sentinel,prefsStorageSlot,version})=>{
     if(location.hostname!=='127.0.0.1')return
     const put=(key,value)=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(value))}
     const prefs={viewMode:'desktop',layoutMode:'standard',sidebarCollapsed:false,demoMode:false,soundFeedback:false,refreshSchedule:'manual',taskFeedbackDetail:'technical'}
@@ -98,8 +98,8 @@ try{
     ])
     if(localStorage.getItem('kinora.active_profile.v1')===null)localStorage.setItem('kinora.active_profile.v1','default')
     if(localStorage.getItem('kinora.version.v1')===null)localStorage.setItem('kinora.version.v1',version)
-    put(prefsKey,prefs)
-    put(prefsKey+'.'+guestId,{...prefs,taskFeedbackDetail:'technical'})
+    put(prefsStorageSlot,prefs)
+    put(prefsStorageSlot+'.'+guestId,{...prefs,taskFeedbackDetail:'technical'})
     put('kinora.onboarding.v2',onboarding)
     put('kinora.onboarding.v2.'+guestId,onboarding)
     for(const id of ['default',guestId])put('kinora.whats_new_seen.v2.'+id,{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
@@ -157,7 +157,7 @@ try{
       }
      }
     }
-   },{owner,guest,guestId,library,sentinel,prefsKey,version})
+   },{owner,guest,guestId,library,sentinel,prefsStorageSlot,version})
  const direct=origin+'/sources?section=local-folders'
  await page.goto(direct,{waitUntil:'domcontentloaded'})
  const button=(name,within=page)=>within.getByRole('button',{name,exact:true})
