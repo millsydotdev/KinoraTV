@@ -7,15 +7,15 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { preview } from 'vite'
+import { freshSidebarProfile } from './owned-browser-first-run.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const digest = data => createHash('sha256').update(data).digest('hex')
 const git = (...args) => execFileSync('git', args, { cwd: root })
 const sha = git('rev-parse', 'HEAD').toString().trim()
 assert.equal(sha, process.env.KINORA_E2E_EXPECTED_SHA)
-const productFiles=['src/components/Sidebar.tsx','src/lib/sidebarNavigation.ts']
+const productFiles=['src/components/Sidebar.tsx','src/lib/sidebarNavigation.ts','src/components/Sidebar.css']
 if(process.env.KINORA_163_REMOTE_BACK==='1')productFiles.push('src/components/GuidedTourHost.tsx')
-if(process.env.KINORA_218_SHORTCUT_OPTICS==='1')productFiles.push('src/components/Sidebar.css')
 const ownedDiff = git('diff', 'HEAD', '--binary', '--', ...productFiles)
 if (process.env.KINORA_E2E_EXPECTED_DIFF_SHA) assert.equal(digest(ownedDiff), process.env.KINORA_E2E_EXPECTED_DIFF_SHA)
 else assert.equal(ownedDiff.length, 0)
@@ -57,17 +57,12 @@ try {
           const {action,source,rawInput}=e.detail??{}
           if(action==='back'&&window.p163Inputs.length<20)window.p163Inputs.push({action,source,rawInput})
         })
-        if(localStorage.getItem('p228-seeded')) return
-        localStorage.setItem('p228-seeded','1')
-        localStorage.setItem('kinora.version.v1','0.6.2')
-        localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-        localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],pendingOperations:[],unresolvedRequirements:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
-        localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:mode,layoutMode:mode==='tv'?'tv':'standard',sidebarCollapsed:false,demoMode:false,contextualGuidance:false,soundFeedback:false}))
 
       },{origin,mode})
       const page = await ctx.newPage()
       page.setDefaultTimeout(8000)
       page.on('pageerror',e=>bad.push(e.message))
+      await freshSidebarProfile(page,origin,{mode})
       const sidebar = page.locator('aside.sidebar')
       const open = sidebar.getByRole('button',{name:'Live TV',exact:true})
       const panel = page.getByRole('navigation',{name:'Live TV navigation',exact:true})

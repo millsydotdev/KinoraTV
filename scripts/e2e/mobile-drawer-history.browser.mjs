@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {execFileSync} from 'node:child_process'
-import {readFileSync} from 'node:fs'
+import {readFileSync,mkdirSync,writeFileSync} from 'node:fs'
+import {freshSidebarProfile} from './owned-browser-first-run.mjs'
 import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 const base=new URL(process.env.KINORA_E2E_ORIGIN).origin
@@ -31,15 +32,11 @@ for(const [width,height,mobile] of screens){
   const page=await ctx.newPage(); page.setDefaultTimeout(7500)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
-  await page.addInitScript(()=>{
-   if(localStorage.getItem('e2e.225.history'))return
-   localStorage.setItem('e2e.225.history','1')
-   localStorage.setItem('kinora.version.v1','0.6.2')
-   localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
-   localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-   localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:'desktop',demoMode:false,sidebarCollapsed:false}))
-   localStorage.setItem('kinora.sidebar.sections.v2',JSON.stringify({live:true,'movies-series':true}))
-  })
+  await freshSidebarProfile(page,base)
+  const evidence=process.env.KINORA_E2E_EVIDENCE_DIR;assert.ok(evidence);mkdirSync(evidence,{recursive:true})
+  const shots=[]
+  const shot=async state=>{await page.evaluate(()=>document.fonts.ready);const png=await page.screenshot({animations:'disabled'});const filename=width+'-'+state+'.png';writeFileSync(path.join(evidence,filename),png);shots.push({filename,sha256:sha(png)})}
+  const mainRect=()=>page.locator('main#main').boundingBox()
   const read=()=>page.evaluate(()=>({
    href:location.pathname+location.search,
    marker:history.state?.kinoraMobileDrawer===true,
@@ -61,18 +58,19 @@ for(const [width,height,mobile] of screens){
    await page.waitForFunction(()=>history.state?.kinoraMobileDrawer===true)
   }
   await load()
-  const start=await read()
+  const start=await read();const canvasBefore=await mainRect();await shot('start')
   await open()
+  if(mobile){const canvasAfter=await mainRect(),rect=await drawer.boundingBox();assert.ok(Math.abs(canvasBefore.x-canvasAfter.x)<1&&Math.abs(canvasBefore.width-canvasAfter.width)<1,'drawer preserves main canvas');assert.ok(rect&&rect.x>=-1&&rect.x+rect.width<=width+1,'drawer fits viewport');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await shot('drawer-open')}
   const guide=nav().getByRole('link',{name:'TV Guide',exact:true})
   await (mobile?guide.tap():guide.click())
   await page.waitForURL(u=>u.pathname==='/live'&&u.searchParams.get('view')!=='channels'&&u.searchParams.get('guideDay')==='0')
   if(mobile) await drawer.waitFor({state:'hidden'})
-  const selected=await read()
+  const selected=await read();await shot('guide-selected')
   await page.goBack({waitUntil:'commit'})
   const back1=await read()
   await page.goBack({waitUntil:'commit'})
   const back2=await read()
-  const trace={width,height,start,selected,back1,back2}
+  const trace={width,height,start,selected,back1,back2,shots}
   traces.push(trace);console.log(JSON.stringify(trace))
   assert.equal(selected.historyLength,start.historyLength+1,'Open + select consumes exactly one navigation entry')
   assert.equal(back1.href,start.href);assert.equal(back1.marker,false,'Back must not land on the retired drawer marker')
@@ -90,7 +88,7 @@ for(const [width,height,mobile] of screens){
    const dismissed=await read()
    assert.equal(dismissed.href,beforeDismiss.href)
    assert.equal(dismissed.idx,beforeDismiss.idx)
-   assert.ok(await opener.evaluate(e=>document.activeElement===e))
+   assert.ok(await opener.evaluate(e=>document.activeElement===e));await shot('drawer-closed')
    await open()
    await page.goBack({waitUntil:'commit'})
    await drawer.waitFor({state:'hidden'})
@@ -102,4 +100,4 @@ for(const [width,height,mobile] of screens){
  }finally{await ctx.close()}
  }finally{await browser.close()}
 }
-console.log(JSON.stringify({head,index,cases:traces.length,environment:'built Chromium preview, no remote traffic'}))
+const report={head,index,cases:traces,environment:'built Chromium preview, no remote traffic'};writeFileSync(path.join(process.env.KINORA_E2E_EVIDENCE_DIR,'mobile-history.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({head,index,cases:traces.length,environment:report.environment}))

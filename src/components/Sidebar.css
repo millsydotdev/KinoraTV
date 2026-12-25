@@ -760,6 +760,11 @@
     box-shadow: var(--shadow);
   }
 
+  /* The expanded dock covers route content; do not let underlying controls read as navigation. */
+  .sidebar.is-compact-overlay.material-surface[data-material-surface='sidebar'] {
+    --material-opacity-effective: 100%;
+  }
+
   .sidebar.is-compact-overlay .sidebar-top {
     flex-direction: column;
     align-items: center;
