@@ -129,18 +129,34 @@ try{
     const icons=[...node.querySelectorAll('svg')]
     if(icons.length>1||(!icons.length&&!node.textContent.trim()))throw Error('Measured ink shape not uniquely supported')
     const target=icons[0]??node,old=target.getAttribute('style')
-    if(icons.length)target.style.setProperty('visibility','hidden','important')
-    else target.style.setProperty('-webkit-text-fill-color','transparent','important')
-    return {kind:icons.length?'svg':'text',old}
+    // Preserve the SVG's paint/layout participation. Toggling visibility
+    // changes Chromium's damage/compositing path and has produced a stable
+    // one-pixel backing stripe on restoration even with unchanged geometry.
+    // The current production check icon is stroke-only, paths inherit its
+    // stroke and any fill would be an unsupported diagnostic (fail closed).
+    let svgProof=null
+    if(icons.length){
+     const paths=[...target.querySelectorAll('*')]
+     const shape=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {tag:el.localName,rect:[r.x,r.y,r.width,r.height],visibility:s.visibility,fill:s.fill,stroke:s.stroke}}
+     svgProof={root:shape(target),paths:paths.map(shape)}
+     if(!paths.length||paths.some(el=>el.localName!=='path')||svgProof.root.visibility!=='visible'||svgProof.root.fill!=='none'||svgProof.paths.some(s=>s.visibility!=='visible'||s.fill!=='none')||!svgProof.paths.some(s=>s.stroke===getComputedStyle(node).color))throw Error('Unsupported SVG ink paint contract')
+     target.style.setProperty('stroke','transparent','important')
+    }else target.style.setProperty('-webkit-text-fill-color','transparent','important')
+    return {kind:icons.length?'svg':'text',old,svgProof}
    })
    let diagnostic,hiddenGeometry
    try {
     hiddenGeometry=await geometry()
     assert.deepEqual(hiddenGeometry,rect,'Hiding only ink changed geometry, backing or scroll')
-    const masked=await locator.evaluate((node,kind)=>{
+    const masked=await locator.evaluate((node,{kind,svgProof})=>{
      const target=kind==='svg'?node.querySelector('svg'):node,style=getComputedStyle(target)
-     return kind==='svg'?style.visibility==='hidden':style.webkitTextFillColor==='rgba(0, 0, 0, 0)'||style.webkitTextFillColor==='transparent'
-    },mask.kind)
+     const transparent=value=>value==='rgba(0, 0, 0, 0)'||value==='transparent'
+     if(kind!=='svg')return transparent(style.webkitTextFillColor)
+     const shape=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {tag:el.localName,rect:[r.x,r.y,r.width,r.height],visibility:s.visibility,fill:s.fill,stroke:s.stroke}}
+     const root=shape(target),paths=[...target.querySelectorAll('*')].map(shape)
+     const unchanged=(before,after)=>before.tag===after.tag&&JSON.stringify(before.rect)===JSON.stringify(after.rect)&&before.visibility===after.visibility&&before.fill===after.fill
+     return transparent(root.stroke)&&unchanged(svgProof.root,root)&&paths.length===svgProof.paths.length&&paths.every((s,i)=>unchanged(svgProof.paths[i],s)&&(svgProof.paths[i].stroke==='none'?s.stroke==='none':transparent(s.stroke)))
+    },mask)
     assert.equal(masked,true,'Diagnostic did not hide exact measured ink')
     diagnostic=await stableFrame('hidden',hiddenFile)
    }finally{
@@ -169,7 +185,7 @@ try{
     return {normal:pixels[0],hidden:pixels[1],restored:pixels[2],width:w,height:h,inner,ink}
    },{normal:'data:image/png;base64,'+bytes.toString('base64'),hidden:'data:image/png;base64,'+diagnostic.toString('base64'),restored:'data:image/png;base64,'+restoredBytes.toString('base64'),rect,crop})
    const pixels=sampleInkPair({...pair,circle})
-   const evidence={name,file,sha256:sha(bytes),hiddenFile,hiddenSha256:sha(diagnostic),restoredFile,restoredSha256:sha(restoredBytes),mask:mask.kind,rect,crop,pixels};shots.push(evidence)
+   const evidence={name,file,sha256:sha(bytes),hiddenFile,hiddenSha256:sha(diagnostic),restoredFile,restoredSha256:sha(restoredBytes),mask:mask.kind,svgProof:mask.svgProof,rect,crop,pixels};shots.push(evidence)
    assert.ok(pixels.valid,JSON.stringify(evidence))
    assert.ok(pixels.contrast>=4.5,JSON.stringify(evidence))
   }
