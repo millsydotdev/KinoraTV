@@ -7,6 +7,8 @@ npm run lint:markdown
 npm run version:check
 npm run changelog:validate
 node --test scripts/version-guard.node-test.cjs
+node --test scripts/pre-push-order.node-test.mjs
+node --test scripts/pre-push-dev.node-test.mjs
 npm run typecheck
 npm run test:perf-budget
 node --test scripts/native-smoke/profile-fixture.test.mjs scripts/native-smoke/cli.test.mjs

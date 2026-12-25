@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
-# Kinora pre-push hook
-# Runs full branch verification before commits reach GitHub (skip only with --no-verify).
+# Kinora pre-push hook. Run every local quality check before the Git push.
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+
+# The policy reads Git's pre-push stdin and only admits the exact existing
+# development branch on the canonical origin. 75 means full gate required.
+# Every other nonzero result is a real preflight failure and blocks the push.
+if node scripts/pre-push-dev.mjs "$@"; then
+  exit 0
+else
+  policy_status=$?
+  if [ "$policy_status" -ne 75 ]; then
+    exit "$policy_status"
+  fi
+fi
 
 echo "=========================================================="
 echo "             KINORA PRE-PUSH QUALITY GATE                 "
@@ -21,20 +32,36 @@ npm run version:check
 npm run changelog:validate
 
 echo "==> [pre-push 4/6] Running TypeScript static typecheck..."
+stage_started=$SECONDS
 npm run typecheck
+printf 'Typecheck passed in %ss.\n' "$((SECONDS - stage_started))"
 
-echo "==> [pre-push 5/6] Running full frontend Vitest suite..."
-npm test
-
+# Run the native gate before the long JavaScript suite. If formatting,
+# Clippy or native tests fail, do not pay for a frontend suite that cannot
+# make the push eligible. A successful push still runs both complete gates.
+native_checked=false
 if command -v cargo >/dev/null 2>&1; then
-  echo "==> [pre-push 6/6] Running Rust fmt, clippy, and unit tests..."
+  echo "==> [pre-push 5/6] Running Rust fmt, clippy, and unit tests..."
+  stage_started=$SECONDS
   (cd src-tauri && cargo fmt --check)
   (cd src-tauri && cargo clippy --locked --all-targets -- -D warnings)
   npm run test:rust -- --locked
+  native_checked=true
+  printf 'Rust checks passed in %ss.\n' "$((SECONDS - stage_started))"
 else
-  echo "WARN: cargo not found on PATH; skipping Rust pre-push checks (CI will enforce them)."
+  echo "NOT RUN: cargo not found on PATH; hosted CI must enforce Rust checks."
 fi
 
+echo "==> [pre-push 6/6] Running full frontend Vitest and Node suites..."
+stage_started=$SECONDS
+npm test
+printf 'Full frontend suite passed in %ss.\n' "$((SECONDS - stage_started))"
+
 echo "=========================================================="
-echo "         KINORA PRE-PUSH GATE PASSED SUCCESSFULLY         "
+if [ "$native_checked" = true ]; then
+  echo "         KINORA LOCAL PRE-PUSH GATE PASSED                "
+else
+  echo "     KINORA LOCAL CHECKS PASSED; RUST NOT RUN            "
+fi
+echo "             Full hosted CI remains required.             "
 echo "=========================================================="
