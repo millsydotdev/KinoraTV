@@ -1124,13 +1124,13 @@ function AppearanceStep({
   const [reduceTransparencyDraft, setReduceTransparencyDraft] = useState(savedPrefs.reduceTransparency)
   const [saveError, setSaveError] = useState(false)
 
-  const systemTheme = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   const dirty = JSON.stringify(draft) !== JSON.stringify(appearanceLookSettings(savedPrefs)) ||
     reduceMotionDraft !== savedPrefs.reduceMotion ||
     reduceTransparencyDraft !== savedPrefs.reduceTransparency
 
   const applyConfig = (config: AppearanceLookSettings, reduceMotion: boolean, reduceTransparency: boolean, prefs: Prefs) => {
     const root = document.documentElement
+    const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
     const appearance = resolveAppearance({
       theme: config.theme, accent: config.accent, customAccent: config.customAccent,
       appearance: config.appearance, themeMode: config.themeMode, systemTheme,
@@ -1154,10 +1154,39 @@ function AppearanceStep({
     applyInlineAppearanceTokens(root, { ...appearance.tokens, ...geometry.tokens, ...typography.tokens, ...motion.tokens, ...material.tokens })
   }
   const restoreSavedAppearance = useRef<() => void>(() => {})
+  const applyLivePreview = useRef<() => void>(() => {})
   useLayoutEffect(() => {
     restoreSavedAppearance.current = () => applyConfig(appearanceLookSettings(savedPrefs), savedPrefs.reduceMotion, savedPrefs.reduceTransparency, savedPrefs)
-    applyConfig(draft, reduceMotionDraft, reduceTransparencyDraft, savedPrefs)
-  }, [draft, reduceMotionDraft, reduceTransparencyDraft, savedPrefs, systemTheme])
+    applyLivePreview.current = () => applyConfig(draft, reduceMotionDraft, reduceTransparencyDraft, savedPrefs)
+    applyLivePreview.current()
+  }, [draft, reduceMotionDraft, reduceTransparencyDraft, savedPrefs])
+
+  // The application's persisted appearance also responds to these system
+  // events. Reapply the latest owned draft after those listeners, before paint.
+  // Cancel pending frames when the keyed preview leaves so old owners cannot
+  // overwrite the restored saved appearance.
+  useLayoutEffect(() => {
+    let frame: number | null = null
+    const schedule = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(() => {
+        frame = null
+        applyLivePreview.current()
+      })
+    }
+    const queries = [
+      '(prefers-color-scheme: dark)',
+      '(prefers-reduced-motion: reduce)',
+      '(prefers-reduced-transparency: reduce)',
+      '(forced-colors: active)',
+      '(prefers-contrast: more)',
+    ].map((query) => window.matchMedia?.(query))
+    for (const query of queries) query?.addEventListener?.('change', schedule)
+    return () => {
+      for (const query of queries) query?.removeEventListener?.('change', schedule)
+      if (frame !== null) window.cancelAnimationFrame(frame)
+    }
+  }, [])
   // Preview changes own the current appearance. Restore the latest persisted
   // profile only when the keyed appearance step actually leaves the screen.
   useLayoutEffect(() => () => restoreSavedAppearance.current(), [])

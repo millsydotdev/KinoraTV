@@ -1462,6 +1462,51 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps).toContain('appearance')
   }, 20_000)
 
+  it('keeps an unsaved appearance draft on system media changes before restoring saved ownership', async () => {
+    const originalMatchMedia = window.matchMedia.bind(window)
+    const forced = Object.assign(new EventTarget(), { matches: false })
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      query === '(forced-colors: active)' ? forced as unknown as MediaQueryList : originalMatchMedia(query))
+    const prefs = JSON.stringify({ theme: 'dark', themeMode: 'dark', accent: 'red' })
+    localStorage.setItem('kinora.prefs.v2', prefs)
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'appearance', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    const html = document.documentElement
+    // Represent the application's later persisted-token subscriber. The real
+    // root subscriber/event interaction is also exercised in the browser.
+    const persistedSubscriber = () => {
+      html.dataset.materialStyle = 'optical'
+      html.style.setProperty('--accent', '#e50d24')
+    }
+    try {
+      await mount('/setup', false, false, 1)
+      await click('Kinora Classic', 1)
+      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Accent green"]')!.click())
+      await settle(1)
+      expect(html.dataset.materialStyle).toBe('solid')
+      expect(html.style.getPropertyValue('--accent')).toBe('#22c55e')
+      forced.addEventListener('change', persistedSubscriber)
+      for (const active of [true, false]) {
+        await act(async () => {
+          forced.matches = active
+          forced.dispatchEvent(new Event('change'))
+          await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+        })
+        expect(html.dataset.materialStyle).toBe('solid')
+        expect(html.style.getPropertyValue('--accent')).toBe('#22c55e')
+        expect(localStorage.getItem('kinora.prefs.v2')).toBe(prefs)
+      }
+      await click('Revert preview', 1)
+      expect(html.dataset.materialStyle).toBe('optical')
+      expect(localStorage.getItem('kinora.prefs.v2')).toBe(prefs)
+    } finally {
+      forced.removeEventListener('change', persistedSubscriber)
+      media.mockRestore()
+    }
+  }, 20_000)
+
   it('presents truthful capability-gated Devices and controls setup without auto-probing', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'in_progress', path: 'advanced', step: 'devices', interests: [],
