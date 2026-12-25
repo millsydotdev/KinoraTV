@@ -71,8 +71,9 @@
 .settings-search-results[data-results-above] { inset: auto 0 calc(100% + 4px); }
 .settings-search-result { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 9px 10px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
 .settings-search-result:hover, .settings-search-result[aria-selected='true'] { background: var(--state-hover); }
-.settings-search-result > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.settings-search-result-section { flex: none; color: var(--text-3); font-size: 0.78rem; text-align: right; }
+.settings-search-result-body { display: grid; gap: 3px; min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.settings-search-result-summary { color: var(--text-2); font-size: 0.78rem; line-height: 1.35; overflow-wrap: anywhere; }
+.settings-search-result-section { flex: 0 1 38%; min-width: 0; overflow-wrap: anywhere; color: var(--text-3); font-size: 0.78rem; text-align: right; }
 .settings-search-results .faint { margin: 6px 8px; }
 .settings-nav-group { display: grid; gap: 3px; }
 .settings-nav-group + .settings-nav-group { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }

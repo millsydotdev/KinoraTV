@@ -1,3 +1,4 @@
+import { extraSettingLinks } from './settings/SettingsSearchCatalog'
 import { FEATURE_FLAGS, useFeatureFlag } from '../lib/featureFlags'
 import { formatStorageBytes as formatBytesHelper } from '../lib/storageBytes'
 import { interfaceSoundCategories, isSoundFeedbackAvailable } from '../lib/soundEffects'
@@ -40,7 +41,7 @@ import { DropdownSelect } from '../components/design-system/DropdownSelect'
 import { EncryptedBackupModal } from '../components/EncryptedBackupModal'
 import { RemoteControlModal } from '../components/RemoteControlModal'
 import { TraktSettingsModal } from '../components/TraktSettingsModal'
-import { loadBingeSettings, saveBingeSettings } from '../lib/bingeMode'
+import { DEFAULT_BINGE_SETTINGS, loadBingeSettings, saveBingeSettings } from '../lib/bingeMode'
 import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
 import { Group, Row } from './settings/SettingsPrimitives'
 import { SettingsThemeChoices } from './settings/SettingsThemeChoices'
@@ -126,7 +127,7 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
 }) {
   const id = `material-${property}-${useId().replace(/:/g, '')}`
   const inputRef = useRef<HTMLInputElement>(null)
-  return <div className="settings-material-range" data-material-property={property}>
+  return <div id={`material-${onReset ? 'surface' : 'global'}-${property}`} className="settings-material-range" data-material-property={property}>
     <label htmlFor={id}>{label}{inherited && <small>Inherits {inherited}</small>}</label>
     <input ref={inputRef} id={id} type="range" data-native-range-keys="true" min={min} max={max} step={step} value={Math.round(value)} onChange={(event) => onChange(Number(event.target.value))} />
     <output htmlFor={id}>{Math.round(value)}{unit}</output>
@@ -159,10 +160,10 @@ const INTERFACE_LEVEL_UNAVAILABLE = 'Interface sounds are unavailable in this se
 
 type SettingDirectLink = {
   label: string; section: string; rowId: string; keywords: string
-  description?: string; defaultValue?: string; dependency?: string
+  description?: string; defaultValue?: string; dependency?: string; nativeOnly?: boolean; fallbackRowId?: string
 }
-const settingDescription = ({ description, defaultValue, dependency }: SettingDirectLink) =>
-  [description, defaultValue ? `Default: ${defaultValue}.` : undefined, dependency].filter(Boolean).join(' ') || undefined
+const settingDescription = ({ description, defaultValue, dependency, nativeOnly }: SettingDirectLink) =>
+  [description, defaultValue ? `Default: ${defaultValue}.` : undefined, dependency, nativeOnly && !inNativeShell() ? 'Unavailable in this browser preview.' : undefined].filter(Boolean).join(' ') || undefined
 const MEDIA_TOGGLE_SEARCH_IDS: Partial<Record<BoolPref, string>> = {
   autoplayNext: 'set-auto-next-episode',
   soundFeedback: 'set-interface-sounds',
@@ -193,11 +194,22 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Layout mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode 10ft sidebar' },
   { label: 'Navigation', section: 'appearance', rowId: 'set-navigation-customization', keywords: 'sidebar navigation order reorder favourite favorite hide show density compact comfortable destinations' },
   { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
-  { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer resume autoplay next episode binge' },
+  { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer', defaultValue: defaultPrefs.quality === 'auto' ? 'Auto' : defaultPrefs.quality, dependency: 'Only limits streams that offer multiple qualities.' },
+  { label: 'When reopening a title', section: 'playback', rowId: 'set-when-reopening-a-title', keywords: 'resume behaviour behavior continue restart ask start over watched progress', defaultValue: defaultPrefs.resume === 'resume' ? 'Resume' : defaultPrefs.resume === 'ask' ? 'Ask' : 'Start over' },
+  { label: 'Binge countdown timer', section: 'playback', rowId: 'set-binge-countdown-timer', keywords: 'binge countdown next episode autoplay duration seconds wait delay', defaultValue: `${DEFAULT_BINGE_SETTINGS.countdownSeconds} seconds`, dependency: 'Used when an eligible next episode is available and Smart Binge is enabled.' },
+  { label: 'Skip intro marker', section: 'playback', rowId: 'set-skip-intro-marker', keywords: 'skip intro duration marker sequence opening chapters', defaultValue: DEFAULT_BINGE_SETTINGS.skipIntroSeconds === 0 ? 'Off' : `${DEFAULT_BINGE_SETTINGS.skipIntroSeconds} seconds`, description: 'Choose the quick-skip duration when an intro is detected.' },
   { label: 'HTTP Referrer override', section: 'playback', rowId: 'set-http-referrer-override', keywords: 'referer referrer origin request headers stream compatibility source advanced', description: 'Open the advanced stream header setting.', defaultValue: 'None', dependency: 'Applies to compatible playback requests. A Referrer set by the source takes precedence.' },
   { label: 'Preferred audio language', section: 'audio', rowId: 'set-preferred-language', keywords: 'audio sound language speech track decoding volume', defaultValue: defaultPrefs.audioLanguage, dependency: AUDIO_LANGUAGE_DEPENDENCY },
   { label: 'Interface sound level', section: 'audio', rowId: 'set-interface-sound-level', keywords: 'ui cues navigation chime channel tune favourites feedback volume', description: 'Set interface cue volume independently of the media player.', defaultValue: String(defaultPrefs.interfaceSoundLevel) + '%', dependency: INTERFACE_LEVEL_DEPENDENCY },
-  { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language' },
+  ...interfaceSoundCategories.map(({ id, title }) => ({
+    label: `${title} sound level`,
+    section: 'audio',
+    rowId: `set-interface-sound-${id}`,
+    keywords: `${title} interface cue sound level volume individual feedback`,
+    defaultValue: `${defaultPrefs.interfaceSoundCategories[id]}%`,
+    dependency: INTERFACE_LEVEL_DEPENDENCY,
+  })),
+  { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language', defaultValue: defaultPrefs.subtitleSize },
   { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption font text color colour white yellow cyan green' },
   { label: 'Preferred subtitle language', section: 'subtitles', rowId: 'set-subtitle-language', keywords: 'subtitle caption language tracks sdh', defaultValue: defaultPrefs.subtitleLanguage, dependency: SUBTITLE_LANGUAGE_DEPENDENCY },
   { label: 'Subtitle style', section: 'subtitles', rowId: 'set-subtitle-style', keywords: 'caption treatment shadow outline boxed subtitle', defaultValue: SUBTITLE_STYLE_CHOICES.find((choice) => choice.value === defaultPrefs.subtitleStyle)?.label },
@@ -209,12 +221,22 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Show programme artwork', section: 'epg', rowId: 'set-show-programme-artwork', keywords: 'epg guide programme art poster image details sheet', description: 'Display artwork in the Live TV details sheet.', defaultValue: defaultPrefs.guideArt ? 'On' : 'Off', dependency: 'Programme artwork appears only when it is available.' },
   { label: 'Show extra programme information', section: 'epg', rowId: 'set-show-extra-programme-information', keywords: 'broadcast hub programme artwork summaries channel badges extras', description: 'Show artwork, summaries and channel badges in the Broadcast Hub.', defaultValue: defaultPrefs.broadcastHubShowExtras ? 'On' : 'Off' },
   { label: 'Prime time jump', section: 'epg', rowId: 'set-prime-time-jump', keywords: 'guide prime hour time jump shortcut evening', description: 'Choose the hour used by the Guide’s Prime Time shortcuts.', defaultValue: String(defaultPrefs.guidePrimeTimeHour).padStart(2, '0') + ':00' },
-  { label: 'TV Guide time format', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv timezone 24h clock zoom prime time channels' },
+  { label: 'TV Guide time format', section: 'epg', rowId: 'set-time-format', keywords: 'epg tv guide xmltv 24h 12h clock time format', defaultValue: defaultPrefs.timeFormat === '24h' ? '24-hour' : '12-hour' },
+  { label: 'Hours visible', section: 'epg', rowId: 'set-hours-visible', keywords: 'epg guide zoom timeline hours duration horizontal width', defaultValue: `${defaultPrefs.guideZoom} hours`, description: 'Choose how much of the timeline fits across the Guide.' },
+  { label: 'Channel column width', section: 'epg', rowId: 'set-channel-column-width', keywords: 'guide epg channel list identity column width narrow standard wide size', defaultValue: defaultPrefs.guideColumnWidth, dependency: 'Narrow screens adapt the width to available space.' },
+  { label: 'Open the guide at', section: 'epg', rowId: 'set-open-the-guide-at', keywords: 'guide epg scroll start now day opening position', defaultValue: defaultPrefs.guideStart === 'now' ? 'Now' : 'Start of day' },
+  { label: 'Category & Bouquet Manager', section: 'epg', rowId: 'set-category-bouquet-manager', keywords: 'guide channel category bouquet reorder hide curate custom channels', description: 'Find the link to manage categories and bouquets in Live TV.' },
+  { label: 'Programme guides', section: 'epg', rowId: 'set-programme-guides', keywords: 'guide epg XMLTV programme schedule source matching', description: 'Find the link to manage XMLTV guides and channel matching in Sources.' },
+  { label: 'Time zone', section: 'epg', rowId: 'set-time-zone', keywords: 'guide timezone clock daylight saving system region', dependency: 'The Guide follows this device’s time zone and clock changes.' },
+  { label: 'Broadcast Hub position', section: 'epg', rowId: 'set-broadcast-hub-position', keywords: 'broadcast hub player overlay align left right centre center position', defaultValue: defaultPrefs.broadcastHubPosition === 'center' ? 'Centre' : defaultPrefs.broadcastHubPosition, dependency: 'Narrow screens keep the overlay centred.' },
+  { label: 'Broadcast Hub spacing', section: 'epg', rowId: 'set-broadcast-hub-spacing', keywords: 'broadcast hub player overlay density spacing compact roomy listings', defaultValue: defaultPrefs.broadcastHubDensity === 'comfortable' ? 'Roomy' : defaultPrefs.broadcastHubDensity },
+  { label: 'Channel banner timeout', section: 'epg', rowId: 'set-channel-banner-timeout', keywords: 'channel banner compact overlay dismiss delay timeout seconds pinned', defaultValue: defaultPrefs.broadcastHubDismissMs === 0 ? 'Never' : `${defaultPrefs.broadcastHubDismissMs / 1000} sec`, dependency: 'Only applies to the compact channel banner, not the expanded Hub or a pinned banner.' },
   { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention disk directory' },
   { label: 'Default start padding', section: 'dvr', rowId: 'set-default-start-padding', keywords: 'dvr recording early beginning pre-roll minutes', description: 'Start a scheduled recording before the programme starts.' },
   { label: 'Default end padding', section: 'dvr', rowId: 'set-default-end-padding', keywords: 'dvr recording after late overtime overrun minutes', description: 'Keep recording after the programme is scheduled to end.' },
   { label: 'Maximum storage allocation', section: 'dvr', rowId: 'set-maximum-storage-allocation', keywords: 'dvr disk quota recording cap maximum space', description: 'DVR disk quota before cleanup runs.', defaultValue: '100 GB', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Minimum free disk space threshold', section: 'dvr', rowId: 'set-minimum-free-disk-space-threshold', keywords: 'dvr low disk reserve minimum storage cleanup', description: 'Free-space threshold for DVR warnings and cleanup.', defaultValue: '5 GB', dependency: 'DVR configuration requires the Kinora desktop app.' },
+  { label: 'Recording retention', section: 'dvr', rowId: 'set-recording-retention', keywords: 'dvr retention recording expiry days cleanup keep forever storage', defaultValue: '30 days', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Auto-cleanup unprotected recordings', section: 'dvr', rowId: 'set-auto-cleanup-unprotected-recordings', keywords: 'dvr auto delete oldest unprotected storage cleanup', description: 'Automatically remove older unprotected recordings at storage limits.', defaultValue: 'On', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Timeshift buffer window', section: 'dvr', rowId: 'set-timeshift-buffer-window', keywords: 'dvr live tv time shift rewind catch-up hls back buffer', description: 'Set the rewind limit for compatible live sources.' },
   { label: 'Automatic refresh schedule', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds refresh schedule automatic' },
@@ -223,9 +245,9 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Keep viewing history', section: 'library', rowId: 'set-keep-viewing-history', keywords: 'watch viewing history recently watched recording consent', defaultValue: defaultPrefs.keepHistory ? 'On' : 'Off', description: 'Controls whether new viewing activity is recorded; turning this off keeps existing history.' },
   { label: 'Personal artwork library', section: 'storage', rowId: 'set-personal-artwork-library', keywords: 'custom artwork poster backdrop logo thumbnail still upload replace manage', description: 'Find the link to artwork you assigned to your library. Looking up this setting does not upload or change an image.' },
   { label: 'Local media folders', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan' },
-  { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment' },
+  { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment movie database subtitles credentials api key providers' },
   { label: 'Genre taxonomy', section: 'genres', rowId: 'set-genre-taxonomy', keywords: 'genre taxonomy category mapping discovery art provenance' },
-  { label: 'Notifications', section: 'notifications', rowId: 'set-notifications', keywords: 'notification alert reminder recording episode toast' },
+  { label: 'Notifications', section: 'notifications', rowId: 'set-notifications', keywords: 'upcoming programme alerts notification reminder recording episode toast', defaultValue: defaultPrefs.reminderAlerts ? 'On' : 'Off', description: 'Show on-screen alerts before scheduled programmes begin.' },
   { label: 'Background task detail', section: 'notifications', rowId: 'set-task-feedback-detail', keywords: 'feedback operation progress status essential detailed technical notification', description: 'Choose how much detail to show in Background Tasks.' },
   { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone', description: 'Choose the button labels shown in the on-screen hint bar.' },
   { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
@@ -248,6 +270,7 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Export Settings (.json)', section: 'data', rowId: 'set-export-settings-json', keywords: 'export portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings export without downloading a file.' },
   { label: 'Import Settings', section: 'data', rowId: 'set-import-settings', keywords: 'import portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings importer without opening the file picker.' },
   { label: 'Reset all settings', section: 'data', rowId: 'set-reset-all-settings', keywords: 'reset profile preferences to defaults appearance playback subtitles guide', description: 'Find the current profile’s preference reset. This does not clear the library or sources.' },
+  ...extraSettingLinks,
   // Derive Labs links from the same definitions as the visible switches.
   ...FEATURE_FLAGS.map((flag) => ({
     label: `${flag.name} (Labs)`,
@@ -259,6 +282,20 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
     dependency: 'Changing a feature flag does not bypass any requirement for the underlying feature.',
   })),
 ]
+
+function settingQueryWords(value: string): string[] {
+  return value.toLowerCase().trim().split(/\s+/).filter(Boolean)
+}
+
+function settingTextMatches(text: string, words: readonly string[]): boolean {
+  const searchable = text.toLowerCase()
+  return words.every((word) => searchable.includes(word))
+}
+
+function settingMatchesQuery(item: SettingDirectLink, words: readonly string[]): boolean {
+  const section = sections.find((candidate) => candidate.id === item.section)
+  return settingTextMatches(`${item.label} ${settingDescription(item) ?? ''} ${item.keywords} ${section?.label ?? ''}`, words)
+}
 
 function revealSelectedSettingResult(popup: HTMLDivElement) {
   const selected = popup.querySelector<HTMLElement>('[aria-selected="true"]')
@@ -281,18 +318,15 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
   const [popupOpen, setPopupOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  const needle = value.trim().toLowerCase()
-  const words = needle.split(/\s+/).filter(Boolean)
-  const matches = words.length
-    ? SETTING_DIRECT_LINKS.filter((item) => {
-        const section = sections.find((candidate) => candidate.id === item.section)
-        const text = `${item.label} ${settingDescription(item) ?? ''} ${item.keywords} ${section?.label ?? ''}`.toLowerCase()
-        return words.every((word) => text.includes(word))
-      })
-    : []
+  const words = settingQueryWords(value)
+  const matches = words.length ? SETTING_DIRECT_LINKS.filter((item) => settingMatchesQuery(item, words)).sort((a, b) => {
+    // An exact label must win over an incidental match in another setting’s dependency.
+    const query = words.join(' ')
+    return Number(b.label.toLowerCase() === query) - Number(a.label.toLowerCase() === query)
+  }) : []
 
   useEffect(() => setActiveIndex(-1), [value])
-  const showPopup = popupOpen && Boolean(needle)
+  const showPopup = popupOpen && words.length > 0
   useLayoutEffect(() => {
     const popup = scrollRef.current
     const search = searchRef.current
@@ -395,7 +429,10 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => openMatch(index)}
                   >
-                    <span>{match.label}</span>
+                    <span className="settings-search-result-body">
+                      <span>{match.label}</span>
+                      {settingDescription(match) && <small className="settings-search-result-summary">{settingDescription(match)}</small>}
+                    </span>
                     <span className="settings-search-result-section">{section?.label}</span>
                   </button>
                 )
@@ -417,6 +454,7 @@ export function Settings() {
   const contentRef = useRef<HTMLDivElement>(null)
   const focusContent = navigationType === 'PUSH' && location.state?.focusSettingsContent === true
   const highlight = params.get('highlight')
+  const requested = params.get('requested')
   const querySection = params.get('section')
   const activeSectionId = routeSection || querySection || 'appearance'
 
@@ -439,20 +477,27 @@ export function Settings() {
 
   const [settingsSearch, setSettingsSearch] = useState('')
   const activeSectionMeta = sections.find((s) => s.id === activeSectionId)
+  const requestedSetting = requested && SETTING_DIRECT_LINKS.find((item) => item.section === activeSectionId && item.rowId === requested && item.fallbackRowId === highlight)
   const activeGroupLabel = sectionGroups.find((group) => (group.ids as readonly string[]).includes(activeSectionId))?.label ?? 'Settings'
   const [unavailableShortcut, setUnavailableShortcut] = useState<string | null>(null)
   useEffect(() => {
     if (!highlight || !activeSectionMeta) return
     const frame = requestAnimationFrame(() => {
-      const target = document.getElementById(highlight)
+      let target = document.getElementById(highlight)
       const settingsContent = contentRef.current
       if (!settingsContent) return
+      const indexed = SETTING_DIRECT_LINKS.find((item) => item.section === activeSectionId && item.rowId === highlight)
+      if ((!target || !settingsContent.contains(target)) && indexed?.fallbackRowId) {
+        navigate(`/settings/${activeSectionId}?highlight=${encodeURIComponent(indexed.fallbackRowId)}&requested=${encodeURIComponent(highlight)}`, { replace: true })
+        return
+      }
       if (!target || !settingsContent.contains(target) || target.closest('[inert]')) {
         setUnavailableShortcut(location.key)
         if (focusContent) settingsContent.focus()
         return
       }
       setUnavailableShortcut(null)
+      if (target.matches(':disabled')) target = target.closest<HTMLElement>('.set-row,.settings-toggle-row') ?? target
       // Reveal only the native disclosures that contain the actual setting.
       // Some items sit inside both a workspace and a detailed control group.
       const closed: HTMLDetailsElement[] = []
@@ -465,11 +510,13 @@ export function Settings() {
       target.scrollIntoView({ behavior: 'instant', block: 'center' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [highlight, activeSectionMeta, focusContent, location.key])
+  }, [highlight, activeSectionMeta, activeSectionId, focusContent, location.key, navigate])
 
-  const searchNeedle = settingsSearch.trim().toLowerCase()
-  const filteredSections = searchNeedle
-    ? sections.filter((s) => s.id === activeSectionId || s.label.toLowerCase().includes(searchNeedle) || s.blurb.toLowerCase().includes(searchNeedle) || SETTING_DIRECT_LINKS.some((l) => l.section === s.id && (l.label.toLowerCase().includes(searchNeedle) || l.keywords.toLowerCase().includes(searchNeedle))))
+  const searchWords = settingQueryWords(settingsSearch)
+  const filteredSections = searchWords.length
+    ? sections.filter((section) => section.id === activeSectionId
+      || settingTextMatches(`${section.label} ${section.blurb}`, searchWords)
+      || SETTING_DIRECT_LINKS.some((item) => item.section === section.id && settingMatchesQuery(item, searchWords)))
     : sections
 
   return (
@@ -537,6 +584,7 @@ export function Settings() {
                 <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Choose a Settings category or search for an option.'}</p>
               </div>
             </div>
+            {requestedSetting && <p className="faint" role="status">{requestedSetting.label} is not currently available. {requestedSetting.dependency} The prerequisite is shown here; no setting was changed.</p>}
             {activeSectionMeta && highlight && unavailableShortcut === location.key && (
               <p className="faint" role="status">This setting shortcut is no longer available here.</p>
             )}
@@ -571,7 +619,7 @@ function SettingsAsidePanel({ preview }: { preview: Pick<AppearanceLookSettings,
             type="button"
             className="settings-aside-card-action"
             title="Popout preview"
-            aria-label="Popout live preview"
+            id="appearance-live-preview" aria-label="Popout live preview"
             onClick={() => setPreviewPopoutOpen(true)}
           >
             <Icon name="externalLink" size={15} />
@@ -647,7 +695,7 @@ function SettingsAsidePanel({ preview }: { preview: Pick<AppearanceLookSettings,
           setPref('textSize', next)
           toast(`Text size set to ${next}`)
         }}
-        title="Toggle text size"
+        id="appearance-toggle-text-size" title="Toggle text size"
         aria-label={`Toggle text size, currently ${prefs.textSize}`}
       >
         <div className="settings-typography-info">
@@ -661,7 +709,7 @@ function SettingsAsidePanel({ preview }: { preview: Pick<AppearanceLookSettings,
       </button>
 
       {/* Interface Density Card */}
-      <div className="settings-aside-card">
+      <div id="appearance-interface-density" className="settings-aside-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Icon name="layers" size={18} style={{ color: 'var(--text)' }} />
           <h4 className="settings-aside-card-title">Interface Density</h4>
@@ -1266,7 +1314,7 @@ function AppearanceSection({
               {(['refined', 'soft', 'rounded', 'compact', 'custom'] as const).map((preset) => <option key={preset} value={preset}>{preset.charAt(0).toUpperCase() + preset.slice(1)}</option>)}
             </select>
             <small>Intensity {prefs.geometry.intensity}%</small>
-            <input aria-label="Geometry intensity" type="range" data-native-range-keys="true" min="0" max="100" step="5" value={prefs.geometry.intensity} onChange={(event) => setPref('geometry', { ...prefs.geometry, intensity: Number(event.target.value) })} />
+            <input id="appearance-geometry-intensity" aria-label="Geometry intensity" type="range" data-native-range-keys="true" min="0" max="100" step="5" value={prefs.geometry.intensity} onChange={(event) => setPref('geometry', { ...prefs.geometry, intensity: Number(event.target.value) })} />
           </div>
           <details className="appearance-foundation-advanced">
             <summary id="appearance-individual-corner-roles">Individual corner roles</summary>
@@ -1291,32 +1339,32 @@ function AppearanceSection({
           </details>
           <label className="appearance-foundation-control">
             <span>Text scale <small>{Math.round(prefs.typography.textScale)}%</small></span>
-            <input aria-label="Global text scale" type="range" data-native-range-keys="true" min="85" max="150" step="5" value={prefs.typography.textScale} onChange={(event) => setPref('typography', { ...prefs.typography, textScale: Number(event.target.value) })} data-tour="appearance-text-scale" />
+            <input id="appearance-global-text-scale" aria-label="Global text scale" type="range" data-native-range-keys="true" min="85" max="150" step="5" value={prefs.typography.textScale} onChange={(event) => setPref('typography', { ...prefs.typography, textScale: Number(event.target.value) })} data-tour="appearance-text-scale" />
           </label>
           <details className="appearance-foundation-advanced">
             <summary id="appearance-typography-details">Typography details</summary>
             <div className="appearance-foundation-subgrid">
               <label className="appearance-foundation-control">
                 <span>Heading scale <small>{Math.round(prefs.typography.headingScale)}%</small></span>
-                <input aria-label="Heading scale" type="range" data-native-range-keys="true" min="85" max="130" step="5" value={prefs.typography.headingScale} onChange={(event) => setPref('typography', { ...prefs.typography, headingScale: Number(event.target.value) })} />
+                <input id="appearance-heading-scale" aria-label="Heading scale" type="range" data-native-range-keys="true" min="85" max="130" step="5" value={prefs.typography.headingScale} onChange={(event) => setPref('typography', { ...prefs.typography, headingScale: Number(event.target.value) })} />
               </label>
               <label className="appearance-foundation-control">
                 <span>Supporting text <small>{Math.round(prefs.typography.supportingScale)}%</small></span>
-                <input aria-label="Supporting text scale" type="range" data-native-range-keys="true" min="85" max="150" step="5" value={prefs.typography.supportingScale} onChange={(event) => setPref('typography', { ...prefs.typography, supportingScale: Number(event.target.value) })} />
+                <input id="appearance-supporting-scale" aria-label="Supporting text scale" type="range" data-native-range-keys="true" min="85" max="150" step="5" value={prefs.typography.supportingScale} onChange={(event) => setPref('typography', { ...prefs.typography, supportingScale: Number(event.target.value) })} />
               </label>
               <label className="appearance-foundation-control">
                 <span>Line height <small>{prefs.typography.lineHeight.toFixed(2)}</small></span>
-                <input aria-label="Text line height" type="range" data-native-range-keys="true" min="1.3" max="1.8" step="0.05" value={prefs.typography.lineHeight} onChange={(event) => setPref('typography', { ...prefs.typography, lineHeight: Number(event.target.value) })} />
+                <input id="appearance-line-height" aria-label="Text line height" type="range" data-native-range-keys="true" min="1.3" max="1.8" step="0.05" value={prefs.typography.lineHeight} onChange={(event) => setPref('typography', { ...prefs.typography, lineHeight: Number(event.target.value) })} />
               </label>
               <label className="appearance-foundation-control">
                 <span>Font weight</span>
-                <select aria-label="Font weight" value={prefs.typography.weight} onChange={(event) => setPref('typography', { ...prefs.typography, weight: event.target.value as Prefs['typography']['weight'] })}>
+                <select id="appearance-font-weight" aria-label="Font weight" value={prefs.typography.weight} onChange={(event) => setPref('typography', { ...prefs.typography, weight: event.target.value as Prefs['typography']['weight'] })}>
                   <option value="light">Light</option><option value="standard">Standard</option><option value="strong">Strong</option>
                 </select>
               </label>
               <label className="appearance-foundation-control">
                 <span>Typography density</span>
-                <select aria-label="Typography density" value={prefs.typography.density} onChange={(event) => setPref('typography', { ...prefs.typography, density: event.target.value as Prefs['typography']['density'] })}>
+                <select id="appearance-typography-density" aria-label="Typography density" value={prefs.typography.density} onChange={(event) => setPref('typography', { ...prefs.typography, density: event.target.value as Prefs['typography']['density'] })}>
                   <option value="standard">Standard</option><option value="compact">Compact</option>
                 </select>
               </label>
@@ -1380,7 +1428,7 @@ function AppearanceSection({
                   setPref('accent', 'custom')
                 }
               }}
-              aria-label="Custom accent colour"
+              id="appearance-custom-accent" aria-label="Custom accent colour"
             />
           </label>
         </div>
@@ -1395,7 +1443,7 @@ function AppearanceSection({
           </span>
           <select
             className="ds-select"
-            aria-label="Accent distribution"
+            id="appearance-accent-distribution" aria-label="Accent distribution"
             value={prefs.appearance.accentDistribution}
             onChange={(event) => setPref('appearance', { ...prefs.appearance, accentDistribution: event.target.value as Prefs['appearance']['accentDistribution'] })}
           >
@@ -1412,7 +1460,7 @@ function AppearanceSection({
           </span>
           <input
             type="range" min="0" max="1" step="0.05"
-            aria-label="Accent intensity" data-native-range-keys="true"
+            id="appearance-accent-intensity" aria-label="Accent intensity" data-native-range-keys="true"
             value={prefs.appearance.accentIntensity}
             onChange={(event) => setPref('appearance', { ...prefs.appearance, accentIntensity: Number(event.target.value) })}
           />
@@ -1424,7 +1472,7 @@ function AppearanceSection({
           </span>
           <select
             className="ds-select"
-            aria-label="Secondary accent source"
+            id="appearance-secondary-source" aria-label="Secondary accent source"
             value={prefs.appearance.secondaryAccentMode}
             onChange={(event) => {
               const mode = event.target.value as Prefs['appearance']['secondaryAccentMode']
@@ -1436,7 +1484,7 @@ function AppearanceSection({
             <option value="custom">Custom override</option>
           </select>
           <input
-            type="color" aria-label="Secondary accent colour"
+            type="color" id="appearance-secondary-colour" aria-label="Secondary accent colour"
             value={prefs.appearance.secondaryAccentMode === 'custom' ? prefs.appearance.secondaryAccent ?? resolvedAppearance.secondary : resolvedAppearance.secondary}
             disabled={prefs.appearance.secondaryAccentMode !== 'custom'}
             onChange={(event) => setPref('appearance', { ...prefs.appearance, secondaryAccentMode: 'custom', secondaryAccent: safeHex(event.target.value) })}
@@ -1452,7 +1500,7 @@ function AppearanceSection({
             <span className="settings-toggle-desc">Immersive derives a restrained tint automatically. Choose a colour to override it.</span>
           </span>
           <input
-            type="color" aria-label="Environmental tint colour"
+            type="color" id="appearance-environment-tint" aria-label="Environmental tint colour"
             value={prefs.appearance.environmentTint ?? '#6b7280'}
             onChange={(event) => setPref('appearance', { ...prefs.appearance, environmentTint: safeHex(event.target.value) })}
           />
@@ -1561,7 +1609,7 @@ function AppearanceSection({
       <div className="settings-section-card material-surface" data-material-surface="settings" id="set-display-options">
         <h3 className="settings-card-title">Display Options</h3>
         <div className="settings-toggles-list">
-          <div className="settings-toggle-row">
+          <div id="appearance-show-artwork-backgrounds" className="settings-toggle-row">
             <div className="settings-toggle-info">
               <Icon name="desktop" size={20} className="settings-toggle-icon" />
               <div>
@@ -1576,7 +1624,7 @@ function AppearanceSection({
             />
           </div>
 
-          <div className="settings-toggle-row">
+          <div id="appearance-animated-transitions" className="settings-toggle-row">
             <div className="settings-toggle-info">
               <Icon name="playOutline" size={20} className="settings-toggle-icon" />
               <div>
@@ -1591,7 +1639,7 @@ function AppearanceSection({
             />
           </div>
 
-          <div className="settings-toggle-row">
+          <div id="appearance-reduce-motion" className="settings-toggle-row">
             <div className="settings-toggle-info">
               <Icon name="activity" size={20} className="settings-toggle-icon" />
               <div>
@@ -1606,7 +1654,7 @@ function AppearanceSection({
             />
           </div>
 
-          <div className="settings-toggle-row">
+          <div id="appearance-reduce-transparency" className="settings-toggle-row">
             <div className="settings-toggle-info">
               <Icon name="layers" size={20} className="settings-toggle-icon" />
               <div>
@@ -1621,7 +1669,7 @@ function AppearanceSection({
             />
           </div>
 
-          <div className="settings-toggle-row">
+          <div id="appearance-show-media-ratings" className="settings-toggle-row">
             <div className="settings-toggle-info">
               <Icon name="star" size={20} className="settings-toggle-icon" />
               <div>
@@ -3504,7 +3552,7 @@ function DataSection() {
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
                   type="text"
-                  placeholder="https://192.168.1.50:5198"
+                  id="settings-server-address" placeholder="https://192.168.1.50:5198"
                   value={serverTargetUrl}
                   onChange={(e) => {
                     setServerTargetUrl(e.target.value)
@@ -3515,7 +3563,7 @@ function DataSection() {
                 />
                 <input
                   type="text"
-                  placeholder="PIN"
+                  id="settings-server-pin" placeholder="PIN"
                   maxLength={6}
                   value={serverTargetPin}
                   onChange={(e) => setServerTargetPin(e.target.value)}
@@ -3547,7 +3595,7 @@ function DataSection() {
                   value={serverTargetFingerprint}
                   onChange={(e) => setServerTargetFingerprint(e.target.value)}
                   className="input-text"
-                  placeholder="Copy from the Kinora Server screen"
+                  id="settings-server-fingerprint" placeholder="Copy from the Kinora Server screen"
                   style={{ width: '100%', padding: '6px 10px', fontSize: '13px' }}
                 />
               </label>
@@ -3611,7 +3659,7 @@ function DataSection() {
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <input
                 type="text"
-                aria-label="Type a Kinora command"
+                id="settings-ai-command" aria-label="Type a Kinora command"
                 placeholder="Try: 'what is on TV', 'open guide', or 'tune to 101'"
                 value={testAgentCommand}
                 onChange={(e) => setTestAgentCommand(e.target.value)}
@@ -3656,7 +3704,7 @@ function DataSection() {
               )}
             </div>
             <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem' }}>
-              <label className="settings-checkbox-target"
+              <label id="settings-ai-microphone" className="settings-checkbox-target"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -3676,7 +3724,7 @@ function DataSection() {
                 />
                 <span>Opt-in Push-to-Talk Mic</span>
               </label>
-              <label className="settings-checkbox-target" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+              <label id="settings-ai-spoken-replies" className="settings-checkbox-target" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={voiceControl.config.spokenResponsesEnabled}
@@ -3696,7 +3744,7 @@ function DataSection() {
             )}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <select
-                aria-label="External AI provider"
+                id="settings-ai-provider" aria-label="External AI provider"
                 className="select"
                 value={voiceControl.config.providerKind}
                 onChange={(e) => voiceControl.updateConfig({ providerKind: e.target.value as 'none' | 'local-ollama' | 'openai-compatible' | 'custom-agent' })}
@@ -3710,7 +3758,7 @@ function DataSection() {
               {voiceControl.config.providerKind !== 'none' && (
                 <input
                   type="url"
-                  aria-label="External AI endpoint"
+                  id="settings-ai-endpoint" aria-label="External AI endpoint"
                   aria-describedby="external-ai-endpoint-help"
                   aria-invalid={Boolean(voiceControl.config.providerEndpoint && agentEndpointIssue)}
                   placeholder="https://agent.example/v1"

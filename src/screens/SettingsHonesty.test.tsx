@@ -1894,6 +1894,89 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
   }, 20_000)
 
+  it.each([
+    ['wide channel column', 'Channel column width', 'epg', 'set-channel-column-width', 'Default: standard.', 'desktop'],
+    ['timeline hours', 'Hours visible', 'epg', 'set-hours-visible', 'Default: 3 hours.', 'mobile'],
+    ['overlay align centre', 'Broadcast Hub position', 'epg', 'set-broadcast-hub-position', 'Default: Centre.', 'desktop'],
+    ['compact banner timeout', 'Channel banner timeout', 'epg', 'set-channel-banner-timeout', 'Default: 3.5 sec.', 'mobile'],
+    ['title resume restart', 'When reopening a title', 'playback', 'set-when-reopening-a-title', 'Default: Resume.', 'desktop'],
+    ['countdown duration seconds', 'Binge countdown timer', 'playback', 'set-binge-countdown-timer', 'Default: 10 seconds.', 'mobile'],
+    ['copy confirmation sound level', 'Copy confirmation sound level', 'audio', 'set-interface-sound-confirm', 'Default: 0%.', 'desktop'],
+    ['recording retention days', 'Recording retention', 'dvr', 'set-recording-retention', 'requires the Kinora desktop app', 'mobile'],
+  ])('finds the exact indexed setting for %s and exposes its context without changing it', async (query, label, section, rowId, info, surface) => {
+    await renderSettingsLocalMediaFlow('/settings/privacy')
+    const scope = document.querySelector(surface === 'mobile' ? '.settings-mobile-nav' : '.settings-nav-col')!
+    const input = scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    expect(input).not.toBeNull()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const results = Array.from(scope.querySelectorAll<HTMLButtonElement>('.settings-search-result'))
+    const result = results.find((button) => button.getAttribute('aria-label') === label)
+    expect(result).toBeDefined()
+    expect(result!.getAttribute('aria-description')).toContain(info)
+    expect(result!.querySelector('.settings-search-result-summary')?.textContent).toContain(info)
+    // The category navigation and item results are driven by the same search.
+    expect(document.querySelector(`.settings-mobile-section-select option[value="${section}"]`)).not.toBeNull()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/privacy')
+    const before = localStorage.getItem('kinora.prefs.v2')
+    await act(async () => result!.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${rowId}`)
+    const target = document.getElementById(rowId)
+    expect(document.activeElement).toBe(target)
+    expect(target?.closest('[inert]')).toBeNull()
+    if (rowId === 'set-interface-sound-confirm') expect(target?.closest('details')?.open).toBe(true)
+    if (rowId === 'set-recording-retention') expect(target?.querySelector('select')?.disabled).toBe(true)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+  })
+
+  it.each([
+    ['global text scale', 'Global text scale', 'appearance', 'appearance-global-text-scale', null],
+    ['surface blur', 'Surface blur', 'appearance', 'material-surface-blur', null],
+    ['structural surfaces corner radius', 'Structural surfaces corner radius', 'appearance', 'geometry-role-structural', null],
+    ['reduce transparency', 'Reduce transparency', 'appearance', 'appearance-reduce-transparency', null],
+    ['server TLS fingerprint', 'Server TLS fingerprint', 'data', 'settings-server-fingerprint', 'set-platform-operating-mode'],
+    ['external AI endpoint', 'External AI endpoint', 'data', 'settings-ai-endpoint', 'settings-ai-provider'],
+    ['daily screen-time allowance', 'Daily screen-time allowance', 'profiles', 'set-daily-screen-time-allowance', 'set-enable-kids-bedtime-curfew'],
+    ['parental lock PIN', 'Parental Lock PIN', 'profiles', 'set-parental-lock-pin', null],
+    ['navigation density', 'Navigation density', 'appearance', 'settings-navigation-density', null],
+    ['native scan library', 'Scan Library', 'storage', 'set-scan-library', 'set-local-folders'],
+  ])('finds advanced and conditional setting %s without activation', async (query, label, section, rowId, fallback) => {
+    await renderSettingsLocalMediaFlow('/settings/privacy')
+    const scope = document.querySelector('.settings-nav-col')!
+    const input = scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const result = Array.from(scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')).find((button) => button.getAttribute('aria-label') === label)
+    expect(result).toBeDefined()
+    expect(result!.getAttribute('aria-description')).toBeTruthy()
+    const before = localStorage.getItem('kinora.prefs.v2')
+    const curfewBefore = localStorage.getItem('kinora.kids_curfew.v1')
+    const voiceBefore = localStorage.getItem('kinora.ai_voice_config.v1')
+    if (query === 'surface blur') {
+      expect(scope.querySelector('.settings-search-result')).toBe(result)
+      await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    } else await act(async () => result!.click())
+    await settle()
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${fallback ?? rowId}${fallback ? `&requested=${rowId}` : ''}`)
+    const target = document.getElementById(fallback ?? rowId)
+    expect(target).not.toBeNull()
+    expect(document.activeElement).toBe(target)
+    expect(target?.closest('[inert]')).toBeNull()
+    if (fallback) expect(document.querySelector('[role="status"]')?.textContent).toContain(`${label} is not currently available`)
+    if (rowId === 'material-surface-blur') expect(target?.closest('details')?.open).toBe(true)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+    expect(localStorage.getItem('kinora.kids_curfew.v1')).toBe(curfewBefore)
+    expect(localStorage.getItem('kinora.ai_voice_config.v1')).toBe(voiceBefore)
+    expect(native.setPlatformMode).not.toHaveBeenCalled()
+    expect(native.startRemoteServer).not.toHaveBeenCalled()
+  })
+
   it('strips legacy removed preferences during sanitizePrefs', () => {
     const legacy = {
       ...defaultPrefs,

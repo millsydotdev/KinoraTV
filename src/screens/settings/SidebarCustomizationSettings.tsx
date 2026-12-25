@@ -105,7 +105,7 @@ export function SidebarCustomizationSettings() {
         <label className="settings-navigation-density">
           <span>Navigation density</span>
           <select
-            aria-label="Navigation density"
+            id="settings-navigation-density" aria-label="Navigation density"
             value={customization.density}
             onChange={(event) => update({ ...customization, density: event.target.value === 'compact' ? 'compact' : 'comfortable' })}
           >

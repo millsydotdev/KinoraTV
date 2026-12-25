@@ -338,7 +338,7 @@ export function GenreArtworkSettings() {
         </div>
 
         {/* Add Custom Mapping Form */}
-        <form className="genre-mapping-form" onSubmit={handleAddMapping}>
+        <form id="settings-genre-mapping" className="genre-mapping-form" onSubmit={handleAddMapping}>
           <input
             type="text"
             className="input"
