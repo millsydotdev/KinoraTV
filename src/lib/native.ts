@@ -957,7 +957,8 @@ export async function loadOwnedStalkerArtwork(ownerId:string,publication:number,
     const raw=await invoke('stalker_artwork_saved',{ownerId,publication,role,itemId})
     if(!stalkerRecord(raw)||!stalkerFields(raw,['ownerId','publication','role','itemId','artwork'])||
       raw.ownerId!==ownerId||raw.publication!==publication||raw.role!==role||raw.itemId!==itemId)return null
-    const parsed=parseArtwork(raw.artwork)
+    // Stalker logos are raw provider bytes, capped at 2 MiB by Policy::logo.
+    const parsed=parseArtworkWithinLimit(raw.artwork,role==='logo'?2*1024*1024:MAX_ARTWORK_BYTES)
     return parsed?bytesToDataUri(parsed.mimeType,parsed.bytes):null
   }catch{return null}
 }

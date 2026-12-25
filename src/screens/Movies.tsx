@@ -5,7 +5,7 @@ import { NavLink, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { genresOf, movies } from '../data/catalog'
 import { OPEN_MOVIES } from '../data/openCatalogue'
 import { movieRef, runtimeLabel, stalkerVodRef } from '../data/refs'
-import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
+import { useOwnedStalkerVodItems } from '../lib/useOwnedStalkerVodItems'
 import type { Movie } from '../data/types'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -207,14 +207,9 @@ function MoviesLanding() {
   const cardLayout = prefs.movieLayout === 'landscape' ? 'landscape' : 'poster'
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const { catalogue: localCatalogue } = useLocalMedia()
-  const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
+  const stalkerVodItems = useOwnedStalkerVodItems()
   const [stalkerLimit,setStalkerLimit]=useState(24)
   const visibleStalkerVod=isKidsMode?[]:stalkerVodItems
-  useEffect(() => {
-    const refresh = () => setStalkerVodItems(loadStalkerVodItems())
-    window.addEventListener('kinora:stalker-vod-updated', refresh)
-    return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
-  }, [])
   const hasXtream = safeXtreamMovies.length > 0
   const hasDemo = (store.demoTitles || isSampleProvider) && safeMovies.length > 0
   const activeCinemaMovies = useMemo(() => hasDemo ? safeMovies : openMovies, [hasDemo, safeMovies, openMovies])

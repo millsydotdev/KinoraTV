@@ -39,7 +39,7 @@ import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { isTauri, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef } from '../lib/native'
 import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
-import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
+import { useOwnedStalkerVodItems } from '../lib/useOwnedStalkerVodItems'
 import { useToast } from '../components/Toast'
 import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
@@ -171,13 +171,8 @@ export function Search() {
   const { activeStream } = useUniversalPlayback()
   const { catalogue: localCatalogue, libraries:localLibraries, librariesStatus, catalogueStatus, catalogueHasReceipt, refreshCatalogue } = useLocalMedia()
   const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
-  const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
+  const stalkerVodItems = useOwnedStalkerVodItems()
 
-  useEffect(() => {
-    const refresh = () => setStalkerVodItems(loadStalkerVodItems())
-    window.addEventListener('kinora:stalker-vod-updated', refresh)
-    return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
-  }, [])
   const { channels } = store
   const providerCatalogue = useMemo(
     () => browsableXtreamCatalogue(store.xtreamCatalogue, store.xtreamSources),

@@ -3,7 +3,7 @@ import { createHash, webcrypto } from 'node:crypto'
 import {
   loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -705,6 +705,27 @@ describe('exact persisted Stalker native bridge', () => {
     expect(()=>parseOwnedStalkerSourceReceipt({...hidden,catalogue:{...hidden.catalogue,mac:'00:00:00:00:00:01'}},owner)).toThrow()
     expect(()=>parseOwnedStalkerSourceReceipt({...hidden,catalogue:{...hidden.catalogue,vod:[{...hidden.catalogue.vod[0],cmd:'provider-command'}]}},owner)).toThrow()
     expect(()=>parseOwnedStalkerSourceReceipt(receipt(owner,0),owner)).toThrow()
+  })
+  it('admits only exact owner, item, publication and artwork role with matching raw byte limits',async()=>{
+    shell.inside=true
+    const png=[137,80,78,71,13,10,26,10]
+    const raw={ownerId:owner,publication:4,role:'logo',itemId,artwork:{mimeType:'image/png',bytes:png}}
+    for(const wrong of [
+      {...raw,ownerId:'pl-other'},{...raw,publication:5},{...raw,role:'poster'},{...raw,itemId:'other'},
+      {...raw,artwork:{mimeType:'image/svg+xml',bytes:png}},
+      {...raw,artwork:{mimeType:'image/png',bytes:Array(2*1024*1024+1).fill(0)}},
+    ]) {
+      shell.invoke.mockResolvedValueOnce(wrong)
+      await expect(loadOwnedStalkerArtwork(owner,4,'logo',itemId)).resolves.toBeNull()
+    }
+    shell.invoke.mockResolvedValueOnce(raw)
+    await expect(loadOwnedStalkerArtwork(owner,4,'logo',itemId)).resolves.toBe('data:image/png;base64,'+Buffer.from(png).toString('base64'))
+    expect(shell.invoke).toHaveBeenLastCalledWith('stalker_artwork_saved',{ownerId:owner,publication:4,role:'logo',itemId})
+    const larger=Array(2*1024*1024+1).fill(0)
+    shell.invoke.mockResolvedValueOnce({...raw,role:'poster',artwork:{mimeType:'image/png',bytes:larger}})
+    await expect(loadOwnedStalkerArtwork(owner,4,'poster',itemId)).resolves.toMatch(/^data:image\/png;base64,/)
+    shell.invoke.mockResolvedValueOnce({...raw,role:'poster',artwork:{mimeType:'image/png',bytes:Array(4*1024*1024+1).fill(0)}})
+    await expect(loadOwnedStalkerArtwork(owner,4,'poster',itemId)).resolves.toBeNull()
   })
   it('requires the current source write lease, explicit MAC for add/reconnect only, and refreshes by durable ID',async()=>{
     shell.inside=true

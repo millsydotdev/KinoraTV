@@ -1,7 +1,7 @@
 import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { isPairedArtworkContentId } from '../lib/pairedXtreamArtwork'
 import { uiScrollBehavior } from '../lib/motion'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
@@ -33,7 +33,8 @@ import { useLocalMedia } from '../state/localMedia'
 import { inNativeShell } from '../lib/native'
 import { LocalVideoIndexStatus } from '../components/LocalVideoIndexStatus'
 import { useMediaServers } from '../state/mediaServers'
-import { loadStalkerVodItems, isExactStalkerPoster, isCurrentStalkerVodEntry, getStalkerRevision, subscribeStalkerRevision } from '../lib/stalker'
+import { isExactStalkerPoster, isCurrentStalkerVodEntry } from '../lib/stalker'
+import { useOwnedStalkerVodItems } from '../lib/useOwnedStalkerVodItems'
 import { isLogoArtwork } from '../components/ResourceCard'
 import { radioStationDetailsHref } from '../lib/radioStationLinks'
 import type { MediaResource } from '../data/personalLibrary'
@@ -708,8 +709,7 @@ export function Home() {
     catalogueStatus, catalogueHasReceipt, librariesStatus, refreshCatalogue,
   } = useLocalMedia()
   const { items: mediaServerItems } = useMediaServers()
-  const stalkerRevision=useSyncExternalStore(subscribeStalkerRevision,getStalkerRevision,getStalkerRevision)
-  const stalkerVodItems=useMemo(()=>loadStalkerVodItems(),[stalkerRevision])
+  const stalkerVodItems=useOwnedStalkerVodItems()
   const {
     library,
     prefs,
