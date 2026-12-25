@@ -1673,6 +1673,45 @@ async function checkGuideCategoryRole({page,touch,hit,capture,guideRoleOpacity})
     assert.equal(ordinary.effectiveToken,ordinary.channelToken)
     assert.ok(Math.abs(ordinary.alpha-guideRoleOpacity*255)<=1,'Compare actual computed paint alpha, not the token alone')
     await capture('152-channel-role-painted')
+    // An actual mounted Guide drawer, with conservative simulated safe-area
+    // tokens and enlarged text. This is a geometry contract, not physical
+    // device/notch certification. Test the real close, category and manager
+    // controls via hit-testing after scroll, not a document scrollWidth proxy.
+    const viewport = page.viewportSize()
+    const savedStyle = await page.evaluate(() => document.documentElement.getAttribute('style'))
+    try {
+      await page.setViewportSize({width:320,height:360})
+      await page.evaluate(() => {
+        const root = document.documentElement.style
+        for (const [name,value] of Object.entries({'--safe-top':'24px','--safe-right':'20px','--safe-bottom':'24px','--safe-left':'22px','font-size':'24px'})) root.setProperty(name,value)
+        root.setProperty('font-size','24px','important')
+      })
+      assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize),'24px')
+      const close = drawer.getByRole('button',{name:'Close categories drawer'})
+      const firstCategory = drawer.locator('.category-item-btn').first()
+      const manage = drawer.getByRole('button',{name:'Manage Bouquets & Categories'})
+      for (const [name,control] of [['close',close],['category',firstCategory],['manager',manage]]) {
+        await control.scrollIntoViewIfNeeded()
+        // Focus naturally scrolls the actual target and must be retained.
+        await control.focus()
+        const actual = await control.evaluate(el => {
+          const r=el.getBoundingClientRect()
+          const hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)
+          return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,focused:document.activeElement===el,hit:el===hit||el.contains(hit)}
+        })
+        assert.ok(actual.focused && actual.hit && actual.height>=44 && actual.width>=44,name+' target must remain usable '+JSON.stringify(actual))
+        assert.ok(actual.left>=22 && actual.right<=300 && actual.top>=24 && actual.bottom<=336,name+' must fit usable inset rectangle '+JSON.stringify(actual))
+        await capture('204-category-safe-'+name)
+      }
+      await page.keyboard.press('Tab')
+      assert.equal(await close.evaluate(el=>document.activeElement===el),true,'last→first inside the actual short drawer')
+      await page.keyboard.press('Shift+Tab')
+      assert.equal(await manage.evaluate(el=>document.activeElement===el),true,'first→last without escaping the short drawer')
+    } finally {
+      await page.evaluate(saved => { const root=document.documentElement; if(saved===null)root.removeAttribute('style');else root.setAttribute('style',saved) },savedStyle)
+      await page.setViewportSize(viewport)
+      await drawer.getByRole('textbox',{name:'Search categories and bouquets'}).focus()
+    }
     await page.emulateMedia({forcedColors:'active'})
     await page.waitForFunction(()=>matchMedia('(forced-colors: active)').matches)
     forced=await sample()

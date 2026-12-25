@@ -116,8 +116,23 @@ try {
     await recordRemoval()
     await shot('204-drawer-open')
     if(!red){
+      // On desktop the genuine toast remains interactive behind this custom
+      // modal. On compact it is deliberately hidden; exercise recovery from
+      // the actual bell instead. Focus loss is introduced, but the following
+      // Tab / Shift+Tab / Escape are genuine browser keyboard actions.
+      const outside = touch ? bell : floatUndo
+      await outside.focus()
+      assert.equal(await outside.evaluate(el=>document.activeElement===el),true)
+      await page.keyboard.press('Tab')
+      assert.equal(await close.evaluate(el=>document.activeElement===el),true,'recover forward Tab into notification top owner')
+      await outside.focus()
+      await page.keyboard.press('Shift+Tab')
+      assert.equal(await drawer.evaluate(el=>document.activeElement===[...el.querySelectorAll('button:not([disabled])')].at(-1)),true,'recover reverse Tab without leaking to page')
+      await shot('204-recovered-modal-focus')
+      const beforeEscape = page.url()
       // The modal can be dismissed without consuming the transient or giving it a new timer.
-      await activate(close)
+      await page.keyboard.press('Escape')
+      assert.equal(page.url(),beforeEscape,'Escape must not also navigate away')
       await drawer.waitFor({state:'hidden'})
       await floatUndo.waitFor()
       assert.ok(await bell.evaluate(el=>el===document.activeElement),'close restores the original bell')

@@ -135,6 +135,7 @@ export function CategoryDrawer({
         aria-label="Channel Categories and Bouquets"
         data-input-scope="live-guide-categories"
       >
+        <div className="category-drawer-viewport">
         <div className="category-drawer-head">
           <div className="category-drawer-title">
             <Icon name="layoutSidebar" size={18} />
@@ -250,6 +251,7 @@ export function CategoryDrawer({
             <Icon name="edit" size={14} />
             <span>Manage Bouquets & Categories</span>
           </button>
+        </div>
         </div>
       </div>
     </div>

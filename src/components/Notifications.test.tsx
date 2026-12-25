@@ -97,6 +97,44 @@ describe('unified toast and notification provider', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  it('recovers modal Tab ownership from a visible outside toast and yields to a higher overlay', async () => {
+    await renderProviders()
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-standard-action')!.click())
+    const toastAction = host.querySelector<HTMLButtonElement>('.ds-toast-action-btn')!
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    await act(async () => { opener.focus(); opener.click() })
+    const drawer = host.querySelector<HTMLElement>('.ds-notif-drawer')!
+    const buttons = drawer.querySelectorAll<HTMLButtonElement>('button:not([disabled])')
+    const first = buttons[0]!, last = buttons[buttons.length - 1]!
+    const send = async (target: HTMLElement, key: string, shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
+      await act(async () => target.dispatchEvent(event))
+      return event
+    }
+    toastAction.focus()
+    expect(document.activeElement).toBe(toastAction)
+    expect((await send(toastAction, 'Tab')).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(first)
+    toastAction.focus()
+    expect((await send(toastAction, 'Tab', true)).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(last)
+
+    const higher = document.body.appendChild(document.createElement('div'))
+    higher.setAttribute('role', 'dialog')
+    higher.style.zIndex = '99999'
+    const child = higher.appendChild(document.createElement('button'))
+    child.focus()
+    expect((await send(child, 'Tab')).defaultPrevented).toBe(false)
+    expect((await send(child, 'Escape')).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(child)
+    expect(drawer.isConnected).toBe(true)
+    higher.remove()
+    first.focus()
+    expect((await send(first, 'Escape')).defaultPrevented).toBe(true)
+    expect(drawer.isConnected).toBe(false)
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('reserves measured right-panel geometry, but not when the same center becomes a bottom sheet', async () => {
     await act(async () => root.render(
       <UIStateProvider>

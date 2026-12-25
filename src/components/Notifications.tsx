@@ -495,29 +495,46 @@ function NotificationCenterDrawer({
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     // Opening history should land on its non-mutating Close control, even when receipts are unread.
     closeRef.current?.focus({ preventScroll: true })
+    const drawer = drawerRef.current
     const onKey = (e: KeyboardEvent) => {
-      if (getTopOverlay() !== drawerRef.current) return
+      if (!drawer || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || getTopOverlay() !== drawer) return
       if (e.key === 'Escape') {
+        // Consume Back before a Player or global navigation listener can also
+        // act. A higher modal remains the sole keyboard owner.
+        e.preventDefault()
         e.stopPropagation()
         onClose()
+        return
       }
-      if (e.key === 'Tab' && drawerRef.current) {
-        const focusable = [...drawerRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      if (e.key === 'Tab') {
+        const focusable = [...drawer.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+          .filter(el => el.tabIndex >= 0 && !el.closest('[hidden], [inert], [aria-hidden="true"]'))
         const first = focusable[0]
         const last = focusable[focusable.length - 1]
-        if (e.shiftKey && document.activeElement === first) {
+        // A visible desktop toast or removed action can leave focus outside
+        // this custom modal. Re-enter the actual topmost drawer on either Tab.
+        const outside = !drawer.contains(document.activeElement)
+        if (!first || !last) {
           e.preventDefault()
-          last?.focus()
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (e.shiftKey && (outside || document.activeElement === first)) {
           e.preventDefault()
-          first?.focus()
+          last.focus()
+        } else if (!e.shiftKey && (outside || document.activeElement === last)) {
+          e.preventDefault()
+          first.focus()
         }
       }
     }
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     return () => {
-      window.removeEventListener('keydown', onKey)
-      if (previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true })
+      window.removeEventListener('keydown', onKey, true)
+      const opener = previousFocus.current
+      const top = getTopOverlay()
+      // A receipt action may launch another overlay before history closes.
+      // Do not steal focus from that new owner or from an inert invoker.
+      if (opener?.isConnected && !opener.closest('[hidden], [inert], [aria-hidden="true"]') &&
+          (!top || top === drawer || top.contains(opener))) opener.focus({ preventScroll: true })
+      previousFocus.current = null
     }
   }, [open, onClose])
 

@@ -200,6 +200,18 @@
 .category-drawer-panel {
   width: min(368px, 90vw);
   max-width: none;
+  /* The drawer is fixed to the physical left edge, independently of the
+     app shell. Keep every interactive region inside its device safe area. */
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);
+}
+.category-drawer-viewport {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 .category-drawer-head {
   gap: 12px;
@@ -207,7 +219,8 @@
   padding: 20px 16px 14px;
   border-bottom: 0;
 }
-.category-drawer-title { align-items: flex-start; }
+.category-drawer-title { align-items: flex-start; min-width: 0; }
+.category-drawer-title > div { min-width: 0; overflow-wrap: anywhere; }
 .category-drawer-title > svg { margin-top: 4px; }
 .category-drawer-title h2 {
   font-family: var(--font-display, inherit);
@@ -218,7 +231,7 @@
   color: var(--text-2);
   font-size: .78rem;
 }
-.category-drawer-head .icon-btn { min-width: 44px; min-height: 44px; }
+.category-drawer-head .icon-btn { min-width: 44px; min-height: 44px; flex-shrink: 0; }
 .category-drawer-search { padding: 2px 16px 12px; }
 .category-search-icon { left: 27px; }
 .category-search-field {
@@ -258,10 +271,19 @@
   color: var(--text-2);
 }
 .category-drawer-footer {
-  padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+  padding: 12px 16px;
   background: var(--surface);
 }
-.category-manage-btn { min-height: 44px; }
+.category-manage-btn { min-height: 44px; white-space: normal; }
+.category-manage-btn span { min-width: 0; overflow-wrap: anywhere; }
+/* In short landscape or large-text mode the three non-list sections can
+   exceed the usable height. Let one outer scroll own all controls rather
+   than shrink the category list to zero and hide the footer below the screen. */
+@media (max-height: 500px) {
+  .category-drawer-viewport { overflow-y: auto; overscroll-behavior: contain; }
+  .category-drawer-head, .category-drawer-search, .category-drawer-footer { flex-shrink: 0; }
+  .category-drawer-content { flex: 0 0 auto; overflow: visible; scrollbar-gutter: auto; }
+}
 :root[data-mode='tv'] .category-drawer-panel { width: min(420px, 90vw); }
 :root[data-mode='tv'] .category-item-btn { min-height: 48px; }
 @media (prefers-reduced-motion: reduce) {
