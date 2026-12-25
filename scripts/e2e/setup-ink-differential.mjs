@@ -15,6 +15,19 @@ export function pairedInkCrop(rect,width,height,includePartialTextCells=false){
  if(right<=left||bottom<=top||w<=0||h<=0)throw Error('Empty ink sample')
  return{x,y,w,h,inner:{x:left-x,y:top-y,w:right-left,h:bottom-top}}
 }
+// A screenshot can be produced while the compositor is still repainting.
+// Require two consecutive exact frames, never widen the pixel tolerances.
+// Keep every attempted frame so a failed stability check remains auditable.
+export async function settleInkFrames(capture, samePixels) {
+ const frames=[]
+ for(let attempt=0;attempt<5;attempt++){
+  const frame=await capture()
+  const previous=frames.at(-1)
+  frames.push(frame)
+  if(previous!==undefined&&await samePixels(previous,frame))return {stable:true,frames}
+ }
+ return {stable:false,frames}
+}
 export function sampleInkPair({normal,hidden,restored,width,height,inner,ink,circle=false}){
  if(normal.length!==width*height*4||hidden.length!==normal.length||restored.length!==normal.length||ink.length!==3)throw Error('Paired screenshot dimensions differ')
  let total=0,changed=0,guardChanged=0,invalidBlend=0,core=0,minimum=Infinity,nearest=Infinity,worst=null,restoredDrift=0

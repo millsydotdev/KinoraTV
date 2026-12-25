@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {pairedInkCrop,sampleInkPair} from './setup-ink-differential.mjs'
+import {pairedInkCrop,sampleInkPair,settleInkFrames} from './setup-ink-differential.mjs'
 function fixture(backing=[23,25,28],ink=[245,245,245]){
  const width=8,height=8,inner={x:1,y:1,w:6,h:6}
  const hidden=Array.from({length:width*height},()=>[...backing,255]).flat()
@@ -67,4 +67,18 @@ test('integral boxes and viewport clipping retain precise geometry without extra
  assert.deepEqual(pairedInkCrop({x:2,y:2,w:3,h:4},8,8,true),pairedInkCrop({x:2,y:2,w:3,h:4},8,8,false))
  assert.deepEqual(pairedInkCrop({x:-.5,y:1.5,w:3,h:2},8,8,true),{x:0,y:0,w:5,h:6,inner:{x:0,y:1,w:3,h:3}})
  assert.throws(()=>pairedInkCrop({x:9,y:1,w:2,h:2},8,8,true),/Empty/)
+})
+
+test('stable capture needs two consecutive identical frames and does not accept a drifting scene',async()=>{
+ const pixels=(value)=>Uint8Array.of(0,value,0,255)
+ const exact=(a,b)=>a.every((value,index)=>value===b[index])
+ const sequence=[pixels(1),pixels(2),pixels(1),pixels(1)]
+ let taken=0
+ const settled=await settleInkFrames(async()=>sequence[taken++],exact)
+ assert.equal(settled.stable,true);assert.equal(taken,4)
+ assert.equal(settled.frames.length,4)
+ let drift=0
+ const rejected=await settleInkFrames(async()=>pixels(++drift),exact)
+ assert.equal(rejected.stable,false);assert.equal(drift,5)
+ assert.equal(rejected.frames.length,5)
 })

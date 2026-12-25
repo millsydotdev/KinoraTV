@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto'
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import {createRequire,stripTypeScriptTypes} from 'node:module'
 import path from 'node:path'
-import {pairedInkCrop,sampleInkPair} from './setup-ink-differential.mjs'
+import {pairedInkCrop,sampleInkPair,settleInkFrames} from './setup-ink-differential.mjs'
 
 const root=path.resolve(process.env.REPO||'.'), origin=new URL(process.env.KINORA_ORIGIN), out=process.env.KINORA_E2E_EVIDENCE_DIR
 assert.ok(out&&origin.origin==='http://127.0.0.1:'+origin.port&&origin.pathname==='/'&&!origin.search&&!origin.hash)
@@ -81,8 +81,48 @@ try{
    assert.ok(rect.w>0&&rect.h>0&&rect.x>=-1&&rect.y>=-1&&rect.x+rect.w<=width+1&&rect.y+rect.h<=height+1,JSON.stringify(rect))
    assert.ok(rect.docWidth<=width+1)
    assert.equal(rect.viewport[2],1,'Screenshot crop requires actual DPR 1')
-   const bytes=await page.screenshot({animations:'disabled'}),file=label+'-'+name+'.png'
-   await writeFile(path.join(out,file),bytes)
+   // Wait for real, consecutive identical painted frames in each of the
+   // three states. A transient compositor stripe is not stable evidence.
+   // Byte-identical PNGs necessarily have identical pixels; otherwise
+   // compare the actual full-view RGBA arrays, without a numeric tolerance.
+   const sameFrame=async(a,b)=>{
+    if(a.equals(b))return true
+    return page.evaluate(async({first,second})=>{
+     const images=await Promise.all([first,second].map(async source=>{const i=new Image();i.src=source;await i.decode();return i}))
+     if(images.some(i=>i.naturalWidth!==innerWidth||i.naturalHeight!==innerHeight))throw Error('Stability screenshot dimensions differ from viewport')
+     const canvas=document.createElement('canvas');canvas.width=innerWidth;canvas.height=innerHeight
+     const ctx=canvas.getContext('2d',{willReadFrequently:true})
+     const pixels=images.map(i=>{ctx.clearRect(0,0,innerWidth,innerHeight);ctx.drawImage(i,0,0);return ctx.getImageData(0,0,innerWidth,innerHeight).data})
+     return pixels[0].every((value,index)=>value===pixels[1][index])
+    },{first:'data:image/png;base64,'+a.toString('base64'),second:'data:image/png;base64,'+b.toString('base64')})
+   }
+   const stableFrame=async(state,finalFile)=>{
+    const result=await settleInkFrames(async()=>{
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+     assert.deepEqual(await geometry(),rect,'Ink state changed geometry before '+state+' capture')
+     const bytes=await page.screenshot({animations:'disabled'})
+     assert.deepEqual(await geometry(),rect,'Ink state changed geometry after '+state+' capture')
+     return bytes
+    },sameFrame)
+    // Preserve every unique screenshot, including discarded unstable paints.
+    // Duplicate hashes refer to the same immutable retained PNG bytes.
+    const files=new Map(),last=result.frames.at(-1),lastHash=sha(last)
+    if(result.stable){await writeFile(path.join(out,finalFile),last);files.set(lastHash,finalFile)}
+    const frames=[]
+    for(const [index,bytes] of result.frames.entries()){
+     const hash=sha(bytes)
+     if(!files.has(hash)){
+      const file=label+'-'+name+'-'+state+'-frame-'+(index+1)+'.png'
+      await writeFile(path.join(out,file),bytes);files.set(hash,file)
+     }
+     frames.push({sha256:hash,file:files.get(hash)})
+    }
+    shots.push({name,stability:{state,stable:result.stable,frames}})
+    assert.ok(result.stable,'No two consecutive exact full-frame paints for '+name+' '+state)
+    return last
+   }
+   const file=label+'-'+name+'.png',hiddenFile=label+'-'+name+'-ink-hidden.png',restoredFile=label+'-'+name+'-ink-restored.png'
+   const bytes=await stableFrame('normal',file)
    // Keep the normal screenshot untouched. Only the specific text fill or
    // the marker's icon is hidden for the paired backing diagnostic.
    const mask=await locator.evaluate(node=>{
@@ -102,7 +142,7 @@ try{
      return kind==='svg'?style.visibility==='hidden':style.webkitTextFillColor==='rgba(0, 0, 0, 0)'||style.webkitTextFillColor==='transparent'
     },mask.kind)
     assert.equal(masked,true,'Diagnostic did not hide exact measured ink')
-    diagnostic=await page.screenshot({animations:'disabled'})
+    diagnostic=await stableFrame('hidden',hiddenFile)
    }finally{
     await locator.evaluate((node,{kind,old})=>{
      const target=kind==='svg'?node.querySelector('svg'):node
@@ -114,13 +154,8 @@ try{
    assert.deepEqual(restored,rect,'Restoring ink changed geometry, backing or scroll')
    // Third normal paint proves no inside-ROI transient animation, room
    // background shift or sampling artifact survived hiding/restoring ink.
-   const restoredBytes=await page.screenshot({animations:'disabled'})
+   const restoredBytes=await stableFrame('restored',restoredFile)
    assert.deepEqual(await geometry(),rect,'Restored normal paint changed geometry, backing or scroll')
-
-   const hiddenFile=label+'-'+name+'-ink-hidden.png'
-   await writeFile(path.join(out,hiddenFile),diagnostic)
-   const restoredFile=label+'-'+name+'-ink-restored.png'
-   await writeFile(path.join(out,restoredFile),restoredBytes)
    const crop=pairedInkCrop(rect,width,height,mask.kind==='text'&&!circle)
    const pair=await page.evaluate(async({normal,hidden,restored,rect,crop})=>{
     const images=await Promise.all([normal,hidden,restored].map(async source=>{const image=new Image();image.src=source;await image.decode();return image}))
