@@ -677,9 +677,22 @@ try {
         <entry><title>${episode}</title><author><name>${guest}</name></author><id>urn:owner:${kind}</id>
         <summary>${description}</summary><link rel="enclosure" href="${audioUrl}" type="${mime}" length="${media.length}"/></entry></feed>`
       fs.writeFileSync(FX+'/'+sourceFile(kind),xml)
+      // The actual personal-media Source form deliberately uses a text
+      // input with URL inputmode and its own native validation, not the
+      // playlist form's type=url. Mount the real Podcast wizard afresh.
+      await go('/sources')
       await go('/sources/add?kind=podcast')
-      assert(await until("document.querySelector('input[type=url]')"))
-      await setValue('input[type=url]',url)
+      const feedInput='.page.add-source .add-form input[type="text"][inputmode="url"][placeholder="https://feeds.example.com/feed.xml"]'
+      const feedMounted=await until(`(()=>{const input=document.querySelector(${JSON.stringify(feedInput)});return location.pathname==='/sources/add'&&new URLSearchParams(location.search).get('kind')==='podcast'&&document.querySelector('.steps [aria-current="step"]')?.textContent.includes('Discover')&&input?.closest('label')?.querySelector('span')?.textContent.trim()==='RSS Feed URL'&&!input.matches(':disabled')})()`)
+      if(!feedMounted){
+        // Keep a compact route/control receipt on a genuine mount failure.
+        // Never log input values; this phase only owns authored local sources.
+        note('251 podcast form unavailable',JSON.stringify(await js(`return {path:location.pathname,kind:new URLSearchParams(location.search).get('kind'),step:document.querySelector('.steps [aria-current="step"]')?.textContent??null,inputs:[...document.querySelectorAll('.add-source input')].map(i=>({type:i.type,inputMode:i.inputMode,label:i.closest('label')?.querySelector('span')?.textContent??null,disabled:i.matches(':disabled')}))}`)))
+        await capture('251-'+kind+'-source-form-failure.png').catch(()=>{})
+      }
+      assert.ok(feedMounted,'Actual Podcast Discover RSS Feed URL control did not mount')
+      await setValue(feedInput,url)
+      assert.equal(await js("return document.querySelector(arguments[0])?.value",feedInput),url,'Exact authored URL in real Podcast form')
       await pointerClickText('button','Validate & Review')
       assert(await until("document.querySelector('.validate-status.is-ok')?.textContent.includes('Feed read successfully')",30000),'Actual guarded feed fetch failed')
       const preview=await js("return document.querySelector('.validate-box')?.innerText")
