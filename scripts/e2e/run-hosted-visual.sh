@@ -27,10 +27,12 @@ for attempt in $(seq 1 100); do
   sleep .1
 done
 if [[ "$ready" == 1 ]]; then
+  # Thirty real Setup cases retain consecutive exact painted-frame evidence.
+  # This overall cap does not extend per-interaction deadlines or pixel checks.
   REPO="$KINORA_VISUAL_ROOT" KINORA_ORIGIN=http://127.0.0.1:4213/ \
     KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/setup" \
     KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
-    timeout 300 "$VISUAL_NODE" scripts/e2e/setup-ink-191.browser.mjs || status=1
+    timeout 900 "$VISUAL_NODE" scripts/e2e/setup-ink-191.browser.mjs || status=1
   for width in 1440 390; do
     mkdir -p "$KINORA_VISUAL_EVIDENCE/task-083/$width"
     KINORA_ORIGIN=http://127.0.0.1:4213/ KINORA_083_WIDTH="$width" \

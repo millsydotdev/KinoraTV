@@ -74,7 +74,9 @@ jobs:
   browser-visual-acceptance:
     name: Application visual acceptance (real Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The full visual matrix has bounded stages totalling up to 34 minutes;
+    # allow setup/build and exact evidence binding/upload without truncation.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
