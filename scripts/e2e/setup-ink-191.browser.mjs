@@ -226,10 +226,24 @@ try{
      shots.push({mappedPageKeys:{scrollOwner:width===390?'setup-main':'studio-workspace',before,down,up,actions,focusRetained:true}})
     }
     if(preset){
-     const selected=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,prefs:JSON.parse(localStorage.getItem('kinora.prefs.v2'))}))
+     // Spatial deliberately starts with only view/text preferences, exercising
+     // the real default resolver rather than writing an artificial preset.
+     // Every named case must actually paint the exact theme/accent token;
+     // a remembered raw preference alone is not visual admission evidence.
+     const selected=await page.evaluate(()=>{
+      const root=document.documentElement,prefs=JSON.parse(localStorage.getItem('kinora.prefs.v2'))
+      return {theme:root.dataset.theme,inlineAccent:root.style.getPropertyValue('--accent').trim(),computedAccent:getComputedStyle(root).getPropertyValue('--accent').trim(),storedAccent:prefs.accent??null,hasStoredAccent:Object.hasOwn(prefs,'accent'),storedCustomAccent:prefs.customAccent??null}
+     })
+     shots.push({selectedPalette:{id:preset.id,...selected}})
      assert.equal(selected.theme,preset.theme)
-     assert.equal(selected.prefs.accent,preset.accent)
-     shots.push({selectedPalette:{id:preset.id,theme:selected.theme,accent:selected.prefs.accent}})
+     assert.equal(selected.inlineAccent,preset.accentHex.toLowerCase())
+     assert.equal(selected.computedAccent,preset.accentHex.toLowerCase())
+     if(preset.profile==='spatial'){
+      assert.equal(selected.hasStoredAccent,false,'Fresh Spatial case must exercise unconfigured default accent')
+     }else{
+      assert.equal(selected.storedAccent,preset.accent)
+      assert.equal(selected.storedCustomAccent,preset.accentHex)
+     }
     }
     await capture('studio-wordmark',studio.locator('.setup-studio-nav .logo-badge'))
     await capture('studio-version',studio.locator('.setup-version-brand'))
