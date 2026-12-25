@@ -23,7 +23,7 @@ for(const route of ['/live','/movies']){
 }
 const version=JSON.parse(await readFile('package.json','utf8')).version
 const source={}
-for(const file of ['src/components/Icon.tsx','src/components/BouquetManagerModal.tsx','src/components/CategoryDrawer.tsx','src/components/Tiles.tsx','src/components/design-system/ContextMenu.tsx','src/screens/LiveTV.tsx','src/lib/bouquetManager.ts','scripts/e2e/icon-157.browser.mjs']){
+for(const file of ['src/components/Icon.tsx','src/components/BouquetManagerModal.tsx','src/components/CategoryDrawer.tsx','src/components/Tiles.tsx','src/components/design-system/ContextMenu.tsx','src/screens/LiveTV.tsx','src/lib/bouquetManager.ts','src/state/profileRegistry.ts','src/state/store.tsx','scripts/e2e/icon-157.browser.mjs']){
  source[file]=sha(await readFile(file))
  assert.equal(source[file],sha(execFileSync('git',['show',head+':'+file])))
 }
@@ -52,6 +52,10 @@ try {
    if(sessionStorage.getItem('icon-157-seeded'))return
    sessionStorage.setItem('icon-157-seeded','1')
    const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v))
+   // Existing preferences/library bytes without an exact registry are
+   // an unknown owner, not a usable sample profile.
+   put('kinora.profiles.v1',[{id:'default',name:'Authored icon fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}])
+   localStorage.setItem('kinora.active_profile.v1','default')
    localStorage.setItem('kinora.version.v1',version)
    put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['live','movies'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
    put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
@@ -132,6 +136,30 @@ try {
    await page.goto(origin+'/movies',{waitUntil:'domcontentloaded'})
    const tile=page.locator('a.card-poster[href="/movies/low-orbit"]').first()
    await tile.waitFor({state:'visible'});await tile.scrollIntoViewIfNeeded()
+   // Observe only the exact sample-library storage slot over the actual menu
+   // and destination operation. Same-value writes are still counted; preserve
+   // the browser's real Storage method outcomes and all unrelated keys.
+   const originalLibrary=await page.evaluate(k=>{
+    const raw=localStorage.getItem(k)
+    const set=Storage.prototype.setItem,remove=Storage.prototype.removeItem,clear=Storage.prototype.clear
+    const calls={set:0,remove:0,clear:0}
+    window.icon157CollectionWrites=calls
+    Storage.prototype.setItem=function(key,value){
+     if(this===localStorage&&String(key)===k)calls.set++
+     return set.call(this,key,value)
+    }
+    Storage.prototype.removeItem=function(key){
+     if(this===localStorage&&String(key)===k)calls.remove++
+     return remove.call(this,key)
+    }
+    Storage.prototype.clear=function(){
+     if(this===localStorage&&localStorage.getItem(k)!==null)calls.clear++
+     return clear.call(this)
+    }
+    return raw
+   },libraryKey)
+   assert.ok(originalLibrary)
+   assert.deepEqual(JSON.parse(originalLibrary).collections,[collection])
    const main=page.locator('[data-menu-item-id="collection"]')
    if(touch){
     const cdp=await ctx.newCDPSession(page)
@@ -151,7 +179,12 @@ try {
    await collectionDialog.getByText('Owned collection',{exact:true}).waitFor()
    assert.deepEqual(await collections(),[collection])
    await capture('tile-management-destination',collectionDialog)
-   checks.push('Actual tile right-click or held touch opens correct icon submenu and collection destination without mutation')
+   // Let the actual destination's effects finish before claiming zero writes.
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+   const exactLibrary=await page.evaluate(k=>({raw:localStorage.getItem(k),calls:window.icon157CollectionWrites}),libraryKey)
+   assert.equal(exactLibrary.raw,originalLibrary)
+   assert.deepEqual(exactLibrary.calls,{set:0,remove:0,clear:0})
+   checks.push({name:'Actual tile right-click or held touch opens correct icon submenu and collection destination without mutation',libraryRawSha:sha(originalLibrary),storageCalls:exactLibrary.calls})
    assert.deepEqual(outside,[]);assert.deepEqual(errors,[])
   }catch(e){
    report.failure=String(e);failures.push({width,error:String(e)})
