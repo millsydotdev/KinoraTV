@@ -304,7 +304,15 @@ export function resolveMaterial(config: unknown, environment: MaterialEnvironmen
     const inheritance: ResolvedSurfaceMaterial['inheritance'] = {}
     for (const key of properties) {
       const value = requestedSurface[key]
-      inheritance[key] = override[key] !== undefined ? 'surface' : roleDefaults[key] !== requested[key] ? 'role' : 'global'
+      // Inheritance is the source rule, not equality at a particular input.
+      // Clamping (e.g. opacity 100%, blur 0) can make a role-derived number
+      // temporarily equal its global parent without removing that role rule.
+      const roleDerived = spatialBaseline?.[key] !== undefined
+        ? spatialBaseline[key] !== spatialPresetBase[key]
+        : key === 'opacity' ? (roleOpacityOffset[role] ?? 0) !== 0
+          : key === 'blur' ? (roleBlurScale[role] ?? 1) !== 1
+            : (roleOpticalScales[role]?.[key] ?? 1) !== 1
+      inheritance[key] = override[key] !== undefined ? 'surface' : roleDerived ? 'role' : 'global'
       tokens[`--material-${id}-${key}-value`] = String(cssNumber(value))
       tokens[`--material-${id}-${key}`] = valueToken(key, value)
       tokens[`--material-${id}-${key}-effective`] = valueToken(key, surfaceEffective[key])

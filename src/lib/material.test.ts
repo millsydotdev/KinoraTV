@@ -146,6 +146,42 @@ describe('material configuration', () => {
     expect(raised.surfaces.settings.effective.blur).toBeCloseTo(6, 2)
   })
 
+  it('reports the inheritance rule even when bounded values happen to equal the global parent', () => {
+    const config = {
+      ...defaultSpatialMaterial,
+      values: { ...defaultSpatialMaterial.values, opacity: 1, blur: 0, saturation: 1.3, edge: 1 },
+    }
+    const bounded = resolveMaterial(config)
+    expect(bounded.surfaces.mediaCard.requested.opacity).toBe(1)
+    expect(bounded.surfaces.mediaCard.inheritance.opacity).toBe('role')
+    expect(bounded.surfaces.mediaCard.requested.blur).toBe(0)
+    expect(bounded.surfaces.mediaCard.inheritance.blur).toBe('role')
+    expect(bounded.surfaces.sidebarSelection.requested.edge).toBe(1)
+    expect(bounded.surfaces.sidebarSelection.inheritance.edge).toBe('role')
+    expect(bounded.surfaces.header.requested.saturation).toBe(1.3)
+    expect(bounded.surfaces.header.inheritance.saturation).toBe('global')
+    const explicit = resolveMaterial({
+      ...config, surfaces: { sidebar: { opacity: 0.47, tint: 0.12 }, mediaCard: { blur: 0 } },
+    })
+    expect(explicit.surfaces.mediaCard.inheritance.blur).toBe('surface')
+    // Equal-to-baseline saved values are still explicit: do not infer legacy
+    // defaults without historical provenance or discard a real user override.
+    expect(explicit.surfaces.sidebar.inheritance.opacity).toBe('surface')
+    expect(explicit.surfaces.sidebar.inheritance.tint).toBe('surface')
+    expect(explicit.surfaceValues.sidebar).toEqual({ opacity: 0.47, tint: 0.12 })
+    const reduced = resolveMaterial({ ...config, surfaces: { mediaCard: { blur: 0 } } }, {
+      reducedTransparency: true, forcedColors: false, increasedContrast: false, backdropFilterSupported: true,
+    })
+    expect(reduced.surfaces.mediaCard.inheritance.blur).toBe('surface')
+    expect(reduced.surfaces.mediaCard.inheritance.opacity).toBe('role')
+    expect(reduced.surfaces.mediaCard.effective).toMatchObject({ opacity: 1, blur: 0, tier: 'solid' })
+    const lowered = resolveMaterial({ ...config, values: { ...config.values, opacity: 0.8, blur: 10, edge: 0.5 } })
+    expect(lowered.surfaces.mediaCard.requested.opacity).toBeCloseTo(0.92)
+    expect(lowered.surfaces.mediaCard.inheritance.opacity).toBe('role')
+    expect(lowered.surfaces.mediaCard.requested.blur).toBe(0)
+    expect(lowered.surfaces.mediaCard.inheritance.blur).toBe('role')
+  })
+
   it('keeps requested global values separate from safe effective values', () => {
     const requested = { ...defaultMaterial.values, opacity: 0.35, blur: 12 }
     const result = resolveMaterial({ ...defaultMaterial, values: requested })

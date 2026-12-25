@@ -2392,6 +2392,65 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).geometry).toEqual({ version: 1, preset: 'custom', intensity: 75, overrides: { artwork: 8 } })
   }, 20_000)
 
+  it('retains explicit surface overrides across preset selection and restores only the requested material parent', async () => {
+    const material = { ...defaultPrefs.material, surfaces: {
+      sidebar: { opacity: .72, tint: .45, tier: 'solid' as const }, header: { opacity: .62 },
+    } }
+    const primary = JSON.stringify({ ...defaultPrefs, material })
+    const peer = JSON.stringify({ ...defaultPrefs, material: { ...defaultPrefs.material, surfaces: { sidebar: { blur: 7 } } } })
+    localStorage.setItem('kinora.prefs.v2', primary)
+    localStorage.setItem('kinora.prefs.v2.material-peer', peer)
+    await renderAppearanceRoute()
+    const disclosure = document.querySelector<HTMLDetailsElement>('#set-material-glass')!
+    disclosure.open = true
+    const advanced = disclosure.querySelectorAll<HTMLDetailsElement>('.settings-material-advanced')
+    advanced.forEach(details => { details.open = true })
+    const surface = disclosure.querySelector<HTMLSelectElement>('#material-surface')!
+    const preset = disclosure.querySelector<HTMLSelectElement>('#material-preset')!
+    const tint = disclosure.querySelector<HTMLInputElement>('#material-surface-tint input')!
+    const opacity = disclosure.querySelector<HTMLInputElement>('#material-surface-opacity input')!
+    const action = (name: string) => [...disclosure.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === name)
+    const apply = () => act(async () => appearanceDraftButton('Apply changes')!.click())
+    const stored = () => JSON.parse(localStorage.getItem('kinora.prefs.v2')!).material
+    const changeSelect = (select: HTMLSelectElement, value: string) => act(async () => {
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(surface.value).toBe('sidebar')
+    expect(tint.max).toBe('50')
+    expect(tint.value).toBe('45')
+    expect(tint.getAttribute('aria-valuetext')).toBe('45 percent')
+    expect(opacity.value).toBe('72')
+    expect(disclosure.textContent).toContain('Requested surface performance tier: solid; effective: solid.')
+    await changeSelect(preset, 'frosted')
+    expect(tint.value).toBe('45')
+    expect(opacity.value).toBe('72')
+    expect(stored()).toEqual(material)
+    const tierReset = action('Reset surface performance tier to inherited')!
+    await act(async () => { tierReset.focus(); tierReset.click() })
+    expect(document.activeElement).toBe(surface)
+    expect(action('Reset surface performance tier to inherited')).toBeUndefined()
+    expect(opacity.value).toBe('72')
+    expect(tint.value).toBe('45')
+    await apply()
+    expect(stored().preset).toBe('frosted')
+    expect(stored().surfaces).toEqual({ sidebar: { opacity: .72, tint: .45 }, header: { opacity: .62 } })
+    const reset = action('Inherit role defaults')!
+    await act(async () => { reset.focus(); reset.click() })
+    expect(document.activeElement).toBe(surface)
+    expect(reset.disabled).toBe(true)
+    expect(opacity.value).not.toBe('72')
+    await apply()
+    expect(stored().surfaces).toEqual({ header: { opacity: .62 } })
+    expect(appearanceDraftButton('Apply changes')?.disabled ?? true).toBe(true)
+    await act(async () => reset.click())
+    expect(appearanceDraftButton('Apply changes')?.disabled ?? true).toBe(true)
+    expect(stored().surfaces).toEqual({ header: { opacity: .62 } })
+    await changeSelect(surface, 'header')
+    expect(opacity.value).toBe('62')
+    expect(localStorage.getItem('kinora.prefs.v2.material-peer')).toBe(peer)
+  }, 20_000)
+
   it('keeps the requested performance tier separate from coordinated appearance presets', async () => {
     await renderAppearanceRoute()
     const tier = document.querySelector<HTMLSelectElement>('#material-performance-tier')!

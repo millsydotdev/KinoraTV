@@ -112,11 +112,13 @@ function updateSurfaceValue(prefs: MaterialConfig, setPref: MaterialSetter, surf
   setPref('material', { ...prefs, surfaces: { ...prefs.surfaces, [surface]: { ...prefs.surfaces[surface], [property]: value } } })
 }
 
-function resetSurfaceProperty(prefs: MaterialConfig, setPref: MaterialSetter, surface: MaterialSurface, property: MaterialProperty) {
+function resetSurfaceProperty(prefs: MaterialConfig, setPref: MaterialSetter, surface: MaterialSurface, property: MaterialProperty | 'tier') {
   const surfaces = { ...prefs.surfaces }
-  const override = { ...surfaces[surface] }
-  delete override[property]
-  if (Object.keys(override).length) surfaces[surface] = override
+  const override = surfaces[surface]
+  if (!override || override[property] === undefined) return
+  const nextOverride = { ...override }
+  delete nextOverride[property]
+  if (Object.keys(nextOverride).length) surfaces[surface] = nextOverride
   else delete surfaces[surface]
   setPref('material', { ...prefs, surfaces })
 }
@@ -129,7 +131,7 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
   const inputRef = useRef<HTMLInputElement>(null)
   return <div id={`material-${onReset ? 'surface' : 'global'}-${property}`} className="settings-material-range" data-material-property={property}>
     <label htmlFor={id}>{label}{inherited && <small>Inherits {inherited}</small>}</label>
-    <input ref={inputRef} id={id} type="range" data-native-range-keys="true" min={min} max={max} step={step} value={Math.round(value)} onChange={(event) => onChange(Number(event.target.value))} />
+    <input ref={inputRef} id={id} type="range" data-native-range-keys="true" min={min} max={max} step={step} value={Math.round(value)} aria-valuetext={`${Math.round(value)} ${unit === '%' ? 'percent' : unit === 'px' ? 'pixels' : unit}`} onChange={(event) => onChange(Number(event.target.value))} />
     <output htmlFor={id}>{Math.round(value)}{unit}</output>
     {onReset && !inherited && <button type="button" className="btn btn-secondary" onClick={() => {
       // The button disappears once inheritance is restored. Keep focus on
@@ -1575,15 +1577,27 @@ function AppearanceSection({
           <details className="settings-material-advanced"><summary>Override other material properties</summary>
             {(['saturation', 'tint', 'edge', 'highlight', 'reflection', 'shadow', 'elevation', 'depth', 'ambient'] as MaterialProperty[]).map((property) => {
               const value = selectedMaterial.requested[property]
-              const [min, max] = property === 'saturation' ? [75, 130] : [0, 100]
+              const [min, max] = property === 'saturation' ? [75, 130] : property === 'tint' ? [0, 50] : [0, 100]
               return <MaterialRange key={property} label={property[0]!.toUpperCase() + property.slice(1)} property={property} min={min} max={max} step={1} value={value * 100} unit="%" inherited={selectedMaterial.inheritance[property] === 'surface' ? false : selectedMaterial.inheritance[property]} onChange={(next) => updateSurfaceValue(prefs.material, setPref, materialSurface, property, next / 100)} onReset={() => resetSurfaceProperty(prefs.material, setPref, materialSurface, property)} />
             })}
           </details>
+          <p className="settings-appearance-value">Requested surface performance tier: {selectedMaterial.requested.tier}; effective: {selectedMaterial.effective.tier}. {selectedMaterial.requestedOverride.tier !== undefined ? 'This surface has a saved tier override.' : 'Inherits the global performance tier.'}</p>
+          {selectedMaterial.requestedOverride.tier !== undefined && <button type="button" className="btn btn-secondary" onClick={() => {
+            resetSurfaceProperty(prefs.material, setPref, materialSurface, 'tier')
+            document.getElementById('material-surface')?.focus({ preventScroll: true })
+          }}>Reset surface performance tier to inherited</button>}
           <div className="settings-material-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...prefs.material, surfaces: { ...prefs.material.surfaces, [materialSurface]: {} } })}>Inherit role defaults</button>
-            <button type="button" className="btn btn-secondary" onClick={() => { const surfaces = { ...prefs.material.surfaces }; delete surfaces[materialSurface]; setPref('material', { ...prefs.material, surfaces }) }}>Reset surface</button>
+            <button type="button" className="btn btn-secondary" disabled={!Object.keys(selectedMaterial.requestedOverride).length} onClick={() => {
+              const surfaces = { ...prefs.material.surfaces }
+              delete surfaces[materialSurface]
+              setPref('material', { ...prefs.material, surfaces })
+              document.getElementById('material-surface')?.focus({ preventScroll: true })
+            }}>Inherit role defaults</button>
             <button type="button" className="btn btn-secondary" onClick={() => setPref('material', defaultSpatialMaterial)}>Reset all materials</button>
-            <button type="button" className="btn btn-secondary" onClick={() => setPref('material', { ...prefs.material, surfaces: {} })}>Clear all overrides</button>
+            <button type="button" className="btn btn-secondary" disabled={!Object.keys(resolvedMaterial.surfaceValues).length} onClick={() => {
+              setPref('material', { ...prefs.material, surfaces: {} })
+              document.getElementById('material-surface')?.focus({ preventScroll: true })
+            }}>Clear all overrides</button>
           </div>
           <div className="settings-material-previews" aria-label="Material previews on contrasting backdrops">
             {(['bright', 'dark', 'complex'] as const).map((scene) => <div className={`material-preview-backdrop ${scene}`} key={scene}>

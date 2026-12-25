@@ -818,7 +818,7 @@
 .settings-material-range label { display: grid; gap: 2px; color: var(--text-2); font-size: .85rem; }
 .settings-material-range small { color: var(--text-3); font-size: .72rem; }
 .settings-material-range output { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
-.settings-material-range .btn { min-height: 36px; }
+.settings-material-range .btn { min-height: 44px; }
 .settings-material-advanced { border-top: 1px solid var(--line); padding-top: 10px; }
 .settings-material-advanced summary { min-height: 40px; display: flex; align-items: center; color: var(--text-2); cursor: pointer; }
 .settings-material-actions { display: flex; flex-wrap: wrap; gap: 8px; }
