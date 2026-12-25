@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto'
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import {createRequire,stripTypeScriptTypes} from 'node:module'
 import path from 'node:path'
+import {sampleInkPair} from './setup-ink-differential.mjs'
 
 const root=path.resolve(process.env.REPO||'.'), origin=new URL(process.env.KINORA_ORIGIN), out=process.env.KINORA_E2E_EVIDENCE_DIR
 assert.ok(out&&origin.origin==='http://127.0.0.1:'+origin.port&&origin.pathname==='/'&&!origin.search&&!origin.hash)
@@ -19,6 +20,7 @@ const index=await readFile(path.join(root,'dist/index.html'))
 assert.equal(sha(Buffer.from(await (await fetch(origin,{redirect:'error'})).arrayBuffer())),sha(index))
 const pins={}
 for(const name of ['src/screens/Setup.css','src/components/SetupChecklist.css','src/screens/Setup.tsx','src/components/SetupChecklist.tsx','src/components/Sidebar.css']) pins[name]=sha(await readFile(path.join(root,name)))
+pins['scripts/e2e/setup-ink-differential.mjs']=sha(await readFile(path.join(root,'scripts/e2e/setup-ink-differential.mjs')))
 const report={head,tree:git('rev-parse','HEAD^{tree}'),index:sha(index),pins,observations:[],failures:[]}
 const req=createRequire(process.env.PW_REQUIRE),{chromium}=req('playwright-core')
 // Theme/material are pure author-owned modules. Derive actual named palette
@@ -71,34 +73,70 @@ try{
   const capture=async(name,locator,circle=false)=>{
    await locator.scrollIntoViewIfNeeded()
    await page.evaluate(()=>document.fonts.ready)
-   const rect=await locator.evaluate(node=>{const r=node.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,ink:getComputedStyle(node).color,docWidth:document.documentElement.scrollWidth,text:node.textContent.trim()}})
+   const geometry=()=>locator.evaluate(node=>{
+    const r=node.getBoundingClientRect(),style=getComputedStyle(node),main=document.querySelector('.shell.is-setup > main')
+    return {x:r.x,y:r.y,w:r.width,h:r.height,ink:style.color,docWidth:document.documentElement.scrollWidth,text:node.textContent.trim(),scroll:[window.scrollX,window.scrollY,main?.scrollTop??0],viewport:[innerWidth,innerHeight,devicePixelRatio],backing:[style.backgroundColor,style.backgroundImage,style.borderColor,style.borderWidth,style.boxShadow,style.backdropFilter,style.webkitBackdropFilter,style.opacity]}
+   })
+   const rect=await geometry()
    assert.ok(rect.w>0&&rect.h>0&&rect.x>=-1&&rect.y>=-1&&rect.x+rect.w<=width+1&&rect.y+rect.h<=height+1,JSON.stringify(rect))
    assert.ok(rect.docWidth<=width+1)
+   assert.equal(rect.viewport[2],1,'Screenshot crop requires actual DPR 1')
    const bytes=await page.screenshot({animations:'disabled'}),file=label+'-'+name+'.png'
    await writeFile(path.join(out,file),bytes)
-   const pixels=await page.evaluate(async({source,rect,circle})=>{
-    const image=new Image();image.src=source;await image.decode()
-    const c=document.createElement('canvas');c.width=image.naturalWidth;c.height=image.naturalHeight
-    const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0)
-    const x=Math.ceil(rect.x),y=Math.ceil(rect.y),w=Math.max(1,Math.floor(rect.x+rect.w)-x),h=Math.max(1,Math.floor(rect.y+rect.h)-y)
-    const data=ctx.getImageData(x,y,w,h).data
-    const parsed=document.createElement('canvas');parsed.width=parsed.height=1
-    const pc=parsed.getContext('2d');pc.fillStyle=rect.ink;pc.fillRect(0,0,1,1)
-    const ink=Array.from(pc.getImageData(0,0,1,1).data).slice(0,3)
-    const histogram=new Map();let nearest=Infinity,total=0
-    for(let iy=0;iy<h;iy++)for(let ix=0;ix<w;ix++){
-     if(circle&&((ix+.5-w/2)/(w*.43))**2+((iy+.5-h/2)/(h*.43))**2>1)continue
-     const i=(iy*w+ix)*4,rgb=[data[i],data[i+1],data[i+2]],key=rgb.join(',')
-     nearest=Math.min(nearest,Math.hypot(...rgb.map((value,j)=>value-ink[j])))
-     histogram.set(key,(histogram.get(key)||0)+1);total++
-    }
-    const [bg,count]=[...histogram].sort((a,b)=>b[1]-a[1])[0],background=bg.split(',').map(Number)
-    const luminance=c=>c.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,j)=>sum+v*[.2126,.7152,.0722][j],0)
-    const [lo,hi]=[luminance(ink),luminance(background)].sort((a,b)=>a-b)
-    return {ink,background,backgroundCoverage:count/total,nearestInkDistance:nearest,contrast:(hi+.05)/(lo+.05)}
-   },{source:'data:image/png;base64,'+bytes.toString('base64'),rect,circle})
-   const evidence={name,file,sha256:sha(bytes),rect,pixels};shots.push(evidence)
-   assert.ok(pixels.backgroundCoverage>=.18&&pixels.nearestInkDistance<=40,JSON.stringify(evidence))
+   // Keep the normal screenshot untouched. Only the specific text fill or
+   // the marker's icon is hidden for the paired backing diagnostic.
+   const mask=await locator.evaluate(node=>{
+    const icons=[...node.querySelectorAll('svg')]
+    if(icons.length>1||(!icons.length&&!node.textContent.trim()))throw Error('Measured ink shape not uniquely supported')
+    const target=icons[0]??node,old=target.getAttribute('style')
+    if(icons.length)target.style.setProperty('visibility','hidden','important')
+    else target.style.setProperty('-webkit-text-fill-color','transparent','important')
+    return {kind:icons.length?'svg':'text',old}
+   })
+   let diagnostic,hiddenGeometry
+   try {
+    hiddenGeometry=await geometry()
+    assert.deepEqual(hiddenGeometry,rect,'Hiding only ink changed geometry, backing or scroll')
+    const masked=await locator.evaluate((node,kind)=>{
+     const target=kind==='svg'?node.querySelector('svg'):node,style=getComputedStyle(target)
+     return kind==='svg'?style.visibility==='hidden':style.webkitTextFillColor==='rgba(0, 0, 0, 0)'||style.webkitTextFillColor==='transparent'
+    },mask.kind)
+    assert.equal(masked,true,'Diagnostic did not hide exact measured ink')
+    diagnostic=await page.screenshot({animations:'disabled'})
+   }finally{
+    await locator.evaluate((node,{kind,old})=>{
+     const target=kind==='svg'?node.querySelector('svg'):node
+     if(old===null)target.removeAttribute('style')
+     else target.setAttribute('style',old)
+    },mask)
+   }
+   const restored=await geometry()
+   assert.deepEqual(restored,rect,'Restoring ink changed geometry, backing or scroll')
+   // Third normal paint proves no inside-ROI transient animation, room
+   // background shift or sampling artifact survived hiding/restoring ink.
+   const restoredBytes=await page.screenshot({animations:'disabled'})
+   assert.deepEqual(await geometry(),rect,'Restored normal paint changed geometry, backing or scroll')
+
+   const hiddenFile=label+'-'+name+'-ink-hidden.png'
+   await writeFile(path.join(out,hiddenFile),diagnostic)
+   const restoredFile=label+'-'+name+'-ink-restored.png'
+   await writeFile(path.join(out,restoredFile),restoredBytes)
+   const pair=await page.evaluate(async({normal,hidden,restored,rect})=>{
+    const images=await Promise.all([normal,hidden,restored].map(async source=>{const image=new Image();image.src=source;await image.decode();return image}))
+    if(images.some(image=>image.naturalWidth!==innerWidth||image.naturalHeight!==innerHeight))throw Error('Paired screenshot dimensions differ from actual viewport')
+    const left=Math.ceil(rect.x),top=Math.ceil(rect.y),right=Math.floor(rect.x+rect.w),bottom=Math.floor(rect.y+rect.h)
+    const x=Math.max(0,left-2),y=Math.max(0,top-2),w=Math.min(innerWidth,right+2)-x,h=Math.min(innerHeight,bottom+2)-y
+    if(right<=left||bottom<=top||w<=0||h<=0)throw Error('Empty ink sample')
+    const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h
+    const ctx=canvas.getContext('2d',{willReadFrequently:true}),pixels=images.map(image=>{ctx.clearRect(0,0,w,h);ctx.drawImage(image,x,y,w,h,0,0,w,h);return Array.from(ctx.getImageData(0,0,w,h).data)})
+    const color=document.createElement('canvas');color.width=color.height=1;const colorCtx=color.getContext('2d')
+    colorCtx.fillStyle=rect.ink;colorCtx.fillRect(0,0,1,1)
+    const ink=Array.from(colorCtx.getImageData(0,0,1,1).data).slice(0,3)
+    return {normal:pixels[0],hidden:pixels[1],restored:pixels[2],width:w,height:h,inner:{x:left-x,y:top-y,w:right-left,h:bottom-top},ink}
+   },{normal:'data:image/png;base64,'+bytes.toString('base64'),hidden:'data:image/png;base64,'+diagnostic.toString('base64'),restored:'data:image/png;base64,'+restoredBytes.toString('base64'),rect})
+   const pixels=sampleInkPair({...pair,circle})
+   const evidence={name,file,sha256:sha(bytes),hiddenFile,hiddenSha256:sha(diagnostic),restoredFile,restoredSha256:sha(restoredBytes),mask:mask.kind,rect,pixels};shots.push(evidence)
+   assert.ok(pixels.valid,JSON.stringify(evidence))
    assert.ok(pixels.contrast>=4.5,JSON.stringify(evidence))
   }
   try{
