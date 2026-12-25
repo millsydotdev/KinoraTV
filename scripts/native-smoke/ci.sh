@@ -26,7 +26,12 @@ python3 scripts/native-smoke/server.py "$KINORA_SMOKE_DIR/fx" 18765 "$KINORA_SMO
 fixture_pid=$!
 npm run dev -- --host localhost > "$E/vite.log" 2>&1 &
 vite_pid=$!
+pulse_pid=
 cleanup() {
+  if [ -n "$pulse_pid" ]; then
+    kill "$pulse_pid" 2>/dev/null || true
+    wait "$pulse_pid" 2>/dev/null || true
+  fi
   kill "$fixture_pid" "$vite_pid" 2>/dev/null || true
   if [ -d "$KINORA_SMOKE_DIR/screenshots" ]; then
     cp -r "$KINORA_SMOKE_DIR/screenshots" "$E/"
@@ -50,9 +55,68 @@ fixture_251_status=0
 bash scripts/native-smoke/make-podcast-251-fixture.sh > "$E/podcast-251-fixture-build.log" 2>&1 || fixture_251_status=$?
 export KINORA_251_FIXTURE_MODE=generated-ci
 export KINORA_250_AUTHORED_MEDIA="$KINORA_SMOKE_DIR/fx/podcast-251-ci.m4a"
+# Hosted Xvfb has no physical audio device. A private software sink provides a
+# real audio output clock for WebKit/GStreamer without claiming audibility.
+# Do not configure global audio, expose a TCP endpoint, or leave a daemon.
+setup_251_audio() {
+  local audio_dir="$KINORA_SMOKE_DIR/runtime/audio-251"
+  local socket="$audio_dir/runtime/native" cookie="$audio_dir/cookie" client="$audio_dir/client.conf"
+  mkdir -m 700 "$audio_dir" || return 1
+  mkdir -m 700 "$audio_dir"/{home,config,data,state,cache,runtime} || return 1
+  (umask 077; head -c 256 /dev/urandom > "$cookie") || return 1
+  # Explicit client configuration prevents any client from starting an
+  # ambient daemon or falling through to a desktop/default server.
+  (umask 077; printf 'autospawn = no\ndefault-server = unix:%s\ncookie-file = %s\n' "$socket" "$cookie" > "$client") || return 1
+  local -a isolated=(
+    "PATH=$PATH" "LANG=C" "LC_ALL=C"
+    "HOME=$audio_dir/home" "XDG_CONFIG_HOME=$audio_dir/config"
+    "XDG_DATA_HOME=$audio_dir/data" "XDG_CACHE_HOME=$audio_dir/cache"
+    "XDG_RUNTIME_DIR=$audio_dir/runtime" "PULSE_RUNTIME_PATH=$audio_dir/runtime"
+    "PULSE_STATE_PATH=$audio_dir/state" "PULSE_CLIENTCONFIG=$client"
+    "PULSE_SERVER=unix:$socket" "PULSE_COOKIE=$cookie"
+  )
+  env -i "${isolated[@]}" pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=false \
+    --disallow-exit --log-target=stderr \
+    --load="module-native-protocol-unix socket=$socket auth-cookie=$cookie auth-anonymous=0" \
+    --load="module-null-sink sink_name=kinora_native_probe rate=48000 channels=2" \
+    > "$E/audio-251-daemon.log" 2>&1 &
+  pulse_pid=$!
+  local deadline=$((SECONDS + 15))
+  while ! env -i "${isolated[@]}" timeout 2s pactl info >/dev/null 2>&1; do
+    kill -0 "$pulse_pid" 2>/dev/null || return 1
+    (( SECONDS < deadline )) || return 1
+    sleep 0.25
+  done
+  test -S "$socket" || return 1
+  kill -0 "$pulse_pid" 2>/dev/null || return 1
+  env -i "${isolated[@]}" timeout 5s pactl list short sinks \
+    > "$E/audio-251-sinks.txt" || return 1
+  awk 'NF {total++} $2=="kinora_native_probe" {found++} END {exit !(found==1 && total==1)}' "$E/audio-251-sinks.txt" || return 1
+  env -i "${isolated[@]}" timeout 5s pactl set-default-sink kinora_native_probe || return 1
+  test "$(env -i "${isolated[@]}" timeout 5s pactl get-default-sink)" = kinora_native_probe || return 1
+  env -i "${isolated[@]}" timeout 10s gst-inspect-1.0 pulsesink > "$E/audio-251-pulsesink.txt" 2>&1 || return 1
+  # Prove a real bounded GStreamer pipeline can submit the synthetic PCM
+  # sample to the private sink. This is only an environment prerequisite:
+  # the product still has to decode the exact encoded AAC/MP3 itself.
+  env -i "${isolated[@]}" timeout 10s \
+    gst-launch-1.0 -q audiotestsrc num-buffers=12 ! audio/x-raw,rate=48000,channels=2 ! \
+    audioconvert ! audioresample ! pulsesink device=kinora_native_probe \
+    > "$E/audio-251-preflight.log" 2>&1 || return 1
+  printf '%s\n' 'PASS: real GStreamer synthetic PCM reached the private PulseAudio sink (no acoustic claim)' >> "$E/audio-251-preflight.log"
+  # WebKit sees the qualified server, cookie, and no-autospawn configuration.
+  # Preserve its existing disposable app data/config/home ownership.
+  export PULSE_SERVER="unix:$socket" PULSE_COOKIE="$cookie" PULSE_CLIENTCONFIG="$client"
+}
+audio_251_status=0
+setup_251_audio || audio_251_status=$?
+if [ "$audio_251_status" -ne 0 ] && [ -n "$pulse_pid" ]; then
+  kill "$pulse_pid" 2>/dev/null || true
+  wait "$pulse_pid" 2>/dev/null || true
+  pulse_pid=
+fi
 for phase in podcast-credit-251 sleep-night-091; do
-  if [ "$phase" = podcast-credit-251 ] && [ "$fixture_251_status" -ne 0 ]; then
-    printf '%s NOT RUN (encoded fixture prerequisite failed: exit=%s)\n' "$phase" "$fixture_251_status" | tee -a "$E/product-phase-status.txt"
+  if [ "$phase" = podcast-credit-251 ] && { [ "$fixture_251_status" -ne 0 ] || [ "$audio_251_status" -ne 0 ]; }; then
+    printf '%s NOT RUN (encoded fixture exit=%s, private native audio prerequisite exit=%s)\n' "$phase" "$fixture_251_status" "$audio_251_status" | tee -a "$E/product-phase-status.txt"
     new_status=1
     continue
   fi

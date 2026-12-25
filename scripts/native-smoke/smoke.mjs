@@ -630,10 +630,50 @@ try {
     const neutral=await until(`(()=>{const g=window.__091Graph(document.querySelector('video.player-video'));return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===1&&g.threshold===-24?g:null})()`,10000)
     assert.ok(neutral,'Night Mode Off did not restore neutral real graph')
     ok('actual native Web Audio night compression on/off',true,JSON.stringify({compressed,neutral}))
+    // The real dock may auto-hide when the options popup closes, and the
+    // real Control Hub slides in over 220ms. Wait for each independently
+    // hit-tested user control instead of dispatching a click to an offscreen
+    // mounted category or a pointer-disabled dock. No force click, CSS edit,
+    // app state injection, animation override or retry of a failed click.
+    const pointerDiagnostic091=selector=>js(`const nodes=[...document.querySelectorAll(arguments[0])];const e=nodes.length===1?nodes[0]:null;
+      if(!e)return {count:nodes.length,ready:false,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')};
+      const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+      const hit=x>=0&&y>=0&&x<innerWidth&&y<innerHeight?document.elementFromPoint(x,y):null;
+      const ancestors=[];let visible=true,busy=false;
+      for(let n=e;n instanceof HTMLElement;n=n.parentElement){const cs=getComputedStyle(n);
+        if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=0.01)visible=false;
+        if(n.matches('.player-bottom,.player-drawer')&&n.getAnimations?.().some(a=>a.playState==='running'||a.pending))busy=true;
+        if(n.matches('.player-bottom,.player-drawer,.player'))ancestors.push({class:n.className,opacity:cs.opacity,pointerEvents:cs.pointerEvents,transform:cs.transform})}
+      const ready=r.width>0&&r.height>0&&visible&&!busy&&e.matches('button:not(:disabled)')&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]')&&!!hit&&(hit===e||e.contains(hit));
+      return {count:nodes.length,ready,rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector)
+    const clickReady091=async(selector,label)=>{
+      try{
+        const deadline=Date.now()+10000
+        let actual=null
+        while(Date.now()<deadline){
+          actual=await pointerDiagnostic091(selector)
+          if(actual.ready)break
+          await wait(100)
+        }
+        note('091 actual control '+label,JSON.stringify(actual))
+        assert.ok(actual?.ready,'Actual '+label+' control never became hit-testable')
+        await pointerClickSel(selector)
+      }catch(error){
+        try{note('091 control interaction failure '+label,JSON.stringify(await pointerDiagnostic091(selector)));await capture('091-'+label+'-failure.png')}catch{}
+        throw error
+      }
+    }
+    await capture('091-native-night-off.png')
+    // Normal pointer movement over the active player reveals its controls,
+    // without clicking playback or artificially invoking the component handler.
+    const viewport091=await js('return {x:Math.floor(innerWidth/2),y:Math.floor(innerHeight/2)}')
+    await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'091-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:viewport091.x,y:viewport091.y}]}]})
+    await clickReady091('[data-testid="player-control-hub-btn"]','control-hub')
+    assert(await until("document.querySelector('[data-testid=player-control-hub-btn]')?.getAttribute('aria-expanded')==='true'&&!!document.querySelector('.player-drawer[data-player-drawer=controls]')"),'Actual Playback Control Hub did not open')
+    await clickReady091('.player-drawer[data-player-drawer=controls] [data-testid="pch-cat-subtitles"]','subtitles-category')
+    assert(await until("document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')&&[...document.querySelectorAll('.pch-slider-row')].some(l=>l.textContent.includes('Font Size'))&&document.querySelector('.player input[type=file]')"),'Actual Subtitle Appearance Studio did not mount')
     // Exact local selected-file bytes and actual WebKit visible cue; file injection is a source-input
     // fixture, not physical file chooser proof. Keyboard values are trusted WebDriver keys.
-    await pointerClickSel('[data-testid="player-control-hub-btn"]')
-    await pointerClickSel('[data-testid="pch-cat-subtitles"]')
     await fileInput('owned-091.vtt','WEBVTT\n\n00:00:00.000 --> 00:10:00.000\nOwned native readability cue.\n')
     assert(await until(`(()=>{const v=document.querySelector('video.player-video');return v&&!v.paused&&[...v.textTracks].some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text==='Owned native readability cue.'))})()`,10000),'Actual subtitle cue not active')
     const font=await js("const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.textContent.includes('Font Size'))?.querySelector('input'); if(!s)return null;s.focus();return Number(s.value)")
@@ -791,18 +831,41 @@ try {
       assert.equal(await js("return localStorage.getItem('kinora.active_profile.v1')"),owner)
       await go('/podcasts')
       const playSelector=`button[aria-label="Play ${episode}"]`
-      assert(await until("document.querySelector("+JSON.stringify(playSelector)+")"))
-      await js(`window.__251Media=[]; for(const type of ['playing','timeupdate'])document.addEventListener(type,e=>{
-        if(e.isTrusted&&e.target instanceof HTMLAudioElement)window.__251Media.push({type,src:e.target.currentSrc,time:e.target.currentTime})
-      },true)`)
-      await pointerClickSel(playSelector)
-      const playingExact=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');
-        return a&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&(a.currentSrc.startsWith('kstream://localhost/')||a.currentSrc.startsWith('http://kstream.localhost/'))&&
-          window.__251Media.some(e=>e.type==='playing'&&e.src===a.currentSrc)?{src:a.currentSrc,time:a.currentTime}:null})()`,25000)
-      assert.ok(playingExact,'Native opaque source must really decode and advance')
-      const before=playingExact.time
-      assert(await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');return a?.currentSrc===${JSON.stringify(playingExact.src)}&&!a.paused&&a.currentTime>${before+.25}})()`,8000))
-      assert.ok(fs.readFileSync((process.env.KINORA_SMOKE_DIR??'/tmp/kinora-smoke')+'/fixture.log','utf8').includes('GET /'+mediaFile(kind)+' '),'Actual native media endpoint not requested')
+      assert(await until("document.querySelectorAll("+JSON.stringify(playSelector)+").length===1"))
+      const fixtureTrace=(process.env.KINORA_SMOKE_DIR??'/tmp/kinora-smoke')+'/fixture.log'
+      const requestStart=fs.statSync(fixtureTrace).size
+      const mediaHits=()=>fs.readFileSync(fixtureTrace).subarray(requestStart).toString('utf8').split('\n').filter(line=>line.includes('GET /'+mediaFile(kind)+' ')).length
+      // Retire the preceding observer, and retain only real events from the
+      // exact selected audio element. Never replace playback or its clock.
+      await js(`window.__251Media=[]; if(window.__251Observer)window.__251Observer.abort();
+        window.__251Observer=new AbortController();
+        for(const type of ['loadstart','loadedmetadata','canplay','playing','timeupdate','waiting','stalled','pause','error'])document.addEventListener(type,e=>{
+          const a=e.target;if(e.isTrusted&&a instanceof HTMLAudioElement&&window.__251Media.length<500)
+            window.__251Media.push({type,element:a,src:a.currentSrc,time:a.currentTime,ready:a.readyState,error:a.error?.code??null})
+        },{capture:true,signal:window.__251Observer.signal})`)
+      try {
+        await pointerClickSel(playSelector)
+        const playingExact=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');
+          const title=document.querySelector('.audio-player-name')?.textContent;
+          return a&&title===${JSON.stringify(episode)}&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&(a.currentSrc.startsWith('kstream://localhost/')||a.currentSrc.startsWith('http://kstream.localhost/'))&&
+            window.__251Media.some(e=>e.type==='playing'&&e.element===a&&e.src===a.currentSrc)?{src:a.currentSrc,time:a.currentTime}:null})()`,25000)
+        assert.ok(playingExact,'Native opaque source must really decode and advance')
+        const before=playingExact.time
+        assert(await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');return a?.currentSrc===${JSON.stringify(playingExact.src)}&&!a.paused&&a.currentTime>${before+.25}&&window.__251Media.some(e=>e.type==='playing'&&e.element===a&&e.src===a.currentSrc)})()`,8000))
+        assert.ok(mediaHits()>0,'Actual exact native media endpoint not requested after selected playback')
+      }catch(error){
+        const state=await js(`const a=document.querySelector('.audio-player-bar audio');return {
+          path:location.pathname,title:document.querySelector('.audio-player-name')?.textContent??null,
+          error:document.querySelector('.audio-player-error span')?.textContent??null,
+          hasAudio:!!a,opaque:!!a&&(a.currentSrc.startsWith('kstream://localhost/')||a.currentSrc.startsWith('http://kstream.localhost/')),
+          ready:a?.readyState??null,network:a?.networkState??null,paused:a?.paused??null,time:a?.currentTime??null,
+          duration:Number.isFinite(a?.duration)?a.duration:null,errorCode:a?.error?.code??null,
+          canPlay:a?.canPlayType('audio/mp4; codecs="mp4a.40.2"')??null,
+          events:window.__251Media?.map(e=>({type:e.type,sameElement:e.element===a,time:e.time,ready:e.ready,error:e.error,opaque:e.src.startsWith('kstream://localhost/')||e.src.startsWith('http://kstream.localhost/')}))??[]}`)
+        note('251 exact native playback failure',JSON.stringify({kind,expectedEpisode:episode,mediaHits:mediaHits(),state}))
+        await capture('251-'+kind+'-native-playback-failure.png').catch(()=>{})
+        throw error
+      }
       await pointerClickSel('.audio-player-info')
       const overlay=await until("document.querySelector('.audio-now-playing-overlay[open],.audio-phone-sheet[open],.audio-now-playing-overlay,.audio-phone-sheet')?.innerText")
       assert.ok(overlay.includes(episode)&&overlay.includes(show),overlay)
