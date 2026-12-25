@@ -22,7 +22,7 @@ test ! -e "$D/env-download-090"
 test ! -e "$E/download-090-stages.json"
 # Bind this operator and the precise server recipe independently of its
 # generated media; the parent gate already records the exact native binary.
-sha256sum scripts/native-smoke/download-090.mjs scripts/native-smoke/server.py scripts/native-smoke/run-download-090.sh scripts/native-smoke/run-download-090-isolated.sh > "$E/download-090-operator-SHA256SUMS.txt"
+sha256sum scripts/native-smoke/download-090.mjs scripts/native-smoke/server.py scripts/native-smoke/run-download-090.sh scripts/native-smoke/run-download-090-isolated.sh scripts/native-smoke/vite-owned-session.sh > "$E/download-090-operator-SHA256SUMS.txt"
 test -x src-tauri/target/debug/kinora
 test -s "$E/identity.txt"
 export KINORA_090_NATIVE_BINARY="$(realpath src-tauri/target/debug/kinora)"

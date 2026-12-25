@@ -106,7 +106,9 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            packaging {
+            // Keep local debugger symbols; hosted verifier artifacts must fit the
+            // unchanged updater limit without changing any executable code.
+            if (ciDebugKeystore == null) packaging {
                 jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
                 jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
                 jniLibs.keepDebugSymbols.add("*/x86/*.so")

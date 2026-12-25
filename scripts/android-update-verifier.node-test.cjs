@@ -28,3 +28,16 @@ test('conventional apksigner output from the actual debug job requires one full 
   assert.throws(()=>parseApkSignerDigest(invalid),/one exact APK signing certificate/);
  }
 });
+
+test('Build Tools 37 V2 signer grammar accepts one exact certificate and rejects mixed or other scheme labels',()=>{
+ const actual='5c916e85074d2308abbd4c0ac6f8f44ad24a512d33d5ca17a27a12e7b198f021';
+ const v2='V2 Signer: certificate DN: CN=Android Debug, O=Android, C=US\nV2 Signer: certificate SHA-256 digest: '+actual+'\nV2 Signer: certificate SHA-1 digest: 6c97fc479922c7c61d364f02c1d72d6913384ff2\nV2 Signer: certificate MD5 digest: 9953ab0fe01a6b2ef95ab7a06c0b0b0e\n';
+ const legacy='Signer #1 certificate SHA-256 digest: '+actual+'\n';
+ assert.equal(parseApkSignerDigest(v2),actual);
+ assert.equal(sameDebugApkSigner(v2,legacy),actual);
+ assert.equal(sameDebugApkSigner(v2,v2.replaceAll('\n','\r\n')),actual);
+ assert.throws(()=>sameDebugApkSigner(v2,v2.replace(actual,'b'.repeat(64))),/differs/);
+ for(const invalid of [v2+v2,v2+legacy,legacy+'Source Stamp Signer certificate SHA-256 digest: '+actual+'\n',v2.replace('V2 Signer:','V3 Signer:').replace('V2 Signer: certificate SHA-256','V3 Signer: certificate SHA-256'),v2.replace(actual,actual+'0'),v2.replace(actual,actual.slice(1)),v2+'Signer #2 certificate SHA-256 digest: '+actual+'\n',legacy+'Unknown certificate SHA-256 digest: malformed\n']){
+  assert.throws(()=>parseApkSignerDigest(invalid),/one exact APK signing certificate/);
+ }
+});

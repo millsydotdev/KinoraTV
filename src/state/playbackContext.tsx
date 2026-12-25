@@ -52,17 +52,53 @@ import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
 
 // A forward download buffer, or a browser's degenerate [0, 0] range,
 // cannot establish a live position or a seek target.
-function seekableLiveEnd(video: HTMLVideoElement): number | null {
+function seekableLiveRange(video: HTMLVideoElement): { start: number; end: number } | null {
   try {
     const ranges = video.seekable
     const last = ranges.length - 1
     if (last < 0) return null
     const start = ranges.start(last)
     const end = ranges.end(last)
-    return Number.isFinite(start) && Number.isFinite(end) && end - start > 1 ? end : null
+    return Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end - start > 1 ? { start, end } : null
   } catch {
     return null
   }
+}
+
+function seekableLiveEnd(video: HTMLVideoElement): number | null {
+  return seekableLiveRange(video)?.end ?? null
+}
+
+// A seek half a second from a rolling playlist's advertised edge can land
+// on a decoder tail that starves before the next ordinary HLS segment arrives.
+// Stay within the existing live (<=4s) band while preferring an actual
+// contiguous buffered interval with at least one second of forward data.
+// The seekable-only fallback still permits a real decoder seek when bytes
+// have not arrived; it does not assert the stream is playing.
+function liveJumpTarget(video: HTMLVideoElement): number | null {
+  const range = seekableLiveRange(video)
+  if (!range) return null
+  const { start, end } = range
+  const earliest = Math.max(start + 0.25, end - 4)
+  const latest = end - 0.5
+  const preferred = Math.max(earliest, Math.min(latest, end - 2.5))
+  let best: number | null = null
+  try {
+    const buffered = video.buffered
+    for (let i = 0; i < buffered.length; i++) {
+      const from = buffered.start(i)
+      const to = buffered.end(i)
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) continue
+      const lower = Math.max(earliest, from + 0.25)
+      const upper = Math.min(latest, to - 1)
+      if (lower > upper) continue
+      const candidate = Math.max(lower, Math.min(upper, preferred))
+      if (best === null || Math.abs(candidate - preferred) < Math.abs(best - preferred)) best = candidate
+    }
+  } catch {
+    // Buffer telemetry is advisory, not seek authority.
+  }
+  return best ?? preferred
 }
 
 function parseMediaServerRef(ref: string | undefined): { serverId: string; itemId: string } | null {
@@ -1014,10 +1050,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const v = videoRef.current
     if (!v || !activeStreamRef.current?.isLive) return false
     // Re-read on activation: a previously known position may have disappeared.
-    const end = seekableLiveEnd(v)
-    if (end === null) return false
+    const target = liveJumpTarget(v)
+    if (target === null) return false
     try {
-      v.currentTime = Math.max(0, end - 0.5)
+      v.currentTime = target
       return true
     } catch {
       // Keep the delayed state when the media element rejects the seek.

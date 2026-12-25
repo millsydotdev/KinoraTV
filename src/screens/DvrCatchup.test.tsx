@@ -225,7 +225,11 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     })
 
     expect(host.querySelector('[data-testid="timeshift-delay-badge"]')).toBeNull()
-    expect(videoEl?.currentTime).toBe(119.5)
+    expect(host.querySelector('[data-testid="live-edge-badge"]')?.textContent).toBe('Live')
+    // Leave genuine contiguous buffered headroom rather than landing on the
+    // rolling playlist tail; the position is still inside the live band.
+    expect(videoEl?.currentTime).toBe(117.5)
+    expect(120 - (videoEl?.currentTime ?? 0)).toBeGreaterThanOrEqual(1)
   })
 
   it('creates, pauses, and deletes recurring Series Rules in the Recordings screen', async () => {

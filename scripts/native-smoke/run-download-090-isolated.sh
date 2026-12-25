@@ -28,20 +28,26 @@ if [ "${1:-}" = --inner ]; then
   test ! -e "$D/download-090-fixture.log"
   touch "$D/download-090-fixture.log"
   fixture_pid=
-  vite_pid=
+  vite_lifecycle="$E/download-090-vite-lifecycle.txt"
+  test ! -e "$vite_lifecycle"
+  source scripts/native-smoke/vite-owned-session.sh
   cleanup() {
+    local rc=$?
+    trap - EXIT
+    if ! stop_owned_vite isolated-cleanup; then rc=1; fi
     [ -z "$fixture_pid" ] || kill "$fixture_pid" 2>/dev/null || true
-    [ -z "$vite_pid" ] || kill -- "-$vite_pid" 2>/dev/null || true
+    exit "$rc"
   }
   trap cleanup EXIT
   trap 'exit 143' TERM
   trap 'exit 130' INT
   python3 scripts/native-smoke/server.py "$D/fx" 18765 "$D/download-090-fixture.log" > "$E/download-090-server.log" 2>&1 &
   fixture_pid=$!
-  setsid npm run dev -- --host localhost > "$E/download-090-vite.log" 2>&1 &
-  vite_pid=$!
-  bash scripts/native-smoke/run-download-090.sh host
-  exit
+  start_owned_vite "$E/download-090-vite.log" isolated-before-chain
+  status=0
+  bash scripts/native-smoke/run-download-090.sh host || status=$?
+  if ! stop_owned_vite isolated-after-chain; then status=1; fi
+  exit "$status"
 fi
 
 test "$#" -eq 0

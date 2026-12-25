@@ -12,8 +12,13 @@ function identity(app,version) {
  const label=tv?'KinoraTV':'KinoraRemote', suffix=tv?'_android-universal':'_android';
  return {...androidVersion(version,app), label, apk:label+'_'+version+suffix+'.apk', aab:label+'_'+version+suffix+'.aab', sidecar:label+'_android-update.sig', abis:tv?['arm64-v8a','armeabi-v7a','x86','x86_64'].sort():[]};
 }
+function requireApkSize(file) {
+ const size=fs.statSync(file).size;
+ assert.ok(size>0&&size<=MAX,'Wrong APK size: '+size+' bytes; allowed 1..'+MAX);
+ return size;
+}
 function hashFile(file) {
- const size=fs.statSync(file).size; assert.ok(size>0&&size<=MAX);
+ const size=requireApkSize(file);
  const hash=crypto.createHash('sha256'); const fd=fs.openSync(file,'r');
  try { const buf=Buffer.alloc(64*1024); let n; while((n=fs.readSync(fd,buf,0,buf.length,null))>0)hash.update(buf.subarray(0,n)); }
  finally { fs.closeSync(fd); }
@@ -23,10 +28,10 @@ function parseApkSignerDigest(output) {
  const digests=[];
  for(const raw of output.split(/\r?\n/)){
    const line=raw.trim();
-   if(!/^Signer #.* certificate SHA-256 digest:.*$/i.test(line))continue;
-   const match=/^Signer #([1-9][0-9]*) certificate SHA-256 digest: ([0-9a-f]{64})$/i.exec(line);
-   assert.ok(match&&match[1]==='1','Expected one exact APK signing certificate');
-   digests.push(match[2].toLowerCase());
+   if(!/certificate SHA-256 digest/i.test(line))continue;
+   const match=/^(?:Signer #1 |V2 Signer: )certificate SHA-256 digest: ([0-9a-f]{64})$/i.exec(line);
+   assert.ok(match,'Expected one exact APK signing certificate');
+   digests.push(match[1].toLowerCase());
  }
  assert.equal(digests.length,1,'Expected one exact APK signing certificate');
  return digests[0];
@@ -57,6 +62,9 @@ function verifyEnvelope(envelope,expected,apkDigest,certificateDigest,publicKey)
  assert.equal(payload.toString('utf8'),wanted,'Signed Android release manifest metadata differs from actual APK');
 }
 function inspectApk(apk,expected,aapt,lane) {
+ const size=fs.statSync(apk).size;
+ console.log('Exact '+lane+' APK byte length: '+size+' (updater bound '+MAX+')');
+ requireApkSize(apk);
  const badging=run(aapt,['dump','badging',apk]); verifyBadging(badging,expected);
  assert.match(badging,/^sdkVersion:'24'$/m);
  const dump=run(aapt,['dump','xmltree',apk,'AndroidManifest.xml']);
@@ -100,9 +108,10 @@ function verifyRelease(dir,app,version,aapt,apksigner,bundletool,latest) {
  const signer=run(apksigner,['verify','--print-certs-pem',apk]);
  const certs=signer.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[];
  assert.equal(certs.length,1,'Expected single APK signing certificate');
- assert.ok(!/Signer #2 certificate/i.test(signer));
+ const exactDigest=parseApkSignerDigest(signer);
  const cert=new crypto.X509Certificate(certs[0]);
  const digest=crypto.createHash('sha256').update(cert.raw).digest('hex');
+ assert.equal(digest,exactDigest,'APK PEM certificate differs from exact verified signer digest');
  const matchingAabs=fs.readdirSync(dir).filter(name=>name.startsWith(expected.label+'_')&&name.endsWith('.aab'));
  assert.deepEqual(matchingAabs,[expected.aab],'Expected one exact store AAB');
  run('java',[path.join(__dirname,'VerifyAndroidBundle.java'),aab,digest]);

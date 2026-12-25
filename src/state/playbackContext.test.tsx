@@ -1230,8 +1230,59 @@ describe('Universal PlaybackContext', () => {
       videoEl?.dispatchEvent(new Event('timeupdate'))
     })
     expect(jumped).toBe(true)
-    expect(videoEl?.currentTime).toBe(179.5)
+    expect(videoEl?.currentTime).toBe(177.5)
     expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+
+    // A real fragmented tail: the seekable edge is not proof of a contiguous buffer.
+    // Prefer the older buffered interval within the live band rather than a
+    // new, sub-second isolated tail or the unbuffered gap between them.
+    Object.defineProperty(videoEl!, 'buffered', { configurable: true, value: {
+      length: 2, start: (i: number) => [170, 179.6][i], end: (i: number) => [177.8, 180][i],
+    } })
+    await act(async () => {
+      jumped = currentContext?.jumpToLiveEdge() ?? false
+      videoEl?.dispatchEvent(new Event('timeupdate'))
+    })
+    expect(jumped).toBe(true)
+    expect(videoEl!.currentTime).toBeCloseTo(176.8)
+    expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+
+    // Actual observed native smoke shape: contiguous latest 2s segments,
+    // separated from old decoded bytes by a real gap.
+    Object.defineProperty(videoEl!, 'seekable', { configurable: true, value: {
+      length: 1, start: () => 0, end: () => 38.005333,
+    } })
+    Object.defineProperty(videoEl!, 'buffered', { configurable: true, value: {
+      length: 2, start: (i: number) => [10.016, 34.016][i], end: (i: number) => [32, 38][i],
+    } })
+    await act(async () => {
+      jumped = currentContext?.jumpToLiveEdge() ?? false
+      videoEl?.dispatchEvent(new Event('timeupdate'))
+    })
+    expect(jumped).toBe(true)
+    expect(videoEl!.currentTime).toBeCloseTo(35.505333)
+    expect(38 - videoEl!.currentTime).toBeGreaterThan(1)
+    expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+
+    // No buffer is not proof of playability; the seekable range alone admits
+    // a request, including a short live window with a nonzero starting offset.
+    Object.defineProperty(videoEl!, 'seekable', { configurable: true, value: {
+      length: 2, start: (i: number) => [0, 200][i], end: (i: number) => [180, 201.2][i],
+    } })
+    Object.defineProperty(videoEl!, 'buffered', { configurable: true, value: { length: 0 } })
+    await act(async () => {
+      jumped = currentContext?.jumpToLiveEdge() ?? false
+      videoEl?.dispatchEvent(new Event('timeupdate'))
+    })
+    expect(jumped).toBe(true)
+    expect(videoEl!.currentTime).toBeCloseTo(200.25)
+    expect(currentContext?.timeshiftOffsetSecs).toBe(0)
+    Object.defineProperty(videoEl!, 'seekable', { configurable: true, value: {
+      length: 1, start: () => 200, end: () => 200.5,
+    } })
+    await act(async () => { jumped = currentContext?.jumpToLiveEdge() ?? true })
+    expect(jumped).toBe(false)
+    expect(videoEl!.currentTime).toBeCloseTo(200.25)
   })
 
   it('keeps the delayed state when Jump to Live rejects the seek or range disappears', async () => {

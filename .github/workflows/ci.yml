@@ -580,9 +580,10 @@ jobs:
             npm exec tauri -- android init --ci --skip-targets-install
           fi
 
-      - name: Build unsigned KinoraTV all-ABI debug APK
+      - name: Build disposable KinoraTV all-ABI debug APK
         env:
           GRADLE_OPTS: -Dorg.gradle.workers.max=2
+          CARGO_PROFILE_DEV_DEBUG: '0'
         run: npm exec tauri -- android build --debug --apk --ci
 
       - name: Verify KinoraTV debug APK metadata
@@ -596,6 +597,7 @@ jobs:
       - name: Inspect exact direct TV APK permissions and ABI
         run: |
           VERSION=$(node -p "require('./package.json').version")
+          python3 scripts/android-apk-byte-receipt.py src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           node scripts/android-update-verifier.cjs tv "$VERSION" direct src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/37.0.0/aapt"
           bash scripts/stage-android-debug-release-evidence.sh tv direct src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/37.0.0"
 
@@ -611,9 +613,13 @@ jobs:
         run: bash scripts/setup-android-bundletool.sh
 
       - name: Build and verify actual TV store APK and AAB
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          GRADLE_OPTS: -Dorg.gradle.workers.max=2
         run: |
           VERSION=$(node -p "require('./package.json').version")
           ORG_GRADLE_PROJECT_kinoraDistribution=store npm exec tauri -- android build --debug --apk --aab --ci
+          python3 scripts/android-apk-byte-receipt.py src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           node scripts/android-update-verifier.cjs tv "$VERSION" store src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/37.0.0/aapt"
           mapfile -d '' aabs < <(find src-tauri/gen/android/app/build/outputs/bundle -type f -name '*.aab' -print0)
           (("${#aabs[@]}"==1))

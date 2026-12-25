@@ -6,14 +6,14 @@ import java.io.*;
 
 class SignAndroidUpdate {
   static void requireExactSignerDigest(String output,String certHash) {
-    var signerDigest=java.util.regex.Pattern.compile("^Signer #([1-9][0-9]*) certificate SHA-256 digest: ([0-9a-f]{64})$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    var signerDigest=java.util.regex.Pattern.compile("^(?:Signer #1 |V2 Signer: )certificate SHA-256 digest: ([0-9a-f]{64})$", java.util.regex.Pattern.CASE_INSENSITIVE);
     List<String> actualDigests=new ArrayList<>();
     for(String line:output.lines().toList()) {
       String observed=line.trim();
-      if(!observed.toLowerCase(Locale.ROOT).matches("^signer #.* certificate sha-256 digest:.*$")) continue;
+      if(!observed.toLowerCase(Locale.ROOT).contains("certificate sha-256 digest")) continue;
       var match=signerDigest.matcher(observed);
-      if(!match.matches() || !match.group(1).equals("1"))throw new SecurityException("Expected one exact APK signing certificate");
-      actualDigests.add(match.group(2).toLowerCase(Locale.ROOT));
+      if(!match.matches())throw new SecurityException("Expected one exact APK signing certificate");
+      actualDigests.add(match.group(1).toLowerCase(Locale.ROOT));
     }
     if(!actualDigests.equals(List.of(certHash)))throw new SecurityException("APK signed identity does not match release signing certificate");
   }
@@ -25,13 +25,28 @@ class SignAndroidUpdate {
       "Signer #1 certificate MD5 digest: 0217fb093e7f18b9a80310c2f07cc82d\n";
     requireExactSignerDigest(conventional,digest);
     requireExactSignerDigest(conventional.replace("\n","\r\n"),digest);
+    String v2Digest="5c916e85074d2308abbd4c0ac6f8f44ad24a512d33d5ca17a27a12e7b198f021";
+    String exactV2="V2 Signer: certificate DN: CN=Android Debug, O=Android, C=US\n"+
+      "V2 Signer: certificate SHA-256 digest: "+v2Digest+"\n"+
+      "V2 Signer: certificate SHA-1 digest: 6c97fc479922c7c61d364f02c1d72d6913384ff2\n"+
+      "V2 Signer: certificate MD5 digest: 9953ab0fe01a6b2ef95ab7a06c0b0b0e\n";
+    requireExactSignerDigest(exactV2,v2Digest);
+    requireExactSignerDigest(exactV2.replace("\n","\r\n"),v2Digest);
     for(String invalid:List.of("",conventional.replace(digest,digest.substring(1)),
       conventional.replace(digest,digest+"0"),conventional+conventional,
       conventional+"Signer #2 certificate SHA-256 digest: "+digest+"\n",
       conventional.replace(digest,"b".repeat(64)))) {
       boolean refused=false;
       try { requireExactSignerDigest(invalid,digest); } catch(SecurityException expected) { refused=true; }
-      if(!refused)throw new IllegalStateException("Invalid APK signing certificate output was accepted");
+      if(!refused)throw new IllegalStateException("Invalid numbered APK signer output was accepted");
+    }
+    for(String invalid:List.of(exactV2+exactV2,exactV2+conventional.replace(digest,v2Digest),
+      exactV2.replace("V2 Signer:","V3 Signer:"),exactV2.replace("V2 Signer:","Source Stamp Signer"),
+      exactV2.replace(v2Digest,v2Digest+"0"),exactV2.replace(v2Digest,"b".repeat(64)),
+      exactV2+"Unknown certificate SHA-256 digest: malformed\n")) {
+      boolean refused=false;
+      try { requireExactSignerDigest(invalid,v2Digest); } catch(SecurityException expected) { refused=true; }
+      if(!refused)throw new IllegalStateException("Invalid V2 APK signer output was accepted");
     }
     System.out.println("Signer digest parser self-test passed (historical diagnostic format, not APK signature proof)");
   }
@@ -52,7 +67,7 @@ class SignAndroidUpdate {
     String filename=label+"_"+version+(tv?"_android-universal.apk":"_android.apk");
     if(!apk.getFileName().toString().equals(filename)) throw new IllegalArgumentException("Wrong APK identity");
     long length=Files.size(apk);
-    if(length<1 || length>700L*1024*1024)throw new IllegalArgumentException("Wrong APK size");
+    if(length<1 || length>700L*1024*1024)throw new IllegalArgumentException("Wrong APK size: "+length+" bytes; allowed 1.."+(700L*1024*1024));
     Set<String> abis=new TreeSet<>();
     try(ZipFile zip=new ZipFile(apk.toFile())) { zip.stream().filter(e->e.getName().matches("lib/[^/]+/[^/]+\\.so")).forEach(e->abis.add(e.getName().split("/")[1])); }
     if(!abis.equals(tv?Set.of("armeabi-v7a","arm64-v8a","x86","x86_64"):Set.of()))throw new IllegalArgumentException("Wrong APK ABIs");
