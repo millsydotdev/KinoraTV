@@ -8,6 +8,7 @@ import { getTopOverlay } from '../lib/overlayFocus'
 import { focusAndReveal } from '../lib/remoteNav'
 import { getPinLockoutRemainingSeconds } from '../lib/crypto'
 import { Dialog } from '../components/Dialog'
+import { ContextualTip } from '../components/ContextualTip'
 import { Icon, type IconName } from '../components/Icon'
 import { SidebarCustomizationSettings } from './settings/SidebarCustomizationSettings'
 import { useToast } from '../components/Toast'
@@ -18,7 +19,8 @@ import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, APP
 import { useClientSync } from '../lib/clientSync'
 import { externalAgentEndpointIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
-import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { applyInlineAppearanceTokens } from '../lib/appearanceInlineTokens'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { parseSubtitleAppearanceDocument, readSubtitleAppearance } from '../lib/subtitleAppearance'
@@ -854,10 +856,9 @@ function AppearanceSection({
     const apply = (config: AppearanceLookSettings) => {
       const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
       const effectiveSystemTheme = scheme ? (scheme.matches ? 'dark' : 'light') : systemTheme
-      applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, effectiveSystemTheme)
-      const applyTokens = (tokens: Record<string, string>) => {
-        for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
-      }
+      const appearance = resolveAppearance({ theme: config.theme, accent: config.accent, customAccent: config.customAccent,
+        appearance: config.appearance, themeMode: config.themeMode, systemTheme: effectiveSystemTheme })
+      root.dataset.theme = appearance.theme
       const geometry = resolveGeometry(config.geometry)
       const typography = resolveTypography(config.typography, textSize)
       const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -872,10 +873,7 @@ function AppearanceSection({
       root.dataset.materialTier = material.effective.tier
       root.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
       root.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
-      applyTokens(geometry.tokens)
-      applyTokens(typography.tokens)
-      applyTokens(motion.tokens)
-      applyTokens(material.tokens)
+      applyInlineAppearanceTokens(root, { ...appearance.tokens, ...geometry.tokens, ...typography.tokens, ...motion.tokens, ...material.tokens })
     }
     // Track the newest committed saved appearance, but don't restore it between draft renders.
     restoreSavedPreview.current = () => apply(JSON.parse(savedAppearanceKey) as AppearanceLookSettings)
@@ -1487,6 +1485,7 @@ function AppearanceSection({
       <details className="settings-section-card material-surface appearance-material-disclosure" id="set-material-glass" data-material-surface="settings">
         <summary className="settings-card-title">Material and Glass <span>Advanced surface controls</span></summary>
         <p className="settings-toggle-desc">Materials control tint, translucency, filtering and optical depth. Each surface applies its own legibility limit while keeping your requested values.</p>
+        <ContextualTip>Start with a material preset, then adjust just the surface you want. A surface override can inherit again when you reset that property. Requested effects may differ from rendered effects.</ContextualTip>
         <div className="settings-toggle-row">
           <label className="settings-toggle-info" htmlFor="material-preset"><span className="settings-toggle-title">Material preset</span><span className="settings-toggle-desc">Presets reset global values and retain surface overrides. Theme and accent stay unchanged.</span></label>
           <select id="material-preset" className="ds-select" value={prefs.material.preset} onChange={(event) => {

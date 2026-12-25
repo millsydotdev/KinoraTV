@@ -100,14 +100,14 @@ function SetupTestNavigation() {
   const navigate = useNavigate()
   return <button type="button" onClick={() => navigate('/setup')}>Resume setup</button>
 }
-const settle = async () => { for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve() }) }
+const settle = async (rounds = 10) => { for (let i = 0; i < rounds; i++) await act(async () => { await Promise.resolve() }) }
 function SetupConcurrentSourceProbe() {
   const store = useStore()
   return <button type="button" onClick={() => store.addPlaylist({
     name: 'Concurrent Owned', origin: 'file', url: null, label: 'concurrent-owned.m3u',
   }, report)}>Fixture add unrelated playlist</button>
 }
-async function mount(path: string, withProfiles = false, sourceProbe = false) {
+async function mount(path: string, withProfiles = false, sourceProbe = false, settleRounds = 10) {
   if (withProfiles && localStorage.getItem('kinora.profiles.v1') === null && localStorage.getItem('kinora.active_profile.v1') === null) seedProfileRegistryFixture()
   const host = document.createElement('div')
   document.body.append(host)
@@ -134,23 +134,23 @@ async function mount(path: string, withProfiles = false, sourceProbe = false) {
       </MemoryRouter>,
     )
   })
-  await settle()
+  await settle(settleRounds)
 }
 const text = () => document.body.textContent ?? ''
-const click = async (label: string) => {
+const click = async (label: string, settleRounds = 10) => {
   const el = [...document.querySelectorAll<HTMLElement>('button, a')].find((b) => b.textContent?.includes(label))
   if (!el) throw new Error(`no ${label} in: ${text().slice(0, 200)}`)
   await act(async () => { el.click() })
-  await settle()
+  await settle(settleRounds)
 }
-const setInput = async (selector: string, value: string) => {
+const setInput = async (selector: string, value: string, settleRounds = 10) => {
   const el = document.querySelector<HTMLInputElement>(selector)
   if (!el) throw new Error(`no input matching ${selector}`)
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
     el.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await settle()
+  await settle(settleRounds)
 }
 
 beforeEach(async () => {
@@ -302,26 +302,29 @@ describe('a new user', () => {
   })
 
   it('reaches real channels via a user-supplied source index and opens Live TV', async () => {
-    await mount('/setup')
-    await click('TV')
-    await click('Easy Setup')
+    await mount('/setup', false, false, 1)
+    // Await each actual event through React act. Immediate fixture reads
+    // settle there, so no additional empty act cycle is needed.
+    const advance = (label: string) => click(label, 0)
+    await advance('TV')
+    await advance('Easy Setup')
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
-    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/playlists')
-    await click('Load Source Index')
+    await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/playlists', 0)
+    await advance('Load Source Index')
     expect(native.fetchSourceIndex).toHaveBeenCalledWith('https://github.com/example-org/playlists', expect.stringMatching(/^index-/))
-    await click('United States')
+    await advance('United States')
     expect(native.fetchPlaylist).toHaveBeenCalledWith('https://lists.example.com/us.m3u', expect.stringMatching(/^playlist-/))
-    await click('Continue')
+    await advance('Continue')
     expect(text()).toContain('Electronic Programme Guide')
-    await click('Skip guide')
+    await advance('Skip guide')
     expect(text()).toContain('Logos & Artwork Privacy')
-    await click('Continue setup')
+    await advance('Continue setup')
     expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
-    await click('Continue without configuring')
+    await advance('Continue without configuring')
     expect(text()).toContain('Setup review')
     expect(text()).toContain('Test a channel in Live TV to confirm playback.')
     expect(text()).toContain('Saved sources and items do not confirm that playback or reading is available now.')
-    await click('Open Live TV')
+    await advance('Open Live TV')
     expect(text()).toContain('Real One')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
   })
@@ -1416,29 +1419,30 @@ describe('a new user', () => {
       version: 2, status: 'in_progress', path: 'advanced', step: 'appearance', interests: [],
       startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
     }))
-    await mount('/setup')
+    await mount('/setup', false, false, 1)
     expect(text()).toContain('Make Kinora yours')
 
     // Live preview Classic without persisting yet
-    await click('Kinora Classic')
+    await click('Kinora Classic', 1)
     expect(document.documentElement.dataset.materialStyle).toBe('solid')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}').material?.preset).not.toBe('matte')
 
     // Revert restores Spatial Glass preview
-    await click('Revert preview')
+    await click('Revert preview', 1)
     expect(document.documentElement.dataset.materialStyle).toBe('optical')
 
     // Choose Classic + Teal accent and apply atomically to this profile
-    await click('Kinora Classic')
+    await click('Kinora Classic', 1)
     const tealSwatch = document.querySelector<HTMLButtonElement>('button[aria-label="Accent teal"]')
     expect(tealSwatch).not.toBeNull()
     await act(async () => { tealSwatch!.click() })
-    await settle()
-    await click('Apply to this profile & Continue')
+    await settle(1)
+    await click('Apply to this profile & Continue', 1)
 
     const savedPrefs = JSON.parse(localStorage.getItem('kinora.prefs.v2') ?? '{}')
     expect(savedPrefs.accent).toBe('teal')
     expect(savedPrefs.material?.preset).toBe('matte')
+    expect(document.documentElement.dataset.materialStyle).toBe('solid')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps).toContain('appearance')
   }, 20_000)
 

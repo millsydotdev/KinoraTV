@@ -1412,6 +1412,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .meta > * + *:not(.tech-badge):not(.tech-badge-group):not(.age-rating-badge):not(.age-rating-mark):not(.pill):not(.btn):not(button):not(a)::before { content: '·'; margin-right: 8px; color: var(--text-3); }
 .cert { border: 1px solid var(--line-strong); border-radius: 3px; padding: 0 5px; font-size: 0.75rem; font-weight: 700; color: var(--text-2); line-height: 1.5; }
 .muted { color: var(--text-2); }
+.contextual-tip a { color: var(--text-link); text-decoration: underline; text-underline-offset: .15em; display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; }
+.contextual-tip a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .faint { color: var(--text-3); }
 
 /* Page body */

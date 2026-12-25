@@ -7,7 +7,7 @@
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   CANONICAL_GENRES,
@@ -82,12 +82,12 @@ export function GenreArtworkSettings() {
     return classifyGenre(testCategoryQuery, undefined, customizations.customProviderMappings)
   }, [testCategoryQuery, customizations.customProviderMappings])
 
-  const handleOpenArtworkDialog = (genre: GenreDefinition) => {
+  const handleOpenArtworkDialog = useCallback((genre: GenreDefinition) => {
     setEditingArtworkGenre(genre)
     const current = customizations.customArtwork[genre.id]
     setCustomArtUrl(current?.landscape || '')
     setCustomBannerUrl(current?.banner || '')
-  }
+  }, [customizations.customArtwork])
 
   const handleSaveArtwork = () => {
     if (!editingArtworkGenre) return
@@ -99,12 +99,12 @@ export function GenreArtworkSettings() {
     setEditingArtworkGenre(null)
   }
 
-  const handleOpenAliasesDialog = (genre: GenreDefinition) => {
+  const handleOpenAliasesDialog = useCallback((genre: GenreDefinition) => {
     setEditingAliasesGenre(genre)
     setCustomNameInput(customizations.customNames[genre.id] || genre.name)
     const aliases = customizations.customAliases[genre.id] || genre.aliases
     setCustomAliasesInput(aliases.join(', '))
-  }
+  }, [customizations.customNames, customizations.customAliases])
 
   const handleSaveAliases = () => {
     if (!editingAliasesGenre) return
@@ -129,6 +129,118 @@ export function GenreArtworkSettings() {
     setResetConfirmOpen(false)
     toast('All genre customisations have been reset to factory defaults')
   }
+
+  // Dialog input, denial and retry feedback do not change the taxonomy.
+  // Keep the full real grid intact without rebuilding every card for these updates.
+  const genreGrid = useMemo(() => (
+    <div className="genre-settings-list" role="list" aria-label="Canonical Genres">
+      {filteredGenres.map((genre) => {
+        const resolved = resolveArtwork(genre, 'landscape')
+        const effectiveName = getEffectiveGenreName(genre)
+        const inheritedGenre = resolved.inheritedFrom ? getGenreById(resolved.inheritedFrom.genreId) : undefined
+        const enabled = isGenreEnabled(genre.id)
+        const visible = isGenreVisible(genre.id)
+
+        return (
+          <article
+            key={genre.id}
+            className={`genre-settings-card ${!enabled ? 'is-disabled' : ''}`}
+            role="listitem"
+          >
+            <div className="genre-settings-card-media" style={{ background: resolved.cssGradient }}>
+              <img
+                src={resolved.url}
+                alt={effectiveName}
+                className="genre-settings-card-img"
+                loading="lazy"
+              />
+              <span className={`genre-settings-provenance prov-${resolved.provenance}`}>
+                {genreArtworkLabel(resolved, inheritedGenre ? getEffectiveGenreName(inheritedGenre) : undefined)}
+              </span>
+            </div>
+
+            <div className="genre-settings-card-body">
+              <div className="genre-settings-card-head">
+                <div>
+                  <h3 className="genre-settings-card-title">
+                    {effectiveName}
+                    {genre.name !== effectiveName && (
+                      <span className="faint" style={{ fontSize: '0.75rem', marginLeft: 6 }}>
+                        ({genre.name})
+                      </span>
+                    )}
+                  </h3>
+                  <span className="faint" style={{ fontSize: '0.6875rem', textTransform: 'uppercase' }}>
+                    {genre.parentId ? `Subgenre of ${getGenreById(genre.parentId)?.name || genre.parentId}` : 'Parent Genre'} · {genre.mediaTypes.join(', ')}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    onClick={() => handleOpenArtworkDialog(genre)}
+                    title="Configure custom artwork"
+                    aria-label={`Customise artwork for ${effectiveName}`}
+                  >
+                    <Icon name="camera" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    onClick={() => handleOpenAliasesDialog(genre)}
+                    title="Edit name and aliases"
+                    aria-label={`Edit aliases for ${effectiveName}`}
+                  >
+                    <Icon name="edit" size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <p className="genre-settings-card-desc">{genre.description}</p>
+
+              {genre.subgenreIds.length > 0 && (
+                <div className="genre-settings-subgenres-list">
+                  {genre.subgenreIds.map((subId) => (
+                    <span key={subId} className="genre-settings-subgenre-chip">
+                      {getGenreById(subId)?.name || subId}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="genre-settings-card-footer">
+                <div className="genre-settings-toggles">
+                  <label className="genre-settings-toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      onChange={() => toggleGenreDisabled(genre.id)}
+                    />
+                    <span>Active</span>
+                  </label>
+
+                  <label className="genre-settings-toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={visible}
+                      disabled={!enabled}
+                      onChange={() => toggleGenreHidden(genre.id)}
+                    />
+                    <span>In Discover</span>
+                  </label>
+                </div>
+
+                <span className="faint" style={{ fontSize: '0.75rem' }}>
+                  {genre.aliases.length} aliases
+                </span>
+              </div>
+            </div>
+          </article>
+        )
+      })}
+    </div>
+  ), [filteredGenres, resolveArtwork, getEffectiveGenreName, isGenreEnabled, isGenreVisible, handleOpenArtworkDialog, handleOpenAliasesDialog, toggleGenreDisabled, toggleGenreHidden])
 
   const customMappingEntries = Object.entries(customizations.customProviderMappings)
 
@@ -185,114 +297,7 @@ export function GenreArtworkSettings() {
         <Link to="/sources">Sources</Link>.
       </p>
 
-      {/* Grid of Canonical Genres */}
-      <div className="genre-settings-list" role="list" aria-label="Canonical Genres">
-        {filteredGenres.map((genre) => {
-          const resolved = resolveArtwork(genre, 'landscape')
-          const effectiveName = getEffectiveGenreName(genre)
-          const inheritedGenre = resolved.inheritedFrom ? getGenreById(resolved.inheritedFrom.genreId) : undefined
-          const enabled = isGenreEnabled(genre.id)
-          const visible = isGenreVisible(genre.id)
-
-          return (
-            <article
-              key={genre.id}
-              className={`genre-settings-card ${!enabled ? 'is-disabled' : ''}`}
-              role="listitem"
-            >
-              <div className="genre-settings-card-media" style={{ background: resolved.cssGradient }}>
-                <img
-                  src={resolved.url}
-                  alt={effectiveName}
-                  className="genre-settings-card-img"
-                  loading="lazy"
-                />
-                <span className={`genre-settings-provenance prov-${resolved.provenance}`}>
-                  {genreArtworkLabel(resolved, inheritedGenre ? getEffectiveGenreName(inheritedGenre) : undefined)}
-                </span>
-              </div>
-
-              <div className="genre-settings-card-body">
-                <div className="genre-settings-card-head">
-                  <div>
-                    <h3 className="genre-settings-card-title">
-                      {effectiveName}
-                      {genre.name !== effectiveName && (
-                        <span className="faint" style={{ fontSize: '0.75rem', marginLeft: 6 }}>
-                          ({genre.name})
-                        </span>
-                      )}
-                    </h3>
-                    <span className="faint" style={{ fontSize: '0.6875rem', textTransform: 'uppercase' }}>
-                      {genre.parentId ? `Subgenre of ${getGenreById(genre.parentId)?.name || genre.parentId}` : 'Parent Genre'} · {genre.mediaTypes.join(', ')}
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small"
-                      onClick={() => handleOpenArtworkDialog(genre)}
-                      title="Configure custom artwork"
-                      aria-label={`Customise artwork for ${effectiveName}`}
-                    >
-                      <Icon name="camera" size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small"
-                      onClick={() => handleOpenAliasesDialog(genre)}
-                      title="Edit name and aliases"
-                      aria-label={`Edit aliases for ${effectiveName}`}
-                    >
-                      <Icon name="edit" size={14} />
-                    </button>
-                  </div>
-                </div>
-
-                <p className="genre-settings-card-desc">{genre.description}</p>
-
-                {genre.subgenreIds.length > 0 && (
-                  <div className="genre-settings-subgenres-list">
-                    {genre.subgenreIds.map((subId) => (
-                      <span key={subId} className="genre-settings-subgenre-chip">
-                        {getGenreById(subId)?.name || subId}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="genre-settings-card-footer">
-                  <div className="genre-settings-toggles">
-                    <label className="genre-settings-toggle-label">
-                      <input
-                        type="checkbox"
-                        checked={enabled}
-                        onChange={() => toggleGenreDisabled(genre.id)}
-                      />
-                      <span>Active</span>
-                    </label>
-
-                    <label className="genre-settings-toggle-label">
-                      <input
-                        type="checkbox"
-                        checked={visible}
-                        disabled={!enabled}
-                        onChange={() => toggleGenreHidden(genre.id)}
-                      />
-                      <span>In Discover</span>
-                    </label>
-                  </div>
-
-                  <span className="faint" style={{ fontSize: '0.75rem' }}>
-                    {genre.aliases.length} aliases
-                  </span>
-                </div>
-              </div>
-            </article>
-          )
-        })}
-      </div>
+      {genreGrid}
 
       {/* Provider Normalization & Mapping Section */}
       <div className="genre-mapping-box">

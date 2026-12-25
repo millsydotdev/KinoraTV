@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getAllReleases, getReleaseByVersion, getReleaseCategories, getReleaseEntries } from './changelog'
+import { getAllReleases, getBundledBuildMaturity, getReleaseByVersion, getReleaseCategories, getReleaseEntries } from './changelog'
 import {
   createInitialUpdaterState,
   describeUpdaterStage,
@@ -58,6 +58,17 @@ describe('Structured changelog, offline history, and updater state machine', () 
       dialog.open = false
       expect(hasVisibleFeatureCard(card)).toBe(false)
     } finally { bounds.mockRestore(); dialog.remove() }
+  })
+
+  it('describes maturity from exact bundled metadata without treating an unknown SemVer as stable', () => {
+    const current = getAllReleases().find((release) => release.version === APP_VERSION)!
+    const expected = { stable: 'Stable', prerelease: 'Prerelease', development: 'Development' } as const
+    expect(getBundledBuildMaturity(APP_VERSION, 'preview')).toBe(expected[current.channel])
+    expect(getBundledBuildMaturity(APP_VERSION, 'release')).toBe(expected[current.channel])
+    expect(getBundledBuildMaturity('v0.6.1', 'release')).toBe('Stable')
+    expect(getBundledBuildMaturity('999.8.7', 'preview')).toBe('Unverified')
+    expect(getBundledBuildMaturity('999.8.7', 'release')).toBe('Unverified')
+    expect(getBundledBuildMaturity('0.6.1', 'debug')).toBe('Development')
   })
 
   it('loads complete offline version history starting with current version, 0.6.0, and 0.5.0', () => {

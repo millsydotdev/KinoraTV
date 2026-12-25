@@ -554,18 +554,18 @@ export function LiveTV() {
 
     return list
   }, [notHidden, notHiddenById, group, favIdSet, recentChannelIds, countryFilter, sourceFilter, reminderChannelIds, bouquetConfig.bouquets])
-  const filtered = filterQuery.trim()
-    ? baseVisible.filter((c) => {
-        const needle = filterQuery.trim().toLowerCase()
-        const prog = store.programmeAt(c, now)
-        return (
-          c.id === params.get('focusChannel') ||
-          c.name.toLowerCase().includes(needle) ||
-          String(c.number).includes(needle) ||
-          (prog && prog.title.toLowerCase().includes(needle))
-        )
-      })
-    : baseVisible
+  const focusedChannelParam = params.get('focusChannel')
+  const programmeAt = store.programmeAt
+  const schedule = store.schedule
+  const filtered = useMemo(() => {
+    const needle = filterQuery.trim().toLowerCase()
+    if (!needle) return baseVisible
+    return baseVisible.filter((c) => {
+      // Channel identity/title/number hits need no programme projection.
+      if (c.id === focusedChannelParam || c.name.toLowerCase().includes(needle) || String(c.number).includes(needle)) return true
+      return programmeAt(c, now)?.title.toLowerCase().includes(needle) ?? false
+    })
+  }, [baseVisible, filterQuery, focusedChannelParam, programmeAt, now])
 
   const visible = useMemo(() => {
     if (view === 'guide' && sortMode === 'default' && group !== 'Recently Watched') {
@@ -579,8 +579,8 @@ export function LiveTV() {
   const pageKey = `${view}:${group}:${countryFilter}:${sourceFilter}:${sortMode}`
   const pageSize = view === 'guide' ? GUIDE_PAGE : CARD_PAGE
   const shownCount = paged.key === pageKey ? paged.count : pageSize
-  const shown = visible.slice(0, shownCount)
-  const shownChannelIds = new Set(shown.map(channel => channel.id))
+  const shown = useMemo(() => visible.slice(0, shownCount), [visible, shownCount])
+  const shownChannelIds = useMemo(() => new Set(shown.map(channel => channel.id)), [shown])
   const visibleSelectedChannels = selectedChannels.filter(id => shownChannelIds.has(id))
   const more = visible.length - shown.length
 
@@ -607,7 +607,7 @@ export function LiveTV() {
     const results: { programme: Programme; channel: Channel }[] = []
     const searchPool = visible.slice(0, 300)
     for (const c of searchPool) {
-      const progs = filterKidSafeProgrammes(store.schedule(c, dayStart), isKidsMode)
+      const progs = filterKidSafeProgrammes(schedule(c, dayStart), isKidsMode)
       for (const p of progs) {
         if (
           p.title.toLowerCase().includes(q) ||
@@ -621,7 +621,7 @@ export function LiveTV() {
       if (results.length >= 50) break
     }
     return results
-  }, [visible, epgSearchQuery, store, dayStart, isKidsMode])
+  }, [visible, epgSearchQuery, schedule, dayStart, isKidsMode])
 
   // Geometry: the visible window shows `guideZoom` hours across whatever width the guide has.
   const scroller = useRef<HTMLDivElement>(null)
@@ -1236,15 +1236,18 @@ export function LiveTV() {
   }, [playing, store, dayStart])
 
   const renderedRows = useMemo(() => {
+    // Card mode requests the same guide batches but renders current/next point
+    // lookups below. It never needs to project every complete Guide row.
+    if (view !== 'guide') return []
     return renderedChannels.map((c) => {
-      const base = store.schedule(c, dayStart)
+      const base = schedule(c, dayStart)
       const list = base.length > 0 ? base : (stalkerEpg[c.id] ?? [])
       return {
         channel: c,
         programmes: filterKidSafeProgrammes(list, isKidsMode),
       }
     })
-  }, [renderedChannels, store, dayStart, isKidsMode, stalkerEpg])
+  }, [view, renderedChannels, schedule, dayStart, isKidsMode, stalkerEpg])
 
   // Roving focus across the grid: arrows move between programmes, like a remote.
   const effectiveFocus = useMemo(() => {

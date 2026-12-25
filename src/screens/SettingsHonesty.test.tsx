@@ -112,18 +112,22 @@ beforeEach(() => {
   })
 })
 
-afterEach(async () => {
+afterEach(() => {
+  // Unmount synchronously and release this test's held reads before the next
+  // test can create a new root. Never leave an awaited cleanup touching the
+  // mutable suite-level root/host after a failed or timed-out assertion.
+  const ownedRoot = root
+  const ownedHost = host
+  root = null
+  host = null
   try {
-    if (root) await act(async () => {
-      // A failed assertion must not strand a test-owned native-shaped read.
+    act(() => {
       for (const resolve of heldChannelReads) resolve({ ok: false, json: async () => [] } as Response)
       heldChannelReads.clear()
-      root!.unmount()
+      ownedRoot?.unmount()
     })
   } finally {
-    root = null
-    host?.remove()
-    host = null
+    ownedHost?.remove()
     document.body.replaceChildren()
     try {
       clientSyncManager.clearServerConfig()
@@ -196,25 +200,7 @@ async function renderSettingsLocalMediaFlow(initialPath: string) {
 // Appearance-only checks do not navigate to storage, Library or Sources.
 // Keep the real Settings route, ProfileProvider, Store and focus/event code;
 // avoid unrelated local-media reads and generic five-round settling.
-async function renderAppearanceRoute(reuseInstalledStyleOptimizer = false) {
-  // Happy DOM reserializes the entire inline style attribute even for an
-  // identical custom-property write. Appearance preview publishes hundreds of
-  // tokens per change. Skip only already-identical, nonempty root tokens;
-  // every changed value, priority, removal and non-root write remains real.
-  // These assertions inspect actual current root values, not mutation counts.
-  const style = document.documentElement.style
-  if (!reuseInstalledStyleOptimizer) {
-    const original = style.setProperty
-    vi.spyOn(style, 'setProperty').mockImplementation((name, value, priority) => {
-      const normalized = String(value).trim()
-      if (name.startsWith('--') && normalized !== '' &&
-          style.getPropertyValue(name) === normalized &&
-          style.getPropertyPriority(name) === (priority ?? '')) return
-      original.call(style, name, value, priority)
-    })
-  } else {
-    expect(vi.isMockFunction(style.setProperty)).toBe(true)
-  }
+async function renderAppearanceRoute() {
   await act(async () => {
     root!.render(
       <MemoryRouter initialEntries={['/settings/appearance']}>
@@ -1496,7 +1482,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     root = createRoot(host)
     const preReloadLooks = localStorage.getItem('kinora.appearance.looks.v1')
     const preReloadPrefs = localStorage.getItem('kinora.prefs.v2')
-    await renderAppearanceRoute(true)
+    await renderAppearanceRoute()
     expect(document.body.textContent).toContain('Night cinema')
     expect([...document.querySelectorAll<HTMLButtonElement>('button')].some((button) => button.textContent?.trim() === 'Rename')).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
@@ -2310,24 +2296,24 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const original = all()
     const opticalBlur = document.documentElement.style.getPropertyValue('--material-blur-global')
     expect(opticalBlur).not.toBe('')
-    await act(async () => edit().click())
+    act(() => edit().click())
     expect(document.activeElement?.textContent?.trim()).toBe('Editing saved look: Night Cinema')
     expect(byText('Apply changes')).toBeUndefined()
     expect(Array.from(document.querySelectorAll('button')).some(button=>button.textContent?.trim()==='Apply changes')).toBe(false)
     expect(document.querySelector('#set-display-options')).toBeNull()
-    await act(async () => selectClassic())
+    act(() => selectClassic())
     expect(document.documentElement.dataset.materialStyle).toBe('solid')
     expect(document.documentElement.style.getPropertyValue('--material-blur-global')).toBe('0px')
     expect(all()).toEqual(original)
-    await act(async () => byText('Cancel editing')!.click())
+    act(() => byText('Cancel editing')!.click())
     expect(document.activeElement).toBe(edit())
     expect(document.documentElement.dataset.materialStyle).toBe('optical')
     expect(document.documentElement.style.getPropertyValue('--material-blur-global')).toBe(opticalBlur)
     expect(all()).toEqual(original)
 
-    await act(async () => edit().click())
-    await act(async () => selectClassic())
-    await act(async () => byText('Update saved look')!.click())
+    act(() => edit().click())
+    act(() => selectClassic())
+    act(() => byText('Update saved look')!.click())
     const updated = all()
     expect(updated).toHaveLength(2)
     expect(updated[0]).toMatchObject({ id: original[0].id, createdAt: original[0].createdAt, name: 'Night Cinema' })
@@ -2383,7 +2369,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   }, 20_000)
 
   it('keeps a newly saved look when an earlier file import finishes', async () => {
-    await renderSettingsLocalMediaFlow('/settings/appearance')
+    await renderAppearanceRoute()
     const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
     const nameSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     const saveLook = async (name: string) => {
@@ -2417,27 +2403,15 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
 
   it('clears the reset-preview toast after applying the appearance', async () => {
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
-    await act(async () => {
-      root!.render(
-        <MemoryRouter initialEntries={['/settings/appearance']}>
-          <ToastProvider>
-            <StoreProvider>
-              <Routes>
-                <Route path="/settings/:section" element={<Settings />} />
-              </Routes>
-            </StoreProvider>
-          </ToastProvider>
-        </MemoryRouter>
-      )
-    })
-    await settle()
+    await renderAppearanceRoute()
 
     const clickButton = async (label: string) => {
-      const button = [...document.querySelectorAll<HTMLButtonElement>('button')]
-        .find((item) => item.textContent?.trim() === label)
-      expect(button).toBeDefined()
-      await act(async () => button!.click())
-      await settle()
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Appearance Studio preview status"] .appearance-draft-actions button'
+      )].filter(item => item.textContent?.trim() === label)
+      expect(buttons).toHaveLength(1)
+      expect(buttons[0]!.disabled).toBe(false)
+      await act(async () => buttons[0]!.click())
     }
 
     await clickButton('Reset to defaults')

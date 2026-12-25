@@ -212,7 +212,7 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
         </MemoryRouter>
       )
     })
-    await settle()
+    await act(async () => { await Promise.resolve() })
 
     const genreWrap = document.querySelector('.genre-settings-wrap')
     expect(genreWrap).not.toBeNull()
@@ -231,7 +231,7 @@ describe('Canonical Genre Taxonomy and Discovery (Findings 4 and 11)', () => {
     // Use the existing saved settings owner and its real storage-event read path.
     const changed = saved.replace('Owned archive', 'Owned archive changed elsewhere')
     localStorage.setItem(key, changed)
-    await act(async () => {
+    act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key, oldValue: saved, newValue: changed }))
     })
     expect(genreWrap?.querySelector('img[alt="Owned archive changed elsewhere"]')?.getAttribute('src'))

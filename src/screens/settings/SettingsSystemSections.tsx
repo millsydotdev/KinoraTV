@@ -2,18 +2,18 @@ import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../../components/Icon'
 import { InputControllerSettings } from '../../components/InputControllerSettings'
 import { KPlayMark } from '../../components/KPlayMark'
+import { ContextualTip } from '../../components/ContextualTip'
 import { useToast } from '../../components/Toast'
 import { Switch } from '../../components/ui'
 import { WhatsNewModal } from '../../components/WhatsNewModal'
 import { normalizeProgressPercent } from '../../components/design-system/Feedback'
+import { getBundledBuildMaturity } from '../../lib/changelog'
 import { evaluateServerCompatibility, useClientSync } from '../../lib/clientSync'
 import { useAllFeatureFlags, type FlagCategory } from '../../lib/featureFlags'
 import {
   APP_VERSION,
   checkForUpdates,
-  formatChannelName,
   getAppInfo,
-  getVersionChannel,
   inNativeShell,
   installUpdate,
   isProduction,
@@ -317,7 +317,7 @@ function BuildRow({ state }: { state: BuildInfoState }) {
   if (state === 'loading') return <Row title={appDisplayName}><span className="muted">Reading build details…</span></Row>
   if ('error' in state) return <Row title={appDisplayName} hint={state.error}><span className="pending-tag">Unavailable</span></Row>
   if (!state.info) {
-    const releaseMaturity = formatChannelName(getVersionChannel(APP_VERSION, 'preview'))
+    const releaseMaturity = getBundledBuildMaturity(APP_VERSION, 'preview')
     return (
       <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Release maturity: ${releaseMaturity}. App updates are unavailable in a browser preview. Native revision and data directory are not available here.`}>
         <span className="muted tnum">v{APP_VERSION} ({envLabel} Preview)</span>
@@ -326,7 +326,7 @@ function BuildRow({ state }: { state: BuildInfoState }) {
   }
   const { name, version, profile, os, arch, tauriVersion, commitHash, dataDir } = state.info
   const effectiveName = name || appDisplayName
-  const releaseMaturity = formatChannelName(getVersionChannel(version, profile))
+  const releaseMaturity = getBundledBuildMaturity(version, profile)
   const devBuildNotice = profile === 'debug' ? ' [Source / Development Build]' : ''
   const commitText = commitHash ? ` Commit: ${commitHash.slice(0, 7)}.` : ' Commit: unavailable.'
   return (
@@ -814,6 +814,7 @@ export function About() {
             <Icon name="sparkles" size={14} /> What's New{appVersion ? ` in v${appVersion}` : ''}
           </button>
         </div>
+        <ContextualTip>Open What's New to review changes for your installed version. Development snapshots are not published releases, and feature tours start only when you choose them.</ContextualTip>
       </div>
 
       <Group title="This build">

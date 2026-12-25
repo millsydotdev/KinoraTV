@@ -13,6 +13,7 @@ const { cachedFiles, shelf, progressByProfile, store, nativeShell, catalogs, cac
   progressByProfile: new Map<string, Record<string, Record<string, unknown>>>(),
   store: {
     activeProfile: { id: 'profile-reader' },
+    prefs: { contextualGuidance: true },
     setupStatus: 'idle',
     setupStep: '',
     setupCompletedSteps: [],
@@ -120,6 +121,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     ownerEpoch.current=0
     shelfDenied.current=false
     store.activeProfile = { id: 'profile-reader' }
+    store.prefs.contextualGuidance = true
     cachedFiles.clear()
     shelf.clear()
     progressByProfile.clear()
@@ -766,6 +768,19 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     await act(async () => [...recovery?.querySelectorAll<HTMLButtonElement>('button')??[]].find(b=>b.textContent==='View Downloads')?.click())
     expect(downloadsOpened).toHaveBeenCalledOnce()
     window.removeEventListener('kinora:open-downloads', downloadsOpened)
+  })
+
+  it.each([true, false])('keeps the browser capability message while optional guidance is %s', async (enabled) => {
+    store.prefs.contextualGuidance = enabled
+    await mount()
+    expect(host.textContent).toContain('Browser preview cannot fetch OPDS catalogue addresses.')
+    const tip = host.querySelector('aside.contextual-tip')
+    if (enabled) {
+      expect(tip?.textContent).toContain('To browse an OPDS address, use the desktop app.')
+      expect(tip?.querySelector('a')?.getAttribute('href')).toBe('/help')
+    } else {
+      expect(tip).toBeNull()
+    }
   })
 
   it('does not advertise native OPDS or Downloads recovery in browser preview', async () => {

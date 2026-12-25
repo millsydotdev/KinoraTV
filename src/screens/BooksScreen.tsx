@@ -2,6 +2,7 @@ import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
+import { ContextualTip } from '../components/ContextualTip'
 import { Icon } from '../components/Icon'
 import { Art } from '../components/ui'
 import { BookReaderModal } from '../components/BookReaderModal'
@@ -757,6 +758,7 @@ export function BooksScreen() {
           Read local EPUB, PDF, text, HTML, and CBZ books with saved progress and bookmarks, or browse open OPDS catalogues through Kinora's guarded feed fetcher.
         </p>
         {!inNativeShell() && <p className="muted" role="note">Browser preview cannot fetch OPDS catalogue addresses. Catalogue browsing is available in the Kinora desktop app.</p>}
+        {!inNativeShell() && <ContextualTip>Open a local book here without connecting an online catalogue. To browse an OPDS address, use the desktop app.</ContextualTip>}
 
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '14px' }}>
           <button

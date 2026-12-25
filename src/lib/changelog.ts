@@ -63,6 +63,20 @@ export function getAllReleases(): ChangelogRelease[] {
   return database.releases
 }
 
+/** Describes bundled metadata only; never infers a published release from SemVer. */
+export function getBundledBuildMaturity(version: string, profile?: string): 'Stable' | 'Prerelease' | 'Development' | 'Unverified' {
+  if (profile === 'debug') return 'Development'
+  const clean = version.trim().replace(/^v/i, '')
+  const matches = getAllReleases().filter((release) => release.version === clean)
+  const [release] = matches
+  if (matches.length !== 1 || !release) return 'Unverified'
+  const channel = release.channel
+  if (channel === 'development') return 'Development'
+  if (channel === 'stable') return 'Stable'
+  if (channel === 'prerelease') return 'Prerelease'
+  return 'Unverified'
+}
+
 /** Finds a release by exact SemVer version or matching major.minor prefix. */
 export function getReleaseByVersion(version: string): ChangelogRelease | undefined {
   const clean = version.trim().replace(/^v/i, '')

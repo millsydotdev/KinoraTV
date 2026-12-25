@@ -7,6 +7,7 @@ import { getConnectedGamepadsSnapshot } from '../lib/inputManager'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
+import { ContextualTip } from '../components/ContextualTip'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import { Logo } from '../components/Sidebar'
 import { SetupChecklist } from '../components/SetupChecklist'
@@ -48,6 +49,7 @@ import { defaultGeometry, resolveGeometry } from '../lib/geometry'
 import { resolveTypography } from '../lib/typography'
 import { defaultMotion, resolveMotion } from '../lib/motion'
 import { appearanceLookSettings, type AppearanceLookSettings } from '../lib/appearanceLooks'
+import { applyInlineAppearanceTokens } from '../lib/appearanceInlineTokens'
 import './Setup.css'
 
 type Step = 'welcome' | 'advanced' | 'channels' | 'guide' | 'artwork' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks' | 'appearance' | 'household' | 'devices' | 'done'
@@ -718,6 +720,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
         An index lists sources; it does not supply channels by itself. Only add sources you are allowed to use.
       </p>
       <p className="muted">Addresses you have not submitted stay in this session. A saved playlist tells Kinora where to find channels; open a channel in Live TV to check that it plays.</p>
+      <ContextualTip beforeHelp={store.pauseSetup}>Start with a playlist you already have permission to use. You can skip this step and connect a source later. Opening Help saves your setup position first.</ContextualTip>
 
       {!inNativeShell() ? (
         <StateBlock icon="warning" title="This needs the desktop app">
@@ -1126,44 +1129,38 @@ function AppearanceStep({
     reduceMotionDraft !== savedPrefs.reduceMotion ||
     reduceTransparencyDraft !== savedPrefs.reduceTransparency
 
-  useLayoutEffect(() => {
+  const applyConfig = (config: AppearanceLookSettings, reduceMotion: boolean, reduceTransparency: boolean, prefs: Prefs) => {
     const root = document.documentElement
-    const applyConfig = (config: AppearanceLookSettings, reduceMotion: boolean, reduceTransparency: boolean) => {
-      const setTokens = (tokens: Record<string, string>) => {
-        for (const [name, value] of Object.entries(tokens)) {
-          if (root.style.getPropertyValue(name) === value.trim() && root.style.getPropertyPriority(name) === '') continue
-          root.style.setProperty(name, value)
-        }
-      }
-      const appearance = resolveAppearance({
-        theme: config.theme, accent: config.accent, customAccent: config.customAccent,
-        appearance: config.appearance, themeMode: config.themeMode, systemTheme,
-      })
-      root.dataset.theme = appearance.theme
-      setTokens(appearance.tokens)
-      const geometry = resolveGeometry(config.geometry)
-      const typography = resolveTypography(config.typography, savedPrefs.textSize)
-      const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-      const motion = resolveMotion(config.motion, { reduceMotion, animatedTransitions: savedPrefs.animatedTransitions, systemReducedMotion })
-      const environment = readMaterialEnvironment(reduceTransparency)
-      const material = resolveMaterial(config.material, environment)
-      root.dataset.geometryPreset = geometry.config.preset
-      root.dataset.typographyDensity = typography.config.density
-      root.dataset.motion = motion.reduced ? 'reduce' : motion.intensity
-      root.dataset.motionSource = systemReducedMotion ? 'system' : reduceMotion || !savedPrefs.animatedTransitions ? 'application' : 'preference'
-      root.dataset.transparency = environment.reducedTransparency ? 'reduced' : 'full'
-      root.dataset.materialStyle = material.requested.blur > 0 && material.requested.tier !== 'solid' ? 'optical' : 'solid'
-      root.dataset.materialTier = material.effective.tier
-      root.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
-      root.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
-      setTokens(geometry.tokens)
-      setTokens(typography.tokens)
-      setTokens(motion.tokens)
-      setTokens(material.tokens)
-    }
-    applyConfig(draft, reduceMotionDraft, reduceTransparencyDraft)
-    return () => applyConfig(appearanceLookSettings(savedPrefs), savedPrefs.reduceMotion, savedPrefs.reduceTransparency)
+    const appearance = resolveAppearance({
+      theme: config.theme, accent: config.accent, customAccent: config.customAccent,
+      appearance: config.appearance, themeMode: config.themeMode, systemTheme,
+    })
+    root.dataset.theme = appearance.theme
+    const geometry = resolveGeometry(config.geometry)
+    const typography = resolveTypography(config.typography, prefs.textSize)
+    const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const motion = resolveMotion(config.motion, { reduceMotion, animatedTransitions: prefs.animatedTransitions, systemReducedMotion })
+    const environment = readMaterialEnvironment(reduceTransparency)
+    const material = resolveMaterial(config.material, environment)
+    root.dataset.geometryPreset = geometry.config.preset
+    root.dataset.typographyDensity = typography.config.density
+    root.dataset.motion = motion.reduced ? 'reduce' : motion.intensity
+    root.dataset.motionSource = systemReducedMotion ? 'system' : reduceMotion || !prefs.animatedTransitions ? 'application' : 'preference'
+    root.dataset.transparency = environment.reducedTransparency ? 'reduced' : 'full'
+    root.dataset.materialStyle = material.requested.blur > 0 && material.requested.tier !== 'solid' ? 'optical' : 'solid'
+    root.dataset.materialTier = material.effective.tier
+    root.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
+    root.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
+    applyInlineAppearanceTokens(root, { ...appearance.tokens, ...geometry.tokens, ...typography.tokens, ...motion.tokens, ...material.tokens })
+  }
+  const restoreSavedAppearance = useRef<() => void>(() => {})
+  useLayoutEffect(() => {
+    restoreSavedAppearance.current = () => applyConfig(appearanceLookSettings(savedPrefs), savedPrefs.reduceMotion, savedPrefs.reduceTransparency, savedPrefs)
+    applyConfig(draft, reduceMotionDraft, reduceTransparencyDraft, savedPrefs)
   }, [draft, reduceMotionDraft, reduceTransparencyDraft, savedPrefs, systemTheme])
+  // Preview changes own the current appearance. Restore the latest persisted
+  // profile only when the keyed appearance step actually leaves the screen.
+  useLayoutEffect(() => () => restoreSavedAppearance.current(), [])
 
   const chooseLook = (profile: 'spatial' | 'classic') => {
     const preset = THEME_PRESETS.find((item) => item.profile === profile)!
@@ -1203,6 +1200,8 @@ function AppearanceStep({
       setSaveError(true)
       return
     }
+    const committed = { ...savedPrefs, ...patch }
+    restoreSavedAppearance.current = () => applyConfig(appearanceLookSettings(committed), committed.reduceMotion, committed.reduceTransparency, committed)
     setSaveError(false)
     onComplete()
   }

@@ -20,7 +20,7 @@ test('all discovered files are partitioned once, with contention-prone files ser
   const result = plan(root, listing)
   assert.deepEqual(result.files, [regular, heavy])
   assert.deepEqual(result.groups, [
-    { name: 'timing-sensitive', workers: 1, files: [heavy] },
+    { name: 'timing-sensitive-01', workers: 1, files: [heavy] },
     { name: 'remaining', workers: 2, files: [regular] },
   ])
   assert.throws(() => plan(root, [...listing, listing[0]]), /Duplicate/)
@@ -64,8 +64,11 @@ test('observed contention-sensitive screen suites are serialized without omittin
   ].sort()
   const result = plan(root, [...sensitive, regular].map(file => ({file: path.join(root, file)})))
   assert.deepEqual(result.groups, [
-    {name: 'timing-sensitive', workers: 1, files: sensitive},
+    ...sensitive.map((file, index) => ({name: `timing-sensitive-${String(index + 1).padStart(2, '0')}`, workers: 1, files: [file]})),
     {name: 'remaining', workers: 2, files: [regular]},
   ])
   assert.equal(result.files.length, sensitive.length + 1)
+  assert.deepEqual(plan(root, [regular, ...sensitive.slice().reverse()].map(file => ({file: path.join(root, file)}))), result)
+  assert.equal(new Set(result.groups.map(group => group.name)).size, result.groups.length)
+  assert.deepEqual(result.groups.flatMap(group => group.files).sort(), result.files)
 })

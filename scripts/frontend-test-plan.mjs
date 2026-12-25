@@ -49,7 +49,9 @@ export function plan(root, listing, workers = 2) {
   const serial = files.filter((file) => critical.has(file))
   const regular = files.filter((file) => !critical.has(file))
   const groups = [
-    ...(serial.length ? [{ name: 'timing-sensitive', workers: 1, files: serial }] : []),
+    // Keep each timing-sensitive file in its own Vitest invocation, rather
+    // than sharing a long-lived runner/transform context across heavy suites.
+    ...serial.map((file, index) => ({ name: `timing-sensitive-${String(index + 1).padStart(2, '0')}`, workers: 1, files: [file] })),
     ...(regular.length ? [{ name: 'remaining', workers, files: regular }] : []),
   ]
   const union = unique(groups.flatMap((group) => group.files), 'test partition')
