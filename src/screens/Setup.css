@@ -280,9 +280,11 @@
 .setup-version { display: inline-flex; gap: 10px; align-items: center; padding: 7px 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font-size: .875rem; }
 .setup-version span { color: var(--text-2); }
 .setup--welcome .setup-version { margin-bottom: 11px; padding: 4.5px 13px; font-size: 1rem; }
-.setup--welcome .setup-version .setup-version-brand { color: var(--accent-text); }
-.setup-version .setup-version-brand { color: var(--accent); }
-.setup-version-brand { color: var(--accent); }
+/* Solid studio/version labels use ordinary text ink. The tiny brand suffix
+   also needs readable ink over both the studio surface and Welcome artwork;
+   decorative red K mark and accent selection treatments remain unchanged. */
+.setup-version .setup-version-brand { color: var(--text); }
+.setup .logo-badge { color: var(--text); }
 .setup--welcome .setup-body, .setup--tv .setup-body { min-height: calc(100dvh - 92px); align-items: center; justify-content: flex-start; padding: 16px clamp(24px, 4.7vw, 72px) 48px; }
 .setup-welcome { width: min(720px, 58vw); }
 .setup-welcome-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; transform: translateY(-3.5px); }
@@ -363,23 +365,20 @@
 .setup-studio-interests { width: 100%; padding-right: 8px; }
 .setup-studio-interests > p { margin: -2px 0 12px; color: var(--text-2); font-size: .88rem; line-height: 1.4; }
 .setup-studio-interests .setup-interest-list { display: grid; grid-template-columns: 1fr; gap: 1px; }
-.setup-studio-interests .setup-interest { display: grid; min-height: 35px; grid-template-columns: 19px 22px 82px minmax(0, 1fr); justify-content: start; gap: 9px; padding: 3px 5px; border: 0; border-radius: 5px; box-shadow: none; background: transparent; font-size: .82rem; text-align: left; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.setup-studio-interests .setup-interest { display: grid; min-height: 35px; grid-template-columns: 19px 22px minmax(0, 34%) minmax(0, 1fr); justify-content: start; gap: 9px; padding: 3px 5px; border: 0; border-radius: 5px; box-shadow: none; background: transparent; font-size: .82rem; text-align: left; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .setup-studio-interests .setup-interest[aria-pressed='true'] { color: var(--text); border: 0; background: transparent; box-shadow: none; }
-.setup-interest-check-box { display: grid; width: 18px; height: 18px; margin-right: 13px; place-items: center; color: var(--text); border: 1px solid var(--line-strong); border-radius: 4px; }
-.setup-interest[aria-pressed='true'] .setup-interest-check-box { background: var(--accent); border-color: var(--accent); }
-.setup-studio-interests .setup-interest-label { margin-left: 3px; color: var(--text); font-weight: 650; }
-.setup-studio-interests .setup-interest > svg { transform: translateX(13px); }
-.setup-studio-interests .setup-interest-label { transform: translateX(13px); white-space: nowrap; font-size: .8rem; }
-.setup-studio-interests .setup-interest small { overflow: hidden; color: var(--text-2); font-size: .8rem; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-.setup-studio-interests .setup-interest[data-interest='Films & Series'] small { transform: translateX(13px); }
-.setup-studio-interests .setup-interest[data-interest='Music & Radio'] small { transform: translateX(37px); }
-.setup-studio-interests .setup-interest[data-interest='Podcasts'] small { transform: translateX(8px); }
-.setup-studio-interests .setup-interest[data-interest='Books'] small { transform: translateX(-18px); }
-:root[data-text='large'] .setup-studio-interests .setup-interest { grid-template-columns: 19px 22px minmax(7.5rem, max-content) minmax(0, 1fr); }
-:root[data-text='large'] .setup-studio-interests .setup-interest-label,
-:root[data-text='large'] .setup-studio-interests .setup-interest > svg,
-:root[data-text='large'] .setup-studio-interests .setup-interest[data-interest] small { transform: none; }
-:root[data-text='large'] .setup-studio-interests .setup-interest small { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.setup-interest-check-box { display: grid; width: 18px; height: 18px; margin-right: 0; place-items: center; color: var(--text); border: 1px solid var(--line-strong); border-radius: 4px; }
+.setup-interest[aria-pressed='true'] .setup-interest-check-box { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+/* Every row shares the same track widths. Do not nudge individual English
+   labels into place with transforms; wrap actual text within its own column. */
+.setup-studio-interests .setup-interest-label {
+  min-width: 0; color: var(--text); font-weight: 650; font-size: .8rem;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.setup-studio-interests .setup-interest small {
+  min-width: 0; color: var(--text-2); font-size: .8rem; text-align: left;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
+}
 .setup-studio-next { min-width: 0; padding-left: 33px; border-left: 1px solid var(--line); transform: translateY(5px); }
 .setup-studio-footer { display: flex; width: 100%; justify-content: flex-end; gap: 18px; margin-top: 12px; padding-top: 22px; border-top: 1px solid var(--line); transform: translate(13px, 4px); }
 .setup-studio-footer .btn-secondary { min-width: max-content; min-height: 44px; flex: 0 0 auto; justify-content: center; padding-inline: 16px; }
@@ -446,7 +445,6 @@
 .setup-tv-copy { max-width: 780px; }
 .setup-tv-copy > .setup-version { margin: 0 0 18px 16px; padding: 6px 17px; gap: 12px; font-size: 1rem; }
 .setup-tv-copy > .setup-version > span { color: var(--text-2); }
-.setup-tv-copy > .setup-version > .setup-version-brand { color: var(--accent-text); }
 .setup-tv-copy h1, .setup-tv-copy p, .setup-tv-privacy { margin-left: 16px; }
 .setup-tv-copy h1 { max-width: 760px; font-size: clamp(2.8rem, 4vw, 4.5rem); letter-spacing: -.015em; }
 .setup-tv-copy p { max-width: 650px; margin-top: 14px; margin-bottom: 0; margin-left: 18px; font-size: clamp(1.08rem, 1.55vw, 1.5rem); line-height: 1.3; }
@@ -562,8 +560,6 @@
   }
   .setup-studio-interests .setup-interest { grid-template-columns: 19px 22px minmax(92px, 120px) minmax(0, 1fr); font-size: .82rem; }
   .setup-studio-interests .setup-interest-check-box { margin-right: 0; }
-  .setup-studio-interests .setup-interest > svg, .setup-studio-interests .setup-interest-label, .setup-studio-interests .setup-interest small { transform: none; }
-  .setup-studio-interests .setup-interest[data-interest] small { transform: none; }
   .setup-studio-interests .setup-interest-label { margin-left: 0; }
   .setup-studio-interests .setup-interest-list { grid-template-columns: 1fr; }
   :root[data-text='large'] .setup-studio-interests .setup-interest { grid-template-columns: 19px 22px minmax(0, 1fr); }
@@ -613,7 +609,6 @@
   }
   .setup-studio-interests .setup-interest > svg,
   .setup-studio-interests .setup-interest-label,
-  .setup-studio-interests .setup-interest[data-interest] small { transform: none; }
   .setup-studio-interests .setup-interest small {
     grid-column: 3;
     overflow: visible;
