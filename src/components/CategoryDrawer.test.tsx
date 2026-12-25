@@ -252,4 +252,23 @@ describe('CategoryDrawer', () => {
     expect(handleClose).toHaveBeenCalled()
     expect(handleOpenManager).toHaveBeenCalled()
   })
+
+  it('shows neutral bouquet icons for malformed persisted names without misidentifying them as Home', async () => {
+    const invalid=['constructor','__proto__','unrecognized-icon']
+    const bouquets=[...invalid.map((icon,i)=>({...mockBouquets[0]!,id:`bad-${i}`,name:`Saved ${i}`,icon})),mockBouquets[0]!]
+    const select=vi.fn()
+    await act(async()=>root.render(<CategoryDrawer open onClose={()=>{}} groups={['All','Sports']} activeGroup="All" onSelectGroup={select} categoryCounts={new Map()} onOpenManager={()=>{}} bouquets={bouquets}/>))
+    const group=host.querySelector('.category-section')!
+    const rows=[...group.querySelectorAll<HTMLButtonElement>('.category-item-btn')]
+    expect(rows).toHaveLength(4)
+    for(const row of rows.slice(0,3)){
+      expect(row.querySelector('.tabler-icon-sparkles')).toBeTruthy()
+      expect(row.querySelector('.tabler-icon-home')).toBeNull()
+    }
+    expect(rows[3]!.querySelector('.tabler-icon-trophy')).toBeTruthy()
+    await act(async()=>rows[0]!.click())
+    expect(select).toHaveBeenCalledWith('bouquet:bad-0')
+    expect(bouquets[0]!.icon).toBe('constructor')
+  })
+
 })

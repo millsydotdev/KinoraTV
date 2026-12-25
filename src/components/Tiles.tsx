@@ -218,7 +218,7 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string, 
           {
             id: 'collection-manage',
             label: 'Manage Collections...',
-            icon: 'sliders' as IconName,
+            icon: 'adjustments',
             run: () => setCollectOpen(true),
           },
         ] : undefined,

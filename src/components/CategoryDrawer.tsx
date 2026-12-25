@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef, type KeyboardEvent } from 'react'
-import { Icon, type IconName } from './Icon'
+import { Icon, resolveIconName, type IconName } from './Icon'
 import type { Bouquet } from '../lib/bouquetManager'
 import { getTopOverlay } from '../lib/overlayFocus'
 import './CategoryDrawer.css'
@@ -191,7 +191,7 @@ export function CategoryDrawer({
                         onClose()
                       }}
                     >
-                      <Icon name={(b.icon as IconName) || 'sparkles'} size={15} className="cat-icon" />
+                      <Icon name={resolveIconName(b.icon, 'sparkles')} size={15} className="cat-icon" />
                       <span className="cat-name" title={b.name}>{b.name}</span>
                       <span className="cat-count">{b.channelIds.length}</span>
                     </button>

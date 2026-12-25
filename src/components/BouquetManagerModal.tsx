@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { Dialog } from './Dialog'
-import { Icon, type IconName } from './Icon'
+import { Icon, resolveIconName, type IconName } from './Icon'
 import {
   loadBouquetConfig,
   resetCategoryPreferences,
@@ -57,8 +57,16 @@ export function BouquetManagerModal({
   const [isCreatingNew, setIsCreatingNew] = useState(false)
   const [bouquetName, setBouquetName] = useState('')
   const [bouquetIcon, setBouquetIcon] = useState<IconName>('sparkles')
+  const [iconEdited, setIconEdited] = useState(false)
   const [selectedChannelIds, setSelectedChannelIds] = useState<Set<string>>(new Set())
   const [channelSearch, setChannelSearch] = useState('')
+  // A historical/imported icon may be a valid Kinora mark outside the
+  // current compact picker. Keep that exact recognizable choice visible
+  // and selectable until the owner deliberately replaces it.
+  const retainedIcon = editingBouquet ? resolveIconName(editingBouquet.icon, 'sparkles') : null
+  const pickerIcons = retainedIcon && !AVAILABLE_ICONS.some(icon => icon.name === retainedIcon)
+    ? [...AVAILABLE_ICONS, { name: retainedIcon, label: `Retained icon: ${retainedIcon}` }]
+    : AVAILABLE_ICONS
 
   // Compute channel count per category
   const categoryCounts = useMemo(() => {
@@ -133,6 +141,7 @@ export function BouquetManagerModal({
     setEditingBouquet(null)
     setBouquetName('')
     setBouquetIcon('sparkles')
+    setIconEdited(false)
     setSelectedChannelIds(new Set())
     setChannelSearch('')
   }
@@ -142,7 +151,8 @@ export function BouquetManagerModal({
     setIsCreatingNew(false)
     setEditingBouquet(b)
     setBouquetName(b.name)
-    setBouquetIcon((b.icon as IconName) || 'sparkles')
+    setBouquetIcon(resolveIconName(b.icon, 'sparkles'))
+    setIconEdited(false)
     setSelectedChannelIds(new Set(b.channelIds))
     setChannelSearch('')
   }
@@ -170,7 +180,7 @@ export function BouquetManagerModal({
     } else if (editingBouquet) {
       if (!updateBouquet(editingBouquet.id, {
         name,
-        icon: bouquetIcon,
+        ...(iconEdited ? { icon: bouquetIcon } : {}),
         channelIds: Array.from(selectedChannelIds),
       }, profileId)) { setMutationError({ text: 'Could not save this bouquet. Your draft is still here; try again.', editor: true }); return }
       toast(`Updated bouquet "${name}"`)
@@ -367,7 +377,7 @@ export function BouquetManagerModal({
                     <div key={b.id} className="bouquet-card">
                       <div className="bouquet-card-header">
                         <div className="bouquet-card-title">
-                          <Icon name={(b.icon as IconName) || 'sparkles'} size={18} className="bouquet-icon" />
+                          <Icon name={resolveIconName(b.icon, 'sparkles')} size={18} className="bouquet-icon" />
                           <strong>{b.name}</strong>
                           <span className="bouquet-count-badge">{b.channelIds.length} channels</span>
                         </div>
@@ -436,14 +446,15 @@ export function BouquetManagerModal({
                 <div className="bouquet-form-group">
                   <label>Icon</label>
                   <div className="bouquet-icon-selector">
-                    {AVAILABLE_ICONS.map((ic) => (
+                    {pickerIcons.map((ic) => (
                       <button
                         key={ic.name}
                         type="button"
                         className={`bouquet-icon-btn ${bouquetIcon === ic.name ? 'is-selected' : ''}`}
-                        onClick={() => setBouquetIcon(ic.name)}
+                        onClick={() => { setBouquetIcon(ic.name); setIconEdited(true) }}
                         title={ic.label}
                         aria-label={ic.label}
+                        aria-pressed={bouquetIcon === ic.name}
                       >
                         <Icon name={ic.name} size={16} />
                       </button>

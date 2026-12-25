@@ -272,7 +272,9 @@ export function Icon({
   fill?: string
   stroke?: number
 }) {
-  const Component = tablerIcons[name] ?? IconHome
+  // Runtime input can outlive a registry migration or be malformed. A
+  // missing identity is not Home, and inherited Object keys are not icons.
+  const Component = tablerIcons[resolveIconName(name, 'helpCircle')]
   return (
     <Component
       size={size}
