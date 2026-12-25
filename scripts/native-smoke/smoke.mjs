@@ -701,22 +701,37 @@ try {
     // Reusing a prior center point (or a second WebDriver mouse ID) can be a
     // no-op. Observe real movement on the admitted shell before clicking.
     const reveal091=async(label='programme-hud')=>{
-      const points=await js(`const p=document.querySelector('.player'),v=p?.querySelector('video.player-video');
-        if(!p||!v||!v.currentSrc)return null;
-        const r=v.getBoundingClientRect(),l=Math.max(0,r.left),t=Math.max(0,r.top),w=Math.min(innerWidth,r.right)-l,h=Math.min(innerHeight,r.bottom)-t;
-        if(w<40||h<40)return null;
-        const points=[.35,.65].map(f=>({x:Math.floor(l+w*f),y:Math.floor(t+h*.4)}));
-        if(points.some(q=>!p.contains(document.elementFromPoint(q.x,q.y))))return null;
+      // PersistentPlayerDock is a sibling of the route shell, not its child.
+      // The exact persistent decoder and the hit-owned canvas have separate DOM owners.
+      const target=await js(`const shells=[...document.querySelectorAll('.player')],videos=[...document.querySelectorAll('video.player-video')],p=shells.length===1?shells[0]:null,v=videos.length===1?videos[0]:null;
+        const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
+        const diag={shellCount:shells.length,videoCount:videos.length,viewport:{width:innerWidth,height:innerHeight},shell:rect(p),video:rect(v),ready:v?.readyState??null,hasSource:!!v?.currentSrc,recovering:!!p?.classList.contains('is-recovering'),candidates:[]};
+        if(!p||p.classList.contains('is-recovering')||!v||!v.currentSrc||v.readyState<2||v.videoWidth<=0)return {points:null,diag};
+        const r=p.getBoundingClientRect(),vr=v.getBoundingClientRect(),l=Math.max(0,r.left,vr.left),t=Math.max(0,r.top,vr.top),w=Math.min(innerWidth,r.right,vr.right)-l,h=Math.min(innerHeight,r.bottom,vr.bottom)-t;
+        if(w<40||h<40)return {points:null,diag};
+        const excluded='.player-top,.player-bottom,.player-drawer,.recovery-card,.recovery-stage,.player-fallback-banner,.ds-toast-stack,.toast,[role=status],[role=alert],[role=dialog],[role=menu],[role=toolbar],[aria-modal=true],button,a,input,select,textarea,summary,[role=button],[role=link],[role=slider]';
+        const canvasHit=e=>e instanceof Element&&p.contains(e)&&!e.closest(excluded);
+        const candidates=[];
+        for(const fy of [.35,.45,.28,.55])for(const fx of [.25,.35,.5,.65,.75]){
+          const x=Math.floor(l+w*fx),y=Math.floor(t+h*fy),hit=document.elementFromPoint(x,y),accepted=canvasHit(hit);
+          diag.candidates.push({x,y,accepted,hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),class:String(hit.className).slice(0,120),testId:hit.getAttribute('data-testid')}:null});
+          if(accepted)candidates.push({x,y});
+        }
+        let points=null;for(const a of candidates){const b=candidates.find(b=>b.y===a.y&&b.x-a.x>=Math.max(12,w*.15));if(b){points=[a,b];break}}
+        if(!points)for(const a of candidates){const b=candidates.find(b=>b.x-a.x>=Math.max(12,w*.15));if(b){points=[a,b];break}}
+        if(!points)return {points:null,diag};
         window.__091WakeProbe?.controller.abort();const controller=new AbortController(),probe={controller,p,v,src:v.currentSrc,moves:[]};
-        window.__091WakeProbe=probe;p.addEventListener('mousemove',event=>{if(event.isTrusted&&event.buttons===0&&event.composedPath().includes(p)&&probe.moves.length<128)probe.moves.push({x:event.clientX,y:event.clientY})},{capture:true,signal:controller.signal});return points`)
+        window.__091WakeProbe=probe;p.addEventListener('mousemove',event=>{if(event.isTrusted&&event.buttons===0&&event.composedPath().includes(p)&&canvasHit(event.target)&&probe.moves.length<128)probe.moves.push({x:event.clientX,y:event.clientY})},{capture:true,signal:controller.signal});return {points,diag}`)
+      const points=target?.points
+      if(!points)note('091 native player wake target refusal '+label,JSON.stringify(target?.diag??null))
       assert.ok(points?.length===2&&points[0].x!==points[1].x,'Actual player movement targets must be two distinct hit-owned points')
       try{
         for(const point of [points[1],points[0],points[1]])await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
-        const woke=await until(`(()=>{const q=window.__091WakeProbe,p=document.querySelector('.player'),v=p?.querySelector('video.player-video'),b=p?.querySelector('.player-bottom');
-          if(!q||q.p!==p||q.v!==v||q.src!==v?.currentSrc||!b||!q.moves.some((m,i)=>m.x===${points[0].x}&&m.y===${points[0].y}&&q.moves.slice(i+1).some(n=>n.x===${points[1].x}&&n.y===${points[1].y}))||p.classList.contains('controls-hidden'))return null;
+        const woke=await until(`(()=>{const q=window.__091WakeProbe,ps=[...document.querySelectorAll('.player')],vs=[...document.querySelectorAll('video.player-video')],p=ps.length===1?ps[0]:null,v=vs.length===1?vs[0]:null,b=p?.querySelector('.player-bottom');
+          if(!q||q.p!==p||q.v!==v||q.src!==v?.currentSrc||p?.classList.contains('is-recovering')||!b||!q.moves.some((m,i)=>m.x===${points[0].x}&&m.y===${points[0].y}&&q.moves.slice(i+1).some(n=>n.x===${points[1].x}&&n.y===${points[1].y}))||p.classList.contains('controls-hidden'))return null;
           const cs=getComputedStyle(b);if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01||cs.pointerEvents==='none')return null;
           return {moves:q.moves,hidden:false,opacity:cs.opacity,pointerEvents:cs.pointerEvents}})()`,2500)
-        note('091 actual trusted HUD wake '+label,JSON.stringify(woke??await js(`const q=window.__091WakeProbe,p=document.querySelector('.player');return {moves:q?.moves??[],hidden:p?.classList.contains('controls-hidden'),samePlayer:q?.p===p}`)))
+        note('091 actual trusted HUD wake '+label,JSON.stringify(woke??{targets:target.diag,actual:await js(`const q=window.__091WakeProbe,p=document.querySelector('.player'),v=document.querySelector('video.player-video');return {moves:q?.moves??[],hidden:p?.classList.contains('controls-hidden'),samePlayer:q?.p===p,sameVideo:q?.v===v,sameSource:q?.src===v?.currentSrc}`)}))
         assert.ok(woke,'Actual trusted player movement did not reveal the HUD')
       }finally{await js('window.__091WakeProbe?.controller.abort();delete window.__091WakeProbe;return true').catch(()=>{})}
     }
