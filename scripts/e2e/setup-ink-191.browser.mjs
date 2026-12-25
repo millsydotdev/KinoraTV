@@ -41,6 +41,7 @@ const cases=[
  ...THEME_PRESETS.flatMap(p=>[[1440,900,'desktop','standard',p],[390,844,'desktop','standard',p]]),
  [1440,900,'desktop','standard',{id:'light-base',theme:'light',accent:'teal',accentHex:'#0b7d74',glowIntensity:.62}],
 ]
+let offlineInterestRows=0
 report.cases=cases.map(([width,height,mode,textSize,preset])=>({width,height,mode,textSize,preset:preset?.id??'default'}))
 await mkdir(out,{recursive:true})
 const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM,headless:true,chromiumSandbox:true})
@@ -63,6 +64,8 @@ try{
     localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored visual fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
     localStorage.setItem('kinora.active_profile.v1','default')
     localStorage.setItem('kinora.prefs.v2',JSON.stringify(prefs))
+    // Authored supported input bindings: actual keyboard events enter Kinora’s normal resolver.
+    localStorage.setItem('kinora.inputConfig.v1',JSON.stringify({customKeyBindings:{pageUp:'PageUp',pageDown:'PageDown'}}))
    }
   },{mode,textSize,preset,classicMaterial})
   const capture=async(name,locator,circle=false)=>{
@@ -111,6 +114,29 @@ try{
     const advanced=page.getByRole('button',{name:'Advanced Setup',exact:true})
     if(width<=390) await advanced.tap();else await advanced.press('Enter')
     const studio=page.locator('.setup-studio');await studio.waitFor()
+    if(!preset&&((width===390&&height===844)||(width===740&&height===390))){
+     // Both narrow main and landscape desktop Studio have real scrolling
+     // content. Keep focus on an actual selectable button while exercising
+     // the configured Page keys through the production input resolver.
+     const owner=width===390?page.locator('.shell.is-setup > main'):studio.locator('.setup-studio-workspace-scroll')
+     const target=studio.locator('.setup-studio-paths > button').first()
+     await target.focus()
+     assert.ok(await target.evaluate(node=>document.activeElement===node))
+     await page.evaluate(()=>{window.__kinoraSetupPageProof=[];window.addEventListener('kinora:input-action',event=>{if(event.detail.action==='pageUp'||event.detail.action==='pageDown')window.__kinoraSetupPageProof.push({action:event.detail.action,key:event.detail.rawInput,source:event.detail.source})})})
+     const before=await owner.evaluate(node=>({top:node.scrollTop,height:node.clientHeight,scrollHeight:node.scrollHeight}))
+     assert.ok(before.scrollHeight-before.height>before.top+1,JSON.stringify({label,before}))
+     await page.keyboard.press('PageDown')
+     await page.waitForFunction(({selector,top})=>document.querySelector(selector).scrollTop>top+1,{selector:width===390?'.shell.is-setup > main':'.setup-studio-workspace-scroll',top:before.top})
+     const down=await owner.evaluate(node=>node.scrollTop)
+     assert.ok(await target.evaluate(node=>document.activeElement===node),'Mapped PageDown moved focus')
+     await page.keyboard.press('PageUp')
+     await page.waitForFunction(({selector,top})=>document.querySelector(selector).scrollTop<top-1,{selector:width===390?'.shell.is-setup > main':'.setup-studio-workspace-scroll',top:down})
+     const up=await owner.evaluate(node=>node.scrollTop)
+     assert.ok(await target.evaluate(node=>document.activeElement===node),'Mapped PageUp moved focus')
+     const actions=await page.evaluate(()=>window.__kinoraSetupPageProof)
+     assert.deepEqual(actions.map(({action,key})=>({action,key})),[{action:'pageDown',key:'PageDown'},{action:'pageUp',key:'PageUp'}])
+     shots.push({mappedPageKeys:{scrollOwner:width===390?'setup-main':'studio-workspace',before,down,up,actions,focusRetained:true}})
+    }
     if(preset){
      const selected=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,prefs:JSON.parse(localStorage.getItem('kinora.prefs.v2'))}))
      assert.equal(selected.theme,preset.theme)
@@ -133,10 +159,21 @@ try{
       const ranges=el=>{const range=document.createRange();range.selectNodeContents(el);return [...range.getClientRects()].map(b=>({left:b.left-r.left,right:b.right-r.left,top:b.top-r.top,bottom:b.bottom-r.top}))}
       const label=node.querySelector('.setup-interest-label'),desc=node.querySelector('small'),icon=node.querySelector(':scope > svg')
       const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
-      return {name:node.dataset.interest,w:r.width,h:r.height,label:box(label),description:box(desc),icon:box(icon),labels:ranges(label),descriptions:ranges(desc),hit:hit===node||node.contains(hit),text:desc.textContent,scrollWidth:desc.scrollWidth,clientWidth:desc.clientWidth}
+      const absolute=el=>{if(!el)return null;const b=el.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height}}
+      const main=node.closest('.shell.is-setup > main'),banner=document.querySelector('.shell.is-setup > .offline-banner'),scroll=[]
+      for(let el=node.parentElement;el;el=el.parentElement){const style=getComputedStyle(el);if(/auto|scroll|hidden/.test(style.overflowY))scroll.push({tag:el.tagName,classes:el.className,overflow:style.overflowY,top:el.scrollTop,clientHeight:el.clientHeight,scrollHeight:el.scrollHeight,rect:absolute(el)})}
+      return {name:node.dataset.interest,w:r.width,h:r.height,row:absolute(node),main:absolute(main),mainScrollWidth:main?.scrollWidth??0,mainClientWidth:main?.clientWidth??0,banner:absolute(banner),bannerPosition:banner?getComputedStyle(banner).position:null,online:navigator.onLine,viewport:{width:innerWidth,height:innerHeight},scroll,hitTarget:hit?{tag:hit.tagName,classes:hit.getAttribute('class'),role:hit.getAttribute('role')}:null,label:box(label),description:box(desc),icon:box(icon),labels:ranges(label),descriptions:ranges(desc),hit:hit===node||node.contains(hit),text:desc.textContent,scrollWidth:desc.scrollWidth,clientWidth:desc.clientWidth}
      })
      interestFrames.push(geometry)
-     assert.ok(geometry.hit&&geometry.w>0&&geometry.h>0&&geometry.text&&geometry.labels.length&&geometry.descriptions.length)
+     // Retain geometry before any assertion, including an actual occluding
+     // element and both scrollport/notice rectangles on a failing row.
+     shots.push({interestGeometry:geometry})
+     assert.ok(geometry.main&&geometry.row.top>=geometry.main.top-1&&geometry.row.bottom<=geometry.main.bottom+1&&geometry.row.left>=geometry.main.left-1&&geometry.row.right<=geometry.main.right+1&&geometry.mainScrollWidth<=geometry.mainClientWidth+1,JSON.stringify(geometry))
+     if(!geometry.online){
+      assert.ok(geometry.banner&&geometry.banner.height>0&&geometry.bannerPosition==='relative'&&geometry.main.top>=geometry.banner.bottom-1,JSON.stringify(geometry))
+      offlineInterestRows++
+     }
+     assert.ok(geometry.hit&&geometry.w>0&&geometry.h>0&&geometry.text&&geometry.labels.length&&geometry.descriptions.length,JSON.stringify(geometry))
      assert.ok([...geometry.labels,...geometry.descriptions].every(b=>b.left>=-1&&b.right<=geometry.w+1&&b.top>=-1&&b.bottom<=geometry.h+1),JSON.stringify(geometry))
      assert.ok(geometry.labels.every(a=>geometry.descriptions.every(b=>a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1)),JSON.stringify(geometry))
      assert.ok(geometry.scrollWidth<=geometry.clientWidth+1,JSON.stringify(geometry))
@@ -166,6 +203,19 @@ try{
     await complete.waitFor()
     assert.equal(await complete.locator('svg').count(),1)
     await capture('completed-check',complete,true)
+    // The hosted loopback-only environment really reports offline. Verify
+    // the existing user dismiss action also reclaims the complete Setup
+    // viewport after genuine visual checks, without faking online state.
+    if(width===390&&!await page.evaluate(()=>navigator.onLine)){
+     const notice=page.getByRole('alert').filter({hasText:'You are currently offline'})
+     await notice.waitFor()
+     const before=await page.locator('.shell.is-setup > main').boundingBox()
+     await notice.getByRole('button',{name:'Dismiss offline notice'}).tap()
+     await notice.waitFor({state:'detached'})
+     const after=await page.locator('.shell.is-setup > main').boundingBox()
+     assert.ok(before&&after&&after.y<before.y&&after.height>before.height,JSON.stringify({before,after}))
+     shots.push({offlineDismissal:{before,after}})
+    }
    }
    assert.deepEqual(errors,[])
    report.observations.push({label,shots,errors,blocked})
@@ -175,4 +225,6 @@ try{
    throw error
   }finally{await context.close()}
  }
+ report.offlineInterestRows=offlineInterestRows
+ assert.ok(offlineInterestRows>0,'Hosted visual run did not exercise any actual offline interest row')
 }finally{await browser.close();await writeFile(path.join(out,'setup-ink-191.json'),JSON.stringify(report,null,2))}

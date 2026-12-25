@@ -98,13 +98,15 @@ import { setInterfaceSoundLevel, setSoundCategoryLevels, setSoundFeedbackEnabled
 // The CSS media query in PersistentPlayerDock.css must use the same breakpoint.
 const PODCAST_FOREGROUND_QUERY = '(max-width: 760px)'
 
-function podcastForegroundViewport(pathname: string): HTMLElement | null {
+function routeForegroundViewport(pathname: string): HTMLElement | null {
+  // Setup owns the available viewport beneath its inline offline notice.
+  if (pathname === '/setup') return document.querySelector<HTMLElement>('.shell.is-setup > main')
   if (pathname !== '/podcasts' || !window.matchMedia?.(PODCAST_FOREGROUND_QUERY).matches) return null
   return document.getElementById('main')
 }
 
 function routeScrollTo(pathname: string, top: number) {
-  const foreground = podcastForegroundViewport(pathname)
+  const foreground = routeForegroundViewport(pathname)
   if (foreground) foreground.scrollTo(0, top)
   else window.scrollTo(0, top)
 }
@@ -640,9 +642,9 @@ function Shell() {
   const scrollMemory = useRef(new Map<string, number>())
   // Layout effect: the listener must switch routes before the browser clamps the old offset.
   useLayoutEffect(() => {
-    const foreground = pathname === '/podcasts' ? document.getElementById('main') : null
-    const media = foreground ? window.matchMedia?.(PODCAST_FOREGROUND_QUERY) : undefined
-    let usesForeground = Boolean(media?.matches)
+    const foreground = pathname === '/setup' || pathname === '/podcasts' ? document.getElementById('main') : null
+    const media = pathname === '/podcasts' && foreground ? window.matchMedia?.(PODCAST_FOREGROUND_QUERY) : undefined
+    let usesForeground = pathname === '/setup' || Boolean(media?.matches)
     let lastTop = usesForeground ? foreground?.scrollTop ?? 0 : window.scrollY
     const rememberWindow = () => {
       if (usesForeground || media?.matches) return
@@ -650,7 +652,7 @@ function Shell() {
       scrollMemory.current.set(pathname, lastTop)
     }
     const rememberForeground = () => {
-      if (!foreground || !usesForeground || !media?.matches) return
+      if (!foreground || !usesForeground || (media && !media.matches)) return
       lastTop = foreground.scrollTop
       scrollMemory.current.set(pathname, lastTop)
     }
@@ -679,7 +681,7 @@ function Shell() {
     const restoreScroll = () => {
       restoreFrame = null
       if (saved === undefined || saved <= 0) return
-      const foreground = podcastForegroundViewport(pathname)
+      const foreground = routeForegroundViewport(pathname)
       const available = foreground ? foreground.scrollHeight - foreground.clientHeight : document.documentElement.scrollHeight - window.innerHeight
       if (available >= saved || attempts >= 60) {
         routeScrollTo(pathname, saved)
@@ -1003,8 +1005,8 @@ function Shell() {
   return (
     <NavMenuContext.Provider value={openNav}>
       <a href="#main" className="skip-link">Skip to content</a>
-      <OfflineBanner />
       <div className={isSetupRoute ? 'shell is-setup' : inPlayer ? '' : `shell${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
+      <OfflineBanner />
       {!inPlayer && !isSetupRoute && <Sidebar open={navOpen} onClose={closeNav} />}
       <main id="main" data-podcast-dock-scroll={pathname === '/podcasts' ? 'true' : undefined} className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>
         {!inPlayer && !isSetupRoute && <UpdateNotificationBanner onViewReleaseNotes={openWhatsNew} />}

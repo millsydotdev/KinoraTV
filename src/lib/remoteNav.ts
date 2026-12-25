@@ -534,12 +534,21 @@ export function executeInputAction(
       }
       return false
     }
-    case 'pageUp': {
-      window.scrollBy({ top: -Math.round(window.innerHeight * 0.7), behavior: uiScrollBehavior() })
-      return true
-    }
+    case 'pageUp':
     case 'pageDown': {
-      window.scrollBy({ top: Math.round(window.innerHeight * 0.7), behavior: uiScrollBehavior() })
+      const setupMain = document.querySelector<HTMLElement>('.shell.is-setup > main')
+      let setupScrollport = setupMain
+      if (setupMain) {
+        // Desktop Studio has independent scroll columns; mobile Setup scrolls
+        // its main region beneath the inline network status banner.
+        for (let node = document.activeElement?.parentElement; node && node !== setupMain && setupMain.contains(node); node = node.parentElement) {
+          if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) { setupScrollport = node; break }
+        }
+      }
+      const direction = action === 'pageUp' ? -1 : 1
+      const top = direction * Math.round((setupScrollport?.clientHeight ?? window.innerHeight) * 0.7)
+      if (setupScrollport) setupScrollport.scrollBy({ top, behavior: uiScrollBehavior() })
+      else window.scrollBy({ top, behavior: uiScrollBehavior() })
       return true
     }
     case 'colorRed': {

@@ -96,8 +96,11 @@ export function Setup() {
         frame = window.requestAnimationFrame(() => {
           if (document.activeElement !== field || !setupBodyRef.current?.contains(field)) return
           const viewport = window.visualViewport
-          const top = viewport?.offsetTop ?? 0
-          const bottom = top + (viewport?.height ?? window.innerHeight)
+          const visualTop = viewport?.offsetTop ?? 0
+          const visualBottom = visualTop + (viewport?.height ?? window.innerHeight)
+          const scrollport = field.closest('.shell.is-setup > main')?.getBoundingClientRect()
+          const top = Math.max(visualTop, scrollport?.top ?? visualTop)
+          const bottom = Math.min(visualBottom, scrollport?.bottom ?? visualBottom)
           const rect = field.getBoundingClientRect()
           if (rect.top < top || rect.bottom > bottom) field.scrollIntoView({ block: 'center', inline: 'nearest' })
         })
