@@ -51,7 +51,7 @@ export function SeriesDetail() {
   }, [id])
   const [params] = useSearchParams()
   const store = useStore()
-  const { catalogue: localCatalogue, catalogueStatus: localCatalogueStatus } = useLocalMedia()
+  const { catalogue: localCatalogue, catalogueStatus: localCatalogueStatus, refreshCatalogue } = useLocalMedia()
   const s = seriesById(id)
 
   if (id.startsWith('ms:')) {
@@ -82,7 +82,7 @@ export function SeriesDetail() {
       const requestedEpisodeId = epId ?? params.get('episode') ?? (id.startsWith('local-episode:') ? id.slice('local-episode:'.length) : null)
       return <LocalSeriesDetail key={localSeries.id} seriesItem={localSeries} requestedEpisodeId={requestedEpisodeId} />
     }
-    return <LocalSeriesUnavailable status={localCatalogueStatus} />
+    return <LocalSeriesUnavailable status={localCatalogueStatus} retry={refreshCatalogue} />
   }
 
   if (s && store.isKidsMode && !isTitleKidSafe(s)) {
@@ -1531,21 +1531,30 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   )
 }
 
-function LocalSeriesUnavailable({ status }: { status: 'checking' | 'ready' | 'unavailable' }) {
+function LocalSeriesUnavailable({ status, retry }: { status: 'checking' | 'ready' | 'unavailable'; retry: () => Promise<void> }) {
   const returnRef = useRef<HTMLAnchorElement>(null)
   useEffect(() => { if (status !== 'checking') returnRef.current?.focus({ preventScroll: true }) }, [status])
   return <div className="page">
     <PageHeader title="TV Shows" />
-    <StateBlock icon="series" title={status === 'checking' ? 'Checking local TV shows' : status === 'unavailable' ? 'Local TV library unavailable' : 'TV show not found'}
-      action={<Link ref={returnRef} to="/series" className="btn btn-primary">Browse TV shows</Link>}>
-      {status === 'checking' ? 'Checking the current local library.' : status === 'unavailable' ? 'The current local index could not be verified.' : 'This TV show or episode is no longer in the current local library.'}
-    </StateBlock>
+    {status === 'checking' ? (
+      <section className="episodes-section local-series-initial" aria-label="Checking local TV shows">
+        <SeriesEpisodesSkeleton label="Checking the current local library..." showSeasonTabs />
+      </section>
+    ) : (
+      <StateBlock icon="series" title={status === 'unavailable' ? 'Local TV library unavailable' : 'TV show not found'}
+        action={<>
+          {status === 'unavailable' && <button type="button" className="btn btn-secondary" onClick={() => void retry()}>Retry local index</button>}
+          <Link ref={returnRef} to="/series" className="btn btn-primary">Browse TV shows</Link>
+        </>}>
+        {status === 'unavailable' ? 'The current local index could not be verified.' : 'This TV show or episode is no longer in the current local library.'}
+      </StateBlock>
+    )}
   </div>
 }
 
 function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: LocalSeries; requestedEpisodeId: string | null }) {
   const store = useStore()
-  const { catalogueRevision, catalogueStatus } = useLocalMedia()
+  const { catalogueRevision, catalogueStatus, refreshCatalogue } = useLocalMedia()
   const localCatalogueKey = catalogueStatus === 'ready' ? catalogueRevision : catalogueStatus
   const [heroArtworkRole, setHeroArtworkRole] = useState<string>()
   const membership = useSavedMembershipAction()
@@ -1668,6 +1677,14 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
 
       <section className="episodes-section" style={{ padding: '24px' }}>
         <LocalTitleExtras profileId={store.activeProfile.id} kidsMode={store.isKidsMode} ownerRef={ref} libraryId={seriesItem.libraryId} />
+        <div className="local-series-index-state">
+          <p role="status">{catalogueStatus === 'checking'
+            ? 'Refreshing the local index. Last checked episodes remain visible.'
+            : catalogueStatus === 'unavailable'
+              ? 'The local index could not be verified. Last checked episodes are shown.'
+              : ''}</p>
+          {catalogueStatus === 'unavailable' && <button type="button" className="btn btn-secondary btn-small" onClick={() => void refreshCatalogue()}>Retry local index</button>}
+        </div>
         {seriesItem.seasons.length > 0 && (
           <div className="chips" role="tablist" aria-label="Seasons" style={{ marginBottom: 16 }}>
             {seriesItem.seasons.map((sn) => (
@@ -1684,8 +1701,12 @@ function LocalSeriesDetail({ seriesItem, requestedEpisodeId }: { seriesItem: Loc
             ))}
           </div>
         )}
-        {unknownEpisode && <p role="status">This episode is not in the current local library. Choose another episode below.</p>}
-        {episodes.length === 0 && <p>No indexed episodes in this season.</p>}
+        {unknownEpisode && <p role="status">{catalogueStatus === 'ready'
+          ? 'This episode is not in the current local library. Choose another episode below.'
+          : 'This episode is not in the last checked local index. Its current availability is unknown.'}</p>}
+        {episodes.length === 0 && <p>{catalogueStatus === 'ready'
+          ? 'No indexed episodes in this season.'
+          : 'No episodes in the last checked index. Current availability is unknown.'}</p>}
         <ol className="episodes-grid">
           {episodes.map((ep) => {
             const epRef = localEpisodeRef(ep.id)

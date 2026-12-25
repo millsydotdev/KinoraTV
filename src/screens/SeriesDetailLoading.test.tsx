@@ -154,6 +154,44 @@ describe('SeriesDetail dimensional skeletons, async race safety, and retry', () 
     expect(document.activeElement?.textContent).toContain('Browse TV shows')
   })
 
+  it('distinguishes a held initial local index, failed retry, retained refresh and confirmed removal', async () => {
+    const episode = {id:'local-owned-episode',seriesId:'local-owned',filePath:'/fixture/owned.webm',seasonNumber:1,episodeNumber:1,title:'Owned local episode',fileSizeBytes:1,durationSecs:60,artPath:null,resolution:null,container:'webm'}
+    const catalogue = {movies:[],series:[{id:'local-owned',libraryId:'owned-lib',folderPath:'/fixture/owned',title:'Owned local series',year:2024,artPath:null,backdropPath:null,seasons:[{seasonNumber:1,episodes:[episode]}]}],totalMediaBytes:1}
+    const initial = deferred<typeof catalogue>()
+    const refresh = deferred<typeof catalogue>()
+    const read = vi.spyOn(native,'getLocalMediaCatalogue').mockReturnValueOnce(initial.promise)
+      .mockResolvedValueOnce(catalogue).mockReturnValueOnce(refresh.promise).mockResolvedValueOnce({movies:[],series:[],totalMediaBytes:0})
+    let local!: ReturnType<typeof useLocalMedia>
+    function Probe(){local=useLocalMedia();return null}
+    await act(async()=>root!.render(<MemoryRouter initialEntries={['/series/local-series:local-owned']}><ToastProvider><StoreProvider initialDemo={false}><LocalMediaProvider>
+      <Probe/><Routes><Route path="/series/:id" element={<SeriesDetail/>}/></Routes>
+    </LocalMediaProvider></StoreProvider></ToastProvider></MemoryRouter>))
+    expect(host?.querySelector('.episodes-skeleton')?.getAttribute('aria-busy')).toBe('true')
+    expect(host?.querySelectorAll('.episode-card-skeleton')).toHaveLength(3)
+    expect(host?.textContent).not.toContain('TV show not found')
+    await act(async()=>{initial.reject(new Error('Fixture index refused'))})
+    expect(host?.textContent).toContain('Local TV library unavailable')
+    expect(host?.textContent).not.toContain('TV show not found')
+    const retry=()=>Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).find(b=>b.textContent?.trim()==='Retry local index')!
+    expect(retry()).toBeDefined()
+    await act(async()=>retry().click())
+    const detail=()=>host?.querySelector<HTMLButtonElement>('button[aria-label="View details for Owned local episode"]')
+    expect(detail()).not.toBeNull()
+    const was=detail()
+    await act(async()=>{void local.refreshCatalogue()})
+    expect(host?.textContent).toContain('Refreshing the local index. Last checked episodes remain visible.')
+    expect(detail()).toBe(was)
+    await act(async()=>{refresh.reject(new Error('Fixture recheck refused'))})
+    expect(host?.textContent).toContain('The local index could not be verified. Last checked episodes are shown.')
+    expect(detail()).toBe(was)
+    expect(host?.textContent).not.toContain('TV show not found')
+    await act(async()=>retry().click())
+    expect(read).toHaveBeenCalledTimes(4)
+    expect(detail()).toBeNull()
+    expect(host?.textContent).toContain('TV show not found')
+    expect(host?.textContent).not.toContain('Last checked episodes')
+  })
+
   it('falls back to the exact media-server series poster when a supplied backdrop fails', async () => {
     vi.mocked(mediaServerManager.getCachedItems).mockImplementation((serverId) =>
       serverId === 'srv-1' ? [{ ...sampleSeries,

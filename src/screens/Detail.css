@@ -292,7 +292,10 @@
   display: none;
 }
 .episodes-head .btn { margin-bottom: 8px; }
-.episode-list { display: grid; gap: 14px; list-style: none; padding: 0; margin: 0; }
+.episode-list, .episodes-grid { display: grid; gap: 14px; list-style: none; padding: 0; margin: 0; }
+.local-series-initial { padding: 24px; }
+.local-series-index-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-block-size: 1.45em; margin-block-end: 6px; font-size: .875rem; line-height: 1.45; color: var(--text-2); }
+.local-series-index-state p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .episodes-skeleton { display: grid; gap: 14px; }
 .server-episodes-status-slot {
   min-block-size: 1.45em;
