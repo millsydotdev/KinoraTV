@@ -2,7 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type Dispatch, 
 import { Icon } from './Icon'
 import { useProfiles } from '../state/profiles'
 import { PdfCanvasViewer } from './PdfCanvasViewer'
-import { loadReaderPreferences, saveReaderPreferences, type ReaderPreferences } from '../lib/readerPreferences'
+import { type ReaderPreferences } from '../lib/readerPreferences'
+import { useReaderAppearance } from '../state/useReaderAppearance'
 import {
   loadAllBookProgress,
   parseLocalBookFile,
@@ -99,9 +100,9 @@ export function BookReaderModal({
   const [paragraphIndex, setParagraphIndex] = useState(0)
   const [pdfPageCount, setPdfPageCount] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([])
-  const [readerPreferences, setReaderPreferences] = useState<ReaderPreferences>(() => loadReaderPreferences(profileId))
-  const [readerPreferencesProfile, setReaderPreferencesProfile] = useState(profileId)
-  const { theme, fontFamily, fontSize, lineHeight, measure, margins, readingMode } = readerPreferences
+  const readerAppearance = useReaderAppearance(profileId, isOpen)
+  const setReaderPreferences = readerAppearance.commit
+  const { theme, fontFamily, fontSize, lineHeight, measure, margins, readingMode } = readerAppearance.appearance
   const setTheme = (theme: ReaderTheme) => setReaderPreferences((current) => ({ ...current, theme }))
   const setFontFamily = (fontFamily: ReaderFont) => setReaderPreferences((current) => ({ ...current, fontFamily }))
   const setFontSize: Dispatch<SetStateAction<number>> = (value) => setReaderPreferences((current) => ({ ...current, fontSize: typeof value === 'function' ? value(current.fontSize) : value }))
@@ -115,16 +116,6 @@ export function BookReaderModal({
   // The saved position must be applied before the first save, or the mount
   // render writes its zero position over this profile's saved progress.
   const [restoredBookKey, setRestoredBookKey] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (readerPreferencesProfile === profileId) return
-    setReaderPreferences(loadReaderPreferences(profileId))
-    setReaderPreferencesProfile(profileId)
-  }, [profileId, readerPreferencesProfile])
-
-  useEffect(() => {
-    if (readerPreferencesProfile === profileId) saveReaderPreferences(profileId, readerPreferences)
-  }, [profileId, readerPreferences, readerPreferencesProfile])
 
   useEffect(() => {
     setLoadedBook(initialBook)
@@ -266,7 +257,7 @@ export function BookReaderModal({
     }
     content.addEventListener('wheel', handleWheel, { passive: false })
     return () => content.removeEventListener('wheel', handleWheel)
-  }, [isOpen, pageOnly, activeChapter])
+  }, [isOpen, pageOnly, activeChapter, setFontSize])
 
   const handleReaderKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.defaultPrevented) return
@@ -540,6 +531,10 @@ export function BookReaderModal({
         <p className="book-reader-admission-notice" role="status">{shelfAdmission.message}</p>
       )}
       <div className="book-reader-status" role="status">{readerStatus}</div>
+      {readerAppearance.error && <div className="book-reader-status">
+        <span role="status">{readerAppearance.error}</span>{' '}
+        <button type="button" className="book-reader-tool-btn" onClick={readerAppearance.reload}>Reload appearance</button>
+      </div>}
 
       {showSettings && !pageOnly && (
         <section className="book-reader-settings-bar" aria-label="Reader appearance settings">
@@ -551,6 +546,7 @@ export function BookReaderModal({
                   key={t}
                   type="button"
                   className={`book-theme-swatch swatch-${t} ${theme === t ? 'is-active' : ''}`}
+                  disabled={!readerAppearance.available}
                   onClick={() => setTheme(t)}
                   title={`${t} theme`}
                   aria-label={`${t} theme`}
@@ -566,6 +562,7 @@ export function BookReaderModal({
                 key={f}
                 type="button"
                 className={`book-reader-tool-btn ${fontFamily === f ? 'is-active' : ''}`}
+                disabled={!readerAppearance.available}
                 onClick={() => setFontFamily(f)}
               >
                 {f.charAt(0).toUpperCase() + f.slice(1)}
@@ -575,11 +572,11 @@ export function BookReaderModal({
 
           <div className="book-setting-group">
             <span className="book-setting-label">Size:</span>
-            <button type="button" className="book-reader-tool-btn" onClick={() => setFontSize((s) => Math.max(14, s - 2))}>
+            <button type="button" className="book-reader-tool-btn" disabled={!readerAppearance.available} onClick={() => setFontSize((s) => Math.max(14, s - 2))}>
               A-
             </button>
             <span style={{ minWidth: 32, textAlign: 'center', fontWeight: 600 }}>{fontSize}px</span>
-            <button type="button" className="book-reader-tool-btn" onClick={() => setFontSize((s) => Math.min(28, s + 2))}>
+            <button type="button" className="book-reader-tool-btn" disabled={!readerAppearance.available} onClick={() => setFontSize((s) => Math.min(28, s + 2))}>
               A+
             </button>
           </div>
@@ -595,6 +592,7 @@ export function BookReaderModal({
                 key={opt.label}
                 type="button"
                 className={`book-reader-tool-btn ${lineHeight === opt.val ? 'is-active' : ''}`}
+                disabled={!readerAppearance.available}
                 onClick={() => setLineHeight(opt.val)}
               >
                 {opt.label}
@@ -605,7 +603,7 @@ export function BookReaderModal({
           <div className="book-setting-group" role="group" aria-label="Reading measure">
             <span className="book-setting-label">Measure:</span>
             {(['narrow', 'standard', 'wide'] as const).map((value) => (
-              <button key={value} type="button" className={`book-reader-tool-btn ${measure === value ? 'is-active' : ''}`} onClick={() => setMeasure(value)} aria-pressed={measure === value}>
+              <button key={value} type="button" className={`book-reader-tool-btn ${measure === value ? 'is-active' : ''}`} disabled={!readerAppearance.available} onClick={() => setMeasure(value)} aria-pressed={measure === value}>
                 {value.charAt(0).toUpperCase() + value.slice(1)}
               </button>
             ))}
@@ -614,7 +612,7 @@ export function BookReaderModal({
           <div className="book-setting-group" role="group" aria-label="Page margins">
             <span className="book-setting-label">Margins:</span>
             {(['compact', 'comfortable', 'wide'] as const).map((value) => (
-              <button key={value} type="button" className={`book-reader-tool-btn ${margins === value ? 'is-active' : ''}`} onClick={() => setMargins(value)} aria-pressed={margins === value}>
+              <button key={value} type="button" className={`book-reader-tool-btn ${margins === value ? 'is-active' : ''}`} disabled={!readerAppearance.available} onClick={() => setMargins(value)} aria-pressed={margins === value}>
                 {value.charAt(0).toUpperCase() + value.slice(1)}
               </button>
             ))}
@@ -623,7 +621,7 @@ export function BookReaderModal({
           <div className="book-setting-group" role="group" aria-label="Reading flow">
             <span className="book-setting-label">Flow:</span>
             {(['paged', 'continuous'] as const).map((value) => (
-              <button key={value} type="button" className={`book-reader-tool-btn ${readingMode === value ? 'is-active' : ''}`} onClick={() => setReadingMode(value)} aria-pressed={readingMode === value}>
+              <button key={value} type="button" className={`book-reader-tool-btn ${readingMode === value ? 'is-active' : ''}`} disabled={!readerAppearance.available} onClick={() => setReadingMode(value)} aria-pressed={readingMode === value}>
                 {value === 'paged' ? 'Paged' : 'Continuous'}
               </button>
             ))}
