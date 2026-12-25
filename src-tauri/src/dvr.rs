@@ -3820,6 +3820,35 @@ fn exact_hls_duration_ms(raw: &str) -> Option<i64> {
     (1..=86_400_000).contains(&millis).then_some(millis)
 }
 
+/// RFC 3339 source programme time must describe an exact millisecond instant.
+/// Do not round a fractional timestamp into proof of contiguous programme coverage.
+fn parse_programme_date_ms(raw: &str) -> Option<i64> {
+    let value = raw.trim();
+    // The maintained parser represents leap seconds as a saturated fraction.
+    // Reject them explicitly rather than collapsing them into an ordinary instant.
+    if value.get(17..19) == Some("60") {
+        return None;
+    }
+    // Some RFC 3339 parsers truncate after nanosecond precision. Reject
+    // nonzero fractional digits beyond millisecond precision before parsing.
+    if let Some((_, fractional)) = value.split_once('.') {
+        if fractional
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .skip(3)
+            .any(|digit| digit != b'0')
+        {
+            return None;
+        }
+    }
+    let parsed =
+        time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()?;
+    if parsed.nanosecond() % 1_000_000 != 0 {
+        return None;
+    }
+    i64::try_from(parsed.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
 fn parse_hls_media_segments(
     manifest: &str,
     base: &Url,
@@ -3899,13 +3928,7 @@ fn parse_hls_media_segments(
             programme_start_ms = if seen_programme_date {
                 None
             } else {
-                chrono::DateTime::parse_from_rfc3339(val.trim())
-                    .ok()
-                    .filter(|date| {
-                        date.timestamp_subsec_nanos() < 1_000_000_000
-                            && date.timestamp_subsec_nanos() % 1_000_000 == 0
-                    })
-                    .map(|date| date.timestamp_millis())
+                parse_programme_date_ms(val)
             };
             seen_programme_date = true;
             continue;
@@ -6280,9 +6303,20 @@ mod tests {
         let mut stamped = String::new();
         for line in text.lines() {
             if let Some(value) = line.strip_prefix("#EXTINF:") {
-                let tag = chrono::DateTime::from_timestamp_millis(next_ms)
-                    .unwrap()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let date = time::OffsetDateTime::from_unix_timestamp_nanos(
+                    i128::from(next_ms) * 1_000_000,
+                )
+                .unwrap();
+                let tag = format!(
+                    "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+                    date.year(),
+                    u8::from(date.month()),
+                    date.day(),
+                    date.hour(),
+                    date.minute(),
+                    date.second(),
+                    date.millisecond(),
+                );
                 stamped.push_str(&format!("#EXT-X-PROGRAM-DATE-TIME:{tag}\n"));
                 next_ms += exact_hls_duration_ms(value.split_once(',').unwrap().0)
                     .expect("authored fixture EXTINF has exact millisecond duration");
@@ -7422,9 +7456,7 @@ mod tests {
     #[test]
     fn scheduled_coverage_refuses_declared_gap_missing_extinf_and_sequence_resets() {
         let base = Url::parse("https://example.org/live.m3u8").unwrap();
-        let start = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .unwrap()
-            .timestamp_millis();
+        let start = parse_programme_date_ms("2026-01-01T00:00:00Z").unwrap();
         let run = |first_extra: &str, between: &str, prefix: &str| {
             let manifest = format!("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n{prefix}#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n#EXTINF:2.0,\n{first_extra}a.ts\n{between}#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:02Z\n#EXTINF:2.0,\nb.ts\n#EXT-X-ENDLIST\n");
             let (_, segments, _) = parse_hls_media_segments(&manifest, &base);
@@ -7449,11 +7481,33 @@ mod tests {
     }
 
     #[test]
+    fn programme_dates_preserve_exact_utc_milliseconds_and_refuse_ambiguous_precision() {
+        for (date, expected) in [
+            ("1970-01-01T00:00:00Z", 0),
+            ("1970-01-01T01:30:00.123+01:30", 123),
+            ("1969-12-31T23:59:59.999Z", -1),
+            ("1970-01-01T00:00:00.001000000Z", 1),
+            ("1970-01-01T00:00:00.001-01:00", 3_600_001),
+        ] {
+            assert_eq!(parse_programme_date_ms(date), Some(expected), "{date}");
+        }
+        for date in [
+            "1970-01-01T00:00:00.0001Z",
+            "1970-01-01T00:00:00.0010000001Z",
+            "2016-12-31T23:59:60Z",
+            "1970-01-01T00:00:00",
+            "1970-01-01T00:00:00+25:00",
+            "2026-02-30T00:00:00Z",
+            "not-a-date",
+        ] {
+            assert_eq!(parse_programme_date_ms(date), None, "{date}");
+        }
+    }
+
+    #[test]
     fn source_programme_coverage_rejects_missing_dates_gaps_and_discontinuities() {
         let base = Url::parse("https://example.com/playlist.m3u8").unwrap();
-        let start = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .unwrap()
-            .timestamp_millis();
+        let start = parse_programme_date_ms("2026-01-01T00:00:00Z").unwrap();
         let run = |second_tag: &str, discontinuity: bool| {
             let manifest = format!("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n#EXTINF:2.0,\na.ts\n{}{second_tag}#EXTINF:2.0,\nb.ts\n#EXT-X-ENDLIST\n",
                 if discontinuity {"#EXT-X-DISCONTINUITY\n"} else {""});

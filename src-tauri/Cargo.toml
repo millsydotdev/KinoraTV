@@ -35,8 +35,8 @@ tauri-plugin-updater = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 # Already in the tree through Tauri: reads and writes the saved-sources file (sources.rs).
 serde_json = "1"
-# Existing locked dependency; strict source HLS programme-date-time chronology.
-chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+# Existing locked, maintained dependency; strict source HLS programme-date-time chronology.
+time = { version = "0.3.55", default-features = false, features = ["std", "parsing"] }
 base64 = "0.22.1"
 minisign-verify = "0.3.0"
 # Playlist download only. No default features: no OS proxy settings, cookies, decompression or
