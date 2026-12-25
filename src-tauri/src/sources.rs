@@ -948,8 +948,28 @@ impl Store {
         saved: Saved,
         require_receipt: bool,
     ) -> Result<(), IngestError> {
+        self.save_owned_with_expected(saved, require_receipt, None)
+    }
+
+    /// Add Source must compare the exact previously observed document while
+    /// owning the native writer; a stale renderer cannot replace peer rows.
+    pub fn save_owned_if_current(&self, saved: Saved, expected: &Saved) -> Result<(), IngestError> {
+        self.save_owned_with_expected(saved, true, Some(expected))
+    }
+
+    fn save_owned_with_expected(
+        &self,
+        saved: Saved,
+        require_receipt: bool,
+        expected: Option<&Saved>,
+    ) -> Result<(), IngestError> {
         let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
-        let (_, mut bindings) = self.read_document_locked()?;
+        let (current, mut bindings) = self.read_document_locked()?;
+        if expected.is_some_and(|expected| expected != &current) {
+            return Err(storage_error(
+                "Saved source configuration changed before this add. Restart Kinora before retrying.",
+            ));
+        }
         let checked = require_receipt || !bindings.is_empty();
         bindings.retain(|id, _| saved.sources.iter().any(|source| source.id == *id));
         for (id, binding) in &bindings {
@@ -1929,6 +1949,56 @@ mod tests {
         assert_eq!(reopened.read_receipt().unwrap().saved.sources, next.sources);
         let disk = fs::read_to_string(temp.store_dir().join(FILE_NAME)).unwrap();
         assert!(!disk.contains("hunter2") && !disk.contains("SECRET123"));
+    }
+
+    #[test]
+    fn checked_source_add_refuses_a_peer_write_and_preserves_exact_durable_rows() {
+        let temp = TempDir::new("checked-add-peer");
+        let store = Store::new(Some(temp.store_dir()));
+        let initial = only(vec![file_source("pl-old")]);
+        store
+            .save_owned_with_receipt(initial.clone(), true)
+            .unwrap();
+        let mut requested = initial.clone();
+        let mut addition = file_source("pl-new");
+        addition.name = "New lineup".into();
+        requested.sources.push(addition.clone());
+
+        // A second renderer's unrelated committed change precedes this add.
+        let mut peer = initial.clone();
+        peer.sources[0].name = "Peer renamed original".into();
+        let mut peer_source = file_source("pl-peer");
+        peer_source.name = "Peer lineup".into();
+        peer.sources.push(peer_source);
+        peer.guides.push(guide("gd-peer", &["pl-peer"]));
+        peer.mappings.push(SavedMapping {
+            channel: "pl-peer~tvg_3a_one.uk".into(),
+            guide: "gd-peer".into(),
+            xmltv_id: "one.uk".into(),
+        });
+        store.save_owned_with_receipt(peer.clone(), true).unwrap();
+        let path = temp.store_dir().join(FILE_NAME);
+        let exact_peer_bytes = fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&exact_peer_bytes).contains("GUIDETOKEN"));
+        let error = store
+            .save_owned_if_current(requested, &initial)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Storage);
+        assert_eq!(fs::read(&path).unwrap(), exact_peer_bytes);
+        assert_eq!(store.read_receipt().unwrap().saved, peer);
+        assert!(peer.sources.iter().all(|row| row.id != "pl-new"));
+
+        // A newly reviewed exact preimage can add without dropping the peer.
+        let mut retry = peer.clone();
+        retry.sources.push(addition);
+        store.save_owned_if_current(retry.clone(), &peer).unwrap();
+        assert_eq!(
+            Store::new(Some(temp.store_dir()))
+                .read_receipt()
+                .unwrap()
+                .saved,
+            retry
+        );
     }
 
     #[test]

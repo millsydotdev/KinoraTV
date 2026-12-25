@@ -2546,14 +2546,15 @@ export function acquireSavedSourceWriteLease(): SavedSourceWriteLease | null {
 }
 
 /** Replaces the saved sources, guides and matches. Saves run in order. */
-export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLease, checked = false): Promise<void> {
+export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLease, checked = false, expected?: SavedState): Promise<void> {
   if (sourceWriteLease ? sourceWriteLease !== lease : lease !== undefined) {
     throw new Error('Saved source restoration owns the writer. Wait and reload sources before making changes.')
   }
+  if (expected !== undefined && !checked) throw new IngestError('storage', 'A conditional source save must be checked.')
   if (!isTauri()) return
   await saves(async () => {
     try {
-      await invoke('save_sources', checked ? { saved, checked: true } : { saved })
+      await invoke('save_sources', checked ? { saved, checked: true, ...(expected === undefined ? {} : { expected }) } : { saved })
     } catch (e) {
       throw toIngestError(e)
     }

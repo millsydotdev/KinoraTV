@@ -935,6 +935,17 @@ describe('saved sources boundary', () => {
     await expect(saveSources(empty)).resolves.toBeUndefined()
   })
 
+  it('sends an exact typed conditional source preimage only on a checked write', async () => {
+    shell.inside = true
+    const expected={...empty,sources:[saved]}
+    const next={...expected,guides:[guide]}
+    await expect(saveSources(next,undefined,false,expected)).rejects.toMatchObject({code:'storage'})
+    expect(shell.invoke).not.toHaveBeenCalled()
+    shell.invoke.mockResolvedValueOnce(undefined)
+    await saveSources(next,undefined,true,expected)
+    expect(shell.invoke).toHaveBeenLastCalledWith('save_sources',{saved:next,checked:true,expected})
+  })
+
   it('saves in order, and surfaces refusals as IngestError', async () => {
     shell.inside = true
     let finishFirst!: (v: unknown) => void

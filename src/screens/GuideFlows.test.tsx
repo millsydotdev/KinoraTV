@@ -1715,6 +1715,89 @@ describe('adding a guide', () => {
     expect(text()).toContain('My guide')
   })
 
+  it('retires a held XMLTV preview after a batched owner round trip, and only admits a fresh review', async () => {
+    const user={avatarColor:'#123abc',avatarIcon:'user',isKids:false,createdAt:now}
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{...user,id:'default',name:'Owner'},{...user,id:'guest',name:'Guest',createdAt:now+1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add',true)
+    await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+    const held=deferred<GuideSummary>()
+    native.fetchGuide.mockReturnValueOnce(held.promise)
+    await click(button('Scan & Validate'))
+    const [id]=native.fetchGuide.mock.calls.at(-1)!
+    const owner=activeStore.sourceEditOwner
+    await click(document.querySelector('[data-recording-owner-cycle]')!)
+    expect(activeStore.activeProfile.id).toBe('default')
+    expect(activeStore.sourceEditOwner).not.toBe(owner)
+    await act(async()=>held.resolve(summary({programmes:999})))
+    await settle()
+    expect(text()).not.toContain('999 programmes')
+    expect(button('Scan & Validate').disabled).toBe(false)
+    expect(native.saveSources.mock.calls.every(([saved])=>!saved.guides.some((guide:SavedGuide)=>guide.id===id))).toBe(true)
+    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    await click(button('Scan & Validate'))
+    expect(native.fetchGuide.mock.calls.at(-1)?.[0]).toBe(id)
+    expect(text()).toContain('Guide read: 2 channels, 3 programmes')
+    await click(button('Continue'))
+    await click(button('Add Source'))
+    expect(lastState().guides.some(guide=>guide.id===id)).toBe(true)
+    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(text()).toContain('Added guides.example: 3 programmes.')
+  })
+
+  it('refuses a held playlist completion when the durable profile changes before any profile render', async () => {
+    const user={avatarColor:'#123abc',avatarIcon:'user',isKids:false,createdAt:now}
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{...user,id:'default',name:'Owner'},{...user,id:'guest',name:'Guest',createdAt:now+1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add',true)
+    const url='https://owner-retired.example/list.m3u'
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!,url)
+    const held=deferred<PlaylistReport>()
+    native.fetchPlaylist.mockReturnValueOnce(held.promise)
+    await click(button('Scan & Validate'))
+    const owner=activeStore.sourceEditOwner
+    // Same-document durable mutation emits no StorageEvent and the old
+    // component has not re-rendered. The live owner guard must still refuse.
+    await act(async()=>{
+      localStorage.setItem('kinora.active_profile.v1','guest')
+      expect(activeStore.sourceEditOwner).toBe(owner)
+      held.resolve(fresh)
+    })
+    await settle()
+    expect(text()).toContain('Household profiles unavailable')
+    expect(text()).not.toContain('Playlist read: 3 channels')
+    expect(native.saveSources.mock.calls.every(([saved])=>!saved.sources.some((source:SavedSource)=>source.url===url))).toBe(true)
+  })
+
+  it('requires a new playlist review after an already visible preview owner round trip', async () => {
+    const user={avatarColor:'#123abc',avatarIcon:'user',isKids:false,createdAt:now}
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{...user,id:'default',name:'Owner'},{...user,id:'guest',name:'Guest',createdAt:now+1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add',true)
+    const url='https://owner-cycle.example/list.m3u'
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!,url)
+    await click(button('Scan & Validate'))
+    expect(text()).toContain('Playlist read: 3 channels')
+    await click(button('Continue'))
+    const owner=activeStore.sourceEditOwner
+    await click(document.querySelector('[data-recording-owner-cycle]')!)
+    expect(activeStore.activeProfile.id).toBe('default')
+    expect(activeStore.sourceEditOwner).not.toBe(owner)
+    await click(button('Add Source'))
+    expect(text()).toContain('The active profile changed or source editing is unavailable. Review the source again.')
+    expect(native.saveSources.mock.calls.every(([saved])=>!saved.sources.some((source:SavedSource)=>source.url===url))).toBe(true)
+    expect(text()).not.toContain('Added owner-cycle.example')
+    await click(button('Scan & Validate'))
+    await click(button('Continue'))
+    await click(button('Add Source'))
+    expect(lastState().sources.some(source=>source.url===url)).toBe(true)
+    expect(text()).toContain('Added owner-cycle.example: 3 channels.')
+  })
+
   it('retains preview cache while a checked source commit is pending and after acknowledged save', async () => {
     native.loadSources.mockResolvedValue(loaded([]))
     await mount('/sources/add')
@@ -1773,7 +1856,7 @@ describe('adding a guide', () => {
     expect(button('Saving…').disabled).toBe(true)
     const attempted = lastState()
     expect(attempted.guides).toEqual([expect.objectContaining({ id })])
-    expect(native.saveSources).toHaveBeenLastCalledWith(attempted, undefined, true)
+    expect(native.saveSources).toHaveBeenLastCalledWith(attempted, undefined, true, expect.objectContaining({guides:[]}))
     const writes = native.saveSources.mock.calls.length
     const reads = native.loadSources.mock.calls.length
     await navigate('/sources')
@@ -1797,6 +1880,38 @@ describe('adding a guide', () => {
     })
     expect(native.saveSources).toHaveBeenCalledTimes(writes)
     expect(native.removeGuide).not.toHaveBeenCalled()
+  })
+
+  it('fences a lost checked Add reply when its ID is absent but an unrelated durable guide changed', async () => {
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add')
+    await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+    await click(button('Scan & Validate'))
+    const [id]=native.fetchGuide.mock.calls.at(-1)!
+    await click(button('Continue'))
+    const pending=deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click(button('Add Source'))
+    expect(button('Saving…').disabled).toBe(true)
+    const [attempted,_lease,checked,expected]=native.saveSources.mock.calls.at(-1)!
+    expect(checked).toBe(true)
+    expect(attempted.guides).toEqual([expect.objectContaining({id})])
+    expect(expected.guides).toEqual([])
+    const peer={...expected,guides:[{...savedGuide,id:'gd-peer',name:'Peer guide',url:'https://peer.example/guide.xml'}],notice:null}
+    expect(peer.guides.every((row:SavedGuide)=>row.id!==id)).toBe(true)
+    native.loadSources.mockResolvedValueOnce(peer)
+    const writes=native.saveSources.mock.calls.length
+    await act(async()=>pending.reject(new Error('Authored peer write before checked acknowledgement')));await settle()
+    expect(native.loadSources).toHaveBeenLastCalledWith({receiptOnly:true})
+    expect(text()).toContain('The source save could not be verified.')
+    expect(text()).not.toContain('Added ')
+    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.saveSources.mock.calls.length).toBe(writes)
+    await act(async()=>{
+      expect(await activeStore.addCheckedGuide('gd-after-peer',{name:'Another',origin:'url',url:'https://guides.example/other.xml',label:'Other',playlists:[]},summary(),()=>true)).toEqual({status:'failed'})
+    })
+    expect(native.saveSources.mock.calls.length).toBe(writes)
   })
 
   it('a guide read but not added is forgotten by Rust', async () => {

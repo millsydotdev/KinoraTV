@@ -1904,10 +1904,19 @@ mod desktop {
     async fn save_sources(
         saved: sources::Saved,
         checked: Option<bool>,
+        expected: Option<sources::Saved>,
         store: tauri::State<'_, sources::Store>,
         owners: tauri::State<'_, stalker::StalkerOwners>,
     ) -> Result<(), ingest::IngestError> {
-        if checked.unwrap_or(false) {
+        if let Some(expected) = expected {
+            if !checked.unwrap_or(false) {
+                return Err(ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "A conditional source save must be checked.",
+                ));
+            }
+            store.save_owned_if_current(saved, &expected)?;
+        } else if checked.unwrap_or(false) {
             store.save_owned_with_receipt(saved, true)?;
         } else {
             store.save_owned(saved)?;

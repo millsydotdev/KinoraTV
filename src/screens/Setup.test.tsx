@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import type { PlaylistReport, SourceIndexReport } from '../lib/native'
+import type { PlaylistReport, SavedState, SourceIndexReport } from '../lib/native'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { StoreProvider, useStore } from '../state/store'
@@ -25,6 +25,7 @@ const native = vi.hoisted(() => ({
   fetchSourceIndex: vi.fn(),
   fetchPlaylist: vi.fn(),
   fetchGuide: vi.fn(),
+  removeGuide: vi.fn(),
   cancelSetupFetch: vi.fn(),
   openStream: vi.fn(),
   closeStream: vi.fn(),
@@ -177,6 +178,7 @@ beforeEach(async () => {
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   native.fetchPlaylist.mockResolvedValue(report)
   native.fetchGuide.mockResolvedValue({ programmes: 1200, channels: 25, start: 0, stop: 0 })
+  native.removeGuide.mockResolvedValue(undefined)
   native.cancelSetupFetch.mockResolvedValue(true)
   podcast.fetchPodcastFeed.mockReset()
   opds.fetchOpdsCatalogue.mockReset()
@@ -329,6 +331,34 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('completed')
   })
 
+  it('keeps an indexed Setup playlist unlisted until checked native save, supports safe refusal and one retry', async () => {
+    await mount('/setup')
+    await click('TV');await click('Easy Setup')
+    await setInput('input[placeholder*="github.com"]',sampleIndex.sourceUrl)
+    await click('Load Source Index')
+    let reject!: (error:Error)=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>((_resolve,fail)=>{reject=fail}))
+    await click('United States')
+    expect(text()).not.toContain('Added Sources (1)')
+    expect(native.saveSources.mock.calls.at(-1)).toEqual([expect.objectContaining({sources:[expect.objectContaining({url:sampleIndex.entries[0]!.url})]}),undefined,true,expect.objectContaining({sources:expect.any(Array),guides:expect.any(Array),mappings:expect.any(Array)})])
+    const writes=native.saveSources.mock.calls.length
+    const busyButton=[...document.querySelectorAll<HTMLButtonElement>('.setup-row')].find(el=>el.textContent?.includes('United States'))
+    expect(busyButton?.disabled).toBe(true)
+    native.loadSources.mockResolvedValueOnce({...native.saveSources.mock.calls.at(-1)![3],notice:null})
+    await act(async()=>reject(new Error('Authored storage refusal')));await settle()
+    expect(text()).toContain('Kinora read the playlist but could not save it')
+    expect(text()).not.toContain('Added Sources (1)')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')??'{}').pendingOperations).toEqual([])
+    let accept!: ()=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>(resolve=>{accept=resolve}))
+    await click('United States')
+    expect(text()).not.toContain('Added Sources (1)')
+    await act(async()=>accept());await settle()
+    expect(text()).toContain('Added Sources (1)')
+    expect(native.saveSources.mock.calls.slice(writes).filter(([doc])=>(doc as SavedState).sources.some(source=>source.url===sampleIndex.entries[0]!.url))).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')??'{}').pendingOperations).toEqual([])
+  })
+
   it('does not save a playlist that finishes after Setup is cancelled', async () => {
     let finishPlaylist = (_value: PlaylistReport) => {}
     native.fetchPlaylist.mockImplementationOnce(() => new Promise<PlaylistReport>((resolve) => { finishPlaylist = resolve }))
@@ -345,9 +375,7 @@ describe('a new user', () => {
     await act(async () => { finishPlaylist(report); await Promise.resolve() })
     await settle()
 
-    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
-      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/my-tv.m3u' })]),
-    }))
+    expect(native.saveSources.mock.calls.every(([saved])=>!(saved as SavedState).sources.some(row=>row.url==='https://lists.example.com/my-tv.m3u'))).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').status).toBe('cancelled')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
     await click('Resume setup')
@@ -369,9 +397,7 @@ describe('a new user', () => {
     await act(async () => { finishPlaylist(report); await Promise.resolve() })
     await settle()
 
-    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
-      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/old.m3u' })]),
-    }))
+    expect(native.saveSources.mock.calls.every(([saved])=>!(saved as SavedState).sources.some(row=>row.url==='https://lists.example.com/old.m3u'))).toBe(true)
     expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value)
       .toBe('https://lists.example.com/new.m3u')
     expect((document.querySelector('input[placeholder="My Live TV"]') as HTMLInputElement).value).toBe('New name')
@@ -409,6 +435,42 @@ describe('a new user', () => {
     expect(text()).not.toContain('United States')
   })
 
+  it('requires a new checked index after an address round trip or failed same-address reload', async () => {
+    await mount('/setup')
+    await click('TV');await click('Easy Setup')
+    const field='input[placeholder*="github.com"]', address=sampleIndex.sourceUrl
+    await setInput(field,address);await click('Load Source Index')
+    expect(text()).toContain('United States')
+    await setInput(field,'https://github.com/example-org/other-index')
+    await setInput(field,address)
+    expect(text()).not.toContain('United States')
+    await click('Load Source Index')
+    expect(text()).toContain('United States')
+    native.fetchSourceIndex.mockRejectedValueOnce(new Error('Authored index unavailable'))
+    await click('Load Source Index')
+    expect(text()).toContain('Authored index unavailable')
+    expect(text()).not.toContain('United States')
+    await click('Load Source Index')
+    expect(text()).toContain('United States')
+  })
+
+  it('ignores a held index report after the same address is edited away and back before completion', async () => {
+    await mount('/setup')
+    await click('TV');await click('Easy Setup')
+    const field='input[placeholder*="github.com"]', address=sampleIndex.sourceUrl
+    await setInput(field,address)
+    let resolve!: (value:SourceIndexReport)=>void
+    native.fetchSourceIndex.mockReturnValueOnce(new Promise<SourceIndexReport>(done=>{resolve=done}))
+    await click('Load Source Index')
+    await setInput(field,'https://github.com/example-org/other-index')
+    await setInput(field,address)
+    await act(async()=>resolve(sampleIndex));await settle()
+    expect(text()).not.toContain('United States')
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+    await click('Load Source Index')
+    expect(text()).toContain('United States')
+  })
+
   it('discards an indexed playlist result when the source index changes during the request', async () => {
     let finishPlaylist = (_value: PlaylistReport) => {}
     native.fetchPlaylist.mockImplementationOnce(() => new Promise<PlaylistReport>((resolve) => { finishPlaylist = resolve }))
@@ -423,9 +485,7 @@ describe('a new user', () => {
     await act(async () => { finishPlaylist(report); await Promise.resolve() })
     await settle()
 
-    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
-      sources: expect.arrayContaining([expect.objectContaining({ url: 'https://lists.example.com/us.m3u' })]),
-    }))
+    expect(native.saveSources.mock.calls.every(([saved])=>!(saved as SavedState).sources.some(row=>row.url==='https://lists.example.com/us.m3u'))).toBe(true)
   })
 
   it('keeps the saved Easy Setup checkpoint when backing out of its first step', async () => {
@@ -746,9 +806,7 @@ describe('a new user', () => {
     await settle()
 
     expect(text()).toContain('Add your channel source')
-    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
-      guides: expect.arrayContaining([expect.objectContaining({ label: 'https://epg.example.com/…' })]),
-    }))
+    expect(native.saveSources.mock.calls.every(([saved])=>!(saved as SavedState).guides.some(row=>row.label==='https://epg.example.com/…'))).toBe(true)
   })
 
   it('does not add or advance for a guide result after its draft changes', async () => {
@@ -768,9 +826,7 @@ describe('a new user', () => {
 
     expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
     expect((document.querySelector(guideInput) as HTMLInputElement).value).toBe('https://guides.example.com/new.xml.gz')
-    expect(native.saveSources).not.toHaveBeenCalledWith(expect.objectContaining({
-      guides: expect.arrayContaining([expect.objectContaining({ label: 'https://guides.example.com/…' })]),
-    }))
+    expect(native.saveSources.mock.calls.every(([saved])=>!(saved as SavedState).guides.some(row=>row.label==='https://guides.example.com/…'))).toBe(true)
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').step).toBe('guide')
   })
 
@@ -1189,6 +1245,7 @@ describe('a new user', () => {
     await setInput(nameInput, name)
     await click('Add Playlist')
     expect(finishSave).toBeTypeOf('function')
+    expect(native.saveSources.mock.calls.at(-1)).toEqual([expect.objectContaining({sources:[expect.objectContaining({url:address})]}),undefined,true,expect.objectContaining({sources:expect.any(Array),guides:expect.any(Array),mappings:expect.any(Array)})])
     expect(text()).not.toContain('Playlist - New Owned')
     expect(document.querySelector<HTMLInputElement>(playlistInput)?.value).toBe(address)
     expect(document.querySelector<HTMLInputElement>(nameInput)?.value).toBe(name)
@@ -1234,7 +1291,40 @@ describe('a new user', () => {
     expect(native.saveSources.mock.calls.every(([saved]) => !saved?.guides?.length)).toBe(true)
   })
 
-  it('keeps a failed guide address available for retry and advances only after a successful read', async () => {
+  it('keeps Setup guide step and cache pending until checked acknowledgement; safely refused cache is retired before retry', async () => {
+    await mount('/setup')
+    await click('TV');await click('Easy Setup');await click('Skip this step')
+    const field='input[placeholder="https://example.com/epg.xml.gz"]'
+    const address='https://guides.example.com/epg.xml.gz'
+    await setInput(field,address)
+    let reject!: (error:Error)=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>((_resolve,fail)=>{reject=fail}))
+    await click('Add XMLTV Guide')
+    const [first]=native.fetchGuide.mock.calls.at(-1)!
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    expect((document.querySelector(field) as HTMLInputElement).value).toBe(address)
+    expect(native.removeGuide).not.toHaveBeenCalledWith(first)
+    expect(native.saveSources.mock.calls.at(-1)).toEqual([expect.objectContaining({guides:[expect.objectContaining({id:first,url:address})]}),undefined,true,expect.objectContaining({sources:expect.any(Array),guides:expect.any(Array),mappings:expect.any(Array)})])
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')??'{}').completedSteps).not.toContain('guide')
+    native.loadSources.mockResolvedValueOnce({...native.saveSources.mock.calls.at(-1)![3],notice:null})
+    await act(async()=>reject(new Error('Authored storage refusal')));await settle()
+    expect(text()).toContain('Kinora read the guide but could not save it')
+    expect((document.querySelector(field) as HTMLInputElement).value).toBe(address)
+    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(first)
+    let accept!: ()=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>(resolve=>{accept=resolve}))
+    await click('Add XMLTV Guide')
+    const [second]=native.fetchGuide.mock.calls.at(-1)!
+    expect(second).not.toBe(first)
+    expect(native.removeGuide).not.toHaveBeenCalledWith(second)
+    expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
+    await act(async()=>accept());await settle()
+    expect(document.querySelector('h1')?.textContent).toBe('Logos & Artwork Privacy')
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')??'{}').completedSteps).toContain('guide')
+    expect(native.removeGuide).not.toHaveBeenCalledWith(second)
+  })
+
+  it('keeps a failed guide address available for retry and advances only after a successful read and save', async () => {
     native.fetchGuide.mockRejectedValueOnce(new Error('offline'))
     await mount('/setup')
     await click('TV')

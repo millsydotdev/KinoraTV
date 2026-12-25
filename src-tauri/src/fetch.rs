@@ -2165,6 +2165,16 @@ mod tests {
         }
     }
 
+    // Unlike the production-only loopback assertions, this exact private
+    // address refusal must also hold with the dev-only loopback fixture feature.
+    #[test]
+    fn private_address_preflight_is_blocked_even_with_loopback_fixtures() {
+        let policy = Policy::default();
+        let error = check_url("http://10.1.2.3/list.m3u", &policy).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Blocked);
+        assert!(error.message.contains("local, private or reserved"));
+    }
+
     #[test]
     #[cfg_attr(
         feature = "loopback-fixtures",

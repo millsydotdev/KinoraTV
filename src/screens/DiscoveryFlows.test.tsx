@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import type { PlaylistChannel, PlaylistReport, SavedSource, SavedSourceIndex, SourceIndexReport } from '../lib/native'
+import type { PlaylistChannel, PlaylistReport, SavedSource, SavedState, SavedSourceIndex, SourceIndexReport } from '../lib/native'
 import { StoreProvider } from '../state/store'
 import { LiveTV } from './LiveTV'
 import { Sources } from './Sources'
@@ -20,6 +20,7 @@ const native = vi.hoisted(() => ({
   readPlaylistFile: vi.fn(),
   loadGuide: vi.fn(),
   fetchGuide: vi.fn(),
+  removeGuide: vi.fn(),
   guideProgrammes: vi.fn(),
   fetchSourceIndex: vi.fn(),
   loadSourceIndexes: vi.fn(),
@@ -133,6 +134,7 @@ beforeEach(() => {
   native.loadGuide.mockResolvedValue(null)
   native.guideProgrammes.mockResolvedValue([])
   native.fetchGuide.mockResolvedValue({ channels: 10, programmes: 120, fetchedAt: Date.now(), warnings: [] })
+  native.removeGuide.mockResolvedValue(undefined)
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   let savedIndexes: SavedSourceIndex[] = []
   native.loadSourceIndexes.mockImplementation(async () => structuredClone(savedIndexes))
@@ -153,6 +155,109 @@ describe('User-supplied Source Index Discovery', () => {
     expect(native.fetchSourceIndex).not.toHaveBeenCalled()
     expect(text()).toContain('zero hardcoded third-party playlists')
     expect(text()).toContain('No source indexes added yet')
+  })
+
+  it('does not advertise a new index playlist before checked persistence; refusal retains the actual Import action', async () => {
+    native.loadSourceIndexes.mockResolvedValue([{id:'idx-owned',...sampleIndex}])
+    await mount('/sources?tab=discovery')
+    const row=()=>[...document.querySelectorAll('.source-row')].find(el=>el.textContent?.includes('United Kingdom'))!
+    const action=()=>row().querySelector<HTMLButtonElement>('button')!
+    let reject!: (error:Error)=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>((_resolve,fail)=>{reject=fail}))
+    await act(async()=>action().click());await settle()
+    expect(action().textContent).toContain('Importing...')
+    expect(text()).not.toContain('Imported playlist:')
+    const attempted=native.saveSources.mock.calls.at(-1)!
+    expect(attempted).toEqual([expect.objectContaining({sources:expect.arrayContaining([expect.objectContaining({url:sampleIndex.entries[0]!.url})])}),undefined,true,expect.objectContaining({sources:expect.any(Array),guides:expect.any(Array),mappings:expect.any(Array)})])
+    const writes=native.saveSources.mock.calls.length
+    await act(async()=>action().click());await settle()
+    expect(native.saveSources.mock.calls.length).toBe(writes)
+    native.loadSources.mockResolvedValueOnce({...native.saveSources.mock.calls.at(-1)![3],notice:null})
+    await act(async()=>reject(new Error('Authored storage refusal')));await settle()
+    expect(text()).toContain('The source could not be saved. Try again.')
+    expect(action().textContent?.trim()).toBe('Import')
+    let accept!: ()=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>(resolve=>{accept=resolve}))
+    await act(async()=>action().click());await settle()
+    expect(action().textContent).toContain('Importing...')
+    await act(async()=>accept());await settle()
+    expect(action().textContent?.trim()).toBe('Imported')
+    expect(text()).toContain('Imported playlist:')
+    expect(native.saveSources.mock.calls.slice(writes).filter(([doc])=>(doc as SavedState).sources.some(source=>source.url===sampleIndex.entries[0]!.url))).toHaveLength(1)
+  })
+
+  it('preserves a pending index guide cache, cleans only the safely refused ID, and retains an acknowledged retry', async () => {
+    native.loadSourceIndexes.mockResolvedValue([{id:'idx-owned',...sampleIndex}])
+    await mount('/sources?tab=discovery')
+    const row=()=>[...document.querySelectorAll('.source-row')].find(el=>el.textContent?.includes('UK XMLTV Schedule'))!
+    const action=()=>row().querySelector<HTMLButtonElement>('button')!
+    let reject!: (error:Error)=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>((_resolve,fail)=>{reject=fail}))
+    await act(async()=>action().click());await settle()
+    const [first]=native.fetchGuide.mock.calls.at(-1)!
+    expect(action().textContent).toContain('Importing...')
+    expect(native.removeGuide).not.toHaveBeenCalledWith(first)
+    expect(native.saveSources.mock.calls.at(-1)).toEqual([expect.objectContaining({guides:[expect.objectContaining({id:first,url:sampleIndex.entries[1]!.url})]}),undefined,true,expect.objectContaining({sources:expect.any(Array),guides:expect.any(Array),mappings:expect.any(Array)})])
+    native.loadSources.mockResolvedValueOnce({...native.saveSources.mock.calls.at(-1)![3],notice:null})
+    await act(async()=>reject(new Error('Authored storage refusal')));await settle()
+    expect(action().textContent?.trim()).toBe('Import')
+    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(first)
+    let accept!: ()=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>(resolve=>{accept=resolve}))
+    await act(async()=>action().click());await settle()
+    const [second]=native.fetchGuide.mock.calls.at(-1)!
+    expect(second).not.toBe(first)
+    expect(native.removeGuide).not.toHaveBeenCalledWith(second)
+    await act(async()=>accept());await settle()
+    expect(action().textContent?.trim()).toBe('Imported')
+    expect(text()).toContain('Imported EPG guide:')
+    expect(native.removeGuide).not.toHaveBeenCalledWith(second)
+  })
+
+  it('keeps the exact uncertain index guide cache and fences further edits when native commit reply is lost', async () => {
+    native.loadSourceIndexes.mockResolvedValue([{id:'idx-owned',...sampleIndex}])
+    await mount('/sources?tab=discovery')
+    const row=[...document.querySelectorAll('.source-row')].find(el=>el.textContent?.includes('UK XMLTV Schedule'))!
+    const action=row.querySelector<HTMLButtonElement>('button')!
+    let reject!: (error:Error)=>void
+    native.saveSources.mockReturnValueOnce(new Promise<void>((_resolve,fail)=>{reject=fail}))
+    await act(async()=>action.click());await settle()
+    const [id]=native.fetchGuide.mock.calls.at(-1)!
+    const attempted=native.saveSources.mock.calls.at(-1)![0] as SavedState
+    expect(attempted.guides).toEqual([expect.objectContaining({id,url:sampleIndex.entries[1]!.url})])
+    const writes=native.saveSources.mock.calls.length
+    expect(action.textContent).toContain('Importing...')
+    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    native.loadSources.mockResolvedValueOnce({...attempted,notice:null})
+    await act(async()=>reject(new Error('Authored commit receipt lost')));await settle()
+    expect(native.loadSources).toHaveBeenLastCalledWith({receiptOnly:true})
+    expect(text()).toContain('The source save could not be verified.')
+    expect(text()).not.toContain('Imported EPG guide:')
+    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.saveSources.mock.calls.length).toBe(writes)
+    expect(action.isConnected).toBe(false)
+    expect([...document.querySelectorAll('button')].some(el=>el.textContent?.trim()==='Restart Kinora')).toBe(true)
+  })
+
+  it('retiring the actual Discovery view during held guide read permits only exact uncommitted-cache cleanup', async () => {
+    native.loadSourceIndexes.mockResolvedValue([{id:'idx-owned',...sampleIndex}])
+    await mount('/sources?tab=discovery')
+    const row=[...document.querySelectorAll('.source-row')].find(el=>el.textContent?.includes('UK XMLTV Schedule'))!
+    const action=row.querySelector<HTMLButtonElement>('button')!
+    let resolve!: (value:unknown)=>void
+    native.fetchGuide.mockReturnValueOnce(new Promise<unknown>(done=>{resolve=done}))
+    await act(async()=>action.click());await settle()
+    const [id]=native.fetchGuide.mock.calls.at(-1)!
+    expect(action.textContent).toContain('Importing...')
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    const activeTab=[...document.querySelectorAll('[role="tab"]')].find(el=>el.textContent?.includes('Active Sources')) as HTMLButtonElement
+    await act(async()=>activeTab.click());await settle()
+    expect(action.isConnected).toBe(false)
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    await act(async()=>resolve({channels:10,programmes:120,fetchedAt:Date.now(),warnings:[]}));await settle()
+    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(id)
+    expect(native.saveSources.mock.calls.every(([doc])=>!(doc as SavedState).guides.some(guide=>guide.id===id))).toBe(true)
+    expect(text()).not.toContain('Imported EPG guide:')
   })
 
   it('adds a GitHub source index, saves it natively, reopens it and imports a playlist', async () => {

@@ -196,7 +196,22 @@ try {
     await go('/settings/appearance'); await clickText('.settings-theme-option-card', 'Light'); await wait(300)
     ok('theme set to Light', (await js('return document.documentElement.dataset.theme')) === 'light')
     ok('credentials in an address are refused', /username and password/.test(await addUrl('https://alice:pw@playlists.example/list.m3u')))
-    ok('a private address is refused', /local, private or reserved/.test(await addUrl('http://10.1.2.3/list.m3u')))
+    const privateAddress = 'http://10.1.2.3/list.m3u'
+    const privateResult = await addUrl(privateAddress)
+    const privateRefused = /local, private or reserved/.test(privateResult ?? '')
+    const privateState = await js(`return {
+      path: location.pathname,
+      exactDraft: document.querySelector('input[type=url]')?.value === arguments[0],
+      invalid: document.querySelector('input[type=url]')?.getAttribute('aria-invalid'),
+      busy: document.querySelector('.add-form')?.getAttribute('aria-busy'),
+      scanAvailable: [...document.querySelectorAll('.add-form button')].some(b=>b.textContent.includes('Scan & Validate') && !b.disabled),
+      preview: !!document.querySelector('.validate-status.is-ok'),
+      refusalVisible: /local, private or reserved/.test(document.querySelector('.field-error')?.textContent ?? '')
+    }`, privateAddress)
+    // Record the actual refusal before any next navigation. No retry or
+    // alternative acceptance of generic errors, missing UI or a preview.
+    ok('a private address is refused', privateRefused && privateState.path === '/sources/add' && privateState.exactDraft && privateState.invalid === 'true' && privateState.busy === 'false' && privateState.scanAvailable && privateState.refusalVisible && !privateState.preview, JSON.stringify(privateState))
+    await capture('private-address-refusal.png')
     ok('a malformed playlist is refused with a reason', /not|M3U|playlist/i.test(await addUrl(`${S1}/bad.m3u`) ?? ''), await js(`return document.querySelector('.field-error')?.textContent`))
     ok('a web page is refused with a reason', /web page|sign/i.test(await addUrl(`${S1}/login.html`) ?? ''), await js(`return document.querySelector('.field-error')?.textContent`))
     ok('a playlist address is read and added', /Playlist read: 6 channels/.test(await addUrl(`${S1}/channels.m3u?token=PLAYLISTTOKEN`, 'Fixture web') ?? ''))

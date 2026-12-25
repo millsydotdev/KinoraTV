@@ -15,6 +15,7 @@ import { StateBlock, Switch } from '../components/ui'
 import {
   fetchGuide,
   fetchPlaylist,
+  removeGuide,
   fetchSourceIndex,
   cancelSetupFetch,
   getAppInfo,
@@ -26,6 +27,7 @@ import {
 } from '../lib/native'
 import { uniqueImportName } from '../lib/sourceIndex'
 import { readGuideForPreview } from '../state/guides'
+import { useSourceImportLease } from '../state/useSourceImportLease'
 import { addressLabel, readForPreview } from '../state/playlists'
 import { defaultPrefs, prefsForViewMode, useStore, type Prefs } from '../state/store'
 import { loadMetadataConfig, saveMetadataPublicPreference } from '../data/metadataProviders'
@@ -617,7 +619,14 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
   const draftRef = useRef(store.setupDraft)
   draftRef.current = store.setupDraft
   const [vkOpen, setVkOpen] = useState(false)
-  const [indexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
+  const [rawIndexReport, setIndexReport] = useState<SourceIndexReport | null>(null)
+  const indexOwner=useRef<typeof store.sourceEditOwner|null>(null)
+  const indexAddress=useRef<string|null>(null)
+  const indexInputEpoch=useRef(0)
+  const indexQueryEpoch=useRef(0)
+  const clearIndexReport=()=>{indexOwner.current=null;indexAddress.current=null;setIndexReport(null)}
+  const indexReport=indexOwner.current===store.sourceEditOwner&&indexAddress.current===sourceIndexUrl.trim()?rawIndexReport:null
+  const beginSourceImport=useSourceImportLease(store.sourceEditOwner,store.canWriteSourceOwner,!store.isKidsMode)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const beginOperation = (kind: Exclude<SetupOperationKind, 'guide'>) => {
@@ -639,79 +648,98 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
     const trimmed = playlistUrl.trim()
     const requestedName = playlistName.trim()
     if (!trimmed) return
+    const lease=beginSourceImport()
+    if(!lease)return
     const operation = operationEpoch.current
     const operationId = beginOperation('playlist')
-    if (!operationId) return
+    if (!operationId) {lease.finish();return}
+    const current=()=>lease.current()&&operationEpoch.current===operation&&draftRef.current.playlistUrl.trim()===trimmed&&draftRef.current.playlistName.trim()===requestedName
     setupFetchIds.current.add(operationId)
     setBusy('direct')
     setError(null)
     try {
       const result = await readForPreview(() => fetchPlaylist(trimmed, operationId))
-      if (operationEpoch.current !== operation || draftRef.current.playlistUrl.trim() !== trimmed || draftRef.current.playlistName.trim() !== requestedName) return
+      if (!current()) return
       if ('error' in result) return setError(result.error)
-      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
+      const taken = [...store.playlists, ...store.guides, ...store.sources, ...store.xtreamSources].map((x) => x.name)
       const desired = requestedName || addressLabel(trimmed)
       const finalName = uniqueImportName(desired, 'Playlist', taken)
-      const saved = await store.addSetupPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) }, result.report)
-      if (operationEpoch.current !== operation || draftRef.current.playlistUrl.trim() !== trimmed || draftRef.current.playlistName.trim() !== requestedName) return
-      if (!saved) return setError('Kinora read the playlist but could not save it. Check available storage and try again.')
+      const receipt=await store.addCheckedPlaylist({ name: finalName, origin: 'url', url: trimmed, label: addressLabel(trimmed) },result.report,current)
+      if (!current()) return
+      if (receipt.status!=='saved') return setError(receipt.status==='uncertain'?'The playlist save could not be verified. Restart Kinora before retrying.':'Kinora read the playlist but could not save it. Check available storage and try again.')
       store.updateSetupDraft({ playlistUrl: '', playlistName: '' })
     } finally {
       store.finishSetupOperation(operationId)
       setupFetchIds.current.delete(operationId)
-      if (operationEpoch.current === operation) setBusy(null)
+      if (lease.finish()&&operationEpoch.current===operation) setBusy(null)
     }
   }
 
   const loadIndex = async () => {
     const trimmed = sourceIndexUrl.trim()
     if (!trimmed) return
+    const lease=beginSourceImport()
+    if(!lease)return
     const operation = operationEpoch.current
     const operationId = beginOperation('index')
-    if (!operationId) return
+    if (!operationId) {lease.finish();return}
+    const inputEpoch=indexInputEpoch.current
+    const current=()=>lease.current()&&operationEpoch.current===operation&&indexInputEpoch.current===inputEpoch&&draftRef.current.sourceIndexUrl.trim()===trimmed
     setupFetchIds.current.add(operationId)
     setBusy('index')
+    // Explicit reload retires the prior report: refusal must not look like a
+    // newly checked list for the same address.
+    clearIndexReport()
     setError(null)
     try {
       const report = await fetchSourceIndex(trimmed, operationId)
-      if (operationEpoch.current !== operation || draftRef.current.sourceIndexUrl.trim() !== trimmed) return
+      if (!current()) return
       if (!report) {
         setError('Loading remote source indexes requires the Kinora desktop app.')
       } else {
+        indexOwner.current=store.sourceEditOwner
+        indexAddress.current=trimmed
         setIndexReport(report)
       }
     } catch (e) {
-      if (operationEpoch.current !== operation || draftRef.current.sourceIndexUrl.trim() !== trimmed) return
+      if (!current()) return
       setError(e instanceof Error ? e.message : 'Kinora could not read this source index.')
     } finally {
       store.finishSetupOperation(operationId)
       setupFetchIds.current.delete(operationId)
-      if (operationEpoch.current === operation) setBusy(null)
+      if (lease.finish()&&operationEpoch.current===operation) setBusy(null)
     }
   }
 
   const addFromIndex = async (entry: SourceIndexEntry) => {
+    if(!indexReport||!indexReport.entries.includes(entry))return
+    const lease=beginSourceImport()
+    if(!lease)return
     const operation = operationEpoch.current
     const requestedIndex = sourceIndexUrl.trim()
     const requestedQuery = sourceIndexQuery.trim()
     const operationId = beginOperation('playlist')
-    if (!operationId) return
+    if (!operationId) {lease.finish();return}
+    const inputEpoch=indexInputEpoch.current,queryEpoch=indexQueryEpoch.current
+    const current=()=>lease.current()&&operationEpoch.current===operation&&indexInputEpoch.current===inputEpoch&&indexQueryEpoch.current===queryEpoch&&draftRef.current.sourceIndexUrl.trim()===requestedIndex&&draftRef.current.sourceIndexQuery.trim()===requestedQuery
     setupFetchIds.current.add(operationId)
     setBusy(entry.id)
     setError(null)
     try {
       const result = await readForPreview(() => fetchPlaylist(entry.url, operationId))
-      if (operationEpoch.current !== operation || draftRef.current.sourceIndexUrl.trim() !== requestedIndex || draftRef.current.sourceIndexQuery.trim() !== requestedQuery) return
+      if (!current()) return
       if ('error' in result) return setError(result.error)
-      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-      store.addPlaylist(
-        { name: uniqueImportName(entry.name, indexReport?.title ?? 'Index', taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) },
-        result.report,
+      const taken = [...store.playlists, ...store.guides, ...store.sources, ...store.xtreamSources].map((x) => x.name)
+      const receipt=await store.addCheckedPlaylist(
+        { name: uniqueImportName(entry.name, indexReport.title, taken), origin: 'url', url: entry.url, label: addressLabel(entry.url) },
+        result.report,current,
       )
+      if (!current()) return
+      if(receipt.status!=='saved')setError(receipt.status==='uncertain'?'The playlist save could not be verified. Restart Kinora before retrying.':'Kinora read the playlist but could not save it. Check available storage and try again.')
     } finally {
       store.finishSetupOperation(operationId)
       setupFetchIds.current.delete(operationId)
-      if (operationEpoch.current === operation) setBusy(null)
+      if (lease.finish()&&operationEpoch.current===operation) setBusy(null)
     }
   }
 
@@ -805,7 +833,10 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
                 type="url"
                 placeholder="https://github.com/owner/repo or https://example.com/index.json"
                 value={sourceIndexUrl}
-                onChange={(e) => { setError(null); setIndexReport(null); store.updateSetupDraft({ sourceIndexUrl: e.target.value }) }}
+                onChange={(e) => {
+                  if(e.target.value.trim()!==draftRef.current.sourceIndexUrl.trim()){indexInputEpoch.current++;clearIndexReport()}
+                  setError(null);store.updateSetupDraft({sourceIndexUrl:e.target.value})
+                }}
               />
             </label>
             <div>
@@ -829,7 +860,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
                     type="search"
                     placeholder={`Filter ${indexReport.title}`}
                     value={sourceIndexQuery}
-                    onChange={(e) => { setError(null); store.updateSetupDraft({ sourceIndexQuery: e.target.value }) }}
+                    onChange={(e) => {if(e.target.value.trim()!==draftRef.current.sourceIndexQuery.trim())indexQueryEpoch.current++;setError(null);store.updateSetupDraft({sourceIndexQuery:e.target.value})}}
                   />
                 </label>
                 <ul className="setup-list">
@@ -896,6 +927,7 @@ function GuideStep({
   draftRef.current = store.setupDraft
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const beginSourceImport=useSourceImportLease(store.sourceEditOwner,store.canWriteSourceOwner,!store.isKidsMode)
   const beginOperation = () => {
     const id = createSetupOperationId('guide')
     return store.beginSetupOperation(id) ? id : null
@@ -904,42 +936,41 @@ function GuideStep({
   const add = async (url: string, name: string) => {
     const requestedUrl = url.trim()
     if (!requestedUrl) return
+    const lease=beginSourceImport()
+    if(!lease)return
     const operation = operationEpoch.current
     const operationId = beginOperation()
-    if (!operationId) return
+    if (!operationId) {lease.finish();return}
+    const current=()=>lease.current()&&operationEpoch.current===operation&&draftRef.current.guideUrl.trim()===requestedUrl
     setupFetchIds.current.add(operationId)
     setBusy(true)
     setError(null)
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    let preserveCache=false
     try {
       const result = await readGuideForPreview(
         () => fetchGuide(guideId, requestedUrl, operationId),
         async () => ({ matched: 0, wanted: 0 }),
       )
-      if (operationEpoch.current !== operation || draftRef.current.guideUrl.trim() !== requestedUrl) return
-      if ('error' in result) {
-        setError(result.error)
-        return
-      }
-      const taken = [...store.playlists, ...store.guides].map((x) => x.name)
-      const finalName = taken.includes(name) ? `${name} (${store.guides.length + 1})` : name
-      store.addGuide(
-        guideId,
-        {
-          name: finalName,
-          origin: 'url',
-          url: requestedUrl,
-          label: addressLabel(requestedUrl),
-          playlists: store.playlists.map((p) => p.id),
-        },
-        result.summary,
-      )
+      if (!current()) return
+      if ('error' in result) { setError(result.error); return }
+      const taken = [...store.playlists, ...store.guides, ...store.sources, ...store.xtreamSources].map((x) => x.name)
+      const finalName = taken.some(existing=>existing.toLowerCase()===name.toLowerCase()) ? uniqueImportName(name,'Guide',taken) : name
+      preserveCache=true
+      const receipt=await store.addCheckedGuide(guideId, {
+        name: finalName, origin: 'url', url: requestedUrl, label: addressLabel(requestedUrl),
+        playlists: store.playlists.map((p) => p.id),
+      },result.summary,current)
+      preserveCache=receipt.status!=='failed'
+      if(!current())return
+      if(receipt.status!=='saved')return setError(receipt.status==='uncertain'?'The guide save could not be verified. Restart Kinora before retrying.':'Kinora read the guide but could not save it. Check available storage and try again.')
       store.updateSetupDraft({ guideUrl: '' })
       onNext('completed')
     } finally {
+      if(!preserveCache)await removeGuide(guideId).catch(()=>undefined)
       store.finishSetupOperation(operationId)
       setupFetchIds.current.delete(operationId)
-      if (operationEpoch.current === operation) setBusy(false)
+      if (lease.finish()&&operationEpoch.current===operation) setBusy(false)
     }
   }
 

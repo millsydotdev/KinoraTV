@@ -9,9 +9,10 @@ import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
 import { isExternalPodcastReference } from '../data/provenance'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
-import { fetchGuide, fetchPlaylist, guideProgrammes } from '../lib/native'
+import { fetchGuide, fetchPlaylist, guideProgrammes, removeGuide } from '../lib/native'
 import { addressLabel, readForPreview } from '../state/playlists'
 import { readGuideForPreview } from '../state/guides'
+import { useSourceImportLease } from '../state/useSourceImportLease'
 
 const PAGE_SIZE = 24
 
@@ -62,6 +63,7 @@ export function SourcesMasterDiscovery({
   const [shown, setShown] = useState<number>(PAGE_SIZE)
   const [detailResourceId, setDetailResourceId] = useState<string | null>(null)
   const [importingId, setImportingId] = useState<string | null>(null)
+  const beginSourceImport = useSourceImportLease(store.sourceEditOwner, store.canWriteSourceOwner, !store.isKidsMode)
 
   const allResources = useMemo(() => store.mediaLibrary.allResources.filter((resource) => !isEducationLesson(resource)), [store.mediaLibrary.allResources])
 
@@ -144,15 +146,18 @@ export function SourcesMasterDiscovery({
   const detailResource = linkedPodcast ?? (detailResourceId ? allResources.find((resource) => resource.id === detailResourceId) : undefined)
 
   const handleImportPlaylist = async (res: MediaResource) => {
-    if (isPlaylistImported(res.url) || importingId) return
+    if (isPlaylistImported(res.url)) return
+    const lease = beginSourceImport()
+    if (!lease) return
     setImportingId(res.id)
     try {
       const result = await readForPreview(() => fetchPlaylist(res.url))
+      if (!lease.current()) return
       if ('error' in result) {
         toast(`Failed to read playlist: ${result.error}`)
         return
       }
-      const taken = [...store.playlists, ...store.sources, ...store.guides].map((s) => s.name.toLowerCase())
+      const taken = [...store.playlists, ...store.sources, ...store.guides, ...store.xtreamSources].map((s) => s.name.toLowerCase())
       let name = res.name.slice(0, 44).trim()
       if (taken.includes(name.toLowerCase())) {
         for (let i = 2; ; i++) {
@@ -162,41 +167,53 @@ export function SourcesMasterDiscovery({
           }
         }
       }
-      store.addPlaylist({ name, origin: 'url', url: res.url, label: addressLabel(res.url) }, result.report)
+      const receipt = await store.addCheckedPlaylist({ name, origin: 'url', url: res.url, label: addressLabel(res.url) }, result.report, lease.current)
+      if (!lease.current()) return
+      if (receipt.status !== 'saved') { toast(receipt.status === 'uncertain' ? 'The playlist save could not be verified. Restart Kinora before retrying.' : 'The playlist could not be saved. Try again.'); return }
       toast(`Added ${name} to Live TV: ${result.report.channels.length} channels.`)
-    } catch (e) {
-      toast(`Failed to import: ${e instanceof Error ? e.message : 'Unknown error'}`)
+    } catch {
+      if (lease.current()) toast('The playlist could not be confirmed. Check saved sources before retrying.')
     } finally {
-      setImportingId(null)
+      if (lease.finish()) setImportingId(null)
     }
   }
 
   const handleImportGuide = async (res: MediaResource) => {
-    if (isGuideImported(res.url) || importingId) return
+    if (isGuideImported(res.url)) return
+    const lease = beginSourceImport()
+    if (!lease) return
     setImportingId(res.id)
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    let preserveCache = false
     try {
       const ids = [...new Set(store.channels.flatMap((c) => (c.sourceId && c.tvgId ? [c.tvgId] : [])))]
       const result = await readGuideForPreview(
         () => fetchGuide(guideId, res.url),
         async () => {
+          if (!lease.current()) return null
           if (ids.length === 0) return { matched: 0, wanted: 0 }
           const t = Date.now()
           const answers = await guideProgrammes([{ guide: guideId, ids }], t, t + 60_000)
           return answers ? { matched: answers[0]?.matches.filter((m) => m.channel).length ?? 0, wanted: ids.length } : null
         }
       )
+      if (!lease.current()) return
       if ('error' in result) {
         toast(`Failed to read guide: ${result.error}`)
         return
       }
       const forPlaylists = store.playlists.map((p) => p.id)
-      store.addGuide(guideId, { name: res.name.trim(), origin: 'url', url: res.url, label: addressLabel(res.url), playlists: forPlaylists }, result.summary)
+      preserveCache = true
+      const receipt = await store.addCheckedGuide(guideId, { name: res.name.trim(), origin: 'url', url: res.url, label: addressLabel(res.url), playlists: forPlaylists }, result.summary, lease.current)
+      preserveCache = receipt.status !== 'failed'
+      if (!lease.current()) return
+      if (receipt.status !== 'saved') { toast(receipt.status === 'uncertain' ? 'The guide save could not be verified. Restart Kinora before retrying.' : 'The guide could not be saved. Try again.'); return }
       toast(`Added ${res.name.trim()}: ${result.summary.programmes} programmes.`)
-    } catch (e) {
-      toast(`Failed to import guide: ${e instanceof Error ? e.message : 'Unknown error'}`)
+    } catch {
+      if (lease.current()) toast('The guide could not be confirmed. Check saved sources before retrying.')
     } finally {
-      setImportingId(null)
+      if (!preserveCache) await removeGuide(guideId).catch(() => undefined)
+      if (lease.finish()) setImportingId(null)
     }
   }
 

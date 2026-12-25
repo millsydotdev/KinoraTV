@@ -1309,9 +1309,11 @@ export function AddSource() {
   const [notes, setNotes] = useState('')
   const [podcastPreview, setPodcastPreview] = useState<{ profileId: string; feed: PodcastParseResult } | null>(null)
   const activeProfile = useRef(store.activeProfile.id)
-  const sourceOwner = useRef({ profileId: store.activeProfile.id, generation: 0 })
-  if (sourceOwner.current.profileId !== store.activeProfile.id)
-    sourceOwner.current = {profileId:store.activeProfile.id,generation:sourceOwner.current.generation+1}
+  // The actual admitted profile epoch changes even if a batched A→B→A
+  // transition never renders B. A draft belongs to that exact owner, not
+  // merely the currently displayed profile ID.
+  const sourceOwner = useRef(store.sourceEditOwner)
+  sourceOwner.current = store.sourceEditOwner
   activeProfile.current = store.activeProfile.id
   const previewOwner=useRef<typeof sourceOwner.current|null>(null)
   const customPreviewOwner = useRef<string | null>(null)
@@ -1457,11 +1459,22 @@ export function AddSource() {
     }
   }
 
-  const checkUrl = (candidate?: string) => {
+  const updatePlaylistUrl = (value: string) => {
+    if (value === url) return
+    setUrl(value)
+    setErrors(current => ({ ...current, url: undefined }))
+  }
+
+  const checkUrl = (candidate?: string, onBlur = false) => {
     const value = typeof candidate === 'string' ? candidate : url
     const playlistKind: SourceKind = kind === 'm3u8' || kind === 'url-list' ? kind : 'm3u'
     const checked = isGuide ? checkGuideUrl(value, store.guides.map((g) => g.url)) : checkPlaylistUrl(value, playlistKind, store.playlists.map((s) => s.url))
-    setErrors({ url: 'error' in checked ? checked.error : undefined })
+    // A valid syntax-only blur must not erase the native download refusal.
+    // WebKit can deliver focusout after the submit disabled the input and
+    // its immediate native response landed. Only an edit or a new explicit
+    // scan clears the previous result.
+    if ('error' in checked) setErrors(current => ({ ...current, url: checked.error }))
+    else if (!onBlur) setErrors(current => ({ ...current, url: undefined }))
     return 'url' in checked ? checked.url : null
   }
   const checkName = () => {
@@ -1475,6 +1488,8 @@ export function AddSource() {
   const load = async (next: { origin: PlaylistSource['origin']; url: string | null; label: string; name: string }, read: () => Promise<PlaylistReport | null>) => {
     // Disabled controls stop clicks, but not every way of submitting a form: refuse a second read outright.
     if (!nativeSourceImportAvailable) return setErrors({ url: nativeImportUnavailable })
+    const owns=store.canWriteSourceOwner
+    if (!owns() || store.isKidsMode) return setErrors({url:'The active profile changed or source editing is unavailable. Review the source again.'})
     if (reading.current) return
     reading.current = true
     const token = ++attempt.current
@@ -1483,7 +1498,7 @@ export function AddSource() {
     const owner=sourceOwner.current
     const result = await readForPreview(read)
     reading.current = false
-    if (token !== attempt.current || owner!==sourceOwner.current) { if(token===attempt.current)setBusy(false); return } // a newer attempt started; this result is stale
+    if (token !== attempt.current || owner!==sourceOwner.current || !owns() || !sourcePageActive.current) { if(sourcePageActive.current&&token===attempt.current)setBusy(false); return } // a newer attempt started; this result is stale
     setBusy(false)
     if ('error' in result) return setErrors({ url: result.error })
     previewOwner.current=owner
@@ -1494,6 +1509,8 @@ export function AddSource() {
   }
   const loadGuide = async (next: { origin: GuideSource['origin']; url: string | null; label: string; name: string }, read: () => Promise<GuideSummary | null>) => {
     if (!nativeSourceImportAvailable) return setErrors({ url: nativeImportUnavailable })
+    const owns=store.canWriteSourceOwner
+    if (!owns() || store.isKidsMode) return setErrors({url:'The active profile changed or source editing is unavailable. Review the source again.'})
     if (reading.current) return
     reading.current = true
     const token = ++attempt.current
@@ -1504,6 +1521,7 @@ export function AddSource() {
     guideImportStarted.current=true
     guideReadPending.current=true
     const result = await readGuideForPreview(read, async () => {
+      if (!owns() || owner!==sourceOwner.current || !sourcePageActive.current || token!==attempt.current) return null
       if (ids.length === 0) return { matched: 0, wanted: 0 }
       const t = Date.now()
       const answers = await guideProgrammes([{ guide: guideId, ids }], t, t + 60_000)
@@ -1513,7 +1531,7 @@ export function AddSource() {
       if(!sourcePageActive.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId).catch(()=>undefined)
     })
     reading.current = false
-    if (token !== attempt.current || owner!==sourceOwner.current) { if(token===attempt.current)setBusy(false); return }
+    if (token !== attempt.current || owner!==sourceOwner.current || !owns() || !sourcePageActive.current) { if(sourcePageActive.current&&token===attempt.current)setBusy(false); return }
     setBusy(false)
     if ('error' in result) return setErrors({ url: result.error })
     previewOwner.current=owner
@@ -1892,7 +1910,8 @@ export function AddSource() {
       return
     }
     if ((!guidePreview && !preview) || reading.current || !checkName()) return
-    if (previewOwner.current!==sourceOwner.current || !nativeSourceImportAvailable || store.isKidsMode) {
+    const owns=store.canWriteSourceOwner
+    if (previewOwner.current!==sourceOwner.current || !owns() || !nativeSourceImportAvailable || store.isKidsMode) {
       setPreview(null)
       setGuidePreview(null)
       setStep(1)
@@ -1901,12 +1920,12 @@ export function AddSource() {
     }
     const owner=sourceOwner.current
     const token=++attempt.current
-    const current=()=>sourcePageActive.current&&sourceOwner.current===owner&&token===attempt.current
+    const current=()=>sourcePageActive.current&&sourceOwner.current===owner&&token===attempt.current&&owns()
     const finishSaving=()=>{
       reading.current=false
       if(sourcePageActive.current&&token===attempt.current){
         setBusy(false)
-        if(sourceOwner.current!==owner){
+        if(sourceOwner.current!==owner || !owns()){
           setPreview(null)
           setGuidePreview(null)
           setStep(1)
@@ -2227,14 +2246,14 @@ export function AddSource() {
             <label className="field">
               <span>{isGuide ? 'Paste a guide URL' : 'Paste a playlist URL'}</span>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input className="input input-lg" style={{ flex: 1 }} type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={(e) => checkUrl(e.currentTarget.value)} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy || !nativeSourceImportAvailable} autoFocus />
+                <input className="input input-lg" style={{ flex: 1 }} type="url" inputMode="url" value={url} onChange={(e) => updatePlaylistUrl(e.target.value)} onBlur={(e) => checkUrl(e.currentTarget.value, true)} placeholder={isGuide ? 'e.g. https://example.com/guide.xml.gz' : 'e.g. https://example.com/playlist.m3u'} aria-invalid={errors.url ? true : undefined} disabled={busy || !nativeSourceImportAvailable} autoFocus />
                 <button type="button" className="btn btn-ghost btn-icon-only" onClick={() => setVkOpen(true)} aria-label="Open on-screen keyboard" title="On-screen keyboard" disabled={busy || !nativeSourceImportAvailable}>
                   <Icon name="keyboard" size={18} />
                 </button>
               </div>
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Only add sources you have permission to use.</span>}
             </label>
-            <VirtualKeyboard open={vkOpen && nativeSourceImportAvailable} value={url} onChange={setUrl} onSubmit={() => { setVkOpen(false); void scanUrl() }} onClose={() => setVkOpen(false)} title={isGuide ? 'Enter Guide URL' : 'Enter Playlist URL'} urlMode />
+            <VirtualKeyboard open={vkOpen && nativeSourceImportAvailable} value={url} onChange={updatePlaylistUrl} onSubmit={() => { setVkOpen(false); void scanUrl() }} onClose={() => setVkOpen(false)} title={isGuide ? 'Enter Guide URL' : 'Enter Playlist URL'} urlMode />
             <div className="field" data-tour="source-type">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />

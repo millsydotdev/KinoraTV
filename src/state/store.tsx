@@ -29,6 +29,7 @@ import { createGuideRequestTracker, withoutGuideDays } from './guideRequests'
 import { DEFAULT_TASK_FEEDBACK_DETAIL, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } from '../lib/taskFeedback'
 import { createGuideScope, readGuideScopeReceipts, type GuideWindowReadiness } from './guideScope'
 import { createGuideReadQueue } from './guideReadQueue'
+import { sameSourceDocument, sourceAddPreimage, sourceDocument } from './sourceAddReceipt'
 import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideImportOutcome, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
@@ -856,10 +857,11 @@ function useStoreValue(
   const sourceRestoreNativeLease = useRef<SavedSourceWriteLease | null>(null)
   const [sourceRestartRequired, setSourceRestartRequired] = useState<string | null>(null)
   const sourceWrites = useRef(new Set<Promise<void>>())
-  const normalSourceSave = (saved: SavedState, checked = false) => {
-    const write = checked ? saveSources(saved, undefined, true) : saveSources(saved)
+  const acknowledgedSources=useRef<SavedState|null>(null)
+  const normalSourceSave = (saved: SavedState, checked = false, expected?:SavedState) => {
+    const write = checked ? saveSources(saved, undefined, true, expected) : saveSources(saved)
     sourceWrites.current.add(write)
-    void write.then(() => sourceWrites.current.delete(write), () => sourceWrites.current.delete(write))
+    void write.then(() => {acknowledgedSources.current=sourceDocument(saved);sourceWrites.current.delete(write)}, () => sourceWrites.current.delete(write))
     return write
   }
   const forbidStaleSourceEdit=()=>{
@@ -903,28 +905,25 @@ function useStoreValue(
   type CheckedSourceAdd = { status:'saved'; id:string } | { status:'failed' | 'uncertain' }
   type SourceAddIntent = (
     { kind:'playlist'; source:PlaylistSource } | { kind:'guide'; source:GuideSource }
-  ) & { started:boolean; isCurrent:()=>boolean; checked:boolean; resolve:(result:CheckedSourceAdd)=>void }
+  ) & { started:boolean; isCurrent:()=>boolean; resolve:(result:CheckedSourceAdd)=>void }
   const [setupPlaylistSave, setSetupPlaylistSave] = useState<SourceAddIntent | null>(null)
   const pendingSetupPlaylistSave = useRef<SourceAddIntent | null>(null)
-  const queueSourceAdd = useCallback((source: { kind:'playlist'; source:PlaylistSource } | { kind:'guide'; source:GuideSource }, isCurrent:()=>boolean, checked:boolean):Promise<CheckedSourceAdd> => {
+  const queueSourceAdd = useCallback((source: { kind:'playlist'; source:PlaylistSource } | { kind:'guide'; source:GuideSource }, isCurrent:()=>boolean):Promise<CheckedSourceAdd> => {
     if (sourceRestoreGate.current || !inNativeShell() || !restored || !canSave.current ||
         pendingSourceRemoval.current || pendingSetupPlaylistSave.current || !canWriteProfileOwner() || !isCurrent()) return Promise.resolve({status:'failed'})
     return new Promise(resolve => {
-      const intent:SourceAddIntent = { ...source, started:false, isCurrent:()=>canWriteProfileOwner()&&isCurrent(), checked, resolve }
+      const intent:SourceAddIntent = { ...source, started:false, isCurrent:()=>canWriteProfileOwner()&&isCurrent(), resolve }
       pendingSetupPlaylistSave.current = intent
       setSetupPlaylistSave(intent)
     })
   }, [restored,canWriteProfileOwner])
-  const addCheckedPlaylist = useCallback((input: Parameters<typeof createSource>[1], report: PlaylistReport, isCurrent:()=>boolean, checked=true) => {
+  const addCheckedPlaylist = useCallback((input: Parameters<typeof createSource>[1], report: PlaylistReport, isCurrent:()=>boolean) => {
     const now = Date.now()
     const id = `pl-${now.toString(36)}-${(++lastOp.current).toString(36)}-${Math.random().toString(36).slice(2,8)}`
-    return queueSourceAdd({kind:'playlist',source:createSource(id,input,report,now)},isCurrent,checked)
+    return queueSourceAdd({kind:'playlist',source:createSource(id,input,report,now)},isCurrent)
   }, [queueSourceAdd])
-  const addSetupPlaylist=useCallback(async(input:Parameters<typeof createSource>[1], report:PlaylistReport) =>
-    (await addCheckedPlaylist(input,report,canWriteProfileOwner,false)).status==='saved',
-    [addCheckedPlaylist,canWriteProfileOwner])
   const addCheckedGuide=useCallback((id:string,input:Parameters<typeof createGuide>[1],summary:GuideSummary,isCurrent:()=>boolean) =>
-    queueSourceAdd({kind:'guide',source:createGuide(id,input,summary,Date.now())},isCurrent,true),[queueSourceAdd])
+    queueSourceAdd({kind:'guide',source:createGuide(id,input,summary,Date.now())},isCurrent),[queueSourceAdd])
   const applyPlaylistRemoval = useRef<(id: string, actor: string | null) => void>(() => {})
   const queueSourceRemoval = useCallback((target: SourceRemovalTarget): Promise<SourceRemovalResult> => {
     if (sourceRestoreGate.current || !restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve('failed')
@@ -1197,6 +1196,7 @@ function useStoreValue(
         if (!live || loaded === null) return // browser preview: sources stay in memory
         if (loaded === 'timeout') return setStorageNotice('unreadable') // never save over what could not be read
         setStorageNotice(loaded.notice)
+        acknowledgedSources.current=sourceDocument(loaded)
         const list = loaded.sources.map(restoreSource)
         const restoredGuides = includePlaylistsInGuides(loaded.guides.map(restoreGuide), list.map((source) => source.id))
         const restoredXtream: XtreamSource[] = await Promise.all(
@@ -1413,23 +1413,46 @@ function useStoreValue(
         setStorageNotice(notice=>notice==='save-failed'?null:notice)
         finish({status:'saved',id:source.id})
       }
-      void normalSourceSave(next,intent.checked).then(publish,async()=>{
+      const fence=()=>{
         setStorageNotice('save-failed')
-        if(!intent.checked){finish({status:'failed'});return}
-        // A lost IPC response can follow a real commit. Do not let a retry
-        // or cleanup destroy a possibly committed guide. Fence all ordinary
-        // source writes if the persistent outcome cannot be verified.
-        try{
-          const receipt=await loadSources({receiptOnly:true})
-          if(!receipt||receipt.notice||[...receipt.sources,...receipt.guides,...(receipt.xtreamSources??[])].some(row=>row.id===source.id))
-            throw new Error('Uncertain source commit.')
-          finish({status:'failed'})
-        }catch{
-          sourceRestoreGate.current=true
-          setSourceRestartRequired('The source save could not be verified. Restart Kinora to reload its saved sources before editing.')
-          finish({status:'uncertain'})
+        sourceRestoreGate.current=true
+        setSourceRestartRequired('The source save could not be verified. Restart Kinora to reload its saved sources before editing.')
+        finish({status:'uncertain'})
+      }
+      void (async()=>{
+        // The existing serial writer owns earlier saves; do not capture its
+        // acknowledged preimage until they have settled. The Add intent still
+        // blocks ordinary write scheduling while this preparation runs.
+        await Promise.allSettled([...sourceWrites.current])
+        if(!intent.isCurrent()){finish({status:'failed'});return}
+        let expected=sourceAddPreimage(saved,acknowledgedSources.current)
+        if(!expected){
+          // A separate native provider transaction can have changed the
+          // last known receipt. Admit a fresh native read only when it is
+          // exactly equivalent to the entire current renderer document.
+          try{
+            const receipt=await loadSources({receiptOnly:true})
+            if(receipt&&!receipt.notice)expected=sourceAddPreimage(saved,receipt)
+          }catch{/* No verified preimage. */}
         }
-      })
+        if(!intent.isCurrent()){finish({status:'failed'});return}
+        if(!expected){fence();return}
+        try{
+          await normalSourceSave(next,true,expected)
+          publish()
+        }catch{
+          setStorageNotice('save-failed')
+          // A missing new ID is not a rollback receipt: a peer may have
+          // changed unrelated configuration. Require the exact full admitted
+          // preimage before allowing any retry or guide-cache cleanup.
+          try{
+            const receipt=await loadSources({receiptOnly:true})
+            if(!receipt||receipt.notice||!sameSourceDocument(receipt,expected)||[...receipt.sources,...receipt.guides,...(receipt.xtreamSources??[])].some(row=>row.id===source.id))
+              throw new Error('Uncertain source commit.')
+            finish({status:'failed'})
+          }catch{fence()}
+        }
+      })()
       return
     }
     if (sourceRemoval) {
@@ -3742,7 +3765,7 @@ function useStoreValue(
         unresolvedRequirements: [...new Set([...setup.unresolvedRequirements, outcome.deferred])],
       } : {}),
     }),
-    addSetupPlaylist,addCheckedPlaylist,addCheckedGuide,
+    addCheckedPlaylist,addCheckedGuide,
     addStalkerSource,reconnectStalkerSource,cancelStalkerRefresh,
     beginSetup: (path: Exclude<OnboardingPath, null>, step: string) => updateSetup({ path, status: 'in_progress', step }),
     setSetupPath: (path: OnboardingPath) => updateSetup({ path, status: 'in_progress' }),

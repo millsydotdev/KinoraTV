@@ -75,13 +75,14 @@ describe('International Discovery & Expanded Master Catalogue', () => {
           lastSuccess: 1000,
           skipped: 0,
           duplicates: 0,
-          channels: [{ key: 'bbc1', name: 'BBC One', group: 'General', streamUrl: 'https://cdn.example/bbc1.m3u8' }],
+          // Native saved channels contain metadata only, never stream addresses.
+          channels: [{ key: 'bbc1', tvgId: null, name: 'BBC One', group: 'General', chno: null }],
         },
       ],
       guides: [],
       mappings: [],
       notice: null,
-    })
+    } satisfies SavedState & { notice: null })
     native.saveSources.mockResolvedValue(undefined)
   })
 
@@ -234,10 +235,28 @@ describe('International Discovery & Expanded Master Catalogue', () => {
 
       const importButton = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.includes('Import to Live TV'))!
       expect(importButton).toBeDefined()
+      let reject!: (error:Error)=>void
+      native.saveSources.mockReturnValueOnce(new Promise<void>((_resolve,fail)=>{reject=fail}))
       await click(importButton)
       expect(native.fetchPlaylist).toHaveBeenCalledWith(fixture.url)
-      const saved = native.saveSources.mock.calls.map(([snapshot]) => snapshot as SavedState)
-        .find((snapshot) => snapshot.sources.some((item) => item.url === fixture.url))
+      expect(document.body.textContent).not.toContain(`Added ${fixture.name} to Live TV`)
+      expect(native.saveSources.mock.calls.at(-1)).toEqual([expect.objectContaining({sources:expect.arrayContaining([expect.objectContaining({url:fixture.url})])}),undefined,true,expect.objectContaining({sources:expect.any(Array),guides:expect.any(Array),mappings:expect.any(Array)})])
+      expect(importButton.disabled).toBe(true)
+      native.loadSources.mockResolvedValueOnce({...native.saveSources.mock.calls.at(-1)![3],notice:null})
+      await act(async()=>reject(new Error('Authored storage refusal')));await settle()
+      expect(document.body.textContent).toContain('The playlist could not be saved. Try again.')
+      expect(importButton.disabled).toBe(false)
+      let accept!: ()=>void
+      native.saveSources.mockReturnValueOnce(new Promise<void>(resolve=>{accept=resolve}))
+      await click(importButton)
+      expect(document.body.textContent).not.toContain(`Added ${fixture.name} to Live TV`)
+      await act(async()=>accept());await settle()
+      expect(document.body.textContent).toContain(`Added ${fixture.name} to Live TV`)
+      const attempts=native.saveSources.mock.calls.filter(([snapshot,_lease,checked])=>checked===true&&(snapshot as SavedState).sources.some(item=>item.url===fixture.url))
+      expect(attempts).toHaveLength(2)
+      const first=attempts[0]![0] as SavedState
+      const saved=attempts.at(-1)![0] as SavedState
+      expect(saved.sources.find(item=>item.url===fixture.url)?.id).not.toBe(first.sources.find(item=>item.url===fixture.url)?.id)
       expect(saved).toBeDefined()
       expect(saved?.sources.some((item) => item.id === 'pl-existing-uk')).toBe(true)
     } finally {

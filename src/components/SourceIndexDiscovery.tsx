@@ -6,7 +6,7 @@
  * Zero hardcoded third-party providers or channels.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Icon } from './Icon'
 import { DemoNote, StateBlock } from './ui'
 import { useToast } from './Toast'
@@ -15,11 +15,14 @@ import {
   fetchPlaylist,
   fetchSourceIndex,
   loadSourceIndexes,
+  removeGuide,
   saveSourceIndexes,
   type SourceIndexEntry,
   type SourceIndexEntryKind,
 } from '../lib/native'
-import { addressLabel } from '../state/playlists'
+import { addressLabel, readForPreview } from '../state/playlists'
+import { readGuideForPreview } from '../state/guides'
+import { useSourceImportLease } from '../state/useSourceImportLease'
 import {
   filterSourceIndexEntries,
   isSourceIndexStale,
@@ -44,7 +47,7 @@ export function SourceIndexDiscovery() {
   const [indexUrl, setIndexUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [importingUrl, setImportingUrl] = useState<string | null>(null)
-  const importOwner = useRef<string | null>(null)
+  const beginSourceImport = useSourceImportLease(store.sourceEditOwner, store.canWriteSourceOwner, !store.isKidsMode)
   const [error, setError] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<'checking' | 'ready' | 'unavailable' | 'desktop-required'>('checking')
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -158,63 +161,59 @@ export function SourceIndexDiscovery() {
   }
 
   const handleImportEntry = async (entry: SourceIndexEntry) => {
-    if (!activeIndex || importOwner.current !== null) return
-    importOwner.current = entry.url
+    if (!activeIndex) return
+    const lease = beginSourceImport()
+    if (!lease) return
     setImportingUrl(entry.url)
+    let guideId: string | null = null
+    let preserveCache = false
+    const taken = [...store.playlists, ...store.guides, ...store.sources, ...store.xtreamSources].map(row => row.name)
+    const refusal = (uncertain: boolean) => {
+      if (lease.current()) toast(uncertain ? 'The source save could not be verified. Restart Kinora before retrying.' : 'The source could not be saved. Try again.')
+    }
     try {
       if (entry.kind === 'guide') {
         const existingGuide = store.guides.find((g) => g.url === entry.url)
         if (existingGuide) {
-          toast(`Guide already imported as ${existingGuide.name}`)
+          if (lease.current()) toast(`Guide already imported as ${existingGuide.name}`)
           return
         }
-        const name = uniqueImportName(entry.name, activeIndex.title, store.guides.map((g) => g.name))
-        const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
-        const summary = await fetchGuide(guideId, entry.url)
-        if (!summary) {
-          toast('Importing XMLTV guides requires the Kinora desktop app.')
-          return
-        }
-        store.addGuide(
-          guideId,
-          {
-            name,
-            origin: 'url',
-            url: entry.url,
-            label: addressLabel(entry.url),
-            playlists: store.playlists.map((p) => p.id),
-          },
-          summary,
-        )
-        toast(`Imported EPG guide: ${name}`)
+        const name = uniqueImportName(entry.name, activeIndex.title, taken)
+        guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+        const id = guideId
+        const result = await readGuideForPreview(() => fetchGuide(id, entry.url), async () => ({ matched: 0, wanted: 0 }))
+        if (!lease.current()) return
+        if ('error' in result) { toast(result.error); return }
+        // Once native admission starts, an unexpected failure may still own the
+        // cache. Only an explicit safe refusal permits deletion.
+        preserveCache = true
+        const receipt = await store.addCheckedGuide(id, {
+          name, origin: 'url', url: entry.url, label: addressLabel(entry.url),
+          playlists: store.playlists.map((p) => p.id),
+        }, result.summary, lease.current)
+        preserveCache = receipt.status !== 'failed'
+        if (receipt.status !== 'saved') { refusal(receipt.status === 'uncertain'); return }
+        if (lease.current()) toast(`Imported EPG guide: ${name}`)
       } else {
         const existingPlaylist = store.playlists.find((p) => p.url === entry.url)
         if (existingPlaylist) {
-          toast(`Playlist already imported as ${existingPlaylist.name}`)
+          if (lease.current()) toast(`Playlist already imported as ${existingPlaylist.name}`)
           return
         }
-        const name = uniqueImportName(entry.name, activeIndex.title, store.playlists.map((p) => p.name))
-        const report = await fetchPlaylist(entry.url)
-        if (!report) {
-          toast('Importing playlists requires the Kinora desktop app.')
-          return
-        }
-        store.addPlaylist(
-          {
-            name,
-            origin: 'url',
-            url: entry.url,
-            label: addressLabel(entry.url),
-          },
-          report,
-        )
-        toast(`Imported playlist: ${name}`)
+        const name = uniqueImportName(entry.name, activeIndex.title, taken)
+        const result = await readForPreview(() => fetchPlaylist(entry.url))
+        if (!lease.current()) return
+        if ('error' in result) { toast(result.error); return }
+        const receipt = await store.addCheckedPlaylist({ name, origin: 'url', url: entry.url, label: addressLabel(entry.url) }, result.report, lease.current)
+        if (receipt.status !== 'saved') { refusal(receipt.status === 'uncertain'); return }
+        if (lease.current()) toast(`Imported playlist: ${name}`)
       }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : `Could not import ${entry.name}`)
+    } catch {
+      if (lease.current()) toast('The source could not be confirmed. Check saved sources before retrying.')
     } finally {
-      importOwner.current = null
-      setImportingUrl(null)
+      // A stale/failed preview owns only this unique generated guide ID.
+      if (guideId && !preserveCache) await removeGuide(guideId).catch(() => undefined)
+      if (lease.finish()) setImportingUrl(null)
     }
   }
 
