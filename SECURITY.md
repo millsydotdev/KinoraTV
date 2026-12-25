@@ -30,7 +30,7 @@ Please include:
 
 - A clear description of the vulnerability.
 - Steps to reproduce or a minimal proof-of-concept.
-- Affected platforms (Windows, macOS, Linux).
+- Exact version/build SHA and affected platforms (Windows, macOS, Linux, Android KinoraTV or Remote).
 - Potential impact and risk assessment.
 
 ### Response Timeline
@@ -45,20 +45,20 @@ Please include:
 When evaluating potential vulnerabilities, keep Kinora's core security invariants in mind:
 
 1. **Guarded Network Client (`src-tauri/src/fetch.rs`):**
-   - All outbound HTTP requests pass through the guarded native fetch engine.
+   - Native external source/stream requests use the guarded native fetch engine; local device and server flows have distinct authority. Do not bypass guarded resolution, redirects or redaction.
    - Kinora intentionally disables system proxies (`no_proxy()`) to prevent proxy-based SSRF bypasses.
-   - Hostnames are resolved through a guarded DNS resolver; loopback, private, CGNAT, link-local, and multicast IP destinations are strictly blocked.
+   - Hostnames are resolved through a guarded DNS resolver; production loopback, private, CGNAT, link-local and multicast IP destinations are blocked. Deliberate loopback fixture paths are dev-only and rejected in release builds.
    - Every redirect hop is re-validated against security policy.
-   - URL paths and query tokens are scrubbed from all error strings to prevent credential exposure.
+   - Keep credential-bearing paths and query tokens out of errors and logs; verify the actual error path before claiming redaction.
 
 2. **Stream URL and Credential Isolation:**
-   - Upstream stream URLs and authentication tokens are kept strictly in native Rust memory.
-   - The React frontend interacts solely with opaque handles through the custom protocol `kstream://localhost/<handle>`.
-   - Upstream URLs and tokens are never rendered to DOM elements, never written to disk, and never output to logs.
+   - Opaque playback handles isolate upstream addresses and tokens from the renderer; provider credentials and metadata stores have separate ownership and lifetime policies.
+   - Native guarded media playback receives opaque handles via `kstream://localhost/<handle>` (Linux/macOS) or `http://kstream.localhost/<handle>` (Windows/Android WebViews). Browser-only previews and intentional local device paths are separate and do not establish native playback security.
+   - Do not expose upstream credentials in DOM, plain-text storage or logs. Native schema 4 stores saved playlist/guide addresses in authenticated encrypted form; legacy files require guarded migration. Do not claim universal absence of stored credentials without validating the actual store.
 
 3. **Local-First Profile Persistence:**
-   - User data is stored in user-scoped paths (`0700` directories, `0600` files).
-   - Saved sources and credentials are never transmitted to external servers or telemetry platforms.
+   - Use user-scoped restrictive storage permissions where the OS supports them. Verify actual ownership and recovery on the target platform.
+   - Do not transmit saved private information without user authorization. User-selected providers may receive authentication required for the requested connection; that is not telemetry authorization.
 
 4. **Guarded Playback Formats:**
    - HLS, MPEG-DASH, and direct HTTP(S) media, including MPEG-TS, are served through the native guarded stream path; the page receives opaque handles rather than upstream addresses.
@@ -81,12 +81,12 @@ Kinora enforces automated supply chain controls across development and CI/CD:
    - Node dependencies: Audited by the applicable security and release workflows using `npm audit`.
 
 2. **Software Bill of Materials (SBOM):**
-   - Every staging and production release generates a standard CycloneDX 1.5 JSON SBOM (`node scripts/generate-sbom.cjs`).
-   - The SBOM catalogues every frontend and native crate dependency with Package URL (PURL) identifiers.
+   - The production workflow generates a CycloneDX SBOM (`node scripts/generate-sbom.cjs`). Optional frontend-builder evidence includes an npm-resolved SBOM. The current staging workflow produces checksums but does not generate an SBOM.
+   - The production generator catalogues direct frontend dependencies declared in package.json and named crate/version entries from Cargo.lock with PURL identifiers. It does not enumerate resolved frontend transitive dependencies or prove an active native dependency graph; the separate frontend-builder SBOM uses npm resolved data.
 
 3. **Secret Scanning:**
    - Repository commits and pull requests are scanned for leaked credentials, private keys, and API tokens using Gitleaks in CI.
 
 4. **Cryptographic Release Integrity:**
-   - Every binary package is accompanied by SHA-256 checksums (`SHA256SUMS.txt`).
-   - Native packages and updater bundles are cryptographically signed using Minisign keys.
+   - Production release assets require verification against SHA-256 checksums (`SHA256SUMS.txt`).
+   - Production updater payloads require Minisign verification and signed-version binding; APK signing is separate. Unsigned local, CI or staging builds are not signed-release evidence. Review configured audit exceptions in Makefile and CI; no audit is a universal guarantee.

@@ -23,20 +23,26 @@ All participants agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md). To r
 2. Clone your fork and add the upstream remote:
 
    ```bash
-   git clone https://github.com/<your-username>/KinoraTV.git
+   git clone https://github.com/YOUR_GITHUB_USERNAME/KinoraTV.git
    cd KinoraTV
    git remote add upstream https://github.com/millsydotdev/KinoraTV.git
+   git fetch upstream
+   git switch --create fix/my-change upstream/v0.7.0
+   git rev-parse HEAD
+   git status --short
    ```
 
-3. Run the onboarding script (or install dependencies directly):
+   Replace YOUR_GITHUB_USERNAME with your actual fork. A read-only public clone does not need signing credentials. The current target is `v0.7.0`; if the task identifies another approved exact SHA, use it instead. Do not change a live checkout.
+
+3. Install locked dependencies and check the toolchain:
 
    ```bash
-   make setup
-   # Or directly:
-   npm install
+   npm ci
+   npm run doctor
+   npm run version:check
    ```
 
-   `npm install` also activates the repository Git hooks in `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`). See [DEVELOPMENT.md](DEVELOPMENT.md) for OS build dependencies on Linux, macOS, and Windows.
+   `npm ci` activates Git hooks through prepare. Use Node 22+, npm 10+, and Rust 1.92+ for native checks. See [DEVELOPMENT.md](DEVELOPMENT.md). The older `npm run setup` performs installation and environment creation, rather than just diagnostics.
 
 ### Credential-free local checkout and staging preparation
 
@@ -51,12 +57,21 @@ npm ci
 npm run doctor
 npm run lint:markdown
 npm run version:check
+npm run changelog:validate
+npm run typecheck
+npm test
 npm run build:staging
 ```
 
-Replace the path and revision with the real isolated path and approved SHA. Use the documented [development prerequisites](DEVELOPMENT.md); dependency/cache availability is a separate precondition. The checked-in [example environment](.env.example) is only for local overrides and does not require real accounts or secrets. If needed, copy its non-secret defaults into the disposable checkout only. Use [local synthetic fixtures](DOCKER.md#5-common-docker-commands) and the browser entry `npm run dev` for the ordinary Web app. A Web staging build is not an installed test; use the [staging guide](STAGING.md#6-staging-build-identification-and-verification) to build an unsigned package and verify launch/persistence only on an authorized compatible native host. Do not use a real profile or private provider URL to demonstrate the flow.
+Replace the path and revision with the real isolated path and approved SHA. Use the documented [development prerequisites](DEVELOPMENT.md); dependency/cache availability is a separate precondition. The checked-in [example environment](.env.example) is only for local overrides and does not require real accounts or secrets. If needed, copy its non-secret defaults into the disposable checkout only. Use [loopback-only synthetic fixtures](DOCKER.md#5-common-docker-commands) and the browser entry `npm run dev -- --host 127.0.0.1`. The Compose test service requires a separate full clone rather than a linked worktree. Alternatively, start the stdlib fixture source in a separate terminal:
 
-For a reproducible bug, use the Bug Report form above with the exact SHA, build type, fixture and shortest observed steps, expected/actual result, and safe screenshot/log. Security reports use the private path in [SECURITY.md](SECURITY.md). Prepare review as an ordinary PR or local owner handoff according to the [contribution review](#4-submitting-a-pull-request) and current owner authorization; this walkthrough performs no push, PR, dispatch or publishing. Obtain authorized staging artifacts only through the exact approved run/version and real release gate. See [RELEASE.md](RELEASE.md#6-rollback-procedures) for the rollback decision path.
+```bash
+FIXTURE_HOST=127.0.0.1 FIXTURE_PORT=18765 PUBLIC_URL=http://127.0.0.1:18765 python3 docker/fixtures/server.py
+```
+
+Check `curl -fsS http://127.0.0.1:18765/health` from another terminal. Mock health does not establish decoder acceptance; only the specifically compiled [development fixture build](scripts/native-smoke/README.md) permits designated native local fixture paths. Never enable this feature in release. A Web staging build is not an installed test; use the [staging guide](STAGING.md#6-staging-build-identification-and-verification) to build an unsigned package and verify launch/persistence only on an authorized compatible native host. Do not use a real profile or private provider URL to demonstrate the flow.
+
+For a reproducible bug, use the Bug Report form above with the exact SHA, build type, fixture and shortest observed steps, expected/actual result, and safe screenshot/log. Security reports use the private path in [SECURITY.md](SECURITY.md). Prepare review as an ordinary PR or local owner handoff according to the [contribution review](#4-submitting-a-pull-request) and current owner authorization; this walkthrough performs no push, PR, dispatch or publishing. Obtain authorized staging artifacts only through the exact approved run/version and real release gate as described in [STAGING.md](STAGING.md#5-developer-staging-workflow). See [RELEASE.md](RELEASE.md#6-rollback-procedures) for the rollback decision path.
 
 Run the full `npm run test:gate` on a host with the project’s Rust toolchain and other required checks. The doctor reports missing native tools separately from Web readiness. A successful Web build does not run the Rust gates or an installed smoke test.
 
@@ -67,14 +82,14 @@ Run the full `npm run test:gate` on a host with the project’s Rust toolchain a
 | Check local development readiness | `npm run doctor` | Read-only Node/npm/dependency check; reports optional Rust, Docker, and Linux WebKitGTK tools |
 | Install Git hooks | `npm run hooks:install` | Activates `.githooks/` locally |
 | Repo security & hygiene guard | `npm run guard` | Checks secrets, em-dashes, CSP, Rust SSRF rules, and IPC parity |
-| Browser web mode | `npm run dev` | Runs the React UI at `http://localhost:5199` (no Rust rebuild needed) |
+| Browser web mode | `npm run dev -- --host 127.0.0.1` | Runs the React UI at `http://localhost:5199` (no Rust rebuild needed) |
 | Full native desktop app | `npm run tauri:dev` | Runs the native Tauri 2 desktop window with hot reload |
 | TypeScript check | `npm run typecheck` | Runs `tsc -b` with no emit |
 | Frontend tests | `npm test` | Runs the Vitest suite |
-| Rust tests | `npm run test:rust` | Runs Cargo unit and integration tests in `src-tauri/` |
+| Rust tests | `npm run test:rust -- --locked` | Runs Cargo unit and integration tests in `src-tauri/` |
 | Full quality gate | `npm run test:gate` | Runs the multi-gate local verification pipeline |
 | Security & licence audits | `make audit` | Runs `npm audit`, `cargo audit`, and `cargo deny` |
-| Mock IPTV / EPG fixtures | `make docker-fixtures` | Starts a local mock streaming and EPG server on port `18765` |
+| Mock IPTV / EPG fixtures | [Loopback fixture procedure](DOCKER.md#5-common-docker-commands) | Starts synthetic fixture server without real sources |
 
 Use `npm run doctor` for a quick preflight, `npm run test:gate` on a host with the required native toolchain before claiming the full gate, and `npm run ci` when you need the fuller local CI parity run. See [native prerequisites](DEVELOPMENT.md). The doctor is read-only; it does not install software or probe real stream addresses.
 
@@ -94,9 +109,9 @@ Before editing code, read [AGENTS.md](AGENTS.md) for the full technical specific
    - Any new Rust Tauri command must be registered in `src-tauri/src/lib.rs`, declared in `src-tauri/build.rs`, granted in `src-tauri/capabilities/default.json`, and typed/validated in `src/lib/native.ts`.
 
 3. **Network and credential safety:**
-   - Outbound network requests live only in Rust via `src-tauri/src/fetch.rs` with `no_proxy()`, guarded DNS resolution, and private/loopback SSRF blocks.
+   - Native external source/stream requests use `src-tauri/src/fetch.rs` with `no_proxy()`, guarded DNS resolution, and private/loopback SSRF blocks.
    - Never expose upstream stream URLs, credentials, or tokens in the DOM, plain-text storage, error messages, or logs.
-   - Media playback routes through the guarded `kstream://localhost/<handle>` boundary (HLS, MPEG-DASH, direct media, and MPEG-TS). DRM, RTMP, RTSP, and UDP streams are refused.
+   - Native guarded HLS, MPEG-DASH, direct media and MPEG-TS playback uses opaque `kstream://localhost/<handle>` (Linux/macOS) or `http://kstream.localhost/<handle>` (Windows/Android WebViews). Browser-only preview and local device paths are separate. Unsupported DRM/RTMP/RTSP/UDP paths are refused by the native stream boundary.
    - Keep the Content Security Policy in `src-tauri/tauri.conf.json` strict.
 
 4. **UI, styling, and typography:**
@@ -107,11 +122,11 @@ Before editing code, read [AGENTS.md](AGENTS.md) for the full technical specific
 
 ## 4. Submitting a Pull Request
 
-1. **Create a focused branch** from `main` (or the target branch requested on the issue):
+1. **Create a focused branch** from the approved development target `v0.7.0` (or an exact alternate target expressly requested by the owner):
 
    ```bash
    git fetch upstream
-   git checkout -b fix/my-change upstream/main
+   git switch --create fix/my-change upstream/v0.7.0
    ```
 
 2. **Write tests for your change:**
@@ -123,6 +138,9 @@ Before editing code, read [AGENTS.md](AGENTS.md) for the full technical specific
 
    ```bash
    npm run guard
+   npm run lint:markdown
+   npm run version:check
+   npm run changelog:validate
    npm run typecheck
    npm test
    ```
@@ -130,14 +148,14 @@ Before editing code, read [AGENTS.md](AGENTS.md) for the full technical specific
    If you modified anything under `src-tauri/`, also run:
 
    ```bash
-   (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
-   npm run test:rust
+   (cd src-tauri && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings)
+   npm run test:rust -- --locked
    ```
 
 5. **Keep working files clean:**
    - Keep temporary screenshots, notes, or debug artefacts inside `.local/` (gitignored). Verify `git status --short` has no unintended untracked files.
 6. **Open the pull request:**
-   - Fill out the [Pull Request template](.github/PULL_REQUEST_TEMPLATE.md), link any related issue, and include screenshots for visible UI changes.
+   - Fill out the [Pull Request template](.github/PULL_REQUEST_TEMPLATE.md), link any related issue, record exact candidate SHA, version, tested platform, actual results/exclusions and screenshots for visible UI changes. Require applicable local gates and full hosted CI/security. Owner-controlled integration, main, staging and release are independent decisions; no auto promotion, direct main push or tag/dispatch is implied.
 
 ---
 

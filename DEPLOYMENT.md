@@ -1,6 +1,6 @@
 # Kinora Deployment and CI/CD Guide
 
-This document details the CI/CD pipeline automation, code signing infrastructure, environment variable management, and native packaging deployment workflows.
+This document describes the checked-in CI/CD, signing and packaging configuration. It does not authorize deployment or establish a successful production release.
 
 For the developer workflow and release gates, see [DEVELOPMENT-AND-RELEASE-WORKFLOW.md](docs/DEVELOPMENT-AND-RELEASE-WORKFLOW.md) and [RELEASE.md](RELEASE.md).
 
@@ -8,15 +8,16 @@ For the developer workflow and release gates, see [DEVELOPMENT-AND-RELEASE-WORKF
 
 ## 1. CI/CD Architecture Overview
 
-Kinora utilizes GitHub Actions for continuous integration, multi-platform packaging, code signing, and release deployment.
+The current target is unreleased 0.7.0 on `v0.7.0`.
 
 ```text
-[ Developer Branch ] -> [ ci.yml: Quality Gate ] -> [ PR Validation ]
-                               |
-[ Push to staging ]  -> [ staging.yml: 4-Platform Matrix ] -> [ GitHub Pre-Release: staging-latest ]
-                               |
-[ Tag: v0.6.0 ]      -> [ release.yml: 4-Platform Matrix ] -> [ GitHub Release Draft ]
+Approved development SHA -> full CI/security -> owner review
+  -> authorized staging artifact and installed QA
+  -> protected main PR and exact-main checks
+  -> separately approved release and recovery review
 ```
+
+The current promotion readiness workflow is manually dispatched, read-only, and takes a source branch and exact full SHA. It neither creates nor merges a PR. CI success provides evidence, not release authority.
 
 ---
 
@@ -24,126 +25,77 @@ Kinora utilizes GitHub Actions for continuous integration, multi-platform packag
 
 ### Continuous Integration (`.github/workflows/ci.yml`)
 
-- **Triggers:** Push to `main`, pull requests, manual `workflow_dispatch`.
-- **Environment:** Ubuntu 24.04 (Linux x86_64).
-- **Execution Steps:**
-  1. Setup Node.js 22 and stable Rust toolchain with `clippy` and `rustfmt`.
-  2. Install system libraries (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libssl-dev`, `patchelf`, `rpm`).
-  3. Install security audit tools: `cargo-audit`, `cargo-deny`.
-  4. Run `bash scripts/ci-local.sh` (version check, typecheck, Vitest, multi-timezone, Rust fmt/clippy/tests, security audit).
-  5. Build Linux packages (`.rpm`, `.deb`, `.AppImage`) via `npm run tauri:build`.
-  6. Upload build artifacts as `kinora-packages`.
+- Push and PR targets: `main`, `staging`, `v*`, `release/**`; manual workflow dispatch is also available.
+- Uses Node 22 and Rust stable (project minimum Rust 1.92), npm ci, version/changelog, security guard, Markdown, regression and frontend checks. `npm run ci` runs the local core including locked normal and fixture-feature Rust suites, dependency audits, and third-party notices. Hosted CI additionally includes native smoke and platform jobs.
+- Linux Ubuntu 24.04 unsigned RPM/DEB/AppImage builds use `npm run tauri:build -- --no-sign` and upload `kinora-packages-ci` (7-day retention).
+- Configured other native builds: Windows x64 (windows-latest), macOS Apple Silicon (macos-15), Intel (macos-15-intel); separate KinoraTV and Remote debug APK validation, Docker and secret scanning.
+- Security & CodeQL workflow checks main and versioned `v*` branches on push/PR, plus scheduled and manual runs. Green CI is not proof of physical devices, distribution or a signed release.
 
-### Automated Staging Deployment (`.github/workflows/staging.yml`)
+### Staging (`.github/workflows/staging.yml`)
 
-- **Triggers:** Push to `staging` branch, tags matching `staging-*` or `v*-staging*`, manual `workflow_dispatch` with dry-run toggle.
-- **Platform Matrix:**
-  - `linux-x64` (Ubuntu 24.04): `.rpm`, `.deb`, `.AppImage`
-  - `windows-x64` (Windows Latest): `.exe` (NSIS), `.msi`
-  - `macos-arm64` (macOS Latest): Apple Silicon `.dmg`
-  - `macos-x64` (macOS Latest): Intel `.dmg`
-- **Execution Steps:**
-  1. Execute full quality gate (`scripts/quality-gate.sh`).
-  2. Build native staging packages using `npm run tauri:build:staging` with Minisign signing if secret is present.
-  3. Generate SHA-256 checksums per platform.
-  4. Consolidate artifacts into `staging-dist/` and generate unified `SHA256SUMS-staging.txt`.
-  5. Where separately authorized and not a dry run, a gated publication job may target `staging-latest`. Build artifacts and that publication are different outcomes.
+- Trigger paths: staging branch, staging tags and manual dispatch, whose dry run defaults to true. Branch/tag triggers can enter publication. Do not use them as tests.
+- Configured matrix: Linux x64 (Ubuntu 24.04), Windows x64 (windows-latest), Apple Silicon (macos-15) and Intel (macos-15-intel). Platform builds use staging Tauri configuration, signed only when authorized signing inputs are present, otherwise unsigned.
+- Each platform uploads `kinora-staging-<platform>` with checksums (14 days).
+- Only a successful build with dry_run not true and reviewed non-development changelog metadata can reach the existing publication job. It may replace existing staging-latest assets; separate approval/recovery is required. See [STAGING.md](STAGING.md#5-developer-staging-workflow) for exact authorized artifact retrieval.
 
-### Multi-Platform Production Release Pipeline (`.github/workflows/release.yml`)
+### Production (`.github/workflows/release.yml`)
 
-- **Triggers:** Push of tags matching `v*`, manual `workflow_dispatch` with dry-run toggle.
-- **Platform Matrix:**
-  - `linux-x64` (Ubuntu 24.04): `.rpm`, `.deb`, `.AppImage`
-  - `windows-x64` (Windows Server 2022): `.exe` (NSIS), `.msi`
-  - `macos-arm64` (macOS 14+): Apple Silicon `.dmg`, `.app.tar.gz`
-  - `macos-x64` (macOS 13+): Intel `.dmg`, `.app.tar.gz`
-- **Execution Steps:**
-  1. Validate version consistency and determine release channel (stable vs pre-release).
-  2. Build native packages per target architecture.
-  3. Sign binaries and update archives using Minisign and Apple certificates.
-  4. Consolidate SHA-256 checksums into `SHA256SUMS.txt`.
-  5. Generate `latest.json` updater manifest with platform URLs and signatures.
-  6. Release artifact verification and any approved production publication are separate. Follow [release approval](RELEASE.md#5-production-release-approval); this guide grants neither dispatch nor publishing authority.
+- Versioned tag commit must already be on main; manual production publication requires main, publish_release true, dry_run false. These are configured triggers, not authorization.
+- Exact main CI/security success, dependency readiness, locked audits and reviewed release metadata precede production builds.
+- Configured desktop release targets: Linux x64 Ubuntu 24.04 and arm64 Ubuntu 24.04-arm; Windows x64 windows-latest and arm64 windows-11-arm; macOS arm64 macos-15 and x64 macos-15-intel. Separate KinoraTV and Kinora Remote signed APK/AAB jobs.
+- Desktop updater payloads require valid signed-version signatures; Android package identities and signing are separate. Verify checksums, SBOM and exact artifacts before publication. Existing same-tag asset replacement and remote reachability-only checking remain recovery/provenance concerns, not atomic proof.
+- Follow [release approval](RELEASE.md#5-production-release-approval) and [rollback](RELEASE.md#6-rollback-procedures). Do not trigger these workflows, change secrets/protection, promote to main, or publish stores just to test development.
 
 ---
 
 ## 3. Environment Variables and Secrets Reference
 
-### GitHub Actions Secrets
+### Protected signing inputs
 
-These are workflow input names, not claims that the repository currently has them configured. The credential-free local walkthrough does not require them; do not enable, inspect or put genuine values in a development checkout.
+Workflow input names are not evidence that credentials are configured. Ordinary local development and unsigned CI need no real accounts or signing inputs.
 
-| Secret Name | Purpose | Required For |
-|---|---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | Minisign private key for updater bundle signing | Release, Staging & CI builds |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for the Minisign private key | Release, Staging & CI builds |
-| `APPLE_CERTIFICATE` | Base64-encoded Developer ID Application certificate | macOS releases |
-| `APPLE_CERTIFICATE_PASSWORD` | Password for the Apple signing certificate | macOS releases |
-| `APPLE_SIGNING_IDENTITY` | 10-character Team ID or Common Name on certificate | macOS releases |
-| `APPLE_ID` | Apple ID email for notarization service | macOS releases |
-| `APPLE_PASSWORD` | App-specific password for Apple notarization | macOS releases |
-| `APPLE_TEAM_ID` | 10-character Apple Developer Team ID | macOS releases |
+| Input | Purpose |
+|---|---|
+| TAURI_SIGNING_PRIVATE_KEY | Protected updater bundle signing |
+| TAURI_SIGNING_PRIVATE_KEY_PASSWORD | Key password; workflow also supports TAURI_SIGNING_KEY_PASSWORD |
+| APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD | macOS certificate input |
+| APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID | macOS signing/notarization inputs |
+| `ANDROID_TV_KEYSTORE_*` and `ANDROID_REMOTE_KEYSTORE_*` | Separate protected Android release signing; inspect exact required names in release workflow, never values |
 
-### Local Development Environment (`.env`)
+### Local environment
 
-Create a local `.env` file based on `.env.example`:
+Only if needed, in a disposable checkout:
 
 ```bash
-cp .env.example .env
+test -e .env || cp .env.example .env
 ```
 
-All `.env` files are excluded from source control by `.gitignore`. No credentials may ever be committed.
+Do not commit private provider URLs, tokens, secrets or signing material.
 
 ---
 
 ## 4. Local Build Procedures
 
-### Production Desktop Package Build
+On an authorized compatible native host with [prerequisites](DEVELOPMENT.md), use unsigned packaging. Linux x64 additionally prepares checksum-pinned speech assets using CMake and its C/C++ toolchain.
 
 ```bash
-# Linux (creates RPM, DEB, AppImage in src-tauri/target/release/bundle/)
-npm run tauri:build
-```
-
-### Staging Desktop Package Build
-
-```bash
-# Uses staging configuration and separate bundle identifier (io.github.millsydotdev.kinora.staging)
-npm run tauri:build:staging
-
-# Unsigned staging build
+npm ci
+npm run doctor
+npm run version:check
+npm run tauri:build -- --no-sign
+# Separate staging configuration:
 npm run tauri:build:staging -- --no-sign
 ```
 
-### Unsigned Development Build
-
-```bash
-# Builds native binary without requiring signing keys
-npm run tauri:build -- --no-sign
-```
+Run one build at a time under approved resource limits. Record actual package path, target and exact SHA; target-specific paths differ. A Web `npm run build` is not a native package. Only a separately approved signing runner can use protected signing inputs.
 
 ---
 
 ## 5. Post-Deployment Verification
 
-Following a deployment or installation:
+Following separately approved installation in a disposable test profile:
 
-1. **Verify Integrity:**
-
-   ```bash
-   sha256sum -c SHA256SUMS.txt
-   # Or for staging:
-   sha256sum -c SHA256SUMS-staging.txt
-   ```
-
-2. **Verify Identity and Environment:**
-   - Launch application and navigate to Settings > About.
-   - Confirm version matches `0.6.0`.
-   - Confirm build channel displays `Stable` (production) or `Staging` (staging).
-   - Confirm active data location matches expected isolated path:
-     - Production: `~/.local/share/io.github.millsydotdev.kinora/`
-     - Staging: `~/.local/share/io.github.millsydotdev.kinora.staging/`
-
-3. **Verify Updater Connectivity:**
-   - Click "Check for updates" in Settings > About.
-   - Confirm that update checks query the correct release endpoint and do not report false errors.
+1. Verify the exact artifact against its supplied checksums (Linux `sha256sum -c SHA256SUMS.txt` or `sha256sum -c SHA256SUMS-staging.txt` from the corresponding checksum directory; macOS `shasum -a 256 -c` with the corresponding manifest; Windows `Get-FileHash` for each exact file).
+2. In Settings > About compare installed version against the root version of the exact approved SHA (0.7.0 development), actual native profile, build mode, release maturity, commit and isolated data directory. Production identifier defaults to `io.github.millsydotdev.kinora`, staging to `io.github.millsydotdev.kinora.staging`. Do not infer user-data isolation solely from config.
+3. Verify updater feed and signed payload only in a separately authorized isolated updater acceptance test. A digest, reachability or completed local build does not certify live publication.
+4. Record run ID, platform, package, checksum, actual installed checks and blocker evidence. Use [private reporting](SECURITY.md) for security findings and [bug report](.github/ISSUE_TEMPLATE/bug_report.yml) for non-security reproducible defects.
