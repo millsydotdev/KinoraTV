@@ -860,11 +860,23 @@ try {
     const timerDiagnostic091=()=>js(`const v=document.querySelector('video.player-video'),r=v?.seekable,edge=r&&r.length>0?r.end(r.length-1):null,start=r&&r.length>0?r.start(r.length-1):null;
       return {same:v===window.__091ProgrammeVideo,route:decodeURIComponent(location.pathname),sameSource:v?.currentSrc===window.__091ProgrammeSource,time:v?.currentTime,edge,start,lag:edge===null||!v?null:edge-v.currentTime,paused:v?.paused,seeking:v?.seeking,ready:v?.readyState,
         liveBadge:document.querySelector('[data-testid=live-edge-badge]')?.textContent??null,delayedBadge:document.querySelector('[data-testid=timeshift-delay-badge]')?.textContent??null,
+        headerStatus:document.querySelector('.player-live-badge')?.textContent??null,timelineStatus:document.querySelector('[data-testid=live-dual-timeline] .live-dual-pill')?.textContent??null,buffered:v?[...Array(v.buffered.length)].map((_,i)=>[v.buffered.start(i),v.buffered.end(i)]):[],
         guideTimeline:!!document.querySelector('[data-testid=live-dual-timeline]'),noGuideTimeline:!!document.querySelector('[data-testid=live-no-epg-timeline]'),
         currentProgramme:document.querySelector('.player')?.textContent.includes(arguments[0])??false,
         choices:[...document.querySelectorAll('.menu-item')].map(e=>e.textContent.trim())}`,programmeTitle091)
     await js("const v=document.querySelector('video.player-video');if(!v||!v.currentSrc)throw Error('Missing exact decoder');window.__091ProgrammeVideo=v;window.__091ProgrammeSource=v.currentSrc;return true")
     const guideReady091=`(()=>{const v=document.querySelector('video.player-video');return v===window.__091ProgrammeVideo&&v.currentSrc===window.__091ProgrammeSource&&document.querySelector('[data-testid=live-dual-timeline]')&&!document.querySelector('[data-testid=live-no-epg-timeline]')&&document.querySelector('.player')?.textContent.includes(${JSON.stringify(programmeTitle091)})})()`
+    // Jump to Live intentionally lands 0.5s behind the rolling seekable end.
+    // The next actual 2s segment may arrive while the current tail buffers.
+    // Do not mistake a momentary menu option or READY2 tail for live playback.
+    const liveSelection091=`(()=>{const v=document.querySelector('video.player-video'),r=v?.seekable,menu=[...document.querySelectorAll('button.menu-item')].filter(e=>e.textContent.trim()===${JSON.stringify(timerChoice091)});
+      if(!(${guideReady091})||v!==window.__091ProgrammeVideo||v.currentSrc!==window.__091ProgrammeSource||v.paused||v.seeking||v.readyState<3||v.videoWidth<=0||!r?.length||r.end(r.length-1)<=r.start(r.length-1)||menu.length!==1||menu[0].disabled||!document.querySelector('[data-testid=live-edge-badge]')||document.querySelector('[data-testid=timeshift-delay-badge]')||!document.querySelector('[data-testid=live-dual-timeline] .live-dual-pill.is-live'))return null;
+      const time=v.currentTime,edge=r.end(r.length-1),lag=edge-time;let future=0;
+      for(let i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=time&&v.buffered.end(i)>=time)future=Math.max(future,v.buffered.end(i)-time);
+      if(!Number.isFinite(lag)||lag<.5||lag>4||future<.5)return null;
+      const b=menu[0],rect=b.getBoundingClientRect(),hit=document.elementFromPoint(Math.floor(rect.left+rect.width/2),Math.floor(rect.top+rect.height/2));
+      if(!rect.width||!rect.height||!hit||!(hit===b||b.contains(hit)))return null;
+      return {time,edge,lag,future,ready:v.readyState,header:document.querySelector('[data-testid=live-edge-badge]').textContent,timeline:document.querySelector('[data-testid=live-dual-timeline] .live-dual-pill.is-live').textContent}})()`
     try{
       assert(await until(guideReady091,10000),'Actual owned programme timeline unavailable after guide admission')
       note('091 actual guide programme before eligibility',JSON.stringify(await timerDiagnostic091()))
@@ -890,8 +902,12 @@ try {
       await capture('091-native-programme-live-edge.png')
       await reveal091()
       await clickReady091('[aria-label="Playback options"]','programme-live-options')
-      assert(await until(`[...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes(${JSON.stringify(timerChoice091)}))`,10000),'Confirmed actual live-edge programme unavailable')
-      assert(await js(`return (${liveEdge091})&&(${guideReady091})`),'Exact current live-edge programme changed before timer selection')
+      await js('delete window.__091ProgrammeHealthy;return true')
+      const healthy=await until(`(()=>{const q=(${liveSelection091});if(!q||q.future<1||q.lag<1){delete window.__091ProgrammeHealthy;return null}
+        const previous=window.__091ProgrammeHealthy;if(!previous){window.__091ProgrammeHealthy=q;return null;}
+        return q.time>=previous.time+.12?{previous,current:q}:null})()`,10000)
+      assert.ok(healthy,'Actual rolling decoder never established sustained buffered live-edge programme eligibility and exact menu option')
+      note('091 actual sustained live-edge timer eligibility',JSON.stringify(healthy))
     }catch(error){
       try{note('091 native programme acceptance failure',JSON.stringify(await timerDiagnostic091()));await capture('091-native-programme-failure.png')}catch{}
       throw error
@@ -899,7 +915,18 @@ try {
     const owner=await js("const v=document.querySelector('video.player-video');window.__091Owner=v;window.__091Pause=[];v.addEventListener('pause',e=>{if(e.isTrusted)window.__091Pause.push({at:Date.now(),time:v.currentTime,src:v.currentSrc})});return {src:v.currentSrc,time:v.currentTime}")
     assert.ok(owner.src)
     assert.ok(stop-Date.now()>8000,'Fixture admitted too late to test the deadline')
-    await choose('End of show (Owned native timer programme)')
+    const armedProbe091=await js(`const items=[...document.querySelectorAll('button.menu-item')].filter(e=>e.textContent.trim()===arguments[0]);
+      if(items.length!==1||!(${liveSelection091}))return false;
+      const button=items[0],controller=new AbortController(),probe={controller,count:0,eligible:null};window.__091ProgrammeClick=probe;
+      button.addEventListener('click',event=>{if(event.isTrusted&&(event.target===button||button.contains(event.target))){probe.count++;probe.eligible=(${liveSelection091})}},{capture:true,signal:controller.signal});return true`,timerChoice091)
+    if(!armedProbe091){note('091 native live selection admission refused',JSON.stringify(await timerDiagnostic091()));await capture('091-native-programme-selection-failure.png')}assert.ok(armedProbe091,'Exact active buffered live programme not eligible just before trusted timer selection')
+    try{
+      await choose(timerChoice091)
+      const clicked=await js('const p=window.__091ProgrammeClick;return {count:p?.count??0,eligible:p?.eligible??null}')
+      note('091 actual trusted timer selection eligibility',JSON.stringify(clicked))
+      assert.ok(clicked.count===1&&clicked.eligible,'Actual trusted timer selection must occur on the same buffered live decoder and exact owned programme')
+    }catch(error){try{note('091 native programme selection failure',JSON.stringify(await timerDiagnostic091()));await capture('091-native-programme-selection-failure.png')}catch{};throw error}
+    finally{await js('window.__091ProgrammeClick?.controller.abort();delete window.__091ProgrammeClick;delete window.__091ProgrammeHealthy;return true').catch(()=>{})}
     assert(await until("document.querySelector('[data-testid=player-sleep-timer-badge]')"))
     await capture('091-native-programme-armed.png')
     await wait(Math.max(0,stop-Date.now()-1500))
