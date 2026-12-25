@@ -125,6 +125,24 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 @media (forced-colors: active) {
+  /* The primary retry control must keep its label legible in the OS palette.
+     Explicit system color pairing prevents Chromium from forcing both its
+     accent background and ink to the same color. */
+  .setup-appearance-step .setup-actions > .btn-primary {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid Highlight;
+  }
+  .setup-appearance-step .setup-actions > .btn-primary:disabled {
+    background: ButtonFace;
+    color: GrayText;
+    border-color: GrayText;
+  }
+  .setup-appearance-step .setup-actions > .btn-primary:focus-visible {
+    outline: 2px solid ButtonText;
+    outline-offset: 3px;
+  }
   .setup-appearance-card[aria-pressed='true'] {
     position: relative;
   }

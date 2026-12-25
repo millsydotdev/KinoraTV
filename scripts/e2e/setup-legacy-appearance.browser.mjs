@@ -11,8 +11,8 @@ const sha=b=>createHash('sha256').update(b).digest('hex')
 const git=(...a)=>execFileSync('git',a,{cwd:root}).toString().trim()
 const head=git('rev-parse','HEAD');assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 const changedSource=git('diff','--name-only','HEAD','--','src').split('\n').filter(Boolean).sort()
-if(changedSource.length)assert.deepEqual(changedSource,['src/screens/Setup.test.tsx','src/screens/Setup.tsx'])
-const pins={'src/screens/Setup.tsx':'0cc3b721a823d8a07ba77ec44d0d9c1e34646cd66db5ffc9f78f669a7f0e9836','src/screens/Setup.css':'cafdaf2251ade3374aa5df254338271b82145c92f72f130951c8500f55a5e0de','src/state/store.tsx':'c986edb143890955868dfb15d0af2c90860aea39139fba44d08092dc26e8ca9d','src/App.tsx':'7bca540a79d0507a18b9913ce6c7eeb8639018b3887d557e083eb7d473cae196','src/lib/material.ts':'4ff8807192b6d4c4daba2348168e8a91a132314481948545de50c5ba729d6cc6','src/lib/geometry.ts':'2ca8089d13c56797ffcc0837a48d94219189901b38a472754945fcda99e950e5','src/lib/appearanceLooks.ts':'1ed1309e40632c6ab7b983e970e68e2dd0e7a6e5b81093377ede63dde718b3c4','src/state/profiles.tsx':'ee800f8df18aaa5e9077870f635d80b948ab1dd9f225c84ba86cc4d5c6b5e167','src/state/profileRegistry.ts':'6358ff9ffd12547004f1b7ef8b9957c483cb4a2013e25371d1b10d18e174bf58'}
+if(changedSource.length)assert.deepEqual(changedSource,['src/screens/Setup.css'])
+const pins={'src/screens/Setup.tsx':'0cc3b721a823d8a07ba77ec44d0d9c1e34646cd66db5ffc9f78f669a7f0e9836','src/screens/Setup.css':'108e8cdcd65c895fd062013790aff2c79e8e981c1ca2d36c8d335f812665b81d','src/state/store.tsx':'c986edb143890955868dfb15d0af2c90860aea39139fba44d08092dc26e8ca9d','src/App.tsx':'7bca540a79d0507a18b9913ce6c7eeb8639018b3887d557e083eb7d473cae196','src/lib/material.ts':'4ff8807192b6d4c4daba2348168e8a91a132314481948545de50c5ba729d6cc6','src/lib/geometry.ts':'2ca8089d13c56797ffcc0837a48d94219189901b38a472754945fcda99e950e5','src/lib/appearanceLooks.ts':'1ed1309e40632c6ab7b983e970e68e2dd0e7a6e5b81093377ede63dde718b3c4','src/state/profiles.tsx':'ee800f8df18aaa5e9077870f635d80b948ab1dd9f225c84ba86cc4d5c6b5e167','src/state/profileRegistry.ts':'6358ff9ffd12547004f1b7ef8b9957c483cb4a2013e25371d1b10d18e174bf58'}
 for(const [file,hash] of Object.entries(pins))assert.equal(sha(await readFile(path.join(root,file))),hash,file)
 const index=await readFile(path.join(root,'dist/index.html'))
 const served=await fetch(new URL('/setup',origin),{redirect:'error'});assert.equal(served.status,200)
@@ -93,7 +93,25 @@ try{
    // and allow real retry. This is storage write fault-injection, not a simulated app state.
    await p.evaluate(()=>{window.a162WriteGate.key='kinora.prefs.v2'})
    await hit(keep,'a-refused-apply');await refusal.waitFor();await heading('Make Kinora yours').waitFor()
-   const refused=await bytes(originalA,originalB);assert.equal(refused.setupA,before.setupA);assert.equal(refused.setupB,before.setupB);assert.deepEqual(refused.attempts,[{key:'kinora.prefs.v2',accepted:false}]);await snap('legacy-a-refused')
+   const refused=await bytes(originalA,originalB);assert.equal(refused.setupA,before.setupA);assert.equal(refused.setupB,before.setupB);assert.deepEqual(refused.attempts,[{key:'kinora.prefs.v2',accepted:false}])
+   if(forcedColors==='active'){
+    await keep.scrollIntoViewIfNeeded()
+    const style=await keep.evaluate(n=>{const s=getComputedStyle(n);return{color:s.color,background:s.backgroundColor,border:s.borderTopColor,adjust:s.forcedColorAdjust,label:n.textContent}})
+    assert.equal(style.adjust,'none');assert.notEqual(style.color,style.background);assert.notEqual(style.background,'rgba(0, 0, 0, 0)');assert.match(style.label,/Keep current look/)
+    events.push({label:'forced-colors-visible-retry-token-pair',style})
+    // Exercise real hardware-keyboard navigation in the touch viewport, too.
+    // One tab step away then a bounded tab search ensures focus-visible.
+    await p.keyboard.press('Tab')
+    for(let i=0;i<40;i++){
+     if(await keep.evaluate(n=>n===document.activeElement))break
+     await p.keyboard.press('Shift+Tab')
+    }
+    const focus=await keep.evaluate(n=>{const s=getComputedStyle(n);return{focused:n===document.activeElement,visible:n.matches(':focus-visible'),width:s.outlineWidth,style:s.outlineStyle,color:s.outlineColor}})
+    assert.ok(focus.focused&&focus.visible&&focus.style==='solid'&&parseFloat(focus.width)>=2,JSON.stringify(focus))
+    events.push({label:'forced-colors-retry-keyboard-focus',focus})
+    await snap('legacy-a-refused-keyboard-focus')
+   }
+   await snap('legacy-a-refused')
    await p.evaluate(()=>{window.a162WriteGate.key=null})
    await hit(keep,'a-accepted-apply');await heading('Profiles and household').waitFor()
    const aAccepted=await read(),a=JSON.parse(aAccepted.a)
