@@ -129,10 +129,10 @@ mod desktop {
         failed_sha256: String,
         guides: tauri::State<'_, guides::GuideStore>,
         artwork: tauri::State<'_, artwork::ArtworkStore>,
-    ) -> guides::ProgrammeArtworkRetryOutcome {
-        guides
+    ) -> Result<guides::ProgrammeArtworkRetryOutcome, ingest::IngestError> {
+        Ok(guides
             .retry_programme_artwork(&origin, &failed_sha256, &artwork)
-            .await
+            .await)
     }
 
     /// Fetches and persistently caches typed artwork (movie poster, backdrop, season poster, still).
@@ -725,12 +725,12 @@ mod desktop {
         failed_sha256: String,
         providers: tauri::State<'_, xtream::Providers>,
         artwork: tauri::State<'_, artwork::ArtworkStore>,
-    ) -> xtream::OwnedArtworkRetryOutcome {
+    ) -> Result<xtream::OwnedArtworkRetryOutcome, ingest::IngestError> {
         // Only the exact opaque typed handle and failed-byte digest cross IPC.
         // The native provider owns the address; no arbitrary URL or cache path.
-        providers
+        Ok(providers
             .retry_owned_artwork(&artwork_key, &failed_sha256, &artwork)
-            .await
+            .await)
     }
 
     #[tauri::command]
@@ -2722,6 +2722,51 @@ mod tests {
             keys,
             ["arch", "name", "os", "profile", "tauriVersion", "version"]
         );
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn artwork_retry_ipc_result_preserves_domain_status() {
+        use crate::{guides, ingest, xtream};
+        use tauri::ipc::InvokeResponse;
+
+        // Tauri resolves Ok with the inner typed JSON, not a Result envelope.
+        // Domain refusal/recovery remain resolved statuses for the existing UI.
+        let cases = [
+            (
+                InvokeResponse::from(Ok::<_, ingest::IngestError>(
+                    guides::ProgrammeArtworkRetryOutcome::Refused,
+                )),
+                "refused",
+            ),
+            (
+                InvokeResponse::from(Ok::<_, ingest::IngestError>(
+                    guides::ProgrammeArtworkRetryOutcome::RecoveryRequired,
+                )),
+                "recovery-required",
+            ),
+            (
+                InvokeResponse::from(Ok::<_, ingest::IngestError>(
+                    xtream::OwnedArtworkRetryOutcome::SameBytes,
+                )),
+                "same-bytes",
+            ),
+            (
+                InvokeResponse::from(Ok::<_, ingest::IngestError>(
+                    xtream::OwnedArtworkRetryOutcome::OwnerRetired,
+                )),
+                "owner-retired",
+            ),
+        ];
+        for (response, status) in cases {
+            let InvokeResponse::Ok(body) = response else {
+                panic!("artwork retry domain status unexpectedly rejected IPC");
+            };
+            assert_eq!(
+                body.deserialize::<serde_json::Value>().unwrap(),
+                serde_json::json!({ "status": status })
+            );
+        }
     }
 
     #[test]

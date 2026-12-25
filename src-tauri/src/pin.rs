@@ -215,7 +215,8 @@ fn hex_decode_into(value: &str, decoded: &mut [u8]) -> Result<(), ()> {
     if value.len() != decoded.len() * 2 {
         return Err(());
     }
-    for (out, pair) in decoded.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+    let (pairs, _) = value.as_bytes().as_chunks::<2>();
+    for (out, pair) in decoded.iter_mut().zip(pairs) {
         *out = (nibble(pair[0]).ok_or(())? << 4) | nibble(pair[1]).ok_or(())?;
     }
     Ok(())

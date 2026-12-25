@@ -607,16 +607,6 @@ pub async fn download_bytes_with_progress(
     Ok((body, host))
 }
 
-/// Queries an approved metadata provider API (The Movie Database or TVmaze).
-pub async fn fetch_metadata(
-    raw_url: &str,
-    auth_header: Option<&str>,
-) -> Result<String, IngestError> {
-    fetch_metadata_attested(raw_url, auth_header)
-        .await
-        .map(|(body, _)| body)
-}
-
 /// Preserve the existing guarded metadata transport and report whether its
 /// actual final URL is the same canonical request. Redirected responses can
 /// still be useful metadata but cannot authorize a person portrait.
